@@ -7479,6 +7479,20 @@ The preservation boundary is O1–O15's physical decisions/tradeoffs/falsifiers,
 - Finite whole-hook sample source on the same tree: `on_initialize_maturity_cleanup_overlap(c)` uses real Governance writers outside recording and projects the quiet clock/cursor. Both cases resolve two naturally due no-ballot proposals and append two new terminal touches. `c=0` removes 257 live reward windows prepared via 256+1 Root ingress, not the distinct signed ordinary ancestry witness. `c=1` removes two prior terminal records via ordinary maturity and retains the expected `RewardExpiry` phase and parent cursor. The marked interval is one actual Governance `on_initialize`, not Executive, recorder composition, or total fixed work.
 - Pallet fixture and reference-runtime cases pass natively; script self-test passes from `/tmp` (the unrelated ordinary fixture deliberately refuses the inherited `/home/llb/.cargo/config.toml` from a home-tree CWD). Raw-only selectors and exclusions are guarded, and script 01 verifies installed `frame-omni-bencher` 0.29.0. These tests verify state transitions; they do not bind Wasm or measure RefTime/ProofSize. Evidence: `governance-cleanup-envelope.pYfKgJ/JOINT-BENCH-SHA256SUMS` (`23ebd5bda82bccedf141dff090d6c7ba8bdbb193637abda4d21420ac8dae12fd`).
 
+## Governance Joint Wasm Diagnostic
+
+- Artifact: `1da185efcd057025fc5284199733b7c4ee392a86` / `d4463b705c45848e20d9b13b172a226ddc5dac66`. Clean rootless Podman, pinned Rust 1.94.1, offline, `release`, ordinary `runtime-benchmarks`; generated guest dependency has defaults off and `runtime-benchmarks,hex-literal`, without benchmark authority scaffolding. Compressed Wasm SHA-256 `be9d8911d3b7c87a7ab62568ec8a5c30ec3ce57c99b8c7e964901530c9d2b3b6` (6739294 bytes). The failed external-target attempt lacked the workspace lock in the SDK's search path. `WASM_BUILD_WORKSPACE_HINT=/source/template` restored the same locked `spin 0.9.8`; no source/lock change, network or guest cache was reused. Input and output manifests are kept under `benchmark-wasm.1da185ef.a2` in the cleanup evidence root.
+- Collection: pinned `frame-omni-bencher` 0.29.0 SHA-256 `2c78e5105272a6e23f1def5dd4003080358df15845530736a65a82415aea7c28`, development genesis, heap 8192, one exact category per invocation. Each category has two duplicate coordinate slots, six body/root timings and two agreeing DB/recorder rows. Retained byte-exact `joint-raw/SAMPLE-SHA256SUMS`: `327139d954748004e6548076dd19c0414d22d370a5b1b3971d4681b5eb5a37f5`.
+
+| Prepared category | Body ns, min–max | Separate root ns, min–max | Recorder increment, bytes | DB reads / writes |
+| --- | ---: | ---: | ---: | ---: |
+| c0: two maturities + 257 reward evictions | 2165882–2209394 | 3912–5797 | 28929 | 285 / 289 |
+| c1: two maturities + two history removals | 291382–319669 | 2863–3772 | 1632 | 27 / 39 |
+| f0: empty discovery | 7263–8590 | 1467–2863 | 76 | 2 / 1 |
+| f1: future-only discovery | 39950–53988 | 1886–2863 | 542 | 7 / 1 |
+
+- Decision boundary: this host is uncalibrated, the reward case uses no-ballot terminal resolutions, the history case does not exercise a wide retained index, and pending service is quiet. Recorder increments are not whole-block ProofSize or a legal-domain proof bound. Neither the body/root observations nor the difference from generated charges authorizes a coefficient, quarter residual, MQ capacity claim, or release. In particular the discovery profiles cannot be subtracted from the joint results as an independently priced owner.
+
 ## Remaining Qualification
 
 The useful gain is a working corrected-source observation method and clearer resource ownership, not accepted budgets. Remaining prerequisites are a concrete target-host RefTime/error model, complete legal state/presence/mutation/root/commit ProofSize, independently sound same-domain K and coherent production source/fees/identity/Wasm acceptance. Either resource axis may be investigated separately under a new bounded falsifiable question; production prices are not prerequisites for every diagnostic.
