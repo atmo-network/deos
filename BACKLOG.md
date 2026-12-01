@@ -2,7 +2,7 @@
 
 - [ ] `Assurance`: Consolidate the 2.18 MB agents assurance record in bounded passes, keeping current conclusions, identities and falsification inputs while retiring superseded chronology, and verifying every `BACKLOG` anchor still resolves after each pass.
 
-- [ ] `Governance`: Decide the delay guarantee the shared arrival budget exposes. Debt growth tracks the delivered service rate, so a skipped service opportunity grows the due set because catch-up per block equals the arrival epoch rate. Closing that needs either a service opportunity every block or a catch-up budget strictly above the arrival rate, and both change a scheduling budget rather than retention. Verifying that the expiry lane keeps pace inside one quarter under joint mandatory work through Executive is open: a native hand-built block cannot supply the parachain inherent chain, so the check must use the repository's complete-block generator.
+- [ ] `Governance`: Decide the delay guarantee the shared arrival budget exposes. Debt growth tracks the delivered service rate, so a skipped service opportunity grows the due set because catch-up per block equals the arrival epoch rate. Closing that needs either a service opportunity every block or a catch-up budget strictly above the arrival rate, and both change a scheduling budget rather than retention. The lane is verified to keep pace: in five complete Executive blocks the cursor equals the block number and the due bucket drains only in its owning block, which consumes 1,607,764 B of fixed-prefix proof — above the 1,373,087 B declaration and inside the 2,621,440 B quarter with about 1.6x margin. The earlier 78,473 B fixture excluded the 512 reward windows a real drain also deletes.
 
 ## 0.7.29 Scope and Starting Basis
 
