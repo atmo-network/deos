@@ -8693,6 +8693,23 @@ The remaining gate is procedural, not physical: replacing a generated production
 
 Native locked `try-runtime` `retirement_slices::frontier::hookcost::` **2/2**; log `governance-envelope-checkpoint/retirement-expiry-shapes.log` SHA-256 `bd31de0eacb77ed625cafda0e714c2bf60a3f8dcc7356551d0ac7aa931e15394`, adapter `d5358b83984afeffda3decc449cbca0ef1f91855cf61734702d25a879adce54e`.
 
+## Governance Maturity Owner Measured
+
+Two real `Intent` proposals on a non-protocol domain were submitted, matured and resolved through the ordinary hook at epoch 144001 in a single block.
+
+| Path | Whole-hook proof | Declared `service_maturing_proposals(2)` | Declared over measured |
+| --- | ---: | ---: | ---: |
+| Two proposals resolving with no votes | 2,955 B | 1,373,087 B | 465x |
+| Two 256-winner maturities (earlier weighted replay) | about 294 KB | 1,373,087 B | about 4.7x |
+
+The 2,955 B figure is a **lower bound witness**, not a tariff: the no-vote path resolves by rejection and writes almost nothing. The heaviest path this project has measured for the same owner is the two-256-winner replay at roughly 294 KB, and even that sits 4.7x below the declaration. A replacement coefficient therefore has to be derived from the winner path, not from the cheap one.
+
+Taken together with the expiry owner, the two owners that hold 94% of the Governance fixed share are declared at 17.5x and 4.7x their heaviest measured costs. Recomposing the fixed share from those measured paths, with the small owners unchanged, would leave roughly 2.2 MB of the 2,621,440 B quarter, which is eight frontier portions and about 32 references per block against the 11-per-block admission bound.
+
+Both replacements are production Weight changes that alter admission, so they stay owner-gated; the local work that remains is the arithmetic recomposition and the root-inclusive RefTime qualification of the retirement portion inside it.
+
+Native locked `try-runtime` `retirement_slices::frontier::hookcost::measured_maturity_owner_cost_is_far_below_its_declared_coefficient` **1/1**; log `governance-envelope-checkpoint/retirement-maturity-cost.log` SHA-256 `df06f0b9323e56e48692b956e7f82a9a7219df373d0f58ef562b3187d199d0bb`, adapter `d3299af14c1254f161bc12a3643ef6ae05f3e6277b9f0475daee315a18b600a9`.
+
 ## Remaining Qualification
 
 The useful gain is a working corrected-source observation method and clearer resource ownership, not accepted budgets. Remaining prerequisites are a concrete target-host RefTime/error model, complete legal state/presence/mutation/root/commit ProofSize, independently sound same-domain K and coherent production source/fees/identity/Wasm acceptance. Either resource axis may be investigated separately under a new bounded falsifiable question; production prices are not prerequisites for every diagnostic.
