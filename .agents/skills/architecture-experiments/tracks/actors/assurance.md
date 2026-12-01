@@ -8607,11 +8607,9 @@ Native locked `try-runtime` `retirement_slices::frontier::formation::` **3/3**; 
 
 ## Governance Sounder Portion Enclosure
 
-The 600-B-per-nibble model was never a measurement; it charged every nibble of every key as a full 16-child branch. Three trie facts replace it without weakening soundness.
+The later suffix-only screen assumes that map-prefix nodes do not branch before the suffix. Keys within one map sharing a prefix does not constrain other TOP keys. Without a runtime-proved exclusion of competing keys this is not a sound reduction; the arithmetic below is historical only.
 
-- Keys of one storage map share both `Twox128` prefixes, so those 64 nibbles are a single-child chain encoded as `3 + 32 = 35 B`, not 600 B.
-- That chain is shared by every key of the map, so it is charged once per map instead of once per key.
-- Only the SCALE suffix can branch, and a branch node holds at most 16 children, so its encoded size is at most `3 + 16 * 32 + 32 = 547 B`.
+The rejected calculation priced the 64 common map-prefix nibbles as a single-child chain, then put all branching in the SCALE suffix. Prefix sharing within the map alone proves neither that shape nor the repair allowance.
 
 | Enclosure for one four-reference turn | Bytes | Portions fitting the quarter room |
 | --- | ---: | ---: |
@@ -8620,19 +8618,19 @@ The 600-B-per-nibble model was never a measurement; it charged every nibble of e
 | Population-aware (invalid for `Cold`, see below) | 81,689 | 22 |
 | Measured on an adversarial 16-sibling population | 2,361 | — |
 
-The strictly sound variant is the middle row: **8 portions instead of 1**, i.e. about 32 references per block against an 11-per-block admission bound, which removes the earlier `7:4` deficit without touching admission, the quarter or retention. The population-aware row is **not** admissible as written: `Cold` and `Slot` keys are `(domain, account)` and `(u32 slot)`, and since nothing bounds the number of domains, their live population has no derived ceiling, so `ceil(log16 N)` wide levels cannot be assumed. It is recorded as the gap that a future key-namespace bound would open, not as a current tariff.
+Neither narrowed row qualifies: `ceil(log16 N)` does not bound the depth of a skewed trie. A legal branch can have small off-path subtrees and a deep continuing child. A valid bound must charge reachable competing prefixes and sorted repair before pricing a portion.
 
-Measured on an adversarial population of 16 siblings per map, the turn costs 2,361 B, so even the sound enclosure stays 34× above measurement. That residual is the price of "any suffix nibble may be 16-wide", and narrowing it requires a real key-population invariant rather than a better estimator.
+The 16-sibling fixture measured 2,361 B on one parent; the ratio to its estimate is not a guarantee.
 
 Native locked `try-runtime` `retirement_slices::frontier::bound::` **1/1**; log `governance-envelope-checkpoint/retirement-bound.log` SHA-256 `39aa7b50d4b5fff35cbd7429ce3ce3f185447da8c34fbeb52452dab0bea0d86b`, adapter `a33132fe24bad919a19ad9a4d92829cca4be38e6a3c5db54aa25067cb01ab0ac`. This changes a research enclosure only; no production declaration, admission rule or guarantee moved.
 
 ## Governance Frontier Enclosure And Zero Room
 
-The four-page frontier re-derived under the same trie rules costs **269,740 B** instead of the conditional 1,013,404 B, a 3.8× tightening with no loss of soundness: six maps with shared single-child prefix chains, four receipts, four pages, four slots, four cold archives, and one sorted-sibling allowance per removal.
+The four-page arithmetic screen gives **269,740 B** but inherits the rejected prefix reduction above. It is not a tariff or evidence of fit.
 
 That improvement does not yet buy throughput, because composition fails earlier than the portion. In the same harness the declared fixed envelope is **4,482,272 B** and the Governance share alone is **2,924,160 B**, while the normative system quarter is **2,621,440 B**. Governance's existing fixed declaration therefore exceeds the whole quarter by 302,720 B before any retirement work is added, so `room_for_portions = 0` and no portion size, however cheap, can retire anything inside the quarter. This is the same recorded nonconformance the resource-meter identity pins at its own defaults (2,988,132 B against 2,621,440 B); the harness value differs because the declaration is composed from mutable test statics, so the identity owns the exact figure and this probe owns only the sign of the excess.
 
-The consequence for the retirement question is precise: the `7:4` deficit is not closable by making retirement cheaper, because the quarter is already over-subscribed by work that has nothing to do with retirement. The next lever is the same direction the owner chose — cheaper sound declarations — applied to the fixed owners themselves, starting with whichever component dominates the 2,924,160 B Governance share.
+The configured declaration leaves no room by arithmetic. That observation neither rules out a separately qualified composition in the same quarter nor establishes a sustained queue-arrival rate.
 
 Native locked `try-runtime` `retirement_slices::frontier::bound::` **2/2**; log `governance-envelope-checkpoint/retirement-frontier-bound.log` SHA-256 `80ddbf5855571b3baa33ff1bd604847d68849d295b3a1b8ef5dfdce1d95d0be7`, adapter `febab6e429b8dececcbe00d65e812273121c2f7bc539786f74c8a3b2b93bcf3c`. No production declaration changed.
 
@@ -8650,9 +8648,9 @@ Decomposing the 2,924,160 B Governance fixed share by owner shows where the quar
 | `service_pending_enactments(4)` | 16,582 B | 0.6% | not generated | not generated |
 | Total declared | 2,924,160 B | 100% | not generated | not generated |
 
-Both dominant owners are the same number because both estimates multiply per-visit cost: `2 * 666,368 = 512 * 2,603 = 1,332,736`. The generated `Estimated` coefficient is **49x** the measured one for maturity (`666,368` against `13,521` per visit) and **25x** for expiry (`2,603` against `106`). The quarter is therefore over-subscribed by an estimation factor rather than by work: at measured coefficients the same two owners would cost `699 + 2*13,521` and `165 + 512*106`, about **82 KB** together instead of 2.75 MB.
+Both generated estimates have the same product: `2 × 666,368 = 512 × 2,603 = 1,332,736`. The measured slopes differ from the estimates in those fixtures. This does not establish legal-key coverage or show that the entire excess is an estimation artifact.
 
-That reframes the whole deficit. The retirement `7:4` imbalance cannot be read as a physical limit while 94% of the fixed share is an estimate multiplier, and no retirement design can be qualified against the current declaration, because the declaration leaves no room by construction. Replacing those coefficients is a **production Weight change** that alters admission, so it needs owner approval before any tree moves; the local research step is to measure a real two-maturity plus 512-expiry hook block and establish what a defensible replacement coefficient would be.
+This decomposition identifies where to investigate. It does not supply replacement coefficients or prove a rate deficit.
 
 Native locked `try-runtime` `retirement_slices::frontier::bound::governance_fixed_share_decomposition_identifies_the_dominant_owner` **1/1**; log `governance-envelope-checkpoint/retirement-fixed-owners.log` SHA-256 `98d317b9b2929d3415c89a02c16884e11c4d400363ddbf62b3fa679f99b74102`, adapter `64dec38edda09d63a17a791017a2d9737e0c7628b9a21565e53945b00107e2cc`. No production weight, admission rule or guarantee changed.
 
@@ -8669,7 +8667,7 @@ The declaration was tested against a real hook, not against its own comment. A f
 | Declared over measured | 17.5x |
 | Host wall time for eight hook blocks | 58.5 ms |
 
-The whole draining block, including catch-up, pending enactments and the successor inspection, costs 78 KB of proof, so the single owner's 1.37 MB declaration is not a property of the work. Replacing it with a sound bound near the measured value would free about 1.29 MB of the 2,621,440 B quarter, which is room for four of the 269,740 B frontier portions, about 16 references per block against the 11-per-block admission bound. On this evidence the `7:4` deficit is closable without touching admission, the quarter or retention.
+This is a recorded Governance hook, not a whole block. It does not bound the owner or buy certified room for retirement.
 
 What this does **not** establish is a replacement coefficient. The probe used one bucket of 512 in a fresh trie with a favourable key shape, and host wall time is not a RefTime tariff. A sound replacement needs the adversarial key-shape and population screen for this owner, and changing a production coefficient changes admission, so it stays owner-gated.
 
@@ -8685,11 +8683,11 @@ The expiry owner was measured under three shapes at the configured 512 visits.
 | Accounts diverging only in their last four bytes | 203 | 78,519 B | 17.5x |
 | Four domains of 128 accounts each | 203 | 77,592 B | 17.7x |
 
-Key shape and domain split move the result by under 1.2%, so the cost is not path-dominated. It is dominated by the touched values, and those are bounded by configuration: 512 visits, each reading one bucket entry, one `WinningVoteWindows` row of at most 100 B and one participation row, with shallow paths on top. An analytic bound from those row maxima is about **133 KB** for the owner, against a declared 1,373,087 B.
+These prepared layouts varied under 1.2%. This does not bound reachable trie paths; original-key population and sorted repair remain separate owners. The 133 KB value-only estimate is withdrawn.
 
-That makes the coefficient replaceable with a sound, config-derived bound roughly **10x** smaller than the current declaration and 1.7x above the worst measured shape. Freeing about 1.24 MB of the quarter is room for four frontier portions, about 16 references per block against the 11-per-block admission bound, so the retirement deficit closes on declaration alone.
+No proof coefficient can be chosen from this table. Complete domain and sorted-root coverage, and independently qualified RefTime, remain open.
 
-The remaining gate is procedural, not physical: replacing a generated production coefficient changes admission and needs owner approval, and the same derivation should be done for `service_maturing_proposals`, the other 47% of the fixed share, before any single coefficient moves.
+Candidate-only calibration and validation are authorized. Production promotion remains unauthorized.
 
 Native locked `try-runtime` `retirement_slices::frontier::hookcost::` **2/2**; log `governance-envelope-checkpoint/retirement-expiry-shapes.log` SHA-256 `bd31de0eacb77ed625cafda0e714c2bf60a3f8dcc7356551d0ac7aa931e15394`, adapter `d5358b83984afeffda3decc449cbca0ef1f91855cf61734702d25a879adce54e`.
 
@@ -8704,15 +8702,15 @@ Two real `Intent` proposals on a non-protocol domain were submitted, matured and
 
 The 2,955 B figure is a **lower bound witness**, not a tariff: the no-vote path resolves by rejection and writes almost nothing. The heaviest path this project has measured for the same owner is the two-256-winner replay at roughly 294 KB, and even that sits 4.7x below the declaration. A replacement coefficient therefore has to be derived from the winner path, not from the cheap one.
 
-Taken together with the expiry owner, the two owners that hold 94% of the Governance fixed share are declared at 17.5x and 4.7x their heaviest measured costs. Recomposing the fixed share from those measured paths, with the small owners unchanged, would leave roughly 2.2 MB of the 2,621,440 B quarter, which is eight frontier portions and about 32 references per block against the 11-per-block admission bound.
+The historical ~294 KB weighted observation contains co-reachable hook work. It is not a maturity-only coefficient or an upper bound for the legal domain.
 
-Both replacements are production Weight changes that alter admission, so they stay owner-gated; the local work that remains is the arithmetic recomposition and the root-inclusive RefTime qualification of the retirement portion inside it.
+Only an independently qualified same-candidate composition can support replacement coefficients. No production binding is authorized.
 
 Native locked `try-runtime` `retirement_slices::frontier::hookcost::measured_maturity_owner_cost_is_far_below_its_declared_coefficient` **1/1**; log `governance-envelope-checkpoint/retirement-maturity-cost.log` SHA-256 `df06f0b9323e56e48692b956e7f82a9a7219df373d0f58ef562b3187d199d0bb`, adapter `d3299af14c1254f161bc12a3643ef6ae05f3e6277b9f0475daee315a18b600a9`.
 
 ## Governance Recomposed Envelope Corrects An Earlier Claim
 
-Recomposing the envelope with both dominant owners at their heaviest measured paths corrects a claim made earlier in this dossier, so the correction is recorded first: the room is **not** about 2.2 MB.
+The following is historical substitution arithmetic: it uses unqualified proof figures and does not reproduce the source's componentwise maximum of co-reachable phases. The 245,312 B result is not an available reserve.
 
 | Quantity | Bytes |
 | --- | ---: |
@@ -8723,11 +8721,11 @@ Recomposing the envelope with both dominant owners at their heaviest measured pa
 | Room left for retirement | **245,312** |
 | Frontier portions that fit | **0** (each needs 269,740) |
 
-The earlier "about 2.2 MB free, 32 references per block" figure ignored the 1,558,112 B of non-Governance fixed work and one message-queue owner, so it was wrong by roughly a factor of nine and is withdrawn. Correcting both dominant Governance coefficients is necessary but not sufficient: the room is 245 KB, which is less than one conservative frontier portion.
+Both the 2.2 MB and the 245,312 B residual claims are unqualified. Recompose the exact candidate's complete fixed owners, including the applicable MQ reservation, on both axes.
 
-What that implies for the deficit is sharper than before. Within 245,312 B the retirement turn has to retire **eleven** references per block to match admission, i.e. about 22 KB per reference. The current enclosure charges 269,740 B for four references, of which **157,620 B is the four `Cold` archive keys alone**, because each is keyed by `(domain, account)` with a 36-byte suffix and every suffix nibble is charged as a potentially 16-wide branch. The binding item is therefore the archive key width, not the portion logic, the vote declaration or the quarter.
+Eleven is only a bare-Weight screen. Never deduct or admit committed queue releases on that basis.
 
-Next local step: enclose and measure a shorter archive key, such as `(domain, account-hash)` with an 8-byte suffix, and check whether eleven references then fit inside 245,312 B. That is a reversible storage-shape choice with unchanged admission, quarter and retention semantics.
+The short-key arithmetic below is diagnostic only. An archive with a truncated address would need exact identity and bounded collision handling.
 
 Native locked `try-runtime` `retirement_slices::frontier::bound::recomposed_fixed_share_shows_the_quarter_room_after_correction` **1/1**; log `governance-envelope-checkpoint/retirement-recompose.log` SHA-256 `7faf109305ca03d9bdee031bc2bf43be5cbefdc0b5967d6ab6ac85f20787b0d5`, adapter `a0aa04d8f0dd08d80f846f1f9f800ff18f0e4795c22db05398daac15fbfd9b57`.
 
@@ -8756,15 +8754,14 @@ One archive row per `(domain, receipt)` instead of one row per account removes t
 | --- | ---: |
 | References retired in one turn | 11 (three pages) |
 | Measured whole-turn proof | 1,939 B |
-| Sound enclosure for the same turn | 132,263 B |
-| Room after the corrected envelope | 245,312 B |
-| Fits with margin | 1.85x |
+| Incomplete arithmetic enclosure, withdrawn | 132,263 B |
+| Unqualified substitution residual, withdrawn | 245,312 B |
 
-Eleven references per block matches the eleven-per-block admission bound exactly, so with this shape the retirement worker keeps pace instead of falling behind. The enclosure stays 68x above measurement, so the margin is a property of a conservative model, not of a lucky measurement.
+The **1,939 B** observation covers one receipt. The **132,263 B** calculation omits actual per-reference `Cold` absence reads, the offset, reachable archive lineage and a complete trie/repair bound. Neither the claimed 1.85× margin nor a guaranteed service rate is established.
 
-Two changes produce this, and they are independent. The grouped archive row is local and reversible, needs no admission, quarter or retention change, and is measured here. The corrected fixed coefficients are a **production Weight change that alters admission** and remain owner-gated; the 245,312 B room exists only if both dominant coefficients are replaced.
+The `(domain,receipt)` row does not supply bounded full account identity and lookup across slot reuse. The single-receipt fixture is not an admitted layout.
 
-Not yet established for this shape: atomicity and rollback of a grouped turn, stale-cursor and generation behaviour, root-inclusive non-DB RefTime, and whether a partial turn that retires fewer than eleven references still fits. Those are the next local steps; the throughput question itself now has a concrete answer.
+See the [candidate preflight](#governance-isolated-calibration-preflight) for a cross-receipt counterexample and the current calibration gate.
 
 Native locked `try-runtime` `retirement_slices::frontier::grouped::` **1/1**; log `governance-envelope-checkpoint/retirement-grouped.log` SHA-256 `246ebc36ddc77da73399475143304c4d8c4da78804d3d1fd7d28378a7e1046c7`, adapter `93a5a33f7725b99d41aa8482c5a51e50e294a873db7cfb4ac1a1eb3f0c3b917c`.
 
@@ -8782,7 +8779,7 @@ The grouped shape was tested for the properties that make grouping admissible.
 
 A partial turn keeps the receipt and its exact position rather than advancing past the untouched remainder, which the first version got wrong and the test caught: advancing the page index would have silently stranded three live references. With the offset cursor, no live reference is released and no release is repeated.
 
-Still open for this shape: root-inclusive non-DB RefTime, behaviour when the queue is empty or the allowance is short before any read, and the producer that publishes these receipts. Throughput, atomicity and non-release of live references are now established.
+These PASS cases concern one receipt only. They do not establish cross-receipt safety, pre-read allowance, or a service floor.
 
 Native locked `try-runtime` `retirement_slices::frontier::grouped::` **2/2**; log `governance-envelope-checkpoint/retirement-grouped-atomic.log` SHA-256 `17f6bd19ec7c6614002ea02a786ac92e16067151583ac4ef52d069428940cb80`, adapter `e73b2caad2b80ad56220c2102b74635e63be9f612dd23296f5c83e71380fa133`.
 
@@ -8800,11 +8797,23 @@ The grouped turn's cost was recorded on both axes, with the RefTime axis explici
 | Declared database proof component | 0 B |
 | RefTime tariff | **not qualified** |
 
-The database component is the only RefTime figure that is defensible here, because it is derived from the counted operations and the pinned `RuntimeDbWeight` rather than from host timing. Host wall time is a diagnostic: the assurance specification requires the pinned reference host and a production-equivalent profile before a RefTime coefficient can be installed, and this machine is neither.
+The DB figure is illustrative for the tested arm, not a complete owner. The host timing with recorder and root is diagnostic; it cannot be transferred to a production-equivalent tariff.
 
-That leaves the RefTime composition genuinely open rather than merely unfinished: the two owners whose coefficients need replacing have measured **proof** costs but no measured RefTime, and their declared RefTime (140,368,093,160 ps and 71,491,986,352 ps) is what currently consumes the quarter. Composing a RefTime budget without a reference-host measurement would be inventing a number.
+Both axes remain unqualified: legal-domain incurred work and original/repair witnesses, then a matching empirical RefTime model for the complete owner.
 
 Native locked `try-runtime` `retirement_slices::frontier::grouped::grouped_turn_time_components_are_recorded_but_not_a_tariff` **1/1**; log `governance-envelope-checkpoint/retirement-grouped-time.log` SHA-256 `dce83bdd998de882695fe91da1d84a4eadde2a44f558c08b9f8dbf21d49b14bf`, adapter `93c42834d97e6a43ef582af3eb494b654448b0cf7f956ea19bb9d82d3eb6449c`.
+
+## Governance Isolated Calibration Preflight
+
+**Authority and identity.** Candidate-only calibration and Executive validation are authorized. No production Weight replacement, change to the voting, retention or quarter contract, or release action. `research/0.7.29-governance-calibration` basis `d1362a79c53f20e8bdbc689157c3f19093ab33c2` / tree `5702cd98eb40fa676b34a7f5226861712ec0fbc9` freezes the existing comparison inputs without changing either original worktree's edits. It is a diagnostic base, not a calibrated or release candidate.
+
+**Grouped-layout rejection on this exact clean tree: 1/1 PASS (counterexample reproduced).** Finishing a singleton receipt and consuming one reference of the next receipt commits an offset while `Queue.head` still points to the deleted receipt. Both archives are attached to the second receipt; the next turn fails and one reference is stranded. This rejects the comparator, not grouping in principle. Retain the multi-page comparator for preparation. Log `governance-envelope-checkpoint/calibration-prep-cross-receipt.log`, SHA-256 `8f5da90e88a2f524082c0627f9dfa40070aeecf2aeb1213fca675b6e859e2b1e` at evidence commit `d4c7412`.
+
+**Host observation, not admitted calibration.** Inventory finds the known Ryzen 7 4800H, HPET and CPU2/3 pair. Kernel is now `7.3.4-300.fc45.x86_64`; `acpi-cpufreq` reports `performance`, not the earlier `schedutil`. Tctl was 72,750 m°C and one nominal one-second CPU3 observation was 3 busy of 100 ticks. These points do not prove a reserved maintenance window or a re-bound profile. Nothing was reconfigured and no calibration samples were admitted. Access gate: a cooled exclusive window on this reference machine with the actual profile bound, or an accessible alternative with a prospectively justified equivalent profile. This is not a policy choice.
+
+**Same-candidate acceptance.** Use the named maturity and expiry selectors as finite controls; they do not cover all supported paths. At reward-128 first cover weighted maturities, rollback/deferral, retained and refreshed windows, both cleanup arms and full pending, using existing joint hook selectors to cover composition and independent root work. Before collecting, bind source/tree, benchmark and production-equivalent Wasm/executor, backend/cache and prospective §1.8 health/error/hold-out policy. Price each incurred owner once. Derive actual signed admission with the same candidate's authenticated Executive freeze and validate its MQ residual. Qualified RefTime, ProofSize, actual signed admission and MQ on a recalibrated candidate: **NOT RUN**.
+
+**Debt and delay.** Compare transfers and committed service on every relevant suffix, with arrivals after service kept separate. The supported reachable arrival envelope must be dominated with surplus after allowed misses to prove recovery; equal long-run rates cannot pay down prior debt. Derive stock and delay from that comparison rather than from the eleven-reference fixture or its discarded margin. **P29-03 NO-GO; no owner policy change requested.**
 
 ## Remaining Qualification
 
