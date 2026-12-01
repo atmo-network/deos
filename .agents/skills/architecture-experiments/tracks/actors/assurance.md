@@ -8710,6 +8710,27 @@ Both replacements are production Weight changes that alter admission, so they st
 
 Native locked `try-runtime` `retirement_slices::frontier::hookcost::measured_maturity_owner_cost_is_far_below_its_declared_coefficient` **1/1**; log `governance-envelope-checkpoint/retirement-maturity-cost.log` SHA-256 `df06f0b9323e56e48692b956e7f82a9a7219df373d0f58ef562b3187d199d0bb`, adapter `d3299af14c1254f161bc12a3643ef6ae05f3e6277b9f0475daee315a18b600a9`.
 
+## Governance Recomposed Envelope Corrects An Earlier Claim
+
+Recomposing the envelope with both dominant owners at their heaviest measured paths corrects a claim made earlier in this dossier, so the correction is recorded first: the room is **not** about 2.2 MB.
+
+| Quantity | Bytes |
+| --- | ---: |
+| Quarter | 2,621,440 |
+| Other fixed owners plus one MQ (not Governance) | 1,558,112 |
+| Governance with both coefficients replaced | 818,016 |
+| Recomposed envelope | 2,376,128 |
+| Room left for retirement | **245,312** |
+| Frontier portions that fit | **0** (each needs 269,740) |
+
+The earlier "about 2.2 MB free, 32 references per block" figure ignored the 1,558,112 B of non-Governance fixed work and one message-queue owner, so it was wrong by roughly a factor of nine and is withdrawn. Correcting both dominant Governance coefficients is necessary but not sufficient: the room is 245 KB, which is less than one conservative frontier portion.
+
+What that implies for the deficit is sharper than before. Within 245,312 B the retirement turn has to retire **eleven** references per block to match admission, i.e. about 22 KB per reference. The current enclosure charges 269,740 B for four references, of which **157,620 B is the four `Cold` archive keys alone**, because each is keyed by `(domain, account)` with a 36-byte suffix and every suffix nibble is charged as a potentially 16-wide branch. The binding item is therefore the archive key width, not the portion logic, the vote declaration or the quarter.
+
+Next local step: enclose and measure a shorter archive key, such as `(domain, account-hash)` with an 8-byte suffix, and check whether eleven references then fit inside 245,312 B. That is a reversible storage-shape choice with unchanged admission, quarter and retention semantics.
+
+Native locked `try-runtime` `retirement_slices::frontier::bound::recomposed_fixed_share_shows_the_quarter_room_after_correction` **1/1**; log `governance-envelope-checkpoint/retirement-recompose.log` SHA-256 `7faf109305ca03d9bdee031bc2bf43be5cbefdc0b5967d6ab6ac85f20787b0d5`, adapter `a0aa04d8f0dd08d80f846f1f9f800ff18f0e4795c22db05398daac15fbfd9b57`.
+
 ## Remaining Qualification
 
 The useful gain is a working corrected-source observation method and clearer resource ownership, not accepted budgets. Remaining prerequisites are a concrete target-host RefTime/error model, complete legal state/presence/mutation/root/commit ProofSize, independently sound same-domain K and coherent production source/fees/identity/Wasm acceptance. Either resource axis may be investigated separately under a new bounded falsifiable question; production prices are not prerequisites for every diagnostic.
