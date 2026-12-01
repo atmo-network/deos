@@ -8512,7 +8512,7 @@ For `D` distinct opening domains other than BLDR with active proposals and `I=1`
 
 **Financing is not the gate, so even that figure is an adversary bound rather than a governed one.** A native probe on the reference runtime admits `Veto` from an account holding no `$VETO` and no stake, storing a ballot with `weight=0, raw_power=0`, and admits `Pass` on an unregistered numeric domain whose asset entry does not exist. **512 protection slots per proposal carry no power check** while the proposal count itself is financed by the opening fee, a preimage and the 16-per-author cap.
 
-With 128 active proposals per domain, protection pins therefore reach **65,536 per domain** with no capital at all, and a full Binary envelope is 1536 pins per proposal. The earlier framing that protection weight is limited by Root-financed `$VETO` or a Root-registered staking domain is **withdrawn**: no such limit exists at vote admission, only at enactment weight. Stock is driven by authored proposals and the two-per-block closure lane, not by vote power.
+With 128 active proposals per domain, the protection ceiling is **65,536 pins per domain** without requiring vote power (normal transaction and proposal fees still apply). The total cap per receipt is **1,024** in Binary and **1,536** in Invoice. The earlier framing that protection weight is limited by Root-financed `$VETO` or a Root-registered staking domain is **withdrawn**: no such limit exists at vote admission, only at enactment weight. Stock is driven by authored proposals and the two-per-block closure lane, not by vote power.
 
 Two consecutive eight-block cohorts were admitted in the native diagnostic using distinct authors at 16 ordinary proposals each and **six real signed Nays through Executive per prepared vote block**. Three positive one-share voters per proposal keep turnout below the ordinary floor, so both maturity visits per block delete their ballots with `TurnoutBelowMinimum`, without requiring reward-ticket births or pending capacity to realize the overload. All 32 closures occurred on their reserved epochs. The retirement adapter charges every receipt incidence even though all receipts share the same three slots; the actual runtime does not yet publish these pages.
 
@@ -8528,26 +8528,65 @@ Native locked `try-runtime` `retirement_slices::frontier::ingress::` **3/3**. Th
 
 ## Governance Retirement Rate Imbalance
 
-The arrival and service rates are now both source-derived for the same reference runtime, so the "can the worker keep up" question has an arithmetic answer rather than a tuning question.
+**Disposition:** four references per funded turn are insufficient in a finite, prepared closure window. Sustainable deficit, queue capacity and a quarter-funded service floor have not been established. Selected source does not publish or service the experimental queue. P29-03 stays NO-GO; no change to admission, the quarter or retention is selected.
 
-| Quantity | Source | Value |
+| Quantity | Scope | Value |
+| --- | --- | ---: |
+| Declared `cast_vote` | Reference `WeightInfo` | 35,111,357,000 ps / 656,094 B |
+| Bare vote screen outside a full quarter | Omits extensions and Actor Control partition | 42 by RefTime, **11** by ProofSize |
+| Release-branch configured signed-vote ceiling | `resource_meter.rs::governance_vote_proof_charge_limits_frozen_shared_usage`: 4,998,419 B shared, charged extrinsics and no competing use | **At most 7**, no lower bound on births |
+| Research branch configured vote screen | Joint maturity and chronological declaration at the research default of 512 reward visits: 4,002,326 B shared before competing dispatch | **At most 6** by bare vote cost; not an admission or service guarantee |
+| Selected fixed envelope versus normative quarter | `resource_meter.rs::fixed_envelope_excess_over_the_normative_system_quarter_is_exactly_reproduced` | Already over by **590,309,152,836 ps / 366,692 B** |
+| Ordinary nominal endpoints after submission | `epoch_service.rs`; protection overlaps lead-in and primary voting | Protection **100,800** blocks; primary/maturity **144,000** blocks |
+
+**Birth and publication.** The candidate ballot pin represents one `(domain,item,account)`, not a ballot row or vote-power custody position. `cast_active_proposal_vote` checks both tracks before mutation; only a committed first participation can create one pin, including zero-power protection ballots. A second track, switch, refused or rolled-back attempt creates none. With publication at committed deletion of `ProposalVotesByItem`, ordinary maturity, immediate veto cancellation and immediate urgent resolution can transfer pins, including the closing call’s first participation if any. The Root `resolve_proposal*` and `reject_proposal` calls use the same deletion owner, so their invocations are not priced against the signed vote count. A deferred or failed close transfers none. Pending enactment and reward/history expiry do not republish the ballot receipt; account/window and custody owners must still be retained independently. The ordinary custody horizon includes the enactment delay (187,200 blocks from submission); neither that horizon nor nominal maturity bounds Active residence once maturity service lags, resolution fails or its forward reservation cannot be restored.
+
+**Same-window envelope.** With `B0` unpublished ballot pins at entry, `F` committed first participations, `K` nonempty committed ballot deletions and `N` their pin incidences, `N ≤ min(B0+F,1536K)` (at most 1,024 for a Binary and 1,536 for an Invoice receipt). For the ordinary signed plus maturity lanes in `W` blocks, `K ≤ 2W+V` and `F ≤ V` for `V` signed votes; account for other authorised terminal calls at their invoking owner. Maturity alone can offer up to **3,072** prior references per block by these caps even with no fresh vote; this is a ceiling, not a witnessed reachable block. If each receipt fills all pages except possibly its last, `A = Σ ceil(nᵢ/4)` and `max(K,ceil(N/4)) ≤ A ≤ min(N,floor((N+3K)/4))`; without that packing invariant only `A ≤ N` follows. Two receipts of three refs require two pages, while six singleton receipts need six. The old 673,200 figure was full packing of a hypothetical stock, not an upper bound.
+
+**Compared on the same window.** If the worker runs after maturity and before signed dispatch, let `I` be references added before service, `O` after, and `s` the successful capacity; `D_next = max(0,D+I−s)+O`. An unreserved or rolled-back turn has `s=0`; a funded, successful frontier turn can serve four while backlogged. A window’s total service capacity is insufficient by itself: capacity cannot be used for arrivals after it, so check each suffix and the boundary debt. No positive production service curve or bound on skipped turns is certified. In the retained 16-block native trace, two three-reference receipts per block offered **96**, served **64** and left **32 references (11 pages)**. With one or four missed turns in that same window, the arithmetic debt is **36** or **48**, respectively; these skip scenarios are not new runtime measurements. Capacity six only balances that fixture without misses, and cannot recover debt.
+
+## Governance Multi-Page Versus Grouped Retirement
+
+The same 16-turn short-receipt shape (`[3,3]` per turn, 96 disjoint references) was replayed in the research queue with three skipped turns and a fourth injected rollback. The eight-reference frontier visits up to eight pages and can partially consume one. The grouped candidate instead closes groups of up to four in one atomic transaction, retiring the group-owned ballot pin for each member and archiving physically only at the last owner. Its independent pin/window owners keep their exact member positions and totals when the group closes; replaying the completed turn leaves them untouched. The probe verifies these preservation and rollback cases, not how a live runtime producer maintains that owner relation or retires survivors later.
+
+| Four non-service turns | Eight-reference pages served / debt at turn 16 | Whole groups served / debt at turn 16 |
 | --- | ---: | ---: |
-| Declared `cast_vote` cost | runtime `WeightInfo` binding | 35,111,357,000 ps / 656,094 B |
-| Block budget outside the system quarter | `MAXIMUM_BLOCK_WEIGHT − QUARTER` | 42 votes by RefTime, 11 by ProofSize |
-| Admitted ballots per block | binding axis | **11** |
-| Ballot residence (lead-in + primary + protection) | `Config` periods | 244,800 blocks |
-| Maximum simultaneous pins by residence | 11 × 244,800 | 2,692,800 pins ≈ 673,200 pages |
-| Portions per block inside the quarter after the historical other fixed and one MQ | `(2,621,440 − 789,459) / 1,013,404` | **1** |
-| References retired per block | 4 per portion | **4** |
-| Sustained per-block deficit | 11 − 4 | **7** |
+| First four | **96 / 0** | **72 / 24** (8 pages) |
+| Last four | **72 / 24** (8 pages) | **72 / 24** (8 pages) |
 
-Three consequences are load-bearing and none of them is fixed by choosing a different portion size.
+Grouping gets only six per successful turn here: a third length-three group cannot fit in the remaining two slots. The count of missed turns alone does not guarantee recovery. On well-formed backlogged groups of width 1–4, cap eight can even stop after five releases (e.g. `1,4,4,…`); matching the eight-reference credit requires a separate overshoot allowance or partial groups, with all charged work repriced.
 
-- **ProofSize, not CPU, bounds admission.** The declared vote costs 42 votes/block by RefTime but only 11 by ProofSize, so admission is proof-bound; a cheaper retirement layout competes for the same scarce proof bytes.
-- **Draining one residence window needs 673,200 blocks of successful portions against a 244,800-block residence**, so under sustained adversarial-but-legal ingress the queue cannot return to zero, and the 17-day residence regenerates pins faster than the quarter's share removes them.
-- **The imbalance is 7:4 at the level of declarations.** It is not evidence that no policy can work: admission shaping, a larger hook share, or a cheaper per-ballot retirement path each change one of the two rates. Choosing among them changes contract semantics or the resource partition, so it is an owner decision, not a research default.
+**Paired hook/root observations.** Each arm runs `Governance::on_initialize` (two maturity visits, four pending, and the selected chronological arm), eight distinct final-owner releases, and computes the exact V1 root. Each of the 12 trials imports an independently recorded compact proof and reproduces the outcome and root. Both layouts archive the same eight full-width accounts; no slot or account repeats. Native thread CPU (seven samples per cell, median shown in Gps = milliseconds) is measured separately from witness recording. Proof is the full recorded SCALE raw/compact witness, not a reservation price.
 
-This also supersedes the earlier byte-length envelope as the arrival bound: `V ≤ 11W` from the declared weight is roughly three orders of magnitude tighter than `18,724W` from block length alone, and it is the bound admission actually enforces. The `RETIREMENT_WINDOW` figures stay as a length-only control, not as an arrival tariff. Native locked `try-runtime` `retirement_slices::frontier::ingress::` **4/4**; log `governance-envelope-checkpoint/retirement-rate.log` SHA-256 `42d260c6db475477c9ae9168e65d3e733ede4ccf27ef02c87af70afd9ecc6886`, adapter `3190beadaed3249bb6a9f92a2f05668308e8bff2ed9f7eb90296fc9b2732d60f`.
+| Chronological arm / receipt lengths | Native CPU median, pages → groups (Gps) | Raw proof, pages → groups (B) | Compact proof, pages → groups (B) |
+| --- | ---: | ---: | ---: |
+| Finalized outcomes / `8` | 63.114 → 62.518 | 356,448 → 355,694 | 351,425 → 351,200 |
+| Finalized outcomes / `3,3,1,1` | 66.440 → 63.469 | 356,489 → 355,931 | 351,493 → 351,280 |
+| Finalized outcomes / `1×8` | 63.637 → 64.356 | 356,523 → 356,293 | 351,592 → 351,394 |
+| Reward expiry (128) / `8` | 32.680 → 32.268 | 89,549 → 88,795 | 81,124 → 80,899 |
+| Reward expiry (128) / `3,3,1,1` | 33.394 → 33.283 | 89,590 → 89,032 | 81,192 → 80,979 |
+| Reward expiry (128) / `1×8` | 33.598 → 37.774 | 89,624 → 89,394 | 81,291 → 81,093 |
+
+**Next candidate: multi-page frontier.** Grouping saves only 198–225 compact bytes in these six comparisons, does not consistently reduce native CPU, and lacks recovery margin in the short-receipt witness at the same cap. Carry the multi-page candidate into bounded incremental publication: maintain unique references on first participation, transfer the prepared receipt atomically with committed ballot deletion (including signed and Root terminal paths), and reprice with publication, the retained external owners, mandatory fixed/MQ, rollback and root work before the freeze. A candidate must fit both axes and establish a positive service floor for the supported failure domain; the eight-reference test is not a bound on production burst or backlog. Prepared queues, a native debug binary and one real pallet hook do not establish a complete Executive/PVF profile, a conservative RefTime calibration or the quarter fit. No installed tariff or retention change follows.
+
+Reproduce in the named Governance research worktree with locked native `try-runtime`, `retirement_slices::` selector, `--nocapture --test-threads=1` and Rust 1.94.1. Inputs: `retirement_slices/frontier/compare.rs` SHA-256 `f217a8318cb77c6d3e4e69f05d210550b59950aa66c4b052a2c002c673818c5a`, frontier `226bb20325987034a69df1395c59217fe8cd4cab211b9c8e2d43c41b853ec5d3`, ingress `24ea7da6372bd0ae60ff73f589af320e7a9cfda4d0ee1627bcf0d9b1accd6cee`.
+
+## Governance Page Formation At First Participation
+
+Page-per-key formation was implemented and measured against the alternative it was meant to replace. One item page is its own storage key, the producer appends to the tail page only for a committed first participation, and closure hands the finished pages to the FIFO without reading the ballot set.
+
+| Owner | Proof per event | Scope |
+| --- | ---: | --- |
+| First vote filling an almost-full tail page | 224 B raw / 127 B compact | one head read, one page read, one page write |
+| First vote opening the next page | 224 B raw | same bound; a full page is never rewritten |
+| Closure of 128 pre-built pages | 13,967 B raw / 5,637 B compact | 128 page reads, 128 page writes, 128 key removals |
+| Closure re-reading 512 flat ballots and chunking | 4,410 B raw / 4,283 B compact | one wide value read, 128 page writes |
+
+The formation variant is **worse on both sides**: it adds **1,354 B** to closure and **127 B** to every vote, because 128 distinct page keys cost more trie path bytes than one wide value. Moving the proof into the signed call therefore did not remove it from the hook; it duplicated it. Formation is rejected as a page-per-key design, and the measurement is the reason, not a preference.
+
+What the experiment does establish is the per-vote bound: a vote that fills a full tail page and a vote that opens a new page both cost the same 224 B, so producer cost per participation is bounded independently of item size. The open tradeoff is value packing: a tail value holding `k` pages makes closure read `ceil(128/k)` keys while every vote rewrites a `k`-page value, so `k` trades per-vote width against closure width. That curve is unmeasured and is the next comparison; flat re-read is its `k`-unbounded endpoint and page-per-key is its `k=1` endpoint, both now measured.
+
+Native locked `try-runtime` `retirement_slices::frontier::formation::` **2/2**; log `governance-envelope-checkpoint/retirement-formation.log` SHA-256 `f195c96f47dc318c100c45848f752664ba3c868ddf78f3a62a9e69cd9eea03d9`, adapter `33b8e863658d065d2fcd854b7682d4425904794e4c5af71841a4e6cb13f06cc4`. No admission, quarter or retention guarantee changed.
 
 ## Remaining Qualification
 
