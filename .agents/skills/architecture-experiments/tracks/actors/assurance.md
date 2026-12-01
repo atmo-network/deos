@@ -8823,6 +8823,25 @@ The grouped fixture now flushes the staged archive under the completed receipt b
 
 On `research/0.7.29-governance-calibration`, green `4a6f92ceaedd3259c2e8ebd80837182dab9ab4b8` / tree `a1398b271962537a7ad804101b0721f4e09d6a11`: **3/3** functional grouped tests under native locked `try-runtime`, timing selector excluded. Adjacent retained logs `calibration-cross-receipt-{red,green}.log` in `governance-envelope-checkpoint/` have SHA-256 `243cccb70ca027d060c2059ca4a374a028a5a72baeb04992fea0f7d6b5680de6` and `bb7dfc1fbea5a5a86b009aba8c9c2ceaed28f6c132bb295ab21b16f52f833042`. The separate host gate now selects a reserved CPU2/3 window on the reference machine after confirming the required kernel and frequency policy; a quiet sibling alone is not profile evidence. Next prepare the pre-read ownership/allowance and joint benchmark inputs locally; no calibration before profile confirmation. **P29-03 remains NO-GO.**
 
+## Governance Grouped Pre-Work Allowance
+
+The corrected grouped turn now carries a pre-read screen and a bounded archive body. Both are diagnostic; neither is a tariff.
+
+| Property | Result |
+| --- | --- |
+| Refusals before any storage read: short RefTime, short ProofSize, missing CPU/host term, cap above the supported shape | 4 cases, 0 proof nodes, root unchanged |
+| Empty-queue success | 9 raw / 9 compact B, queue unchanged |
+| Eleven-reference success | 2,082 raw / 1,270 compact B, exact root |
+| Archive row capacity refusal | malformed full body rejected, exact parent root, last slot still live |
+| Existing archive body charged | 30,722 B original body appears in the witness; success appends one entry |
+| Screen for eleven references | 6,275,000,001 ps / 3,487,640 B, **does not fit the quarter** |
+
+The screen charges each potentially distinct key with its own full TOP path rather than assuming shared prefixes, and counts at least one page, head and archive visit per attempted reference. For eleven references it is 3,487,640 B, which exceeds the whole 2,621,440 B quarter, so this shape cannot be admitted inside the quarter as screened. That is a refusal of this enclosure and cap, not proof that no cheaper sound bound exists.
+
+The archive owner is now a bounded row: appending to a full body fails atomically with the exact parent root and no lost pin, and an existing body is charged in the witness rather than treated as free. Both matter because the earlier 1,939 B figure was measured on empty archive rows and therefore excluded this owner entirely.
+
+Green `ff0208b3f7e46f3bb8861eb47dd4c731dfb1e787` / tree `03a4f0854063208d96379938814fff6b341f108e`, **5/5** functional grouped tests (timing selector excluded). Adapter `65b29dcefb3f14adb72e1c5a8641489e7f6e21aac31eaeddede1a673e89d22f0`; log `calibration-allowance.log` SHA-256 `448169cbcce3b27954bd5b14286ece0e6a11ae7f21d8456d49e391d3d0403953`. Next: enclose this shape honestly and decide whether the archive owner can be charged once per receipt instead of once per reference. **P29-03 NO-GO.**
+
 ## Remaining Qualification
 
 The useful gain is a working corrected-source observation method and clearer resource ownership, not accepted budgets. Remaining prerequisites are a concrete target-host RefTime/error model, complete legal state/presence/mutation/root/commit ProofSize, independently sound same-domain K and coherent production source/fees/identity/Wasm acceptance. Either resource axis may be investigated separately under a new bounded falsifiable question; production prices are not prerequisites for every diagnostic.
