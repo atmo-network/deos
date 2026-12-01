@@ -8892,6 +8892,12 @@ So the deficit is resolved under measured terms **without touching voting, reten
 
 Green `c62bc327c42ab4d0132e5e85d45b541bae900ac1` / tree `0019acfaf371ebb0ecff06ad1284afdf1e6895b5`, `grouped::per_account_archive_identity_removes_the_aggregate_body` **1/1**; log `calibration-account-archive.log` `3a9a7edc38bb3c3b98f0444a3e8ce69cc52db77051bbf46869101108a1351b1b`.
 
+**The suffix term grows logarithmically and the verdict survives a retention bound 85× larger.** Extending the curve past every plausible retention bound gives **2,472 / 2,872 / 3,070 / 3,405 B** at populations **1,536 / 8,192 / 32,768 / 131,072**, so the term grows 1.38× while the map grows 85×, and remains about 12× below the wide model. Recomputing the per-account screen at the largest measured term gives roughly **13,300 B per reference** and a cap near **34 references per turn**, still comfortably above the 11-per-block admission screen.
+
+The archive therefore needs no aggregate body and no tight retention bound for this argument: even an unbounded archive leaves the service verdict unchanged over the measured range. What remains unqualified is the RefTime axis, which still rests on one DB declaration plus a fixed placeholder, and that is precisely the item the reference-host window must settle.
+
+Green `074d521fd51fbd1061b48cc15a1760d380ab6148` / tree `a8947309ffe47dc72cc5b0f8d3930dd42ab9cdb0`, `grouped::suffix_cost_saturation_is_checked_far_beyond_the_retention_bound` **1/1**; log `calibration-saturation.log` `7d7ff626846fe69307d8ba8562022c753b6c079e513fed738c618f20e4a5f3fd`.
+
 ## Remaining Qualification
 
 The useful gain is a working corrected-source observation method and clearer resource ownership, not accepted budgets. Remaining prerequisites are a concrete target-host RefTime/error model, complete legal state/presence/mutation/root/commit ProofSize, independently sound same-domain K and coherent production source/fees/identity/Wasm acceptance. Either resource axis may be investigated separately under a new bounded falsifiable question; production prices are not prerequisites for every diagnostic.
