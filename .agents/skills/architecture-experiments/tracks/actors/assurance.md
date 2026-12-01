@@ -8886,6 +8886,12 @@ This also bounds what re-qualification can buy. Replacing those coefficients wit
 
 Green `7ac9022713e364535d6abfb6ae6f464bb4ea1beb` / tree `b4eeab4dd4585f362d2dc4791a623768de055fc8`, `grouped::every_governance_declaration_term_is_attributed_on_both_axes` **1/1**; log `calibration-declaration-terms.log` `12b28691d3bc69d203fd0fb86cf656cd7b9b753f7351f5e9b07907a37b417b16`.
 
+**Keying the archive by account removes the aggregate body entirely.** The row existed only to avoid a wide 36-byte suffix, and the measured curve shows that fear was misplaced: a 36-byte suffix at 1,536 population costs 2,472 B. Keying the archive by the account itself makes permanent identity inherent — a recycled slot cannot make a record ambiguous — and owns no per-turn body. Composing that with the candidate's own fixed owners, other fixed at 1,558,112 B and the measured Governance terms totalling 602,489 B, leaves a residual of **460,839 B** and a service cap of **43 references per turn** at roughly 2,792 B per reference, comfortably above the 11-per-block admission screen.
+
+So the deficit is resolved under measured terms **without touching voting, retention, the quarter, or receipt capacity**. The aggregate row, and with it the capacity question that made identity look unaffordable, is unnecessary. Conditions remain: the 2,472 B term is a measured point at a bounded population and must be tied to the archive's actual retention bound before it is a tariff, and the RefTime axis is still an unqualified placeholder.
+
+Green `c62bc327c42ab4d0132e5e85d45b541bae900ac1` / tree `0019acfaf371ebb0ecff06ad1284afdf1e6895b5`, `grouped::per_account_archive_identity_removes_the_aggregate_body` **1/1**; log `calibration-account-archive.log` `3a9a7edc38bb3c3b98f0444a3e8ce69cc52db77051bbf46869101108a1351b1b`.
+
 ## Remaining Qualification
 
 The useful gain is a working corrected-source observation method and clearer resource ownership, not accepted budgets. Remaining prerequisites are a concrete target-host RefTime/error model, complete legal state/presence/mutation/root/commit ProofSize, independently sound same-domain K and coherent production source/fees/identity/Wasm acceptance. Either resource axis may be investigated separately under a new bounded falsifiable question; production prices are not prerequisites for every diagnostic.
