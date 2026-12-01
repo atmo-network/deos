@@ -8868,6 +8868,12 @@ Screening eleven references with the measured suffix term used for all three key
 
 Still not a tariff: the population bound is the fixture's, the row body is charged at maximum capacity, and the RefTime term remains one DB declaration plus a fixed placeholder. Green `a0dbded5f4b66b4f1dc087a110bca7e6d07bcaaf` / tree `8d4993cff8d2a7c62c510416edac117ac2bd20b9`, **1/1** for the curve and **8/8** functional grouped tests; logs `calibration-suffix-curve.log` `947b44f4aeab2769234d9a92b2dc2cd109629c536f0f7d01dd20fbf677257a7e` and `calibration-screen-v4.log` `826095f14ea678fd60aec5a6cfbfdd694519dc904805f4f1b4f552cbb573523a`.
 
+**The 7:4 service deficit disappears on the proof axis, conditionally.** Applying the same screen across caps gives **28 references per turn** inside the whole 2,621,440 B quarter at **93,213 B per reference**, against the 11-per-block bare-weight admission screen. So the earlier conclusion that a piecewise bound can never drain a residence window is withdrawn on this axis.
+
+The condition matters more than the number: the screen compares the worker against the **entire** quarter, while the quarter is shared with co-reachable fixed owners. The residual after those owners is unqualified, and the per-reference cost is dominated by the maximum-capacity row body charged on every visited receipt, which is the pessimistic extreme. Until the fixed owners and this worker are composed under one freeze, 28 is an upper bound on what the enclosure permits, not a guaranteed service rate, and 11 is not demonstrated to be servable.
+
+Green `f9668b12d16e0b99adff579ab88f897cbd27edf0` / tree `f7d9bf533dbdac91a720b084a2bafc514ff2218a`; log `calibration-cap-v4.log` `ad3c777509d2d28017c56263c39c244540fd5ed6d41df6d505e62881f3616d33`.
+
 ## Remaining Qualification
 
 The useful gain is a working corrected-source observation method and clearer resource ownership, not accepted budgets. Remaining prerequisites are a concrete target-host RefTime/error model, complete legal state/presence/mutation/root/commit ProofSize, independently sound same-domain K and coherent production source/fees/identity/Wasm acceptance. Either resource axis may be investigated separately under a new bounded falsifiable question; production prices are not prerequisites for every diagnostic.
