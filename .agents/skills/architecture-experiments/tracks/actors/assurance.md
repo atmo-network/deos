@@ -8596,6 +8596,14 @@ This reframes the whole investigation. The production mechanism is not broken; i
 
 Green `bca16a21bd5b1a6314d222e8c15af915bab67f61`, `grouped::production_arrival_and_service_caps_meet_without_margin` **1/1**; log `calibration-production-balance.log` `01c229dcb767f984215198d8a8b0a5455b1f350eea97f525f347ca25691d1f58`.
 
+**The admin path is the unbudgeted arrival source.** `force_resolve_proposal_from_votes` is an `AdminOrigin` call whose declared weight covers `MaxWinningVoteAccountsPerCall` = 256 winners, and the ordinary maturity budget of two proposals per block does not apply to it. One such call declares 96,703 B and 1,731,035,164 ps, so the `Normal` class would admit **108 calls per block** by weight — 27,648 potential touch arrivals against a 512-visit service cap, a ratio of 54.
+
+What actually bounds it is the destination bucket, not the maturity budget: `MaxExpiringAccountsPerEpoch` caps one epoch's bucket at **1,024** touches and a full bucket refuses with a typed error rather than silently dropping. Because the runtime epoch provider is the block number, each block owns a fresh bucket, so the sustained shape is **1,024 arrivals against 512 served, a factor of two per block**, which is the closest thing to a mechanism for the debt growth the earlier fixtures recorded.
+
+This is a configuration and authority observation, not a defect claim: whoever holds `AdminOrigin` can already force resolutions, and whether that is acceptable is a governance-policy question rather than a calibration one. It also means the worker's margin argument should be stated against the bucket cap, not against the maturity budget.
+
+Green `d1d88a1665529a278c169a8496c5cc21ab3d43a1`, `grouped::admin_forced_resolution_is_the_unbudgeted_arrival_source` **1/1**; log `calibration-forced-arrival.log` `1ae1b32aa5b488a768dce678b8985fb1f85636e9a0f36bdd3b7d31ea2d7ff990`.
+
 ## Governance Reward Window Monotonicity
 
 The delayed-visit correction that was carried as detached evidence is now in selected source. In both `rotate_window_to` and `rotate_resolution_window_to`, a visit whose epoch is not newer than the window used to rewrite `last_epoch` backwards and return. The window's modulo slots are indexed against the advanced epoch, so the next real advance computed a larger delta and cleared slots that were still inside the lookback, dropping contributions the coefficient should still include.
