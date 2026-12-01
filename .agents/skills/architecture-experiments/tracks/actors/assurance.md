@@ -8656,6 +8656,25 @@ That reframes the whole deficit. The retirement `7:4` imbalance cannot be read a
 
 Native locked `try-runtime` `retirement_slices::frontier::bound::governance_fixed_share_decomposition_identifies_the_dominant_owner` **1/1**; log `governance-envelope-checkpoint/retirement-fixed-owners.log` SHA-256 `98d317b9b2929d3415c89a02c16884e11c4d400363ddbf62b3fa679f99b74102`, adapter `64dec38edda09d63a17a791017a2d9737e0c7628b9a21565e53945b00107e2cc`. No production weight, admission rule or guarantee changed.
 
+## Governance Expiry Owner Measured
+
+The declaration was tested against a real hook, not against its own comment. A fresh trie was seeded with the configured 512 deduplicated reward expiries for one domain, the cleanup cursor was placed immediately before that epoch, and `Governance::on_initialize` ran with a recorder until the bucket drained.
+
+| Quantity | Value |
+| --- | ---: |
+| Seeded expiries | 512 |
+| Serviced at block | 203 |
+| Peak whole-hook proof for the draining block | 78,473 B |
+| Declared `service_expiring_accounts(512)` | 1,373,087 B |
+| Declared over measured | 17.5x |
+| Host wall time for eight hook blocks | 58.5 ms |
+
+The whole draining block, including catch-up, pending enactments and the successor inspection, costs 78 KB of proof, so the single owner's 1.37 MB declaration is not a property of the work. Replacing it with a sound bound near the measured value would free about 1.29 MB of the 2,621,440 B quarter, which is room for four of the 269,740 B frontier portions, about 16 references per block against the 11-per-block admission bound. On this evidence the `7:4` deficit is closable without touching admission, the quarter or retention.
+
+What this does **not** establish is a replacement coefficient. The probe used one bucket of 512 in a fresh trie with a favourable key shape, and host wall time is not a RefTime tariff. A sound replacement needs the adversarial key-shape and population screen for this owner, and changing a production coefficient changes admission, so it stays owner-gated.
+
+Native locked `try-runtime` `retirement_slices::frontier::hookcost::` **1/1**; log `governance-envelope-checkpoint/retirement-expiry-cost.log` SHA-256 `b4ff3c1218cac367d800429186e3bff6546e11a45f47ebb60ba47ebc7f61543f`, adapter `eeba3274b788924b40f9e8f758c7087bccb50608ed197ba9cebb473ac1531a7b`.
+
 ## Remaining Qualification
 
 The useful gain is a working corrected-source observation method and clearer resource ownership, not accepted budgets. Remaining prerequisites are a concrete target-host RefTime/error model, complete legal state/presence/mutation/root/commit ProofSize, independently sound same-domain K and coherent production source/fees/identity/Wasm acceptance. Either resource axis may be investigated separately under a new bounded falsifiable question; production prices are not prerequisites for every diagnostic.
