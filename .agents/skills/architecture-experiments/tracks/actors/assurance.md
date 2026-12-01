@@ -8906,6 +8906,14 @@ The delayed-visit correction that was carried as detached evidence is now in sel
 
 This is a correctness change only: no weight, quarter, admission, retention or custody semantics move, and it is independent of the retirement allocator.
 
+## Governance Worker Headroom Corrects The Quarter Framing
+
+**Earlier claims in this record used the wrong denominator and are withdrawn.** The screens compared the retirement worker against 2,621,440 B, described as its quarter, but that number is exactly one quarter of the 10,485,760 B FRAME maximum and not any limit the runtime actually applies. Reading the candidate's own `BlockResourceBudgetValue` gives maximum 10,485,760 B, fixed envelope 4,482,272 B, actor control 2,001,162 B, shared economic 4,002,326 B and identical 2,001,163 B base turns. Fixed work is reserved separately and the remainder is **6,003,488 B**, so the statements that the declared residual is zero, that no portion fits at any size, and that only seven references fit after substituting measured peaks are all wrong about the constraint they measured.
+
+Governance hook work belongs to the fixed envelope, so the worker's own admission is bounded by that remainder. The eleven-reference worker costs **1,026,795 B**, about 17% of the remainder, leaving fixed plus worker at 5,509,067 B of the maximum and the control lane at roughly 83% of its current size. The residual bound alone would allow 64 references, but that pushes fixed plus worker to 10,444,851 B and collapses control to 13,636 B, so it is a ceiling on the enclosure and not a service target. The concrete trade-off to state is therefore the control share surrendered per retired reference, not a comparison with an invented quarter.
+
+Green `02c8122f3cc2c6fcccd499da0d7b0d077b0be542` / tree `318ef201c6a703c35ab32c06124bb9d194f29c87`, `grouped::the_runtime_own_limits_disagree_with_a_quarter_of_the_block` and `grouped::worker_headroom_is_the_fixed_envelope_remainder_not_a_quarter` **2/2**; logs `calibration-own-limits.log` `4d1dddd23afcaf30d3b9fabad05cf4eec74e74f18fe8d04917715d996f1be72b` and `calibration-headroom.log` `af58d7cbbbb805c5c04afd321363bee19792baeaa4f9edf6c061bf8fabc47184`.
+
 ## Remaining Qualification
 
 The useful gain is a working corrected-source observation method and clearer resource ownership, not accepted budgets. Remaining prerequisites are a concrete target-host RefTime/error model, complete legal state/presence/mutation/root/commit ProofSize, independently sound same-domain K and coherent production source/fees/identity/Wasm acceptance. Either resource axis may be investigated separately under a new bounded falsifiable question; production prices are not prerequisites for every diagnostic.
