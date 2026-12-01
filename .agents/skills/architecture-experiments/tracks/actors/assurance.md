@@ -8862,6 +8862,12 @@ The same probe produced a **lower bound that must not be adopted**: a 36-byte su
 
 Green `f008611f50992e0b394e23376459f18f32b09851` / tree `d15c2f73e6f268ceaa2f7b50b46b416e7c597817`, `grouped::identified_row_and_wide_suffix_are_measured_before_they_are_priced` **1/1**; log `calibration-identified.log` SHA-256 `5e6075e4977a882510ba759ccd61281ac7672e814219a8b221b5a10eb61b4b3a`.
 
+**Populated suffixes saturate far below the wide charge.** A single-key probe was not a population, so the suffix term was measured as a curve over 36-byte account-shaped keys under one real item prefix: **1,241 / 1,773 / 2,005 / 2,340 / 2,472 B** at populations **1 / 16 / 128 / 512 / 1,536**. The wide model charges 39,384 B, so it is conservative by about **16×** at the largest population tested, and the curve is close to flat above 128.
+
+Screening eleven references with the measured suffix term used for all three key shapes — no interpolation between suffix widths — and the 79,874 B identified row body charged once per visited receipt gives **1,026,795 B / 6,275,000,000 ps**, fitting the quarter with **2.55×** room. This is the first screen in the series that contains both guarded body ownership and permanently bounded archive identity, so the earlier conclusion that identity is unaffordable is withdrawn: it was unaffordable under a wide suffix charge, not under measured terms.
+
+Still not a tariff: the population bound is the fixture's, the row body is charged at maximum capacity, and the RefTime term remains one DB declaration plus a fixed placeholder. Green `a0dbded5f4b66b4f1dc087a110bca7e6d07bcaaf` / tree `8d4993cff8d2a7c62c510416edac117ac2bd20b9`, **1/1** for the curve and **8/8** functional grouped tests; logs `calibration-suffix-curve.log` `947b44f4aeab2769234d9a92b2dc2cd109629c536f0f7d01dd20fbf677257a7e` and `calibration-screen-v4.log` `826095f14ea678fd60aec5a6cfbfdd694519dc904805f4f1b4f552cbb573523a`.
+
 ## Remaining Qualification
 
 The useful gain is a working corrected-source observation method and clearer resource ownership, not accepted budgets. Remaining prerequisites are a concrete target-host RefTime/error model, complete legal state/presence/mutation/root/commit ProofSize, independently sound same-domain K and coherent production source/fees/identity/Wasm acceptance. Either resource axis may be investigated separately under a new bounded falsifiable question; production prices are not prerequisites for every diagnostic.
