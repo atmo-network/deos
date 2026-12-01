@@ -8874,6 +8874,12 @@ The condition matters more than the number: the screen compares the worker again
 
 Green `f9668b12d16e0b99adff579ab88f897cbd27edf0` / tree `f7d9bf533dbdac91a720b084a2bafc514ff2218a`; log `calibration-cap-v4.log` `ad3c777509d2d28017c56263c39c244540fd5ed6d41df6d505e62881f3616d33`.
 
+**Composition removes the 28 and leaves nothing under the declared envelope.** Reading the candidate's own configuration instead of a literal quarter: the fixed envelope is **4,482,272 B**, of which Governance declares **2,924,160 B** and other fixed owners **1,558,112 B**. Each of those two numbers alone exceeds the 2,621,440 B quarter, so the declared residual is **0 B** and no worker portion can be admitted at any size. Substituting the peaks this record actually measured for the two dominant Governance owners gives a residual of **690,855 B** and a worker cap of **7 references per turn** — below the 11-per-block admission screen. The 7:4-style deficit therefore returns under composition, and the earlier piecewise conclusion is restored rather than overturned.
+
+This is a property of the candidate's declared fixed envelope, not of the worker: a fixed reservation larger than the quarter it shares with the schedulable owners cannot be composed with any worker at all. Re-qualifying the two dominant coefficients is therefore prerequisite, and it remains candidate-only calibration; no production weight is replaced.
+
+Green `c8b880077d3d485f1786091b6b26f50466412668` / tree `dbc59f66e0f5e1b47f215831e8be7aebe639ad50`, `grouped::fixed_owner_composition_leaves_a_worker_cap_that_can_be_compared_with_admission` **1/1**; log `calibration-composition.log` SHA-256 `5f751f4a797a8110b443b1453af752f5ba3ec39b953a4a6e5a7f7d88d68926b9`.
+
 ## Remaining Qualification
 
 The useful gain is a working corrected-source observation method and clearer resource ownership, not accepted budgets. Remaining prerequisites are a concrete target-host RefTime/error model, complete legal state/presence/mutation/root/commit ProofSize, independently sound same-domain K and coherent production source/fees/identity/Wasm acceptance. Either resource axis may be investigated separately under a new bounded falsifiable question; production prices are not prerequisites for every diagnostic.
