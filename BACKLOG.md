@@ -2,6 +2,8 @@
 
 - [ ] `Assurance`: Consolidate the 2.18 MB agents assurance record in bounded passes, keeping current conclusions, identities and falsification inputs while retiring superseded chronology, and verifying every `BACKLOG` anchor still resolves after each pass.
 
+- [ ] `Governance`: Decide the expiry-margin question the retirement investigation exposed — either the admin forced-resolution path is budgeted like ordinary maturity, or the per-block expiry service cap rises above 512, or the 1,024-touch epoch bucket is accepted as a two-block drain with a stated debt bound. Every option changes admission or retention and therefore needs owner approval; nothing here is applied.
+
 ## 0.7.29 Scope and Starting Basis
 
 > **Release objective:** Mature the chain and reference runtime: close confirmed defects in enabled paths, simplify Actors, and finish the bounded efficiency investigation with a supported architecture decision. Deliver the unpacked-source developer path and a distinct EN/RU Wiki consolidation and onboarding pass. This is a blockchain maturity release: the Wiki navigation and first SVG work stay in scope, while client and indexer development are not pulled into 0.7.29 and nothing here is mainnet readiness. It opens no unavailable capability.
