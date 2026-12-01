@@ -8590,6 +8590,12 @@ The ceiling assumes the entire Normal class is votes; other signed work competes
 
 Green `1e22b04a77f44e88d276460620d3b390c72ddfb6`, `grouped::declared_normal_class_ceiling_bounds_vote_arrivals_per_block` **1/1**; log `calibration-arrival-ceiling.log` `261eacac78167c268ccb1b1984c364162650e42885f005a0d576c6a0489d0e74`.
 
+**Production retention is balanced with zero margin, which is what the worker is for.** The production caps are `MaxGovernanceMaturingProposalsPerBlock` 2 and `MaxGovernanceExpiringAccountsPerBlock` 512, and a binary domain admits at most 256 winners per resolved proposal, so the upper arrival is **2 × 256 = 512 touches per block against a 512-visit service cap**: margin **0**. Terminal outcomes are capped separately at 16.
+
+This reframes the whole investigation. The production mechanism is not broken; it has no slack, so any additional arrival source — an urgent path, a catch-up epoch, several domains maturing in one block, or lapsed resolutions — tips it into debt, which is exactly the debt growth the ordinary-short-receipt fixture recorded. The multi-page worker is therefore a margin-restoration mechanism at a named cost, not a repair of an incorrect mechanism, and the useful next measurement is which extra arrival sources exist and how large each can be.
+
+Green `bca16a21bd5b1a6314d222e8c15af915bab67f61`, `grouped::production_arrival_and_service_caps_meet_without_margin` **1/1**; log `calibration-production-balance.log` `01c229dcb767f984215198d8a8b0a5455b1f350eea97f525f347ca25691d1f58`.
+
 ## Governance Reward Window Monotonicity
 
 The delayed-visit correction that was carried as detached evidence is now in selected source. In both `rotate_window_to` and `rotate_resolution_window_to`, a visit whose epoch is not newer than the window used to rewrite `last_epoch` backwards and return. The window's modulo slots are indexed against the advanced epoch, so the next real advance computed a larger delta and cleared slots that were still inside the lookback, dropping contributions the coefficient should still include.
