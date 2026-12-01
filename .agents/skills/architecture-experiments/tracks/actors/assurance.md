@@ -8526,6 +8526,29 @@ This is a repeated finite busy interval with a **+2 references/block** balance e
 
 Native locked `try-runtime` `retirement_slices::frontier::ingress::` **3/3**. The initial Nay-as-rejection assumption was wrong (a binary Nay can be a winning option); the retained fixture explicitly tests rejection by low turnout. Direct `cast_vote` dispatch in this probe carries no block-resource reservation, so it proves admission semantics only, not a block or PVF ceiling. Next derive the **authored-proposal** admission envelope (opening fee, preimage deposit, 16-per-author, lead-in) together with the two-per-block closure lane, because vote power cannot bound stock. Rejecting zero-weight ballots would be a semantic decision for its owner, never a research default. Research `retirement_slices/frontier/ingress.rs` SHA-256 `a032a083097f45a860fc42a2a0b13e62bb28124c16fa5542f02b4fbe413aabc2`, log `governance-envelope-checkpoint/retirement-ingress2.log` SHA-256 `ca96a8d345153eeab8271234a828a58eec992f95bd194e6d3da7cbf82c023ef4`.
 
+## Governance Retirement Rate Imbalance
+
+The arrival and service rates are now both source-derived for the same reference runtime, so the "can the worker keep up" question has an arithmetic answer rather than a tuning question.
+
+| Quantity | Source | Value |
+| --- | ---: | ---: |
+| Declared `cast_vote` cost | runtime `WeightInfo` binding | 35,111,357,000 ps / 656,094 B |
+| Block budget outside the system quarter | `MAXIMUM_BLOCK_WEIGHT − QUARTER` | 42 votes by RefTime, 11 by ProofSize |
+| Admitted ballots per block | binding axis | **11** |
+| Ballot residence (lead-in + primary + protection) | `Config` periods | 244,800 blocks |
+| Maximum simultaneous pins by residence | 11 × 244,800 | 2,692,800 pins ≈ 673,200 pages |
+| Portions per block inside the quarter after the historical other fixed and one MQ | `(2,621,440 − 789,459) / 1,013,404` | **1** |
+| References retired per block | 4 per portion | **4** |
+| Sustained per-block deficit | 11 − 4 | **7** |
+
+Three consequences are load-bearing and none of them is fixed by choosing a different portion size.
+
+- **ProofSize, not CPU, bounds admission.** The declared vote costs 42 votes/block by RefTime but only 11 by ProofSize, so admission is proof-bound; a cheaper retirement layout competes for the same scarce proof bytes.
+- **Draining one residence window needs 673,200 blocks of successful portions against a 244,800-block residence**, so under sustained adversarial-but-legal ingress the queue cannot return to zero, and the 17-day residence regenerates pins faster than the quarter's share removes them.
+- **The imbalance is 7:4 at the level of declarations.** It is not evidence that no policy can work: admission shaping, a larger hook share, or a cheaper per-ballot retirement path each change one of the two rates. Choosing among them changes contract semantics or the resource partition, so it is an owner decision, not a research default.
+
+This also supersedes the earlier byte-length envelope as the arrival bound: `V ≤ 11W` from the declared weight is roughly three orders of magnitude tighter than `18,724W` from block length alone, and it is the bound admission actually enforces. The `RETIREMENT_WINDOW` figures stay as a length-only control, not as an arrival tariff. Native locked `try-runtime` `retirement_slices::frontier::ingress::` **4/4**; log `governance-envelope-checkpoint/retirement-rate.log` SHA-256 `42d260c6db475477c9ae9168e65d3e733ede4ccf27ef02c87af70afd9ecc6886`, adapter `3190beadaed3249bb6a9f92a2f05668308e8bff2ed9f7eb90296fc9b2732d60f`.
+
 ## Remaining Qualification
 
 The useful gain is a working corrected-source observation method and clearer resource ownership, not accepted budgets. Remaining prerequisites are a concrete target-host RefTime/error model, complete legal state/presence/mutation/root/commit ProofSize, independently sound same-domain K and coherent production source/fees/identity/Wasm acceptance. Either resource axis may be investigated separately under a new bounded falsifiable question; production prices are not prerequisites for every diagnostic.
