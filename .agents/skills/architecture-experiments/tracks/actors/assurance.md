@@ -8748,6 +8748,26 @@ So the next candidate is not a shorter key but **fewer keys per reference**: a g
 
 Native locked `try-runtime` `retirement_slices::frontier::bound::shorter_archive_key_is_what_lets_a_portion_fit_the_room` **1/1**; log `governance-envelope-checkpoint/retirement-archive-key.log` SHA-256 `eb24f34d521a520c4d7b5f135084248be3dd33bac5588e0fd301362f97b3540e`, adapter `e7a5e0e499662b7a1ba9cc3854eabffdbad4d822cdd8c2ddcba169e0a4d7e6dd`.
 
+## Governance Grouped Archive Row Fits The Room
+
+One archive row per `(domain, receipt)` instead of one row per account removes the archive from the per-reference term. A reference is still released individually: its own pin count is decremented and it is only appended to the grouped row when its pins reach zero, so grouping cannot release a live reference, and nothing assumes that accounts repeat.
+
+| Quantity | Value |
+| --- | ---: |
+| References retired in one turn | 11 (three pages) |
+| Measured whole-turn proof | 1,939 B |
+| Sound enclosure for the same turn | 132,263 B |
+| Room after the corrected envelope | 245,312 B |
+| Fits with margin | 1.85x |
+
+Eleven references per block matches the eleven-per-block admission bound exactly, so with this shape the retirement worker keeps pace instead of falling behind. The enclosure stays 68x above measurement, so the margin is a property of a conservative model, not of a lucky measurement.
+
+Two changes produce this, and they are independent. The grouped archive row is local and reversible, needs no admission, quarter or retention change, and is measured here. The corrected fixed coefficients are a **production Weight change that alters admission** and remain owner-gated; the 245,312 B room exists only if both dominant coefficients are replaced.
+
+Not yet established for this shape: atomicity and rollback of a grouped turn, stale-cursor and generation behaviour, root-inclusive non-DB RefTime, and whether a partial turn that retires fewer than eleven references still fits. Those are the next local steps; the throughput question itself now has a concrete answer.
+
+Native locked `try-runtime` `retirement_slices::frontier::grouped::` **1/1**; log `governance-envelope-checkpoint/retirement-grouped.log` SHA-256 `246ebc36ddc77da73399475143304c4d8c4da78804d3d1fd7d28378a7e1046c7`, adapter `93a5a33f7725b99d41aa8482c5a51e50e294a873db7cfb4ac1a1eb3f0c3b917c`.
+
 ## Remaining Qualification
 
 The useful gain is a working corrected-source observation method and clearer resource ownership, not accepted budgets. Remaining prerequisites are a concrete target-host RefTime/error model, complete legal state/presence/mutation/root/commit ProofSize, independently sound same-domain K and coherent production source/fees/identity/Wasm acceptance. Either resource axis may be investigated separately under a new bounded falsifiable question; production prices are not prerequisites for every diagnostic.
