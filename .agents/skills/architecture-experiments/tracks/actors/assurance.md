@@ -8675,6 +8675,24 @@ What this does **not** establish is a replacement coefficient. The probe used on
 
 Native locked `try-runtime` `retirement_slices::frontier::hookcost::` **1/1**; log `governance-envelope-checkpoint/retirement-expiry-cost.log` SHA-256 `b4ff3c1218cac367d800429186e3bff6546e11a45f47ebb60ba47ebc7f61543f`, adapter `eeba3274b788924b40f9e8f758c7087bccb50608ed197ba9cebb473ac1531a7b`.
 
+## Governance Expiry Coefficient Is Replaceable
+
+The expiry owner was measured under three shapes at the configured 512 visits.
+
+| Shape | Serviced at | Peak whole-hook proof | Declared over measured |
+| --- | ---: | ---: | ---: |
+| Account bytes diverging in the first four bytes | 203 | 78,473 B | 17.5x |
+| Accounts diverging only in their last four bytes | 203 | 78,519 B | 17.5x |
+| Four domains of 128 accounts each | 203 | 77,592 B | 17.7x |
+
+Key shape and domain split move the result by under 1.2%, so the cost is not path-dominated. It is dominated by the touched values, and those are bounded by configuration: 512 visits, each reading one bucket entry, one `WinningVoteWindows` row of at most 100 B and one participation row, with shallow paths on top. An analytic bound from those row maxima is about **133 KB** for the owner, against a declared 1,373,087 B.
+
+That makes the coefficient replaceable with a sound, config-derived bound roughly **10x** smaller than the current declaration and 1.7x above the worst measured shape. Freeing about 1.24 MB of the quarter is room for four frontier portions, about 16 references per block against the 11-per-block admission bound, so the retirement deficit closes on declaration alone.
+
+The remaining gate is procedural, not physical: replacing a generated production coefficient changes admission and needs owner approval, and the same derivation should be done for `service_maturing_proposals`, the other 47% of the fixed share, before any single coefficient moves.
+
+Native locked `try-runtime` `retirement_slices::frontier::hookcost::` **2/2**; log `governance-envelope-checkpoint/retirement-expiry-shapes.log` SHA-256 `bd31de0eacb77ed625cafda0e714c2bf60a3f8dcc7356551d0ac7aa931e15394`, adapter `d5358b83984afeffda3decc449cbca0ef1f91855cf61734702d25a879adce54e`.
+
 ## Remaining Qualification
 
 The useful gain is a working corrected-source observation method and clearer resource ownership, not accepted budgets. Remaining prerequisites are a concrete target-host RefTime/error model, complete legal state/presence/mutation/root/commit ProofSize, independently sound same-domain K and coherent production source/fees/identity/Wasm acceptance. Either resource axis may be investigated separately under a new bounded falsifiable question; production prices are not prerequisites for every diagnostic.
