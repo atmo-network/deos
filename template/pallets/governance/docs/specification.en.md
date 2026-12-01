@@ -506,6 +506,14 @@ The system MUST distinguish between:
 
 That distinction matters for auto-finalization, recovery, UI, and reward-memory export.
 
+### 5A. Shared Expiry Arrival Budget
+
+Every path that can schedule a reward-expiry touch — ordinary resolution, ballot ingress, and any administrative forced resolution — MUST reserve that arrival against one shared per-epoch budget before the touch is written. The budget MUST NOT exceed the per-block expiry service capacity, and an exhausted budget MUST refuse the work with a typed error before any write, leaving the caller's authority unchanged.
+
+An administrative path MUST NOT be able to schedule more expiry work in one epoch than the epoch can serve. Deduplication inside a destination bucket is unchanged: a repeat of the same `(domain, account)` costs no reservation.
+
+The resulting guarantee is stated over the delivered service rate, not over one block's capacity. With one service opportunity per block and an epoch catch-up of one, the cursor keeps pace with arrival and nothing remains due even at the full arrival budget. When an opportunity is skipped, the due set grows by that epoch's arrivals and cannot be repaid, because catch-up per block equals arrival per epoch; growth then tracks arrivals per epoch rather than the touch capacity. A bounded delay therefore requires either a service opportunity every block or a catch-up budget strictly above the arrival epoch rate.
+
 ### 6.0 Pending Execution and Terminal History
 
 Approval and terminal history have different lifetimes. An approved executable item remains pending until its single effect attempt commits an enacted or execution-failed result; an advisory item becomes terminal when its advisory result commits. Outcome-history expiry MUST NOT delete pending metadata, execution authority or its approval fact. Terminal retention starts at the actual committed terminal epoch, including late execution, rejection and veto cancellation; approval time is not the retention origin for an unattempted effect.

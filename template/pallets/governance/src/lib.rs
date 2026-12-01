@@ -1629,6 +1629,17 @@ pub mod pallet {
     ValueQuery,
   >;
 
+  /// Arrival reservations already made inside `epoch`.
+  ///
+  /// One scalar pair keeps the shared per-epoch arrival budget bounded by state,
+  /// not by history: every resolution and ballot path that can schedule an expiry
+  /// touch draws from it, so an administrative path cannot schedule work the
+  /// epoch cannot serve. A new epoch resets the pair on the first reservation.
+  #[pallet::storage]
+  #[pallet::getter(fn expiry_arrival_reservations)]
+  pub type ExpiryArrivalReservations<T: Config> =
+    StorageValue<_, (T::Epoch, u32), ValueQuery>;
+
   #[pallet::storage]
   #[pallet::getter(fn expiry_bucket)]
   pub type ExpiryBuckets<T: Config> = StorageMap<
@@ -1913,6 +1924,10 @@ pub mod pallet {
     RewardCounterOverflow,
     RewardWindowInvariant,
     ExpiryBucketFull,
+    /// The shared per-epoch arrival budget is exhausted before this work could
+    /// be reserved. Authority is unchanged; the work is refused instead of
+    /// being scheduled beyond what the epoch can serve.
+    ExpiryArrivalBudgetExhausted,
     EpochArithmeticOverflow,
     ProposalMetadataMissing,
     FinalizedProposalMissing,

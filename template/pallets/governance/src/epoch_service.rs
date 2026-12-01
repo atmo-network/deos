@@ -487,6 +487,21 @@ impl<T: Config> Pallet<T> {
         .iter() // deos-bypass: bounded-iter — MaxExpiriesPerEpoch bucket
         .any(|entry| entry.domain == domain && entry.account == *account);
       if !exists {
+        // Reserve the arrival against the shared per-epoch budget before the
+        // touch is written, so no path — including an administrative forced
+        // resolution — can schedule more work than one epoch can serve.
+        crate::ExpiryArrivalReservations::<T>::try_mutate(|(epoch, used)| -> DispatchResult {
+          if *epoch != current_epoch {
+            *epoch = current_epoch;
+            *used = 0;
+          }
+          ensure!(
+            *used < T::MaxExpiringAccountsPerBlock::get(),
+            Error::<T>::ExpiryArrivalBudgetExhausted
+          );
+          *used = used.saturating_add(1);
+          Ok(())
+        })?;
         bucket
           .try_push(ExpiringAccountTouch {
             domain,

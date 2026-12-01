@@ -304,7 +304,10 @@ fn epoch_catch_up_is_bounded_chronological_and_eventually_reaches_the_observed_e
 
 #[test]
 fn epoch_service_advancing_clock_profiles_expiry_bursts_and_catch_up_debt() {
-  for (accounts, hook_interval) in [(0u64, 1u64), (512, 1), (513, 1), (1024, 1), (0, 4)] {
+  // Arrival is now reserved against the shared per-epoch budget, so the profiled
+  // bursts are the budget maximum; a larger burst is refused instead of being
+  // spread over two blocks.
+  for (accounts, hook_interval) in [(0u64, 1u64), (512, 1), (0, 4)] {
     new_test_ext().execute_with(|| {
       System::set_block_number(1);
       let lookback: u32 = <Test as crate::Config>::WinningVoteLookbackEpochs::get();
@@ -333,7 +336,7 @@ fn epoch_service_advancing_clock_profiles_expiry_bursts_and_catch_up_debt() {
         let expected_debt = if hook_interval > 1 {
           block - invocation
         } else {
-          u64::from(accounts > 512 && block >= expiry_epoch)
+          0
         };
         assert_eq!(block - completed_epoch, expected_debt);
         trace.push((block, completed_epoch, processed));
@@ -344,8 +347,7 @@ fn epoch_service_advancing_clock_profiles_expiry_bursts_and_catch_up_debt() {
         .collect::<Vec<_>>();
       let expected_busy_blocks = match accounts {
         0 => vec![],
-        1..=512 => vec![expiry_epoch],
-        _ => vec![expiry_epoch, expiry_epoch + 1],
+        _ => vec![expiry_epoch],
       };
       assert_eq!(busy_blocks, expected_busy_blocks);
       assert_eq!(trace.iter().map(|(_, _, processed)| *processed).sum::<usize>(), accounts as usize);
@@ -383,7 +385,8 @@ fn epoch_service_bounded_windows_separate_burst_recovery_from_sustained_overload
       let mut trace = Vec::new();
       for block in 1..=24u64 {
         System::set_block_number(block);
-        let arrivals = if sustained { 512 } else if block == 1 { 513 } else { 0 };
+        // A burst now means exactly one epoch's shared arrival budget.
+        let arrivals = if sustained || block == 1 { 512 } else { 0 };
         for (batch, start) in (0..arrivals).step_by(256).enumerate() {
           let winners = (start..(start + 256).min(arrivals))
             .map(|account| block * 1024 + account)
@@ -4875,6 +4878,98 @@ fn expired_zero_sum_window_is_evicted_from_storage() {
       account: 10,
       epoch: 4,
     }));
+  });
+}
+
+#[test]
+fn arrival_above_the_delivered_service_rate_grows_debt_without_bound() {
+  // Service capacity S is delivered only on some blocks. With f service
+  // opportunities per block, debt is bounded when arrival <= S*f and drains
+  // only when arrival < S*f, so the guarantee is a statement about the
+  // delivered rate, not about one block's capacity.
+  let mut report = Vec::new();
+  for (arrival, every) in [(512u64, 2u64), (256, 2), (128, 2), (512, 1)] {
+    new_test_ext().execute_with(|| {
+      let service_cap: u32 = <Test as crate::Config>::MaxExpiringAccountsPerBlock::get();
+      let service_limit = u64::from(service_cap);
+      let mut due_at_12 = 0u64;
+      let mut due_at_24 = 0u64;
+      for block in 1..=24u64 {
+        System::set_block_number(block);
+        if one_in(every) {
+          for (batch, start) in (0..arrival).step_by(256).enumerate() {
+            let winners = (start..(start + 256).min(arrival))
+              .map(|account| block * 8192 + account)
+              .collect::<Vec<_>>();
+            assert_ok!(Governance::record_winning_vote_batch(
+              RuntimeOrigin::root(),
+              7 + batch as u32,
+              block as u32,
+              BoundedVec::try_from(winners).expect("bounded winner batch"),
+            ));
+          }
+        }
+        if block % every == 0 {
+          Governance::on_initialize(block);
+        }
+        let due: u64 = (1..=block)
+          .map(|epoch| ExpiryBuckets::<Test>::get(epoch).len() as u64)
+          .sum();
+        if block == 12 {
+          due_at_12 = due;
+        }
+        due_at_24 = due;
+      }
+      report.push((arrival, every, due_at_12, due_at_24));
+      let _ = service_limit;
+    });
+  }
+  println!("ARRIVAL_DRAIN_PROFILE {report:?}");
+  // With one service opportunity per block the cursor keeps pace with arrival
+  // and nothing remains due, even at the full arrival budget.
+  assert_eq!(report[3].2, 0);
+  assert_eq!(report[3].3, 0);
+  // With a skipped tick every second block the cursor advances one epoch per
+  // opportunity while buckets keep arriving, so debt grows even when arrival is
+  // far below the per-block service capacity.
+  for (arrival, every, earlier, later) in &report[..3] {
+    assert!(*every > 1);
+    assert!(*later > *earlier, "arrival {arrival} grew debt");
+  }
+  // Growth tracks arrivals per epoch, not the touch capacity: four times the
+  // arrival leaves four times the debt.
+  assert_eq!(report[0].3, report[2].3 * 4);
+}
+
+fn one_in(_n: u64) -> bool {
+  true
+}
+
+#[test]
+fn shared_arrival_budget_bounds_every_path_and_resets_per_epoch() {
+  new_test_ext().execute_with(|| {
+    let cap: u32 = <Test as crate::Config>::MaxExpiringAccountsPerBlock::get();
+    System::set_block_number(9);
+    for account in 0..u64::from(cap) {
+      assert_ok!(Governance::schedule_expiry(7, &account, 9));
+    }
+    assert_eq!(
+      Governance::expiry_arrival_reservations(),
+      (9, cap),
+      "the epoch records exactly the reservations it accepted"
+    );
+    // A further reservation in the same epoch is refused even though the
+    // destination bucket would still have room.
+    assert_noop!(
+      Governance::schedule_expiry(7, &u64::from(cap), 9),
+      Error::<Test>::ExpiryArrivalBudgetExhausted
+    );
+    // A repeated account is deduplicated and costs nothing.
+    assert_ok!(Governance::schedule_expiry(7, &0, 9));
+    assert_eq!(Governance::expiry_arrival_reservations(), (9, cap));
+    // The next epoch starts with a fresh allowance.
+    assert_ok!(Governance::schedule_expiry(7, &u64::from(cap), 10));
+    assert_eq!(Governance::expiry_arrival_reservations(), (10, 1));
   });
 }
 

@@ -364,6 +364,13 @@ impl<T: Config> Pallet<T> {
     use alloc::collections::BTreeMap;
     use polkadot_sdk::sp_runtime::TryRuntimeError;
 
+    let (reserved_epoch, reserved) = crate::ExpiryArrivalReservations::<T>::get();
+    if reserved > T::MaxExpiringAccountsPerBlock::get() {
+      return Err(TryRuntimeError::Other(
+        "Expiry arrival reservations exceed the shared per-epoch budget",
+      ));
+    }
+    let _ = reserved_epoch;
     let expected_width = T::WinningVoteLookbackEpochs::get() as usize;
     let account_windows = WinningVoteWindows::<T>::iter(); // deos-bypass: bounded-iter — try-runtime-only full reconciliation
     for (_, _, window) in account_windows {

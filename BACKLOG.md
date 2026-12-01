@@ -2,7 +2,7 @@
 
 - [ ] `Assurance`: Consolidate the 2.18 MB agents assurance record in bounded passes, keeping current conclusions, identities and falsification inputs while retiring superseded chronology, and verifying every `BACKLOG` anchor still resolves after each pass.
 
-- [ ] `Governance`: Decide the expiry-margin question the retirement investigation exposed — either the admin forced-resolution path is budgeted like ordinary maturity, or the per-block expiry service cap rises above 512, or the 1,024-touch epoch bucket is accepted as a two-block drain with a stated debt bound. Every option changes admission or retention and therefore needs owner approval; nothing here is applied.
+- [ ] `Governance`: Decide the delay guarantee the shared arrival budget exposes. Debt growth tracks the delivered service rate, so a skipped service opportunity grows the due set because catch-up per block equals the arrival epoch rate. Closing that needs either a service opportunity every block or a catch-up budget strictly above the arrival rate, and both change a scheduling budget rather than retention.
 
 ## 0.7.29 Scope and Starting Basis
 
