@@ -4882,6 +4882,43 @@ fn expired_zero_sum_window_is_evicted_from_storage() {
 }
 
 #[test]
+fn reservation_epoch_cannot_move_backwards_and_reopen_a_bucket() {
+  new_test_ext().execute_with(|| {
+    let cap: u32 = <Test as crate::Config>::MaxExpiringAccountsPerBlock::get();
+    System::set_block_number(9);
+    for account in 0..3u64 {
+      assert_ok!(Governance::schedule_expiry(7, &account, 9));
+    }
+    assert_eq!(Governance::expiry_arrival_reservations(), (9, 3));
+    let bucket_nine = ExpiryBuckets::<Test>::get(9 + 3).len();
+    // Any order that tries to reopen the earlier epoch is refused and leaves the
+    // counter and both buckets exactly as they were.
+    for stale in [8u64, 5, 1] {
+      assert_noop!(
+        Governance::schedule_expiry(7, &100u64, stale),
+        Error::<Test>::ExpiryArrivalBudgetOutOfOrder
+      );
+      assert_eq!(Governance::expiry_arrival_reservations(), (9, 3));
+      assert_eq!(ExpiryBuckets::<Test>::get(stale + 3).len(), 0);
+    }
+    assert_eq!(ExpiryBuckets::<Test>::get(9 + 3).len(), bucket_nine);
+    // Forward movement is ordinary and resets the counter once.
+    assert_ok!(Governance::schedule_expiry(7, &100u64, 10));
+    assert_eq!(Governance::expiry_arrival_reservations(), (10, 1));
+    assert_noop!(
+      Governance::schedule_expiry(7, &101u64, 9),
+      Error::<Test>::ExpiryArrivalBudgetOutOfOrder
+    );
+    assert_eq!(
+      Governance::expiry_arrival_reservations(),
+      (10, 1),
+      "a refused stale call cannot reset the newer counter"
+    );
+    let _ = cap;
+  });
+}
+
+#[test]
 fn arrival_above_the_delivered_service_rate_grows_debt_without_bound() {
   // Service capacity S is delivered only on some blocks. With f service
   // opportunities per block, debt is bounded when arrival <= S*f and drains

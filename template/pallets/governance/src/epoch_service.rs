@@ -491,6 +491,18 @@ impl<T: Config> Pallet<T> {
         // touch is written, so no path — including an administrative forced
         // resolution — can schedule more work than one epoch can serve.
         crate::ExpiryArrivalReservations::<T>::try_mutate(|(epoch, used)| -> DispatchResult {
+          let preferred = Self::epoch_to_u32(*epoch).map_err(|_| Error::<T>::EpochArithmeticOverflow)?;
+          let requested = Self::epoch_to_u32(current_epoch)
+            .map_err(|_| Error::<T>::EpochArithmeticOverflow)?;
+          // The pair carries one epoch and one counter. A caller that named an
+          // epoch older than the recorded one would otherwise reset the counter
+          // and reopen a bucket that is already partly reserved, so it is
+          // refused instead. Epochs only move forward in every admissible
+          // order, so this condition is an invariant violation, not a policy.
+          ensure!(
+            requested >= preferred,
+            Error::<T>::ExpiryArrivalBudgetOutOfOrder
+          );
           if *epoch != current_epoch {
             *epoch = current_epoch;
             *used = 0;

@@ -512,6 +512,8 @@ Every path that can schedule a reward-expiry touch — ordinary resolution, ball
 
 An administrative path MUST NOT be able to schedule more expiry work in one epoch than the epoch can serve. Deduplication inside a destination bucket is unchanged: a repeat of the same `(domain, account)` costs no reservation.
 
+The budget is one `(epoch, reserved)` pair and the epoch MUST only move forward. A scheduling call naming an epoch older than the recorded one MUST be refused before any write, because it would otherwise reset the counter and reopen a bucket that is already partly reserved; epochs advance monotonically in every admissible order, so such a call is an invariant violation rather than a policy choice.
+
 The resulting guarantee is stated over the delivered service rate, not over one block's capacity. With one service opportunity per block and an epoch catch-up of one, the cursor keeps pace with arrival and nothing remains due even at the full arrival budget. When an opportunity is skipped, the due set grows by that epoch's arrivals and cannot be repaid, because catch-up per block equals arrival per epoch; growth then tracks arrivals per epoch rather than the touch capacity. A bounded delay therefore requires either a service opportunity every block or a catch-up budget strictly above the arrival epoch rate.
 
 ### 6.0 Pending Execution and Terminal History

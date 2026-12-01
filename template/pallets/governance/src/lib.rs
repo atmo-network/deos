@@ -1928,6 +1928,10 @@ pub mod pallet {
     /// be reserved. Authority is unchanged; the work is refused instead of
     /// being scheduled beyond what the epoch can serve.
     ExpiryArrivalBudgetExhausted,
+    /// A scheduling call named an epoch older than the recorded reservation
+    /// epoch. Epochs only move forward, so this is an invariant violation and
+    /// the shared counter must not be reset for the older bucket.
+    ExpiryArrivalBudgetOutOfOrder,
     EpochArithmeticOverflow,
     ProposalMetadataMissing,
     FinalizedProposalMissing,
