@@ -8605,6 +8605,27 @@ Against the budgets that matter, formation is second order and cannot be the bin
 
 Native locked `try-runtime` `retirement_slices::frontier::formation::` **3/3**; log `governance-envelope-checkpoint/retirement-packed.log` SHA-256 `a12d84d9c25cf3c3e0bcb9df9d6e33b0166c09df9d3cf0e5081a96fa811a7996`, adapter `412bd49a09327a84849d6c93ef768e6401afb80b7d98f1de768bc80518a4fd99`. No admission, quarter or retention guarantee changed.
 
+## Governance Sounder Portion Enclosure
+
+The 600-B-per-nibble model was never a measurement; it charged every nibble of every key as a full 16-child branch. Three trie facts replace it without weakening soundness.
+
+- Keys of one storage map share both `Twox128` prefixes, so those 64 nibbles are a single-child chain encoded as `3 + 32 = 35 B`, not 600 B.
+- That chain is shared by every key of the map, so it is charged once per map instead of once per key.
+- Only the SCALE suffix can branch, and a branch node holds at most 16 children, so its encoded size is at most `3 + 16 * 32 + 32 = 547 B`.
+
+| Enclosure for one four-reference turn | Bytes | Portions fitting the quarter room |
+| --- | ---: | ---: |
+| Previous nibble-wide ceiling | 679,679 | 1 |
+| Suffix-wide, every suffix nibble a 16-child branch | 223,001 | 8 |
+| Population-aware (invalid for `Cold`, see below) | 81,689 | 22 |
+| Measured on an adversarial 16-sibling population | 2,361 | — |
+
+The strictly sound variant is the middle row: **8 portions instead of 1**, i.e. about 32 references per block against an 11-per-block admission bound, which removes the earlier `7:4` deficit without touching admission, the quarter or retention. The population-aware row is **not** admissible as written: `Cold` and `Slot` keys are `(domain, account)` and `(u32 slot)`, and since nothing bounds the number of domains, their live population has no derived ceiling, so `ceil(log16 N)` wide levels cannot be assumed. It is recorded as the gap that a future key-namespace bound would open, not as a current tariff.
+
+Measured on an adversarial population of 16 siblings per map, the turn costs 2,361 B, so even the sound enclosure stays 34× above measurement. That residual is the price of "any suffix nibble may be 16-wide", and narrowing it requires a real key-population invariant rather than a better estimator.
+
+Native locked `try-runtime` `retirement_slices::frontier::bound::` **1/1**; log `governance-envelope-checkpoint/retirement-bound.log` SHA-256 `39aa7b50d4b5fff35cbd7429ce3ce3f185447da8c34fbeb52452dab0bea0d86b`, adapter `a33132fe24bad919a19ad9a4d92829cca4be38e6a3c5db54aa25067cb01ab0ac`. This changes a research enclosure only; no production declaration, admission rule or guarantee moved.
+
 ## Remaining Qualification
 
 The useful gain is a working corrected-source observation method and clearer resource ownership, not accepted budgets. Remaining prerequisites are a concrete target-host RefTime/error model, complete legal state/presence/mutation/root/commit ProofSize, independently sound same-domain K and coherent production source/fees/identity/Wasm acceptance. Either resource axis may be investigated separately under a new bounded falsifiable question; production prices are not prerequisites for every diagnostic.
