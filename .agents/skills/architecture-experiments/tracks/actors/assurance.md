@@ -8914,6 +8914,21 @@ Governance hook work belongs to the fixed envelope, so the worker's own admissio
 
 Green `02c8122f3cc2c6fcccd499da0d7b0d077b0be542` / tree `318ef201c6a703c35ab32c06124bb9d194f29c87`, `grouped::the_runtime_own_limits_disagree_with_a_quarter_of_the_block` and `grouped::worker_headroom_is_the_fixed_envelope_remainder_not_a_quarter` **2/2**; logs `calibration-own-limits.log` `4d1dddd23afcaf30d3b9fabad05cf4eec74e74f18fe8d04917715d996f1be72b` and `calibration-headroom.log` `af58d7cbbbb805c5c04afd321363bee19792baeaa4f9edf6c061bf8fabc47184`.
 
+The trade-off is a curve, not a threshold: retiring more references per turn buys service at the cost of the Actor control lane.
+
+| References per turn | Worker proof | Control left | Share of current control |
+| --- | --- | --- | --- |
+| 8 | 747,411 B | 1,752,025 B | 87% |
+| 11 | 1,026,795 B | 1,658,897 B | 82% |
+| 16 | 1,492,435 B | 1,503,684 B | 75% |
+| 22 | 2,051,203 B | 1,317,428 B | 65% |
+| 28 | 2,609,971 B | 1,131,172 B | 56% |
+| 40 | 3,727,507 B | 758,660 B | 37% |
+
+Nothing here selects a point: the choice trades Actor service capacity for Governance retirement, and the 11-per-block arrival figure is itself a bare-weight screen whose RefTime axis is unqualified. What the table establishes is that every point above the admission screen is affordable on the proof axis, so the earlier picture of an infeasible worker was an artifact of the wrong denominator.
+
+Green `79d89c4db7df79da74ee239946cc1e7dd51baea1`, `grouped::control_share_surrendered_per_retired_reference_is_the_trade_off` **1/1**; log `calibration-trade-off.log` `129e49d28f2cc2bdc8fc5dd8d07ee3056d8d512954d044e0370220748c3da1a4`.
+
 ## Remaining Qualification
 
 The useful gain is a working corrected-source observation method and clearer resource ownership, not accepted budgets. Remaining prerequisites are a concrete target-host RefTime/error model, complete legal state/presence/mutation/root/commit ProofSize, independently sound same-domain K and coherent production source/fees/identity/Wasm acceptance. Either resource axis may be investigated separately under a new bounded falsifiable question; production prices are not prerequisites for every diagnostic.
