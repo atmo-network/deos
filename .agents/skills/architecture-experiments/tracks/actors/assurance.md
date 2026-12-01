@@ -8580,6 +8580,10 @@ The remainder alone would allow 64 references, which collapses control to 13,636
 
 **Open.** The RefTime axis rests on one DB declaration plus a fixed placeholder and needs a reserved exclusive cooled window on the reference machine with the kernel and frequency policy confirmed. Selecting a point on the trade-off curve is an owner decision. A production worker does not exist in selected source, so no admission, retention, quarter or weight has been changed by this work.
 
+**The proof axis decides, not RefTime.** Composing only declared values: the maximum is 2,000,000,000,000 ps, the fixed envelope declares 780,713,174,076 ps, so the remainder is **1,219,286,825,924 ps**. The eleven-reference turn's declared DB term is 6,275,000,000 ps, half a percent of the remainder, and the control lane stays at 404,337,275,308 ps against 406,428,941,974 ps today. A reference would have to cost **110,273,802,356 ps — about 110 ms — before RefTime bound the worker at all**, while the measured native turn is roughly 1.5 ms for eleven references. So calibration is still required before any tariff, but it cannot change the verdict at these shapes unless per-reference CPU is three orders of magnitude above the measured native figure.
+
+Green `932a1315640f9333f769e48d6bc34a114584ddba`, `grouped::declared_ref_time_headroom_shows_the_proof_axis_decides` **1/1**; log `calibration-ref-time.log` `1ca5a0e9f91e9e9bae852fe95272e06c147cba96550042e168feec305d2dd0e3`.
+
 ## Governance Reward Window Monotonicity
 
 The delayed-visit correction that was carried as detached evidence is now in selected source. In both `rotate_window_to` and `rotate_resolution_window_to`, a visit whose epoch is not newer than the window used to rewrite `last_epoch` backwards and return. The window's modulo slots are indexed against the advanced epoch, so the next real advance computed a larger delta and cleared slots that were still inside the lookback, dropping contributions the coefficient should still include.
