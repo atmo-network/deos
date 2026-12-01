@@ -8636,6 +8636,26 @@ The consequence for the retirement question is precise: the `7:4` deficit is not
 
 Native locked `try-runtime` `retirement_slices::frontier::bound::` **2/2**; log `governance-envelope-checkpoint/retirement-frontier-bound.log` SHA-256 `80ddbf5855571b3baa33ff1bd604847d68849d295b3a1b8ef5dfdce1d95d0be7`, adapter `febab6e429b8dececcbe00d65e812273121c2f7bc539786f74c8a3b2b93bcf3c`. No production declaration changed.
 
+## Governance Fixed Share Is An Estimation Artifact
+
+Decomposing the 2,924,160 B Governance fixed share by owner shows where the quarter actually goes.
+
+| Owner | Declared proof | Share | Measured coefficient | Estimated coefficient |
+| --- | ---: | ---: | ---: | ---: |
+| `service_maturing_proposals(2)` | 1,373,087 B | 47.0% | `699 + n*13,521` | `40,351 + n*666,368` |
+| `service_expiring_accounts(512)` | 1,373,087 B | 47.0% | `165 + n*106` | `40,351 + n*2,603` |
+| `empty_successor_inspection` | 121,053 B | 4.1% | not generated | not generated |
+| `service_epoch_catch_up` | 40,351 B | 1.4% | not generated | not generated |
+| `service_finalized_proposal_outcomes(16)` plus handoff | 52,030 B | 1.8% | not generated | not generated |
+| `service_pending_enactments(4)` | 16,582 B | 0.6% | not generated | not generated |
+| Total declared | 2,924,160 B | 100% | not generated | not generated |
+
+Both dominant owners are the same number because both estimates multiply per-visit cost: `2 * 666,368 = 512 * 2,603 = 1,332,736`. The generated `Estimated` coefficient is **49x** the measured one for maturity (`666,368` against `13,521` per visit) and **25x** for expiry (`2,603` against `106`). The quarter is therefore over-subscribed by an estimation factor rather than by work: at measured coefficients the same two owners would cost `699 + 2*13,521` and `165 + 512*106`, about **82 KB** together instead of 2.75 MB.
+
+That reframes the whole deficit. The retirement `7:4` imbalance cannot be read as a physical limit while 94% of the fixed share is an estimate multiplier, and no retirement design can be qualified against the current declaration, because the declaration leaves no room by construction. Replacing those coefficients is a **production Weight change** that alters admission, so it needs owner approval before any tree moves; the local research step is to measure a real two-maturity plus 512-expiry hook block and establish what a defensible replacement coefficient would be.
+
+Native locked `try-runtime` `retirement_slices::frontier::bound::governance_fixed_share_decomposition_identifies_the_dominant_owner` **1/1**; log `governance-envelope-checkpoint/retirement-fixed-owners.log` SHA-256 `98d317b9b2929d3415c89a02c16884e11c4d400363ddbf62b3fa679f99b74102`, adapter `64dec38edda09d63a17a791017a2d9737e0c7628b9a21565e53945b00107e2cc`. No production weight, admission rule or guarantee changed.
+
 ## Remaining Qualification
 
 The useful gain is a working corrected-source observation method and clearer resource ownership, not accepted budgets. Remaining prerequisites are a concrete target-host RefTime/error model, complete legal state/presence/mutation/root/commit ProofSize, independently sound same-domain K and coherent production source/fees/identity/Wasm acceptance. Either resource axis may be investigated separately under a new bounded falsifiable question; production prices are not prerequisites for every diagnostic.
