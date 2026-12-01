@@ -8846,6 +8846,12 @@ Green `ff0208b3f7e46f3bb8861eb47dd4c731dfb1e787` / tree `03a4f0854063208d9637993
 
 Green `a92c0efd5d87acdd21dc5b9799bcb87f551ad872` / tree `4e8e0bf5a6d5a24ba370e64e660959fbd880ed95`, `retirement_slices::frontier::grouped::archive_per_receipt_cannot_shrink_the_screen_and_the_cap_that_fits_is_reported` **1/1**; log `calibration-cap.log` SHA-256 `8fe7fd27e94a0028bfef99368d79cc9f8c92cc4b5c737fe1cd8f3f92e1e4ce10`.
 
+The per-key cost is dominated by the assumed **uniform** prefix chain, and that assumption is wrong in a way that is knowable without any runtime witness. Every TOP key is `Twox128(pallet) ++ Twox128(item) ++ SCALE(suffix)`. Pallet and item names are compile-time constants, not input, so the competing-key set at those bytes is fixed: the item boundary branches at most to one node per item over two nibbles, and a different item diverges inside its own 16-byte hash, so the rest of the item hash has a single child. Suffix bytes stay fully wide.
+
+Modelling that structure gives **1,238,135 B** for eleven references against the 3,487,640 B uniform screen, and the largest supported shape then fits: cap **11** instead of 8. This is a stronger model, not a tariff: it still needs a trie-shape witness over the real key set, ideally measured on the assembled namespace rather than asserted from constants. Until that witness exists the 1,238,135 B figure is arithmetic, and it is recorded as a candidate enclosure rather than adopted.
+
+Green `5798cf6912d6a4699cdf1f1f2550d292a2dca3c1` / tree `c4e75af8f93d83b05535d699960cfb1cf459d307`, `grouped::item_boundary_structure_changes_the_fitting_cap` **1/1**; log `calibration-screen-v2.log` SHA-256 `990739d5ecb5991b5aaefc84a63bb7f56e90cc8ddb097f5d58bcc0e01ee2e125`.
+
 ## Remaining Qualification
 
 The useful gain is a working corrected-source observation method and clearer resource ownership, not accepted budgets. Remaining prerequisites are a concrete target-host RefTime/error model, complete legal state/presence/mutation/root/commit ProofSize, independently sound same-domain K and coherent production source/fees/identity/Wasm acceptance. Either resource axis may be investigated separately under a new bounded falsifiable question; production prices are not prerequisites for every diagnostic.
