@@ -8786,6 +8786,26 @@ Still open for this shape: root-inclusive non-DB RefTime, behaviour when the que
 
 Native locked `try-runtime` `retirement_slices::frontier::grouped::` **2/2**; log `governance-envelope-checkpoint/retirement-grouped-atomic.log` SHA-256 `17f6bd19ec7c6614002ea02a786ac92e16067151583ac4ef52d069428940cb80`, adapter `e73b2caad2b80ad56220c2102b74635e63be9f612dd23296f5c83e71380fa133`.
 
+## Governance Grouped Turn Time Components
+
+The grouped turn's cost was recorded on both axes, with the RefTime axis explicitly unqualified.
+
+| Component | Value |
+| --- | ---: |
+| References retired | 11 |
+| Median host wall time including root construction, 21 samples | 1,527 us |
+| Sample range | 1,373 - 1,864 us |
+| Storage reads / writes performed by the body | 29 / 18 |
+| Declared database component | 2,525,000,000 ps |
+| Declared database proof component | 0 B |
+| RefTime tariff | **not qualified** |
+
+The database component is the only RefTime figure that is defensible here, because it is derived from the counted operations and the pinned `RuntimeDbWeight` rather than from host timing. Host wall time is a diagnostic: the assurance specification requires the pinned reference host and a production-equivalent profile before a RefTime coefficient can be installed, and this machine is neither.
+
+That leaves the RefTime composition genuinely open rather than merely unfinished: the two owners whose coefficients need replacing have measured **proof** costs but no measured RefTime, and their declared RefTime (140,368,093,160 ps and 71,491,986,352 ps) is what currently consumes the quarter. Composing a RefTime budget without a reference-host measurement would be inventing a number.
+
+Native locked `try-runtime` `retirement_slices::frontier::grouped::grouped_turn_time_components_are_recorded_but_not_a_tariff` **1/1**; log `governance-envelope-checkpoint/retirement-grouped-time.log` SHA-256 `dce83bdd998de882695fe91da1d84a4eadde2a44f558c08b9f8dbf21d49b14bf`, adapter `93c42834d97e6a43ef582af3eb494b654448b0cf7f956ea19bb9d82d3eb6449c`.
+
 ## Remaining Qualification
 
 The useful gain is a working corrected-source observation method and clearer resource ownership, not accepted budgets. Remaining prerequisites are a concrete target-host RefTime/error model, complete legal state/presence/mutation/root/commit ProofSize, independently sound same-domain K and coherent production source/fees/identity/Wasm acceptance. Either resource axis may be investigated separately under a new bounded falsifiable question; production prices are not prerequisites for every diagnostic.
