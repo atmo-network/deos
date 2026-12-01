@@ -320,7 +320,9 @@ impl<T: Config> Pallet<T> {
     let current_epoch_u32 =
       Self::epoch_to_u32(current_epoch).map_err(|_| Error::<T>::EpochArithmeticOverflow)?;
     if current_epoch_u32 <= last_epoch {
-      window.last_epoch = current_epoch;
+      // A delayed observer may still hold an epoch older than this window. Its
+      // modulo slots belong to the advanced epoch and must not be rebased, or a
+      // later advance would drop entries that are still inside the lookback.
       return Ok(());
     }
     let delta = current_epoch_u32
@@ -652,7 +654,9 @@ impl<T: Config> Pallet<T> {
     let current_epoch_u32 =
       Self::epoch_to_u32(current_epoch).map_err(|_| Error::<T>::EpochArithmeticOverflow)?;
     if current_epoch_u32 <= last_epoch {
-      window.last_epoch = current_epoch;
+      // A delayed observer may still hold an epoch older than this window. Its
+      // modulo slots belong to the advanced epoch and must not be rebased, or a
+      // later advance would drop entries that are still inside the lookback.
       return Ok(());
     }
     let delta = current_epoch_u32

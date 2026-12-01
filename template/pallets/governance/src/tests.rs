@@ -4879,6 +4879,33 @@ fn expired_zero_sum_window_is_evicted_from_storage() {
 }
 
 #[test]
+fn late_window_visit_cannot_rebase_memory_and_drop_live_wins() {
+  new_test_ext().execute_with(|| {
+    for (block, item) in [(10u64, 100u32), (11, 101), (12, 102)] {
+      System::set_block_number(block);
+      assert_ok!(Governance::record_winning_vote(
+        RuntimeOrigin::root(),
+        7,
+        item,
+        10,
+      ));
+    }
+    let mut window = Governance::winning_vote_window(7, 10).expect("window exists");
+    assert_eq!(window.rolling_sum, 3);
+    // A delayed observer may still hold an epoch older than this window.
+    assert_ok!(Governance::rotate_window_to(&mut window, 5));
+    assert_eq!(
+      window.last_epoch, 12,
+      "a stale visit must not rebase the window backwards"
+    );
+    assert_eq!(window.rolling_sum, 3);
+    // Only the epoch that actually left the lookback may be dropped.
+    assert_ok!(Governance::rotate_window_to(&mut window, 13));
+    assert_eq!(window.rolling_sum, 2);
+  });
+}
+
+#[test]
 fn newer_winning_vote_survives_after_older_one_expires() {
   new_test_ext().execute_with(|| {
     assert_ok!(Governance::record_winning_vote(

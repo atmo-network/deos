@@ -8898,6 +8898,14 @@ The archive therefore needs no aggregate body and no tight retention bound for t
 
 Green `074d521fd51fbd1061b48cc15a1760d380ab6148` / tree `a8947309ffe47dc72cc5b0f8d3930dd42ab9cdb0`, `grouped::suffix_cost_saturation_is_checked_far_beyond_the_retention_bound` **1/1**; log `calibration-saturation.log` `7d7ff626846fe69307d8ba8562022c753b6c079e513fed738c618f20e4a5f3fd`.
 
+## Governance Reward Window Monotonicity
+
+The delayed-visit correction that was carried as detached evidence is now in selected source. In both `rotate_window_to` and `rotate_resolution_window_to`, a visit whose epoch is not newer than the window used to rewrite `last_epoch` backwards and return. The window's modulo slots are indexed against the advanced epoch, so the next real advance computed a larger delta and cleared slots that were still inside the lookback, dropping contributions the coefficient should still include.
+
+`late_window_visit_cannot_rebase_memory_and_drop_live_wins` records three wins at epochs 10, 11 and 12, visits with epoch 5, then advances to 13. Before the fix it fails on `last_epoch == 5` instead of `12`; after the fix the stale visit returns without mutation, the advance drops only the epoch that left the lookback, and `rolling_sum` is 2. Pallet suite **159 green**. Red and green receipts are retained as `rotate-window-red.log` (`132c42437e22491e5f4a06bc07978810596e2bd290391ab8932444d809fc9155`) and `rotate-window-green.log` (`f381f174f63cc2e717bd045a7bba00bceeeb947f82ad263d8cee13f866021517`) on `research/0.7.29-governance-calibration` at `76ccbd74d080aa9c20043b7e167dc72b70ab7abd`.
+
+This is a correctness change only: no weight, quarter, admission, retention or custody semantics move, and it is independent of the retirement allocator.
+
 ## Remaining Qualification
 
 The useful gain is a working corrected-source observation method and clearer resource ownership, not accepted budgets. Remaining prerequisites are a concrete target-host RefTime/error model, complete legal state/presence/mutation/root/commit ProofSize, independently sound same-domain K and coherent production source/fees/identity/Wasm acceptance. Either resource axis may be investigated separately under a new bounded falsifiable question; production prices are not prerequisites for every diagnostic.
