@@ -8768,6 +8768,24 @@ Not yet established for this shape: atomicity and rollback of a grouped turn, st
 
 Native locked `try-runtime` `retirement_slices::frontier::grouped::` **1/1**; log `governance-envelope-checkpoint/retirement-grouped.log` SHA-256 `246ebc36ddc77da73399475143304c4d8c4da78804d3d1fd7d28378a7e1046c7`, adapter `93a5a33f7725b99d41aa8482c5a51e50e294a873db7cfb4ac1a1eb3f0c3b917c`.
 
+## Governance Grouped Turn Is Atomic
+
+The grouped shape was tested for the properties that make grouping admissible.
+
+| Case | Result |
+| --- | --- |
+| Failure after three releases | exact parent root restored, no grouped row, all eleven pins still one |
+| Failure after the grouped row write | exact parent root restored |
+| Partial turn of five | head stays at the receipt with in-page offset 1, five entries in the row, six pins untouched |
+| Retry after the partial turn | six more released, row holds eleven distinct slots, no repeat of the first five |
+| Regenerated slot under the same number | rejected, root unchanged |
+
+A partial turn keeps the receipt and its exact position rather than advancing past the untouched remainder, which the first version got wrong and the test caught: advancing the page index would have silently stranded three live references. With the offset cursor, no live reference is released and no release is repeated.
+
+Still open for this shape: root-inclusive non-DB RefTime, behaviour when the queue is empty or the allowance is short before any read, and the producer that publishes these receipts. Throughput, atomicity and non-release of live references are now established.
+
+Native locked `try-runtime` `retirement_slices::frontier::grouped::` **2/2**; log `governance-envelope-checkpoint/retirement-grouped-atomic.log` SHA-256 `17f6bd19ec7c6614002ea02a786ac92e16067151583ac4ef52d069428940cb80`, adapter `e73b2caad2b80ad56220c2102b74635e63be9f612dd23296f5c83e71380fa133`.
+
 ## Remaining Qualification
 
 The useful gain is a working corrected-source observation method and clearer resource ownership, not accepted budgets. Remaining prerequisites are a concrete target-host RefTime/error model, complete legal state/presence/mutation/root/commit ProofSize, independently sound same-domain K and coherent production source/fees/identity/Wasm acceptance. Either resource axis may be investigated separately under a new bounded falsifiable question; production prices are not prerequisites for every diagnostic.
