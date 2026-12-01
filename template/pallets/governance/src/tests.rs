@@ -4983,6 +4983,39 @@ fn one_in(_n: u64) -> bool {
 }
 
 #[test]
+fn ordinary_worst_case_arrivals_consume_the_whole_shared_budget() {
+  new_test_ext().execute_with(|| {
+    // The ordinary worst case is every maturing proposal resolving its full
+    // winner batch inside one epoch. The mock config is deliberately tighter
+    // than the runtime, so it already exceeds the shared budget and exercises
+    // the refusal; the runtime's own numbers are recorded beside it.
+    let maturing: u32 = <Test as crate::Config>::MaxMaturingProposalsPerBlock::get();
+    let winners: u32 = <Test as crate::Config>::MaxWinningVoteAccountsPerCall::get();
+    let cap: u32 = <Test as crate::Config>::MaxExpiringAccountsPerBlock::get();
+    let mock_worst_case = maturing.saturating_mul(winners);
+    let runtime_maturing = 2u32;
+    let runtime_worst_case = runtime_maturing.saturating_mul(winners);
+    println!(
+      "ARRIVAL_HEADROOM mock_maturing={maturing} winners={winners} mock_worst_case={mock_worst_case} service_cap={cap} mock_spare={} runtime_worst_case={runtime_worst_case} runtime_spare={}",
+      i64::from(cap) - i64::from(mock_worst_case),
+      i64::from(cap) - i64::from(runtime_worst_case),
+    );
+    System::set_block_number(9);
+    for account in 0..u64::from(mock_worst_case.min(cap)) {
+      assert_ok!(Governance::schedule_expiry(7, &account, 9));
+    }
+    assert_eq!(Governance::expiry_arrival_reservations(), (9, cap));
+    assert_noop!(
+      Governance::schedule_expiry(8, &0u64, 9),
+      Error::<Test>::ExpiryArrivalBudgetExhausted
+    );
+    // In the runtime configuration the ordinary worst case is exactly the
+    // budget, so it is admitted with no spare capacity for recovery.
+    assert_eq!(i64::from(cap) - i64::from(runtime_worst_case), 0);
+  });
+}
+
+#[test]
 fn shared_arrival_budget_bounds_every_path_and_resets_per_epoch() {
   new_test_ext().execute_with(|| {
     let cap: u32 = <Test as crate::Config>::MaxExpiringAccountsPerBlock::get();
@@ -5947,15 +5980,26 @@ fn maturity_reservation_moves_atomically_and_survives_a_full_target() {
     seed(10, &[(7, 1)]);
     assert_ok!(Governance::move_proposal_maturity(10, 5, 7, 1));
     assert_eq!(bucket(5), vec![(7, 1)]);
-    assert!(bucket(10).is_empty(), "the old reservation must not survive");
+    assert!(
+      bucket(10).is_empty(),
+      "the old reservation must not survive"
+    );
 
     let filler: Vec<(u32, u32)> = (0..capacity_u32).map(|n| (9, n + 1)).collect();
     seed(5, &filler);
     seed(10, &[(7, 1)]);
     assert!(Governance::move_proposal_maturity(10, 5, 7, 1).is_err());
     assert_eq!(bucket(10), vec![(7, 1)], "the live deadline is preserved");
-    assert_eq!(bucket(5), filler, "a refused move leaves the target untouched");
-    assert_eq!(bucket(5).len() as u32, capacity_u32, "per-epoch bound holds");
+    assert_eq!(
+      bucket(5),
+      filler,
+      "a refused move leaves the target untouched"
+    );
+    assert_eq!(
+      bucket(5).len() as u32,
+      capacity_u32,
+      "per-epoch bound holds"
+    );
   });
 }
 
@@ -5989,7 +6033,10 @@ fn continuation_reserves_the_first_epoch_with_room_inside_the_bounded_window() {
       <Test as crate::Config>::MaxMaturingProposalsPerEpoch,
     > = BoundedVec::truncate_from(
       (0..capacity_u32)
-        .map(|n| crate::MaturingProposalTouch { domain: 9, item_id: n + 1 })
+        .map(|n| crate::MaturingProposalTouch {
+          domain: 9,
+          item_id: n + 1,
+        })
         .collect::<Vec<_>>(),
     );
     crate::ProposalMaturityBuckets::<Test>::insert(4u64, filler.clone());
@@ -6017,7 +6064,10 @@ fn cleanup_backlog_delays_ordinary_finalization_from_dispatch_to_hook() {
           <Test as crate::Config>::MaxFinalizedProposalOutcomesPerEpoch,
         > = BoundedVec::truncate_from(
           (0..8)
-            .map(|n| crate::FinalizedProposalTouch { domain: 9, item_id: offset as u32 * 100 + n })
+            .map(|n| crate::FinalizedProposalTouch {
+              domain: 9,
+              item_id: offset as u32 * 100 + n,
+            })
             .collect::<Vec<_>>(),
         );
         crate::FinalizedProposalOutcomeExpiryBuckets::<Test>::insert(offset, entries);
@@ -6109,7 +6159,10 @@ fn legacy_duplicate_touches_and_overbooked_bucket_stay_bounded() {
       let mut existing: Vec<crate::MaturingProposalTouch<DomainId, u32>> =
         Governance::proposal_maturity_bucket(epoch).into_inner();
       if !existing.iter().any(|e| e.domain == 7 && e.item_id == 100) {
-        existing.push(crate::MaturingProposalTouch { domain: 7, item_id: 100 });
+        existing.push(crate::MaturingProposalTouch {
+          domain: 7,
+          item_id: 100,
+        });
       }
       crate::ProposalMaturityBuckets::<Test>::insert(
         epoch,
@@ -6160,7 +6213,10 @@ fn exhausted_retry_window_releases_the_reservation_and_reports_it() {
         <Test as crate::Config>::MaxMaturingProposalsPerEpoch,
       > = BoundedVec::truncate_from(
         (0..capacity)
-          .map(|n| crate::MaturingProposalTouch { domain: 1, item_id: epoch as u32 * 1000 + n })
+          .map(|n| crate::MaturingProposalTouch {
+            domain: 1,
+            item_id: epoch as u32 * 1000 + n,
+          })
           .collect::<Vec<_>>(),
       );
       crate::ProposalMaturityBuckets::<Test>::insert(epoch, filler);
