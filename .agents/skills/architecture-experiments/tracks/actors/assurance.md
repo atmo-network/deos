@@ -8731,6 +8731,23 @@ Next local step: enclose and measure a shorter archive key, such as `(domain, ac
 
 Native locked `try-runtime` `retirement_slices::frontier::bound::recomposed_fixed_share_shows_the_quarter_room_after_correction` **1/1**; log `governance-envelope-checkpoint/retirement-recompose.log` SHA-256 `7faf109305ca03d9bdee031bc2bf43be5cbefdc0b5967d6ab6ac85f20787b0d5`, adapter `a0aa04d8f0dd08d80f846f1f9f800ff18f0e4795c22db05398daac15fbfd9b57`.
 
+## Governance Archive Key Width Is Not Enough
+
+A shorter archive key was enclosed before anything was built.
+
+| References | Archive suffix | Enclosure | Per reference | Fits 245,312 B |
+| ---: | ---: | ---: | ---: | --- |
+| 4 | 36 B `(domain, account)` | 269,740 B | 67,435 B | no |
+| 4 | 12 B `(domain, hash8)` | 164,716 B | 41,179 B | yes |
+| 11 | 36 B | 677,007 B | 61,546 B | no |
+| 11 | 12 B | 388,191 B | 35,290 B | no |
+
+Shortening the archive key roughly halves the per-reference charge and does make a four-reference portion fit, but eleven references still need 388,191 B against 245,312 B of room, i.e. 35,290 B per reference against the 22,301 B available. The residual is not the archive at all: each reference also owns a head, a page and a slot key, and under the sound enclosure those three carry 32 of the 56 charged nibbles.
+
+So the next candidate is not a shorter key but **fewer keys per reference**: a grouped archive row holding one bounded vector per `(domain, receipt)` instead of one row per account, which removes the archive key from the per-reference term entirely. That is grouped ownership accounting, and it is admissible only if it never releases a still-live reference and needs no assumption about repeated accounts.
+
+Native locked `try-runtime` `retirement_slices::frontier::bound::shorter_archive_key_is_what_lets_a_portion_fit_the_room` **1/1**; log `governance-envelope-checkpoint/retirement-archive-key.log` SHA-256 `eb24f34d521a520c4d7b5f135084248be3dd33bac5588e0fd301362f97b3540e`, adapter `e7a5e0e499662b7a1ba9cc3854eabffdbad4d822cdd8c2ddcba169e0a4d7e6dd`.
+
 ## Remaining Qualification
 
 The useful gain is a working corrected-source observation method and clearer resource ownership, not accepted budgets. Remaining prerequisites are a concrete target-host RefTime/error model, complete legal state/presence/mutation/root/commit ProofSize, independently sound same-domain K and coherent production source/fees/identity/Wasm acceptance. Either resource axis may be investigated separately under a new bounded falsifiable question; production prices are not prerequisites for every diagnostic.
