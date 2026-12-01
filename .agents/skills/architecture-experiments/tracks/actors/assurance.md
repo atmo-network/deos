@@ -8584,6 +8584,12 @@ The remainder alone would allow 64 references, which collapses control to 13,636
 
 Green `932a1315640f9333f769e48d6bc34a114584ddba`, `grouped::declared_ref_time_headroom_shows_the_proof_axis_decides` **1/1**; log `calibration-ref-time.log` `1ca5a0e9f91e9e9bae852fe95272e06c147cba96550042e168feec305d2dd0e3`.
 
+**The arrival ceiling is fifteen votes per block, read from the class limit.** The declared `Normal` class allows 2,000,000,000,000 ps and 10,485,760 B, while one `cast_vote` declares 35,111,357,000 ps and 656,094 B. That is **56 arrivals on RefTime and 15 on ProofSize**, so the ceiling is fifteen and the earlier eleven-per-block figure was a screen against an invented quarter again. Retiring sixteen references per turn keeps control at 75% and strictly dominates that ceiling, so the balance closes on the proof axis with a named cost rather than an unexplained deficit.
+
+The ceiling assumes the entire Normal class is votes; other signed work competes for the same fifteen slots, so it is an upper bound on arrival and not a guaranteed inflow.
+
+Green `1e22b04a77f44e88d276460620d3b390c72ddfb6`, `grouped::declared_normal_class_ceiling_bounds_vote_arrivals_per_block` **1/1**; log `calibration-arrival-ceiling.log` `261eacac78167c268ccb1b1984c364162650e42885f005a0d576c6a0489d0e74`.
+
 ## Governance Reward Window Monotonicity
 
 The delayed-visit correction that was carried as detached evidence is now in selected source. In both `rotate_window_to` and `rotate_resolution_window_to`, a visit whose epoch is not newer than the window used to rewrite `last_epoch` backwards and return. The window's modulo slots are indexed against the advanced epoch, so the next real advance computed a larger delta and cleared slots that were still inside the lookback, dropping contributions the coefficient should still include.
