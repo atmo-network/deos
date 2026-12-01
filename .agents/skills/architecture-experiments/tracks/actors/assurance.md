@@ -8588,6 +8588,23 @@ What the experiment does establish is the per-vote bound: a vote that fills a fu
 
 Native locked `try-runtime` `retirement_slices::frontier::formation::` **2/2**; log `governance-envelope-checkpoint/retirement-formation.log` SHA-256 `f195c96f47dc318c100c45848f752664ba3c868ddf78f3a62a9e69cd9eea03d9`, adapter `33b8e863658d065d2fcd854b7682d4425904794e4c5af71841a4e6cb13f06cc4`. No admission, quarter or retention guarantee changed.
 
+## Governance Packed-Tail Formation Curve
+
+The packed-tail curve closes the formation question. One value holds `k` pages, so a vote rewrites `k` pages and closure reads `ceil(128/k)` values. The worst case for a vote is the one that fills the last free slot of a packed value.
+
+| `k` pages per value | One vote, raw proof | Closure of 128 pages, raw proof | 512 votes plus one closure |
+| ---: | ---: | ---: | ---: |
+| 1 (page per key) | 992 B | 13,741 B | 521,645 B |
+| 2 | 957 B | 9,109 B | 499,093 B |
+| 4 | 956 B | 6,698 B | 496,170 B |
+| 8 | 1,013 B | 5,453 B | 524,109 B |
+
+`k = 4` is the flat minimum and the whole curve spans about five percent, so packing is not a design lever. The measurement also corrects the earlier reading: a vote costs about **1 KB**, not 224 B, because an item namespace of 128 sibling page keys widens the branch nodes on every path. Formation cost therefore grows with the item's page count even though it never rewrites more than `k` pages.
+
+Against the budgets that matter, formation is second order and cannot be the binding owner: roughly 1 KB per vote against the declared 656,094 B vote charge, and 5–14 KB per closure against the 2,621,440 B system quarter. The binding item stays the retirement portion's own conservative ceiling — the conditional 1,013,404 B raw enclosure against a measured 1,142 B for the same four-page, four-reference turn — which is where the next tightening belongs. Compact proofs are not derivable from a pre-state recorder once a write creates nodes, so only raw bodies are reported for the new keys.
+
+Native locked `try-runtime` `retirement_slices::frontier::formation::` **3/3**; log `governance-envelope-checkpoint/retirement-packed.log` SHA-256 `a12d84d9c25cf3c3e0bcb9df9d6e33b0166c09df9d3cf0e5081a96fa811a7996`, adapter `412bd49a09327a84849d6c93ef768e6401afb80b7d98f1de768bc80518a4fd99`. No admission, quarter or retention guarantee changed.
+
 ## Remaining Qualification
 
 The useful gain is a working corrected-source observation method and clearer resource ownership, not accepted budgets. Remaining prerequisites are a concrete target-host RefTime/error model, complete legal state/presence/mutation/root/commit ProofSize, independently sound same-domain K and coherent production source/fees/identity/Wasm acceptance. Either resource axis may be investigated separately under a new bounded falsifiable question; production prices are not prerequisites for every diagnostic.
