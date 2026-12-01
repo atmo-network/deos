@@ -8880,6 +8880,12 @@ This is a property of the candidate's declared fixed envelope, not of the worker
 
 Green `c8b880077d3d485f1786091b6b26f50466412668` / tree `dbc59f66e0f5e1b47f215831e8be7aebe639ad50`, `grouped::fixed_owner_composition_leaves_a_worker_cap_that_can_be_compared_with_admission` **1/1**; log `calibration-composition.log` SHA-256 `5f751f4a797a8110b443b1453af752f5ba3ec39b953a4a6e5a7f7d88d68926b9`.
 
+**The excess is attributable to two estimate-branch coefficients.** Attributing each declaration term on both axes on the candidate: maturity **1,373,087 B**, expiry **1,373,087 B**, terminal 52,030, successor 121,053, catch-up 40,351, pending 16,582. The two identical figures are not a coincidence: both equal `40,351 + n × coefficient` from the *estimate* branch of the weight file (2 × 666,368 and 512 × 2,603 respectively), so the fixed envelope inherits placeholder coefficients rather than the measured ones the same file records. Measured peaks for those owners are 294,000 B and 78,473 B, so the declaration exceeds measurement by roughly 4.7x and 17.5x.
+
+This also bounds what re-qualification can buy. Replacing those coefficients with the measured ones removes about **2.67 MB** of declared proof and leaves a worker residual near **810 KB**, which permits about **8** references per turn — still under the 11-per-block admission screen. The binding owner is therefore not the coefficient but the enclosure's own worst case: charging an 79,874 B archive body on every visited receipt. A turn bounded to one receipt would charge that body once and change the verdict far more than any coefficient, which is the next experiment.
+
+Green `7ac9022713e364535d6abfb6ae6f464bb4ea1beb` / tree `b4eeab4dd4585f362d2dc4791a623768de055fc8`, `grouped::every_governance_declaration_term_is_attributed_on_both_axes` **1/1**; log `calibration-declaration-terms.log` `12b28691d3bc69d203fd0fb86cf656cd7b9b753f7351f5e9b07907a37b417b16`.
+
 ## Remaining Qualification
 
 The useful gain is a working corrected-source observation method and clearer resource ownership, not accepted budgets. Remaining prerequisites are a concrete target-host RefTime/error model, complete legal state/presence/mutation/root/commit ProofSize, independently sound same-domain K and coherent production source/fees/identity/Wasm acceptance. Either resource axis may be investigated separately under a new bounded falsifiable question; production prices are not prerequisites for every diagnostic.
