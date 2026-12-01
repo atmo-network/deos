@@ -8626,6 +8626,16 @@ Measured on an adversarial population of 16 siblings per map, the turn costs 2,3
 
 Native locked `try-runtime` `retirement_slices::frontier::bound::` **1/1**; log `governance-envelope-checkpoint/retirement-bound.log` SHA-256 `39aa7b50d4b5fff35cbd7429ce3ce3f185447da8c34fbeb52452dab0bea0d86b`, adapter `a33132fe24bad919a19ad9a4d92829cca4be38e6a3c5db54aa25067cb01ab0ac`. This changes a research enclosure only; no production declaration, admission rule or guarantee moved.
 
+## Governance Frontier Enclosure And Zero Room
+
+The four-page frontier re-derived under the same trie rules costs **269,740 B** instead of the conditional 1,013,404 B, a 3.8× tightening with no loss of soundness: six maps with shared single-child prefix chains, four receipts, four pages, four slots, four cold archives, and one sorted-sibling allowance per removal.
+
+That improvement does not yet buy throughput, because composition fails earlier than the portion. In the same harness the declared fixed envelope is **4,482,272 B** and the Governance share alone is **2,924,160 B**, while the normative system quarter is **2,621,440 B**. Governance's existing fixed declaration therefore exceeds the whole quarter by 302,720 B before any retirement work is added, so `room_for_portions = 0` and no portion size, however cheap, can retire anything inside the quarter. This is the same recorded nonconformance the resource-meter identity pins at its own defaults (2,988,132 B against 2,621,440 B); the harness value differs because the declaration is composed from mutable test statics, so the identity owns the exact figure and this probe owns only the sign of the excess.
+
+The consequence for the retirement question is precise: the `7:4` deficit is not closable by making retirement cheaper, because the quarter is already over-subscribed by work that has nothing to do with retirement. The next lever is the same direction the owner chose — cheaper sound declarations — applied to the fixed owners themselves, starting with whichever component dominates the 2,924,160 B Governance share.
+
+Native locked `try-runtime` `retirement_slices::frontier::bound::` **2/2**; log `governance-envelope-checkpoint/retirement-frontier-bound.log` SHA-256 `80ddbf5855571b3baa33ff1bd604847d68849d295b3a1b8ef5dfdce1d95d0be7`, adapter `febab6e429b8dececcbe00d65e812273121c2f7bc539786f74c8a3b2b93bcf3c`. No production declaration changed.
+
 ## Remaining Qualification
 
 The useful gain is a working corrected-source observation method and clearer resource ownership, not accepted budgets. Remaining prerequisites are a concrete target-host RefTime/error model, complete legal state/presence/mutation/root/commit ProofSize, independently sound same-domain K and coherent production source/fees/identity/Wasm acceptance. Either resource axis may be investigated separately under a new bounded falsifiable question; production prices are not prerequisites for every diagnostic.
