@@ -1,0 +1,68 @@
+--- a/polkadot/runtime/parachains/src/dmp.rs
++++ b/polkadot/runtime/parachains/src/dmp.rs
+@@ -77,0 +78,5 @@
++// Controlled fresh-relay profile; not a new default for other destinations.
++pub(crate) const BOUNDED_DMP_DESTINATION: u32 = 2000;
++const BOUNDED_DMP_BODY_BYTES: usize = 105_467;
++const BOUNDED_DMP_DEPTH: u32 = 33;
++
+@@ -274,2 +279,4 @@
+-		let serialized_len = msg.len() as u32;
+-		if serialized_len > config.max_downward_message_size {
++		let bounded = u32::from(*para) == BOUNDED_DMP_DESTINATION;
++		if msg.len() > config.max_downward_message_size as usize ||
++			(bounded && (msg.is_empty() || msg.len() > BOUNDED_DMP_BODY_BYTES))
++		{
+@@ -280 +287,4 @@
+-		if Self::dmq_length(*para) > Self::dmq_max_length(config.max_downward_message_size) {
++		let old_len = Self::dmq_length(*para);
++		if (bounded && old_len >= BOUNDED_DMP_DEPTH) ||
++			old_len > Self::dmq_max_length(config.max_downward_message_size)
++		{
+--- a/polkadot/runtime/parachains/src/hrmp.rs
++++ b/polkadot/runtime/parachains/src/hrmp.rs
+@@ -370,0 +371,2 @@
++		/// The required notification was not accepted by the bounded destination.
++		NotificationNotQueued,
+@@ -1442,0 +1445 @@
++	#[frame_support::transactional]
+@@ -1523 +1526 @@
+-		);
++		)?;
+@@ -1531,0 +1535 @@
++	#[frame_support::transactional]
+@@ -1573 +1577 @@
+-		);
++		)?;
+@@ -1608 +1612,2 @@
+-	fn close_channel(origin: ParaId, channel_id: HrmpChannelId) -> Result<(), Error<T>> {
++	#[frame_support::transactional]
++	fn close_channel(origin: ParaId, channel_id: HrmpChannelId) -> DispatchResult {
+@@ -1643 +1648 @@
+-		);
++		)?;
+@@ -1897 +1902 @@
+-	) {
++	) -> Result<(), Error<T>> {
+@@ -1902,3 +1907,5 @@
+-		if let Err(dmp::QueueDownwardMessageError::ExceedsMaxMessageSize) =
+-			dmp::Pallet::<T>::queue_downward_message(&config, dest, notification_bytes)
+-		{
++		let result = dmp::Pallet::<T>::queue_downward_message(config, dest, notification_bytes);
++		if u32::from(dest) == dmp::BOUNDED_DMP_DESTINATION {
++			return result.map_err(|_| Error::<T>::NotificationNotQueued)
++		}
++		if let Err(dmp::QueueDownwardMessageError::ExceedsMaxMessageSize) = result {
+@@ -1912,0 +1920 @@
++		Ok(())
+--- a/polkadot/runtime/parachains/src/dmp/inbound_downward_queue.rs
++++ b/polkadot/runtime/parachains/src/dmp/inbound_downward_queue.rs
+@@ -47 +47 @@
+-	pub fn push_back(
++	pub(super) fn push_back(
+@@ -57 +57 @@
+-	pub fn push_back_inbound(
++	pub(super) fn push_back_inbound(
+@@ -71 +71 @@
+-	pub fn push_back_inbound_v1(
++	pub(super) fn push_back_inbound_v1(

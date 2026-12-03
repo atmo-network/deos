@@ -1,0 +1,303 @@
+//! Native entry-path checks for the patched relay Runtime, not a mock DMP receiver.
+use codec::{DecodeAll, Encode};
+use frame_support::{assert_ok, traits::BuildGenesisConfig};
+use polkadot_primitives::{well_known_keys, Hash, HeadData, HrmpChannelId, Id, ValidationCode};
+use polkadot_runtime_parachains::{configuration, dmp, origin, paras};
+use rococo_runtime::{
+  xcm_config::XcmRouter, Dmp, Hrmp, ParasSudoWrapper, Runtime, RuntimeOrigin, System, XcmPallet,
+};
+use sp_runtime::{
+  traits::{BlakeTwo256, Hash as _},
+  StateVersion,
+};
+use xcm::{latest::prelude::*, VersionedXcm};
+
+const DEST: u32 = 2000;
+const PEER: u32 = 1000;
+const MAX: usize = 105_467;
+const DEPTH: usize = 33;
+type Queue = dmp::inbound_downward_queue::InboundDownwardQueue<Runtime>;
+
+fn run(test: impl FnOnce()) {
+  sp_io::TestExternalities::default().execute_with(|| {
+    System::set_block_number(1);
+    let mut cfg = configuration::ActiveConfig::<Runtime>::get();
+    // Looser host cap: the positive and negative endpoints must use the profile check.
+    cfg.max_downward_message_size = 1 << 20;
+    cfg.hrmp_max_parachain_inbound_channels = 4;
+    cfg.hrmp_max_parachain_outbound_channels = 4;
+    cfg.hrmp_channel_max_capacity = 8;
+    cfg.hrmp_channel_max_message_size = 65536;
+    cfg.hrmp_channel_max_total_size = 8192;
+    configuration::ActiveConfig::<Runtime>::put(cfg);
+    paras::GenesisConfig::<Runtime> {
+      paras: [DEST, PEER]
+        .into_iter()
+        .map(|n| {
+          (
+            n.into(),
+            paras::ParaGenesisArgs {
+              genesis_head: HeadData(vec![1]),
+              validation_code: ValidationCode(vec![1]),
+              para_kind: paras::ParaKind::Parathread,
+            },
+          )
+        })
+        .collect(),
+      ..Default::default()
+    }
+    .build();
+    for n in [DEST, PEER] {
+      assert_ok!(XcmPallet::force_xcm_version(
+        RuntimeOrigin::root(),
+        Box::new(Location::new(0, [Parachain(n)])),
+        xcm::latest::VERSION
+      ));
+    }
+    assert_eq!(snapshot(), (vec![], Hash::default()));
+    test();
+  });
+}
+
+type QueueSnapshot = (Vec<(u32, Vec<u8>)>, Hash);
+
+fn snapshot() -> QueueSnapshot {
+  destination_snapshot(DEST)
+}
+fn destination_snapshot(id: u32) -> QueueSnapshot {
+  let dest = Id::from(id);
+  let msgs: Vec<_> = Dmp::dmq_contents_do_not_call_in_consensus(dest)
+    .into_iter()
+    .map(|m| (m.sent_at, m.msg))
+    .collect();
+  assert_eq!(Queue::len(dest).unwrap_or_default(), msgs.len() as u64);
+  let head = sp_io::storage::get(&well_known_keys::dmq_mqc_head(dest))
+    .map(|v| Hash::decode_all(&mut &v[..]).unwrap())
+    .unwrap_or_default();
+  (msgs, head)
+}
+fn raw(body: Vec<u8>) -> bool {
+  Dmp::queue_downward_message(
+    &configuration::ActiveConfig::<Runtime>::get(),
+    DEST.into(),
+    body,
+  )
+  .is_ok()
+}
+fn exact_body(size: usize) -> Xcm<()> {
+  let make = |n| {
+    Xcm(vec![
+      ExpectPallet {
+        index: 0,
+        name: vec![b'x'; n],
+        module_name: vec![],
+        crate_major: 0,
+        min_crate_minor: 0,
+      },
+      SetTopic([42; 32]),
+    ])
+  };
+  let n = size - 128;
+  let overhead = VersionedXcm::from(make(n)).encoded_size() - n;
+  let body = make(size - overhead);
+  let encoded = VersionedXcm::from(body.clone());
+  assert_eq!(encoded.encoded_size(), size);
+  assert!(encoded.check_is_decodable().is_ok());
+  body
+}
+fn assert_append(expected: &[u8], send: impl FnOnce() -> bool) {
+  let (mut contents, head) = snapshot();
+  assert!(send());
+  let updated = BlakeTwo256::hash_of(&(
+    head,
+    System::block_number(),
+    BlakeTwo256::hash_of(&expected),
+  ));
+  contents.push((System::block_number(), expected.to_vec()));
+  assert_eq!(snapshot(), (contents, updated));
+}
+fn assert_refusal(send: impl FnOnce() -> bool) {
+  let before = snapshot();
+  let root = sp_io::storage::root(StateVersion::V1);
+  assert!(!send());
+  assert_eq!(snapshot(), before);
+  assert_eq!(sp_io::storage::root(StateVersion::V1), root);
+}
+fn fill_to(n: usize) {
+  for i in snapshot().0.len()..n {
+    let body = VersionedXcm::from(Xcm::<()>(vec![SetTopic([i as u8; 32])])).encode();
+    assert_append(&body, || raw(body.clone()));
+  }
+}
+fn free_one() {
+  let (mut before, head) = snapshot();
+  before.remove(0);
+  Queue::drop_front_n(DEST.into(), 1).expect("ordinary paged queue");
+  assert_eq!(snapshot(), (before, head));
+  System::set_block_number(System::block_number() + 1);
+}
+#[derive(Clone, Copy)]
+enum Path {
+  Direct,
+  Sudo,
+  Router,
+}
+impl Path {
+  fn send(self, body: Xcm<()>) -> bool {
+    match self {
+      Self::Direct => raw(VersionedXcm::from(body).encode()),
+      Self::Sudo => ParasSudoWrapper::sudo_queue_downward_xcm(
+        RuntimeOrigin::root(),
+        DEST.into(),
+        Box::new(VersionedXcm::from(body)),
+      )
+      .is_ok(),
+      Self::Router => XcmRouter::validate(
+        &mut Some(Location::new(0, [Parachain(DEST)])),
+        &mut Some(body),
+      )
+      .and_then(|(ticket, _)| XcmRouter::deliver(ticket))
+      .is_ok(),
+    }
+  }
+}
+#[test]
+fn full_width_and_last_slot_are_inclusive_on_each_payload_path() {
+  for path in [Path::Direct, Path::Sudo, Path::Router] {
+    run(|| {
+      let too_large = exact_body(MAX + 1);
+      for _ in 0..2 {
+        assert_refusal(|| path.send(too_large.clone()));
+      }
+      let exact = exact_body(MAX);
+      let bytes = VersionedXcm::from(exact.clone()).encode();
+      assert_append(&bytes, || path.send(exact.clone()));
+      fill_to(DEPTH - 1);
+      // Both caps bind on the same invocation, and the 34th equal body stays unacknowledged.
+      assert_append(&bytes, || path.send(exact.clone()));
+      assert_refusal(|| path.send(exact.clone()));
+      free_one();
+      assert_append(&bytes, || path.send(exact));
+    });
+  }
+}
+#[test]
+fn router_ticket_rechecks_depth_at_delivery() {
+  run(|| {
+    fill_to(DEPTH - 1);
+    let msg = Xcm(vec![SetTopic([93; 32])]);
+    let bytes = VersionedXcm::from(msg.clone()).encode();
+    let (ticket, _) = XcmRouter::validate(
+      &mut Some(Location::new(0, [Parachain(DEST)])),
+      &mut Some(msg.clone()),
+    )
+    .unwrap();
+    fill_to(DEPTH);
+    assert_refusal(|| XcmRouter::deliver(ticket).is_ok());
+    free_one();
+    assert_append(&bytes, || Path::Router.send(msg));
+  });
+}
+
+#[derive(Clone, Copy)]
+enum Notification {
+  Open,
+  Accept,
+  Close,
+}
+impl Notification {
+  fn prepare(self) {
+    if !matches!(self, Self::Open) {
+      assert_ok!(Hrmp::init_open_channel(DEST.into(), PEER.into(), 8, 65536));
+    }
+    if matches!(self, Self::Close) {
+      assert_ok!(Hrmp::accept_open_channel(PEER.into(), DEST.into()));
+      assert_ok!(Hrmp::force_process_hrmp_open(RuntimeOrigin::root(), 1));
+    }
+  }
+  fn send(self) -> bool {
+    let peer = RuntimeOrigin::from(origin::Origin::Parachain(PEER.into()));
+    match self {
+      Self::Open => Hrmp::hrmp_init_open_channel(peer, DEST.into(), 8, 65536),
+      Self::Accept => Hrmp::hrmp_accept_open_channel(peer, DEST.into()),
+      Self::Close => Hrmp::hrmp_close_channel(
+        peer,
+        HrmpChannelId {
+          sender: DEST.into(),
+          recipient: PEER.into(),
+        },
+      ),
+    }
+    .is_ok()
+  }
+  fn body(self) -> Vec<u8> {
+    let instruction = match self {
+      Self::Open => HrmpNewChannelOpenRequest {
+        sender: PEER,
+        max_capacity: 8,
+        max_message_size: 65536,
+      },
+      Self::Accept => HrmpChannelAccepted { recipient: PEER },
+      Self::Close => HrmpChannelClosing {
+        initiator: PEER,
+        sender: DEST,
+        recipient: PEER,
+      },
+    };
+    VersionedXcm::from(Xcm::<()>(vec![instruction])).encode()
+  }
+}
+// First notification goes to the peer; refusal of the second must roll back BOTH destinations.
+#[test]
+fn compound_notification_refusal_keeps_both_histories_retryable() {
+  run(|| {
+    let send = || {
+      ParasSudoWrapper::sudo_establish_hrmp_channel(
+        RuntimeOrigin::root(),
+        DEST.into(),
+        PEER.into(),
+        8,
+        65536,
+      )
+      .is_ok()
+    };
+    fill_to(DEPTH);
+    let (mut peer, old_head) = destination_snapshot(PEER);
+    assert_refusal(send);
+    assert_eq!(destination_snapshot(PEER), (peer.clone(), old_head));
+    free_one();
+    assert_append(&Notification::Accept.body(), send);
+    let note = VersionedXcm::from(Xcm::<()>(vec![HrmpNewChannelOpenRequest {
+      sender: DEST,
+      max_capacity: 8,
+      max_message_size: 65536,
+    }]))
+    .encode();
+    let expected_head = BlakeTwo256::hash_of(&(
+      old_head,
+      System::block_number(),
+      BlakeTwo256::hash_of(&note),
+    ));
+    peer.push((System::block_number(), note));
+    assert_eq!(destination_snapshot(PEER), (peer, expected_head));
+  });
+}
+
+#[test]
+fn system_notifications_roll_back_then_append_once_in_last_slot() {
+  for op in [
+    Notification::Open,
+    Notification::Accept,
+    Notification::Close,
+  ] {
+    run(|| {
+      op.prepare();
+      fill_to(DEPTH);
+      assert_refusal(|| op.send());
+      free_one();
+      assert_append(&op.body(), || op.send());
+      // Retrying the committed lifecycle transition must not duplicate its notification.
+      assert_refusal(|| op.send());
+    });
+  }
+}
