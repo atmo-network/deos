@@ -1,6 +1,9 @@
 //! Conditional wire/link frontier, not a physical Weight or an all-relay-proof bound.
 use super::*;
 
+#[path = "dmp_admission.rs"]
+mod dmp_admission;
+
 // rococo-local's unchanged 1 MiB DMP setting. can_queue_downward_message tests old length
 // with `>` (not `>=`), so ordinary sequential enqueues from empty can reach threshold + 1.
 const RELAY_BODY: usize = 1 << 20;
@@ -113,6 +116,8 @@ fn wide_predecessor_and_current_snapshot_replay_the_two_wire_link_corners() {
     // other Basic fields' widths and every wrapper must actually match, not just channel count.
     let call = xt.function.encoded_size();
     let extra = xt.encoded_size() - wire;
+    let deficit = (xt.encoded_size() as u64).checked_sub(dmp_admission::residue().proof_size());
+    assert_eq!(deficit, Some(if f == short { 619_117 } else { 679_243 }));
     assert_eq!(
       (call - wire, extra, data.relay_chain_state.encoded_size()),
       (2_239, 2_244, 1_928)
