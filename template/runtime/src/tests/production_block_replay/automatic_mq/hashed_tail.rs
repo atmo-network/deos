@@ -2,6 +2,9 @@
 use super::*;
 use cumulus_primitives_parachain_inherent::HashedMessage;
 
+#[path = "dmp_frontier.rs"]
+mod dmp_frontier;
+
 fn sized_message(index: u8, bytes: usize) -> InboundDownwardMessage {
   // Ordinary typed XCM. The uninvoked error handler carries inert bytes; no runtime call or padding after SCALE.
   let encode = |n| {
