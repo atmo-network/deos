@@ -110,6 +110,21 @@ impl FormationDomain {
       entries: polkadot_sdk::sp_core::MAX_POSSIBLE_ALLOCATION as usize / body_bytes + 1,
     }
   }
+  // Prospective relay formation rule for the empty-genesis model only. A refusal returns
+  // the original body before changing either queue or head; this is not stock relay code.
+  fn try_append(
+    self,
+    queue: &mut std::collections::VecDeque<InboundDownwardMessage>,
+    head: &mut MessageQueueChain,
+    body: InboundDownwardMessage,
+  ) -> Result<(), InboundDownwardMessage> {
+    if queue.len() >= self.entries || !(1..=self.body_bytes).contains(&body.msg.len()) {
+      return Err(body);
+    }
+    head.extend_downward(&body);
+    queue.push_back(body);
+    Ok(())
+  }
   // Only the synthetic FIFO generator jointly constrains sizes and queued count this way.
   fn fixture(body_bytes: usize) -> Self {
     Self {
@@ -194,6 +209,18 @@ fn stock_relay_formation_does_not_authorize_the_narrow_fifo_promise() {
   let lowered = FormationDomain::unchanged_ordinary_relay(m);
   assert_eq!((stock.body_bytes, stock.entries), (1_048_576, 33));
   assert_eq!((lowered.body_bytes, lowered.entries), (105_467, 319));
+  // floor(A/B)+1 <= COUNT iff B > A/COUNT for positive integral body cap B.
+  let least_body_for_depth = polkadot_sdk::sp_core::MAX_POSSIBLE_ALLOCATION as usize / COUNT + 1;
+  assert_eq!(least_body_for_depth, 1_016_801);
+  assert!(m < least_body_for_depth);
+  assert_eq!(
+    FormationDomain::unchanged_ordinary_relay(least_body_for_depth - 1).entries,
+    COUNT + 1
+  );
+  assert_eq!(
+    FormationDomain::unchanged_ordinary_relay(least_body_for_depth).entries,
+    COUNT
+  );
   // Even free non-wire work would not repair the missing formation invariant. No receipt,
   // mutation, oversized input or stock block execution is needed for the negative result.
   let rule = TrialRule {
@@ -222,10 +249,11 @@ fn narrowed_count_hands_off_each_due_head_while_new_bodies_arrive() {
   // Exact synthetic edge for the custody exercise only. No physical cost is inferred from it.
   let room = residue();
   let wire = Weight::from_parts(0, envelope(1, m) as u64);
+  let domain = FormationDomain::fixture(m);
   let rule = TrialRule {
     slots: 1,
     max_body: m,
-    formation: Some(FormationDomain::fixture(m)),
+    formation: Some(domain),
     room,
     nonwire: room.checked_sub(&wire),
   };
@@ -234,15 +262,31 @@ fn narrowed_count_hands_off_each_due_head_while_new_bodies_arrive() {
     packet.sent_at = 2 + i.saturating_sub(COUNT - 1) as u32;
     packet
   };
-  let mut queue: std::collections::VecDeque<_> = (0..COUNT).map(message).collect();
+  let mut queue = std::collections::VecDeque::new();
   let mut relay = MessageQueueChain::default();
-  for v in &queue {
-    relay.extend_downward(v);
+  let mut over = message(0);
+  over.msg.push(0); // opaque formation check only; never dispatched
+  let refused = domain
+    .try_append(&mut queue, &mut relay, over.clone())
+    .unwrap_err();
+  assert_eq!(refused, over);
+  assert!(queue.is_empty());
+  assert_eq!(relay.head(), MessageQueueChain::default().head());
+  for v in (0..COUNT).map(message) {
+    domain.try_append(&mut queue, &mut relay, v).unwrap();
   }
   let mut delivered = MessageQueueChain::default();
   TestExternalities::new(reference_genesis_storage(&[])).execute_with(|| {
     for turn in 0..=COUNT {
       assert_eq!(queue.len(), COUNT);
+      let old_head = relay.head();
+      let fresh = message(COUNT + turn);
+      let retry = domain
+        .try_append(&mut queue, &mut relay, fresh.clone())
+        .unwrap_err();
+      assert_eq!(retry, fresh);
+      assert_eq!(queue.len(), COUNT);
+      assert_eq!(relay.head(), old_head);
       let call = split(queue.make_contiguous(), rule).unwrap();
       if turn == 0 {
         assert_eq!(OTHER + call.encoded_size(), envelope(1, m));
@@ -280,9 +324,7 @@ fn narrowed_count_hands_off_each_due_head_while_new_bodies_arrive() {
       // Only a successful handoff releases relay ownership. All suffix bodies remain relay-owned.
       delivered = next;
       assert_eq!(queue.pop_front().unwrap(), full[0]);
-      let fresh = message(COUNT + turn);
-      relay.extend_downward(&fresh);
-      queue.push_back(fresh);
+      domain.try_append(&mut queue, &mut relay, retry).unwrap();
     }
   });
   assert_eq!(queue.front(), Some(&message(COUNT + 1)));
