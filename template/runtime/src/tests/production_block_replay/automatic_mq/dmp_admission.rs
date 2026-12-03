@@ -64,6 +64,7 @@ fn screen_one_funded_fifo_head_before_pricing_or_replay() {
   let rule = TrialRule {
     slots: 1,
     max_body: m,
+    formation: Some(FormationDomain::fixture(m)),
     room: after,
     nonwire: Some(edge),
   };
@@ -95,17 +96,46 @@ fn screen_one_funded_fifo_head_before_pricing_or_replay() {
 
 // A shared fixed count is checkable from the compressed call. A maximal byte-greedy prefix
 // depending on the length of the next opaque hash is not. k=1 is a progress probe, not a limit.
+// Test premises about ALL queued bodies, not fields supplied by the block author. A lower
+// current cap alone does not establish these for bodies retained from an earlier configuration.
+#[derive(Clone, Copy)]
+struct FormationDomain {
+  body_bytes: usize,
+  entries: usize,
+}
+impl FormationDomain {
+  fn unchanged_ordinary_relay(body_bytes: usize) -> Self {
+    Self {
+      body_bytes,
+      entries: polkadot_sdk::sp_core::MAX_POSSIBLE_ALLOCATION as usize / body_bytes + 1,
+    }
+  }
+  // Only the synthetic FIFO generator jointly constrains sizes and queued count this way.
+  fn fixture(body_bytes: usize) -> Self {
+    Self {
+      body_bytes,
+      entries: COUNT,
+    }
+  }
+}
+
 #[derive(Clone, Copy)]
 struct TrialRule {
   slots: usize,
   max_body: usize,
+  formation: Option<FormationDomain>,
   room: Weight,
   // Complete assumed parent-bound non-wire cost for this slot count, not a measured price.
   nonwire: Option<Weight>,
 }
 impl TrialRule {
   fn count_for(self, n: usize) -> Option<usize> {
-    if n > COUNT || !(1..=COUNT).contains(&self.slots) {
+    let formed = self.formation?;
+    if formed.body_bytes > self.max_body
+      || formed.entries > COUNT
+      || n > formed.entries
+      || !(1..=COUNT).contains(&self.slots)
+    {
       return None;
     }
     let quote = self.nonwire?.checked_add(&Weight::from_parts(
@@ -158,6 +188,35 @@ fn check(
 }
 
 #[test]
+fn stock_relay_formation_does_not_authorize_the_narrow_fifo_promise() {
+  let m = polkadot_sdk::pallet_message_queue::MaxMessageLenOf::<Runtime>::get() as usize;
+  let stock = FormationDomain::unchanged_ordinary_relay(RELAY_BODY);
+  let lowered = FormationDomain::unchanged_ordinary_relay(m);
+  assert_eq!((stock.body_bytes, stock.entries), (1_048_576, 33));
+  assert_eq!((lowered.body_bytes, lowered.entries), (105_467, 319));
+  // Even free non-wire work would not repair the missing formation invariant. No receipt,
+  // mutation, oversized input or stock block execution is needed for the negative result.
+  let rule = TrialRule {
+    slots: 1,
+    max_body: m,
+    formation: None,
+    room: residue(),
+    nonwire: Some(Weight::zero()),
+  };
+  for formation in [None, Some(stock), Some(lowered)] {
+    assert_eq!(TrialRule { formation, ..rule }.count_for(2), None);
+  }
+  assert_eq!(
+    TrialRule {
+      formation: Some(FormationDomain::fixture(m)),
+      ..rule
+    }
+    .count_for(2),
+    Some(1)
+  );
+}
+
+#[test]
 fn narrowed_count_hands_off_each_due_head_while_new_bodies_arrive() {
   let m = polkadot_sdk::pallet_message_queue::MaxMessageLenOf::<Runtime>::get() as usize;
   // Exact synthetic edge for the custody exercise only. No physical cost is inferred from it.
@@ -166,6 +225,7 @@ fn narrowed_count_hands_off_each_due_head_while_new_bodies_arrive() {
   let rule = TrialRule {
     slots: 1,
     max_body: m,
+    formation: Some(FormationDomain::fixture(m)),
     room,
     nonwire: room.checked_sub(&wire),
   };
