@@ -13,7 +13,8 @@ case ${1:-} in -h|--help) usage; exit 0;; esac
 repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)
 wasm=$(realpath "$1"); output=$(realpath -m "$2")
 [[ -d $(dirname "$output") ]] || { echo 'Missing output parent' >&2; exit 2; }
-sha=e891b57f255ea3643c24317bdf636deb34c91ebd4e4ee0c398de51eaf5639461
+source "$repo/template/tools/deos-bounded-dmp/_profile.sh"
+sha=$profile_wasm_sha
 printf '%s  %s\n' "$sha" "$wasm" | sha256sum --check
 bin=${DEOS_BINARY_DIR:-$repo/bin}/polkadot
 "$repo/scripts/01-download-binaries.sh" --check --only polkadot >/dev/null
