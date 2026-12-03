@@ -121,6 +121,10 @@ mod transfer_baseline;
 mod native_parked_history;
 
 #[cfg(not(feature = "runtime-benchmarks"))]
+#[path = "production_block_replay/automatic_mq.rs"]
+mod automatic_mq;
+
+#[cfg(not(feature = "runtime-benchmarks"))]
 #[path = "production_block_replay/meter_attribution.rs"]
 pub(crate) mod meter_attribution;
 
