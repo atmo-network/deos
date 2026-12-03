@@ -11,30 +11,28 @@ use polkadot_sdk::{
   staging_xcm_executor::traits::WeightBounds,
 };
 
-#[test]
-fn ready_parent_and_paid_sibling_execute_at_stock_mq_budget() {
-  type W = <Runtime as Config>::WeightInfo;
-  type Weigher = <Runtime as polkadot_sdk::pallet_xcm::Config>::Weigher;
-  let signer = polkadot_sdk::sp_keyring::Sr25519Keyring::Alice.pair();
-  let bob = polkadot_sdk::sp_keyring::Sr25519Keyring::Bob.to_account_id();
-  let para = ParaId::from(1000u32);
-  let sibling = AggregateMessageOrigin::Sibling(para);
-  let amount = 10_000 * crate::EXISTENTIAL_DEPOSIT;
-  let mut topic = [0; 32];
-  topic[..4].copy_from_slice(&1000u32.to_le_bytes());
-  topic[4] = 1;
-  let mut parent_program = Xcm::<RuntimeCall>(vec![
+#[path = "automatic_mq/channel_snapshot.rs"]
+mod channel_snapshot;
+
+fn subscription(query_id: u64) -> Xcm<RuntimeCall> {
+  Xcm::<RuntimeCall>(vec![
     UnpaidExecution {
       weight_limit: Unlimited,
       check_origin: None,
     },
     SubscribeVersion {
-      query_id: 1,
+      query_id,
       max_response_weight: Weight::zero(),
     },
     UnsubscribeVersion,
-  ]);
-  let mut paid = Xcm::<RuntimeCall>(vec![
+  ])
+}
+
+fn paid_transfer(amount: crate::Balance, bob: &crate::AccountId) -> ([u8; 32], Xcm<RuntimeCall>) {
+  let mut topic = [0; 32];
+  topic[..4].copy_from_slice(&1000u32.to_le_bytes());
+  topic[4] = 1;
+  let paid = Xcm::<RuntimeCall>(vec![
     WithdrawAsset((Here, amount).into()),
     BuyExecution {
       fees: (Here, amount).into(),
@@ -53,6 +51,20 @@ fn ready_parent_and_paid_sibling_execute_at_stock_mq_budget() {
     },
     SetTopic(topic),
   ]);
+  (topic, paid)
+}
+
+#[test]
+fn ready_parent_and_paid_sibling_execute_at_stock_mq_budget() {
+  type W = <Runtime as Config>::WeightInfo;
+  type Weigher = <Runtime as polkadot_sdk::pallet_xcm::Config>::Weigher;
+  let signer = polkadot_sdk::sp_keyring::Sr25519Keyring::Alice.pair();
+  let bob = polkadot_sdk::sp_keyring::Sr25519Keyring::Bob.to_account_id();
+  let para = ParaId::from(1000u32);
+  let sibling = AggregateMessageOrigin::Sibling(para);
+  let amount = 10_000 * crate::EXISTENTIAL_DEPOSIT;
+  let mut parent_program = subscription(1);
+  let (topic, mut paid) = paid_transfer(amount, &bob);
   // MQ53 deducts this control before classifying an individual message as automatic.
   let control = W::bump_service_head()
     + W::service_queue_base()

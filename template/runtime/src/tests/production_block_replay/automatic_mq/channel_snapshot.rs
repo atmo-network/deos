@@ -1,0 +1,362 @@
+//! Matched context admission control, not a reference-host tariff.
+use super::*;
+use polkadot_sdk::{
+  cumulus_pallet_parachain_system as parachain_system,
+  cumulus_pallet_xcmp_queue::WeightInfoExt,
+  cumulus_primitives_core::{InboundHrmpMessage, XcmpMessageFormat},
+  frame_support::traits::BatchFootprint,
+  sp_block_builder::runtime_decl_for_block_builder::BlockBuilder,
+  sp_runtime::StateVersion,
+};
+
+#[derive(Clone, Default)]
+struct RelayQueues {
+  downward: MessageQueueChain,
+  horizontal: MessageQueueChain,
+}
+
+fn dmp(number: u32) -> InboundDownwardMessage {
+  let program = subscription(number.into());
+  InboundDownwardMessage {
+    sent_at: number,
+    msg: VersionedXcm::from(program).encode(),
+  }
+}
+
+fn id(message: &InboundDownwardMessage) -> [u8; 32] {
+  polkadot_sdk::sp_io::hashing::blake2_256(&message.msg)
+}
+
+fn context_with_messages(
+  parent: &Header,
+  number: u32,
+  downward: bool,
+  sibling_body: Option<&[u8]>,
+  queues: &mut RelayQueues,
+  idle_peers: &[u32],
+) -> InherentData {
+  let mut data = inherent_data_for(parent, number);
+  let mut context = data
+    .get_data::<ParachainInherentData>(&INHERENT_IDENTIFIER)
+    .unwrap()
+    .unwrap();
+  if downward {
+    let message = dmp(number);
+    queues.downward.extend_downward(&message);
+    context.downward_messages.push(message);
+  }
+  let sender = ParaId::from(1000u32);
+  if let Some(body) = sibling_body {
+    let mut wire = XcmpMessageFormat::ConcatenatedOpaqueVersionedXcm.encode();
+    wire.extend(body.encode());
+    let message = InboundHrmpMessage {
+      sent_at: number,
+      data: wire,
+    };
+    queues.horizontal.extend_hrmp(&message);
+    context.horizontal_messages.insert(sender, vec![message]);
+  }
+  let mut builder = RelayStateSproofBuilder {
+    para_id: crate::PARACHAIN_ID.into(),
+    current_slot: u64::from(number).into(),
+    included_para_head: Some(context.validation_data.parent_head.clone()),
+    dmq_mqc_head: Some(queues.downward.head()),
+    ..Default::default()
+  };
+  let channel = builder.upsert_inbound_channel(sender);
+  channel.mqc_head = Some(queues.horizontal.head());
+  channel.max_message_size = 65_536;
+  builder.upsert_outbound_channel(sender);
+  for &id in idle_peers {
+    let peer = ParaId::from(id);
+    assert_ne!(peer, sender);
+    // Distinct relay keys in each direction, no message or queue head on either.
+    for inbound in [true, false] {
+      let channel = if inbound {
+        builder.upsert_inbound_channel(peer)
+      } else {
+        builder.upsert_outbound_channel(peer)
+      };
+      channel.max_capacity = 8;
+      channel.max_total_size = 8192;
+      channel.max_message_size = 65_536;
+    }
+  }
+  let (root, proof) = builder.into_state_root_and_proof();
+  context.validation_data.relay_parent_storage_root = root;
+  context.relay_chain_state = proof;
+  data.replace_data(INHERENT_IDENTIFIER, &context);
+  data
+}
+
+#[test]
+fn relay_channel_snapshot_varies_independently_of_inbound_messages() {
+  type X = <Runtime as polkadot_sdk::cumulus_pallet_xcmp_queue::Config>::WeightInfo;
+  let signer = polkadot_sdk::sp_keyring::Sr25519Keyring::Alice.pair();
+  let alice = crate::AccountId::from(signer.public());
+  let bob = polkadot_sdk::sp_keyring::Sr25519Keyring::Bob.to_account_id();
+  let para = ParaId::from(1000u32);
+  let amount = 10_000 * crate::EXISTENTIAL_DEPOSIT;
+  let (topic, program) = paid_transfer(amount, &bob);
+  let body = VersionedXcm::from(program).encode();
+  // Only horizontal *ingress* gets the existing cold singleton quote. Without it stock
+  // can advance the head without an MQ entry. Old MQ service and its processor are stock.
+  let ingress = X::uncached_enqueue_xcmp_messages()
+    + X::enqueue_xcmp_messages(
+      0,
+      &BatchFootprint {
+        msgs_count: 1,
+        size_in_bytes: body.len().try_into().unwrap(),
+        new_pages_count: 1,
+      },
+      false,
+    );
+  let genesis = TestExternalities::new(reference_genesis_storage(&[])).execute_with(|| {
+    let sovereign: crate::AccountId = Sibling::from(para).into_account_truncating();
+    assert_ok!(Balances::transfer_keep_alive(
+      RuntimeOrigin::signed(alice),
+      MultiAddress::Id(sovereign),
+      2 * amount
+    ));
+    parachain_system::ReservedXcmpWeightOverride::<Runtime>::put(ingress);
+    current_top_storage()
+  });
+  let author = |state, parent: &Header, n, data| {
+    author_complete_block_after_with_context(
+      state,
+      &[],
+      parent,
+      n,
+      UserDemand::ActorOnly,
+      &signer,
+      0,
+      &BTreeMap::new(),
+      &[],
+      data,
+    )
+  };
+  let ancestor = parent_header_for(genesis.clone(), &[], 0);
+  const WIDE: &[u32] = &[1001, 1002, 1003];
+  let mut all_messages = None;
+  for previous_idle in [&[][..], WIDE] {
+    let previous = 1 + previous_idle.len();
+    let mut queues = RelayQueues::default();
+    let old = author(
+      genesis.clone(),
+      &ancestor,
+      1,
+      context_with_messages(&ancestor, 1, true, None, &mut queues, previous_idle),
+    );
+    TestExternalities::new(old.post_state.clone()).execute_with(|| {
+      let stored = parachain_system::RelevantMessagingState::<Runtime>::get().unwrap();
+      assert_eq!(
+        (stored.ingress_channels.len(), stored.egress_channels.len()),
+        (previous, previous)
+      );
+    });
+    let baseline_queues = queues;
+    let mut shared_root = None;
+    let mut sizes = Vec::new();
+    let mut cells = Vec::new();
+    let run = |call| {
+      Executive::apply_extrinsic(call)
+        .expect("valid context extrinsic")
+        .expect("successful context dispatch");
+      polkadot_sdk::sp_io::storage::root(StateVersion::V1)
+    };
+
+    // rococo-local genesis permits four inbound and four outbound channels. Only 1000 sends.
+    for idle in [&[][..], WIDE] {
+      let open = 1 + idle.len();
+      let mut queues = baseline_queues.clone();
+      let data = context_with_messages(&old.block.header, 2, true, Some(&body), &mut queues, idle);
+      let authored = author(old.post_state.clone(), &old.block.header, 2, data);
+      assert_complete_block_replays_with_aura(&authored);
+      TestExternalities::new(authored.pre_state.clone()).execute_with(|| {
+        assert!(
+          <Runtime as BlockBuilder<Block>>::check_inherents(
+            authored.block.clone().into(),
+            authored.inherent_data.clone()
+          )
+          .ok()
+        );
+      });
+      let xt = &authored.block.extrinsics[0];
+      let RuntimeCall::ParachainSystem(parachain_system::Call::set_validation_data {
+        data,
+        inbound_messages_data,
+      }) = &xt.function
+      else {
+        panic!("context must be first")
+      };
+      let (down, down_hash) = inbound_messages_data.downward_messages.messages();
+      let (side, side_hash) = inbound_messages_data.horizontal_messages.messages();
+      assert_eq!(
+        (down.len(), down_hash.len(), side.len(), side_hash.len()),
+        (1, 0, 1, 0)
+      );
+      let mut prefix = TestExternalities::new(authored.pre_state.clone());
+      prefix.execute_with(|| {
+        Executive::initialize_block(&authored.block.header);
+        let processed: Vec<_> = System::events()
+          .into_iter()
+          .filter_map(|r| match r.event {
+            RuntimeEvent::MessageQueue(polkadot_sdk::pallet_message_queue::Event::Processed {
+              id,
+              origin,
+              success,
+              ..
+            }) => Some((id.0, origin, success)),
+            _ => None,
+          })
+          .collect();
+        assert_eq!(
+          processed,
+          vec![(id(&dmp(1)), AggregateMessageOrigin::Parent, true)]
+        );
+        assert!(parachain_system::ValidationData::<Runtime>::get().is_none());
+        for origin in [
+          AggregateMessageOrigin::Parent,
+          AggregateMessageOrigin::Sibling(para),
+        ] {
+          assert_eq!(crate::MessageQueue::footprint(origin).storage.count, 0);
+        }
+      });
+      prefix.commit_all().unwrap();
+      let (snapshot, parent_root) = prefix.into_raw_snapshot();
+      let messages = inbound_messages_data.encode();
+      assert_eq!(
+        all_messages.get_or_insert_with(|| messages.clone()),
+        &messages
+      );
+      assert_eq!(
+        *shared_root.get_or_insert(parent_root),
+        parent_root,
+        "unequal local prefixes"
+      );
+      sizes.push((xt.encoded_size(), data.relay_chain_state.encoded_size()));
+      let fresh =
+        || TestExternalities::from_raw_snapshot(snapshot.clone(), parent_root, StateVersion::V1);
+      // Author API runs after initialization; the validator checks the actual block from parent state.
+      // Compare exact bytes outside the measured apply, without priming its storage/proof recorder.
+      fresh().execute_with(|| {
+        let generated =
+          <Runtime as BlockBuilder<Block>>::inherent_extrinsics(authored.inherent_data.clone());
+        assert_eq!(generated[0].encode(), xt.encode());
+      });
+      let mut captured = fresh();
+      let (end, proof) = captured.execute_and_prove(|| run(xt.clone()));
+      let compact = proof.to_compact_proof::<BlakeTwo256>(parent_root).unwrap();
+      captured.commit_all().unwrap();
+      captured.execute_with(|| {
+        assert_eq!(
+          parachain_system::ValidationData::<Runtime>::get().unwrap(),
+          data.validation_data
+        );
+        assert_eq!(
+          parachain_system::RelayStateProof::<Runtime>::get().unwrap(),
+          data.relay_chain_state
+        );
+        assert_eq!(
+          parachain_system::LastDmqMqcHead::<Runtime>::get().head(),
+          queues.downward.head()
+        );
+        let snapshot = parachain_system::RelevantMessagingState::<Runtime>::get().unwrap();
+        let expected: Vec<_> = std::iter::once(para)
+          .chain(idle.iter().copied().map(ParaId::from))
+          .collect();
+        for channels in [&snapshot.ingress_channels, &snapshot.egress_channels] {
+          assert_eq!(
+            channels.iter().map(|(id, _)| *id).collect::<Vec<_>>(),
+            expected
+          );
+          for (_, channel) in channels.iter().skip(1) {
+            assert!(channel.mqc_head.is_none());
+            assert_eq!(channel.msg_count, 0);
+            assert_eq!(channel.max_capacity, 8);
+          }
+        }
+        for peer in expected.iter().skip(1) {
+          assert_eq!(
+            crate::MessageQueue::footprint(AggregateMessageOrigin::Sibling(*peer))
+              .storage
+              .count,
+            0
+          );
+        }
+        assert_eq!(
+          parachain_system::LastHrmpMqcHeads::<Runtime>::get()[&para].head(),
+          queues.horizontal.head()
+        );
+        for origin in [
+          AggregateMessageOrigin::Parent,
+          AggregateMessageOrigin::Sibling(para),
+        ] {
+          assert_eq!(crate::MessageQueue::footprint(origin).storage.count, 1);
+        }
+      });
+      println!(
+        "CONTEXT_BODY previous_each={previous} ingress_channels={open} egress_channels={open} senders=1 encoded={} relay_proof_encoded={} ingress={ingress:?} raw={} compact={} old_service_outside=true",
+        xt.encoded_size(),
+        data.relay_chain_state.encoded_size(),
+        proof.encoded_size(),
+        compact.encoded_size()
+      );
+      cells.push((open, snapshot, parent_root, xt.clone(), end));
+      let before = TestExternalities::new(authored.post_state.clone())
+        .execute_with(|| Balances::free_balance(&bob));
+      let final_block = author(
+        authored.post_state,
+        &authored.block.header,
+        3,
+        context_with_messages(&authored.block.header, 3, false, None, &mut queues, idle),
+      );
+      assert_complete_block_replays_with_aura(&final_block);
+      TestExternalities::new(final_block.post_state).execute_with(|| {
+        let mut done = Vec::new();
+        for r in System::events() {
+          if let RuntimeEvent::MessageQueue(
+            polkadot_sdk::pallet_message_queue::Event::Processed {
+              id,
+              origin,
+              success,
+              ..
+            },
+          ) = r.event
+          {
+            assert!(success);
+            done.push((origin, id.0));
+          }
+        }
+        assert_eq!(done.len(), 2);
+        assert!(done.contains(&(AggregateMessageOrigin::Parent, id(&dmp(2)))));
+        assert!(done.contains(&(AggregateMessageOrigin::Sibling(para), topic)));
+        assert!(Balances::free_balance(&bob) > before);
+      });
+    }
+    let [(xt_small, relay_small), (xt_wide, relay_wide)] = sizes[..] else {
+      unreachable!()
+    };
+    assert!(relay_wide > relay_small);
+    // In these matched operands the extra proof bytes are already inside the extrinsic.
+    assert_eq!(xt_wide - xt_small, relay_wide - relay_small);
+    // Fresh copies of the same local parent, one warmup per arm, then ABBA/BAAB.
+    for (i, arm) in [0, 1, 0, 1, 1, 0, 1, 0, 0, 1].into_iter().enumerate() {
+      let (open, snapshot, parent_root, xt, end) = &cells[arm];
+      let mut ext =
+        TestExternalities::from_raw_snapshot(snapshot.clone(), *parent_root, StateVersion::V1);
+      let call = xt.clone();
+      let start = std::time::Instant::now();
+      let actual = ext.execute_with(|| run(call));
+      ext.commit_all().unwrap();
+      let ns = start.elapsed().as_nanos();
+      assert_eq!(&actual, end);
+      if i >= 2 {
+        println!(
+          "CONTEXT_NATIVE previous_each={previous} open_each_direction={open} sample={} apply_root_memory_commit_ns={ns}",
+          i - 2
+        );
+      }
+    }
+  }
+}
