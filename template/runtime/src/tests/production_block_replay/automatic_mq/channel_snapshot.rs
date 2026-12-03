@@ -9,6 +9,9 @@ use polkadot_sdk::{
   sp_runtime::StateVersion,
 };
 
+#[path = "hashed_tail.rs"]
+mod hashed_tail;
+
 #[derive(Clone, Default)]
 struct RelayQueues {
   downward: MessageQueueChain,
@@ -30,7 +33,7 @@ fn id(message: &InboundDownwardMessage) -> [u8; 32] {
 fn context_with_messages(
   parent: &Header,
   number: u32,
-  downward: bool,
+  downward: Vec<InboundDownwardMessage>,
   sibling_body: Option<&[u8]>,
   queues: &mut RelayQueues,
   idle_peers: &[u32],
@@ -40,11 +43,10 @@ fn context_with_messages(
     .get_data::<ParachainInherentData>(&INHERENT_IDENTIFIER)
     .unwrap()
     .unwrap();
-  if downward {
-    let message = dmp(number);
-    queues.downward.extend_downward(&message);
-    context.downward_messages.push(message);
+  for message in &downward {
+    queues.downward.extend_downward(message);
   }
+  context.downward_messages = downward;
   let sender = ParaId::from(1000u32);
   if let Some(body) = sibling_body {
     let mut wire = XcmpMessageFormat::ConcatenatedOpaqueVersionedXcm.encode();
@@ -63,14 +65,8 @@ fn context_with_messages(
     dmq_mqc_head: Some(queues.downward.head()),
     ..Default::default()
   };
-  let channel = builder.upsert_inbound_channel(sender);
-  channel.mqc_head = Some(queues.horizontal.head());
-  channel.max_message_size = 65_536;
-  builder.upsert_outbound_channel(sender);
-  for &id in idle_peers {
-    let peer = ParaId::from(id);
-    assert_ne!(peer, sender);
-    // Distinct relay keys in each direction, no message or queue head on either.
+  for peer in std::iter::once(sender).chain(idle_peers.iter().copied().map(ParaId::from)) {
+    // Same ordinary channel capacity for the sender and idle peers, in both directions.
     for inbound in [true, false] {
       let channel = if inbound {
         builder.upsert_inbound_channel(peer)
@@ -82,6 +78,18 @@ fn context_with_messages(
       channel.max_message_size = 65_536;
     }
   }
+  let channel = builder.upsert_inbound_channel(sender);
+  channel.mqc_head = Some(queues.horizontal.head());
+  if let Some(packets) = context.horizontal_messages.get(&sender) {
+    channel.msg_count = packets.len().try_into().unwrap();
+    channel.total_size = packets
+      .iter()
+      .map(|packet| u32::try_from(packet.data.len()).unwrap())
+      .sum();
+    assert!(
+      channel.msg_count <= channel.max_capacity && channel.total_size <= channel.max_total_size
+    );
+  }
   let (root, proof) = builder.into_state_root_and_proof();
   context.validation_data.relay_parent_storage_root = root;
   context.relay_chain_state = proof;
@@ -89,16 +97,14 @@ fn context_with_messages(
   data
 }
 
-#[test]
-fn relay_channel_snapshot_varies_independently_of_inbound_messages() {
+fn funded_genesis(
+  signer: &sr25519::Pair,
+  para: ParaId,
+  amount: crate::Balance,
+  body: &[u8],
+) -> (Storage, Weight) {
   type X = <Runtime as polkadot_sdk::cumulus_pallet_xcmp_queue::Config>::WeightInfo;
-  let signer = polkadot_sdk::sp_keyring::Sr25519Keyring::Alice.pair();
   let alice = crate::AccountId::from(signer.public());
-  let bob = polkadot_sdk::sp_keyring::Sr25519Keyring::Bob.to_account_id();
-  let para = ParaId::from(1000u32);
-  let amount = 10_000 * crate::EXISTENTIAL_DEPOSIT;
-  let (topic, program) = paid_transfer(amount, &bob);
-  let body = VersionedXcm::from(program).encode();
   // Only horizontal *ingress* gets the existing cold singleton quote. Without it stock
   // can advance the head without an MQ entry. Old MQ service and its processor are stock.
   let ingress = X::uncached_enqueue_xcmp_messages()
@@ -111,7 +117,7 @@ fn relay_channel_snapshot_varies_independently_of_inbound_messages() {
       },
       false,
     );
-  let genesis = TestExternalities::new(reference_genesis_storage(&[])).execute_with(|| {
+  TestExternalities::new(reference_genesis_storage(&[])).execute_with(|| {
     let sovereign: crate::AccountId = Sibling::from(para).into_account_truncating();
     assert_ok!(Balances::transfer_keep_alive(
       RuntimeOrigin::signed(alice),
@@ -119,8 +125,19 @@ fn relay_channel_snapshot_varies_independently_of_inbound_messages() {
       2 * amount
     ));
     parachain_system::ReservedXcmpWeightOverride::<Runtime>::put(ingress);
-    current_top_storage()
-  });
+    (current_top_storage(), ingress)
+  })
+}
+
+#[test]
+fn relay_channel_snapshot_varies_independently_of_inbound_messages() {
+  let signer = polkadot_sdk::sp_keyring::Sr25519Keyring::Alice.pair();
+  let bob = polkadot_sdk::sp_keyring::Sr25519Keyring::Bob.to_account_id();
+  let para = ParaId::from(1000u32);
+  let amount = 10_000 * crate::EXISTENTIAL_DEPOSIT;
+  let (topic, program) = paid_transfer(amount, &bob);
+  let body = VersionedXcm::from(program).encode();
+  let (genesis, ingress) = funded_genesis(&signer, para, amount, &body);
   let author = |state, parent: &Header, n, data| {
     author_complete_block_after_with_context(
       state,
@@ -145,7 +162,7 @@ fn relay_channel_snapshot_varies_independently_of_inbound_messages() {
       genesis.clone(),
       &ancestor,
       1,
-      context_with_messages(&ancestor, 1, true, None, &mut queues, previous_idle),
+      context_with_messages(&ancestor, 1, vec![dmp(1)], None, &mut queues, previous_idle),
     );
     TestExternalities::new(old.post_state.clone()).execute_with(|| {
       let stored = parachain_system::RelevantMessagingState::<Runtime>::get().unwrap();
@@ -169,7 +186,14 @@ fn relay_channel_snapshot_varies_independently_of_inbound_messages() {
     for idle in [&[][..], WIDE] {
       let open = 1 + idle.len();
       let mut queues = baseline_queues.clone();
-      let data = context_with_messages(&old.block.header, 2, true, Some(&body), &mut queues, idle);
+      let data = context_with_messages(
+        &old.block.header,
+        2,
+        vec![dmp(2)],
+        Some(&body),
+        &mut queues,
+        idle,
+      );
       let authored = author(old.post_state.clone(), &old.block.header, 2, data);
       assert_complete_block_replays_with_aura(&authored);
       TestExternalities::new(authored.pre_state.clone()).execute_with(|| {
@@ -309,7 +333,7 @@ fn relay_channel_snapshot_varies_independently_of_inbound_messages() {
         authored.post_state,
         &authored.block.header,
         3,
-        context_with_messages(&authored.block.header, 3, false, None, &mut queues, idle),
+        context_with_messages(&authored.block.header, 3, vec![], None, &mut queues, idle),
       );
       assert_complete_block_replays_with_aura(&final_block);
       TestExternalities::new(final_block.post_state).execute_with(|| {
