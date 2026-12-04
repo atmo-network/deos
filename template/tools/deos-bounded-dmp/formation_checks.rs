@@ -228,23 +228,23 @@ fn candidate_processed_count_tracks_the_destination_without_pruning() {
   });
 }
 
-// This fixture starts AFTER backing. Only setup installs the private V1 pending row;
-// the ordinary relay inherent must authenticate availability votes and perform every prune.
+// Use the same relay inherent for backing and availability; never install a pending row.
 #[test]
 fn availability_inherent_prunes_only_the_included_prefix() {
   use frame_support::traits::Hooks;
   use polkadot_primitives::{
-    AvailabilityBitfield, CandidateCommitments, CandidateDescriptorV2, CommittedCandidateReceiptV2,
-    CoreIndex, GroupIndex, InherentData, SigningContext, UncheckedSignedAvailabilityBitfield,
-    ValidatorIndex, ValidatorPair,
+    AvailabilityBitfield, BackedCandidate, CandidateCommitments, CandidateDescriptorV2,
+    CommittedCandidateReceiptV2, CompactStatement, CoreIndex, InherentData, OccupiedCoreAssumption,
+    PersistedValidationData, SigningContext, UncheckedSignedAvailabilityBitfield, ValidatorIndex,
+    ValidatorPair, ValidityAttestation,
   };
-  use polkadot_runtime_parachains::{scheduler, shared};
+  use polkadot_runtime_parachains::{inclusion, paras::AssignCoretime, scheduler, shared};
   use rococo_runtime::{Header, ParaInherent};
   use sp_runtime::{app_crypto::Pair, traits::Header as _};
 
   run(|| {
     let para = Id::from(DEST);
-    // Match Rococo's preset window rather than timing out the prepared candidate in one block.
+    // Match Rococo's preset window rather than timing out the backed candidate in one block.
     configuration::ActiveConfig::<Runtime>::mutate(|cfg| {
       cfg.max_head_data_size = 32 * 1024;
       cfg.scheduler_params.group_rotation_frequency = 20;
@@ -252,9 +252,11 @@ fn availability_inherent_prunes_only_the_included_prefix() {
     });
     let validators = [1u8, 2, 3, 4].map(|s| ValidatorPair::from_seed(&[s; 32]));
     shared::ActiveValidatorKeys::<Runtime>::put(validators.each_ref().map(|k| k.public()).to_vec());
-    scheduler::ValidatorGroups::<Runtime>::put(vec![(0..4)
-      .map(ValidatorIndex)
-      .collect::<Vec<_>>()]);
+    scheduler::ValidatorGroups::<Runtime>::put(vec![
+      vec![ValidatorIndex(0), ValidatorIndex(1)],
+      vec![ValidatorIndex(2), ValidatorIndex(3)],
+    ]);
+    assert_ok!(rococo_runtime::ParaScheduler::assign_coretime(para));
     fill_to(DEPTH - 1);
     let new_head = HeadData(vec![9, 8, 7]);
     let outputs = CandidateCommitments {
@@ -269,13 +271,32 @@ fn availability_inherent_prunes_only_the_included_prefix() {
     )
     .unwrap();
     assert!(bool::decode_all(&mut &reply[..]).unwrap());
+    let data = rococo_runtime::api::dispatch(
+      "ParachainHost_persisted_validation_data",
+      &(para, OccupiedCoreAssumption::Free).encode(),
+    )
+    .unwrap();
+    let pvd = Option::<PersistedValidationData<Hash, u32>>::decode_all(&mut &data[..])
+      .unwrap()
+      .expect("registered para on a free core");
+    let parent = Header::new(
+      pvd.relay_parent_number,
+      Default::default(),
+      pvd.relay_parent_storage_root,
+      System::parent_hash(),
+      Default::default(),
+    );
+    let context = SigningContext {
+      parent_hash: parent.hash(),
+      session_index: 0,
+    };
     let receipt = CommittedCandidateReceiptV2 {
       descriptor: CandidateDescriptorV2::new(
         para,
-        Hash::repeat_byte(1),
+        parent.hash(),
         CoreIndex(0),
         0,
-        Hash::default(),
+        pvd.hash(),
         Hash::default(),
         Hash::default(),
         new_head.hash(),
@@ -283,23 +304,6 @@ fn availability_inherent_prunes_only_the_included_prefix() {
       ),
       commitments: outputs,
     };
-    // SDK 9448fe4: CandidatePendingAvailability field order, empty availability votes.
-    let bits = |votes: [bool; 4]| AvailabilityBitfield(votes.into_iter().collect());
-    let row = (
-      CoreIndex(0),
-      receipt.hash(),
-      &receipt.descriptor,
-      &receipt.commitments,
-      bits([false; 4]),
-      bits([true; 4]),
-      1u32,
-      2u32,
-      GroupIndex(0),
-    );
-    let mut key = frame_support::storage::storage_prefix(b"ParaInclusion", b"V1").to_vec();
-    key.extend(sp_io::hashing::twox_64(&para.encode()));
-    key.extend(para.encode());
-    sp_io::storage::set(&key, &vec![row].encode());
     let pending = || {
       let bytes = rococo_runtime::api::dispatch(
         "ParachainHost_candidates_pending_availability",
@@ -308,8 +312,48 @@ fn availability_inherent_prunes_only_the_included_prefix() {
       .unwrap();
       Vec::<CommittedCandidateReceiptV2<Hash>>::decode_all(&mut &bytes[..]).unwrap()
     };
+    let submission = |second_key: &ValidatorPair| {
+      let hash = receipt.hash();
+      let votes = vec![
+        ValidityAttestation::Implicit(
+          validators[0].sign(&CompactStatement::Seconded(hash).signing_payload(&context)),
+        ),
+        ValidityAttestation::Explicit(
+          second_key.sign(&CompactStatement::Valid(hash).signing_payload(&context)),
+        ),
+      ];
+      InherentData {
+        parent_header: parent.clone(),
+        bitfields: vec![],
+        disputes: vec![],
+        backed_candidates: vec![BackedCandidate::new(
+          receipt.clone(),
+          votes,
+          [true, true].into_iter().collect(),
+          CoreIndex(0),
+        )],
+      }
+    };
+    System::initialize(&2, &parent.hash(), &Default::default());
+    let before_backing = snapshot();
+    assert!(pending().is_empty());
+    // Correct payload and group-local indices, but the second signature belongs to another group.
+    frame_support::assert_noop!(
+      ParaInherent::enter(RuntimeOrigin::none(), submission(&validators[2])),
+      inclusion::Error::<Runtime>::InvalidBacking
+    );
+    assert!(pending().is_empty());
+    assert_ok!(ParaInherent::enter(
+      RuntimeOrigin::none(),
+      submission(&validators[1])
+    ));
+    ParaInherent::on_finalize(2);
     assert_eq!(pending(), vec![receipt.clone()]);
-    System::set_block_number(2);
+    assert_eq!(
+      snapshot(),
+      before_backing,
+      "backing must not acknowledge DMP"
+    );
     fill_to(DEPTH); // The new arrival is not part of the accepted prefix.
     let (bodies, mqc) = snapshot();
     let enter = |voters: &[u32]| {
@@ -329,7 +373,7 @@ fn availability_inherent_prunes_only_the_included_prefix() {
       let bitfields = voters
         .iter()
         .map(|&i| {
-          let field = AvailabilityBitfield([true].into_iter().collect());
+          let field = AvailabilityBitfield([true, false].into_iter().collect());
           let sig = validators[i as usize].sign(&(&field, &context).encode());
           UncheckedSignedAvailabilityBitfield::new(field, ValidatorIndex(i), sig)
         })
