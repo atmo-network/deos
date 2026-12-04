@@ -22,7 +22,7 @@ if (action === 'prepare' || action === 'prepare-body') {
   cfg.hrmp_max_parachain_outbound_channels = 34;
   assert.equal(g.patch.paras, undefined);
   assert.equal(g.patch.hrmp, undefined);
-  const ids = action === 'prepare-body' ? [2000, 2001] : [2000, 2001, ...peers];
+  const ids = [2000, 2001, ...peers];
   if (action === 'prepare-body') {
     // Make router validation independent of discovery bookkeeping and fallback conversion.
     assert.equal(g.patch.xcmPallet, undefined);
@@ -32,10 +32,12 @@ if (action === 'prepare' || action === 'prepare-body') {
   g.patch.paras = {paras: ids.map(id => [id, {
     genesis_head: '0x01', validation_code: '0x01', parachain: false,
   }])};
-  // Body-size dry runs use two registered synthetic destinations and no DMP history.
-  for (const [name, sender, n] of action === 'prepare-body' ? [['empty', 2000, 0]] : arms) {
-    // All arms have the same guest, test-only para head/code, limits and para set.
-    g.patch.hrmp = {preopenHrmpChannels: peers.slice(0, n).map(peer => [sender, peer, 8, 65536])};
+  const preopens = (sender, n) => peers.slice(0, n).map(peer => [sender, peer, 8, 65536]);
+  const cases = action === 'prepare-body'
+    ? [['empty', []], ...[32, 33].map(n => [`depth-${n}`, [...preopens(2000, n), ...preopens(2001, 33)]])]
+    : arms.map(([name, sender, n]) => [name, preopens(sender, n)]);
+  for (const [name, channels] of cases) {
+    g.patch.hrmp = {preopenHrmpChannels: channels};
     fs.writeFileSync(`${work}/${name}.json`, JSON.stringify(base), {flag: 'wx'});
   }
 } else if (action === 'verify') {

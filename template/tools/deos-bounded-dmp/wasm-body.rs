@@ -1,4 +1,4 @@
-//! Offline Root dry-run on an empty synthetic relay genesis. No native Rococo dispatch.
+//! Exact relay Wasm: body dry-runs on empty queues and router validation on occupied queues.
 use codec::{DecodeAll, Encode};
 use sp_core::{
   storage::{StateVersion, Storage},
@@ -31,7 +31,9 @@ fn body(size: usize) -> VersionedXcm<()> {
 
 fn main() {
   let args: Vec<_> = std::env::args_os().skip(1).collect();
-  assert_eq!(args.len(), 2);
+  assert_eq!(args.len(), 3);
+  let depth: u32 = args[2].to_str().unwrap().parse().unwrap();
+  assert!(matches!(depth, 0 | 32 | 33));
   let code = fs::read(&args[0]).unwrap();
   let raw: serde_json::Value = serde_json::from_slice(&fs::read(&args[1]).unwrap()).unwrap();
   assert_eq!(
@@ -44,20 +46,22 @@ fn main() {
     storage.top.insert(bytes(k), bytes(v.as_str().unwrap()));
   }
   assert_eq!(storage.top.get(b":code".as_slice()), Some(&code));
-  // Only the DMP pallet storage version may exist before the first call.
-  let prefix = sp_io::hashing::twox_128(b"Dmp");
-  let dmp_keys: Vec<_> = storage
-    .top
-    .iter()
-    .filter(|(k, _)| k.starts_with(&prefix))
-    .collect();
-  assert_eq!(dmp_keys.len(), 1);
-  let (k, v) = dmp_keys[0];
-  assert_eq!(
-    hex::encode(k),
-    "63f78c98723ddc9073523ef3beefda0c4e7b9012096b41c4eb3aaf947f6ea429"
-  );
-  assert_eq!(v.as_slice(), [1, 0]);
+  if depth == 0 {
+    // Only the DMP pallet storage version may exist before the first call.
+    let prefix = sp_io::hashing::twox_128(b"Dmp");
+    let dmp_keys: Vec<_> = storage
+      .top
+      .iter()
+      .filter(|(k, _)| k.starts_with(&prefix))
+      .collect();
+    assert_eq!(dmp_keys.len(), 1);
+    let (k, v) = dmp_keys[0];
+    assert_eq!(
+      hex::encode(k),
+      "63f78c98723ddc9073523ef3beefda0c4e7b9012096b41c4eb3aaf947f6ea429"
+    );
+    assert_eq!(v.as_slice(), [1, 0]);
+  }
   let fetcher = WrappedRuntimeCode(Cow::Borrowed(&code));
   let subject = RuntimeCode {
     code_fetcher: &fetcher,
@@ -83,16 +87,13 @@ fn main() {
     assert!(!native);
     result.unwrap()
   };
-  for (id, size, allowed) in [
-    (2000u32, 105_467, true),
-    (2000, 105_468, false),
-    (2001, 105_468, true),
-  ] {
-    let xcm = body(size);
-    let dest = VersionedLocation::from(Location::new(0, [Parachain(id)]));
+  let quote = |state: &mut sp_io::TestExternalities,
+               dest: &VersionedLocation,
+               xcm: &VersionedXcm<()>,
+               allowed: bool| {
     let fee_id = AssetId(Location::here());
-    let quote_args = (&dest, &xcm, VersionedAssetId::from(fee_id.clone())).encode();
-    let response = call(&mut state, "XcmPaymentApi_query_delivery_fees", &quote_args);
+    let quote_args = (dest, xcm, VersionedAssetId::from(fee_id.clone())).encode();
+    let response = call(state, "XcmPaymentApi_query_delivery_fees", &quote_args);
     let quote =
       Result::<VersionedAssets, xcm_runtime_apis::fees::Error>::decode_all(&mut &response[..])
         .unwrap();
@@ -108,11 +109,47 @@ fn main() {
         xcm_runtime_apis::fees::Error::Unroutable
       );
     }
-    assert_eq!(
-      root(&mut state),
-      before,
-      "quote must not enqueue or reserve"
-    );
+    assert_eq!(root(state), before, "quote must not enqueue or reserve");
+  };
+
+  if depth != 0 {
+    // Inspect the actual guest DMQ. DryRunApi clears it before dispatch and cannot serve this check.
+    for (id, count, allowed) in [(2000u32, depth, depth == 32), (2001, 33, true)] {
+      let expected: Vec<_> = (1000..1000 + count)
+        .map(|recipient| {
+          let msg = VersionedXcm::from(Xcm::<()>(vec![HrmpChannelAccepted { recipient }]));
+          (0u32, msg.encode())
+        })
+        .collect();
+      let contents = |s: &mut sp_io::TestExternalities| {
+        let bytes = call(s, "ParachainHost_dmq_contents", &id.encode());
+        Vec::<(u32, Vec<u8>)>::decode_all(&mut &bytes[..]).unwrap()
+      };
+      assert_eq!(contents(&mut state), expected);
+      let dest = VersionedLocation::from(Location::new(0, [Parachain(id)]));
+      for msg in [
+        VersionedXcm::from(Xcm::<()>(vec![SetTopic([7; 32])])),
+        body(105_467),
+      ] {
+        quote(&mut state, &dest, &msg, allowed);
+        println!(
+          "quote: para={id} depth={count} body={} allowed={allowed}",
+          msg.encoded_size()
+        );
+      }
+      assert_eq!(contents(&mut state), expected);
+      assert_eq!(root(&mut state), before);
+    }
+    return;
+  }
+  for (id, size, allowed) in [
+    (2000u32, 105_467, true),
+    (2000, 105_468, false),
+    (2001, 105_468, true),
+  ] {
+    let xcm = body(size);
+    let dest = VersionedLocation::from(Location::new(0, [Parachain(id)]));
+    quote(&mut state, &dest, &xcm, allowed);
 
     // Compare the direct Root wrapper with Root XcmPallet::send (router validate and deliver).
     // Both receive the same versioned body with an explicit topic, so routing adds no bytes.

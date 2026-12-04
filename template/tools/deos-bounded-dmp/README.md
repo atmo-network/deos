@@ -76,9 +76,9 @@ This binds the destination-specific **depth** boundary for one mandatory writer 
 
 ## Exact guest: DMP body size with an empty queue
 
-Run `check-wasm-body.sh CANDIDATE_WASM` with the pinned CLI, Rust 1.94.1 and the offline host dependencies. Set `CARGO_TARGET_DIR` to reuse compiled dependencies. The script stages a separate executor from `wasm-call.toml`, checks its resolved lock and uses the pinned guest both to generate an empty-DMP raw genesis and to call the fee-query and dry-run APIs. Both synthetic destinations have one-byte heads and code, a known XCM version (5) and no fallback version. Neither the host nor the script builds a relay or parachain guest.
+Run `check-wasm-body.sh CANDIDATE_WASM` with the pinned CLI, Rust 1.94.1 and the offline host dependencies. Set `CARGO_TARGET_DIR` to reuse compiled dependencies. The script stages a separate executor from `wasm-call.toml`, checks its resolved lock and uses the pinned guest to generate each raw genesis and call its runtime APIs. The synthetic paras have one-byte heads and code, known XCM version 5 and no fallback version. Neither the host nor the script builds a relay or parachain guest.
 
-The same tagged, versioned body goes through three paths. The explicit trailing topic keeps the router from appending bytes; the host ceiling is 512 KiB. Each column below is checked against the same entry state.
+In the empty-DMP state the same tagged, versioned body goes through three paths. The explicit trailing topic keeps the router from appending bytes; the host ceiling is 512 KiB. Each column below is checked against the same entry state.
 
 | Guest call | 2000: 105,467 B; 2001: 105,468 B | 2000: 105,468 B |
 | --- | --- | --- |
@@ -87,6 +87,12 @@ The same tagged, versioned body goes through three paths. The explicit trailing 
 | Dry-run: Root `XcmPallet::send` through the child router | Exact forwarded XCM at the requested destination | `SendFailure`; nothing forwarded |
 
 The quote validates the route; it does not reserve a queue slot or hand a ticket to the caller. Each simulated send starts a new dispatch. The dry-run API clears the queues before dispatch and rolls back afterward, including on success. Its output is evidence of simulated enqueue, not a persistent DMP page, a stale-ticket test or a parachain receipt.
+
+## Exact guest: router admission with occupied queues
+
+The same script exports two more genesis states. Both contain 33 acceptance notifications for para 2001; para 2000 has 32 in one state and 33 in the other. The guest builds these queues by preopening HRMP channels, not by inserting raw pages. The harness reads each queue with `ParachainHost_dmq_contents` and checks every block number and encoded notification in order.
+
+With those queues intact, the harness queries delivery fees for a topic-only XCM and a maximum-size body. Para 2000 must return a quote for both with one free slot and `Unroutable` for both at depth 33. Para 2001 must continue to quote both at depth 33. Each query must preserve the state root and each queue must still return its original messages. Neither occupied state is passed to the dry-run API. No ticket is kept or delivered in this test.
 
 ## Remaining boundary
 
