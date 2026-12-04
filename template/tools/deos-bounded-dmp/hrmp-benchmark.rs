@@ -1,0 +1,200 @@
+//! Diagnostic benchmark setup and verification for the fresh controlled Rococo profile only.
+use super::*;
+use codec::DecodeAll;
+use frame_support::{
+  storage::{storage_prefix, unhashed},
+  traits::UnfilteredDispatchable,
+  Blake2_128Concat, StorageHasher, Twox64Concat,
+};
+use xcm::{
+  latest::{
+    Instruction::{HrmpChannelAccepted, HrmpNewChannelOpenRequest, SetTopic},
+    Junction::Parachain,
+    Location, Xcm,
+  },
+  VersionedLocation, VersionedXcm,
+};
+
+const DEST: u32 = 2000;
+const PEER: u32 = 1033;
+
+fn demand() -> Option<Vec<(VersionedLocation, u32)>> {
+  unhashed::get_raw(&storage_prefix(b"XcmPallet", b"VersionDiscoveryQueue"))
+    .map(|v| DecodeAll::decode_all(&mut &v[..]).expect("Rococo version discovery"))
+}
+
+fn topic(i: u8) -> Vec<u8> {
+  VersionedXcm::from(Xcm::<()>(vec![SetTopic([i; 32])])).encode()
+}
+
+pub(super) struct Fixture {
+  channel: HrmpChannelId,
+  accept: bool,
+  full: bool,
+  encoded_call: Vec<u8>,
+}
+
+impl Fixture {
+  pub(super) fn prepare<T: Config>(accept: bool, full: bool) -> Self
+  where
+    <T as frame_system::Config>::RuntimeOrigin: From<crate::Origin>,
+  {
+    frame_system::Pallet::<T>::set_block_number(1u32.into());
+    let config = configuration::ActiveConfig::<T>::get();
+    assert!(config.hrmp_channel_max_capacity >= 8 && config.hrmp_channel_max_message_size >= 1024);
+    for id in [DEST, PEER] {
+      register_parachain_with_balance::<T>(id.into(), T::Currency::minimum_balance());
+      assert_eq!(dmp::Pallet::<T>::dmq_length(id.into()), 0);
+    }
+    // Check the concrete profile before either outcome; refusal rolls back the evidence
+    // of version discovery. No test-only version storage write is needed.
+    let version = xcm::latest::VERSION;
+    assert_eq!(
+      unhashed::get::<u32>(&storage_prefix(b"XcmPallet", b"SafeXcmVersion")),
+      Some(version)
+    );
+    for (para, expected) in [(DEST, None), (PEER, Some(version))] {
+      let location = VersionedLocation::from(Location::new(0, [Parachain(para)]));
+      let key = [
+        storage_prefix(b"XcmPallet", b"SupportedVersion").as_slice(),
+        &Twox64Concat::hash(&version.encode()),
+        &Blake2_128Concat::hash(&location.encode()),
+      ]
+      .concat();
+      assert_eq!(unhashed::get::<u32>(&key), expected);
+    }
+    let (sender, recipient) = if accept { (DEST, PEER) } else { (PEER, DEST) };
+    let channel = HrmpChannelId {
+      sender: sender.into(),
+      recipient: recipient.into(),
+    };
+    let call = if accept {
+      assert_ok!(Hrmp::<T>::init_open_channel(
+        channel.sender,
+        channel.recipient,
+        8,
+        1024
+      ));
+      Call::<T>::hrmp_accept_open_channel {
+        sender: channel.sender,
+      }
+    } else {
+      Call::<T>::hrmp_init_open_channel {
+        recipient: channel.recipient,
+        proposed_max_capacity: 8,
+        proposed_max_message_size: 1024,
+      }
+    };
+    assert_eq!(demand(), None);
+    for i in 0..if full { 33 } else { 32 } {
+      dmp::Pallet::<T>::queue_downward_message(&config, DEST.into(), topic(i)).unwrap();
+    }
+    Self {
+      channel,
+      accept,
+      full,
+      encoded_call: call.encode(),
+    }
+  }
+
+  pub(super) fn dispatch<T: Config>(&self) -> frame_support::dispatch::DispatchResultWithPostInfo
+  where
+    <T as frame_system::Config>::RuntimeOrigin: From<crate::Origin>,
+  {
+    Call::<T>::decode(&mut &self.encoded_call[..])
+      .unwrap()
+      .dispatch_bypass_filter(crate::Origin::Parachain(PEER.into()).into())
+  }
+
+  pub(super) fn verify<T: Config>(
+    &self,
+    result: frame_support::dispatch::DispatchResultWithPostInfo,
+  ) {
+    if self.full {
+      assert_eq!(
+        result.unwrap_err().error,
+        Error::<T>::NotificationNotQueued.into()
+      );
+    } else {
+      assert_ok!(result);
+    }
+    let exists = self.accept || !self.full;
+    let confirmed = self.accept && !self.full;
+    let c = &self.channel;
+    let row = HrmpOpenChannelRequests::<T>::get(c);
+    assert_eq!(row.is_some(), exists);
+    if let Some(row) = row {
+      assert_eq!(
+        (
+          row.confirmed,
+          row._age,
+          row.sender_deposit,
+          row.max_capacity,
+          row.max_message_size,
+          row.max_total_size
+        ),
+        (
+          confirmed,
+          0,
+          0,
+          8,
+          1024,
+          configuration::ActiveConfig::<T>::get().hrmp_channel_max_total_size
+        )
+      );
+    }
+    assert_eq!(
+      HrmpOpenChannelRequestsList::<T>::try_get().ok(),
+      exists.then(|| vec![c.clone()])
+    );
+    assert_eq!(
+      HrmpOpenChannelRequestCount::<T>::try_get(c.sender).ok(),
+      exists.then_some(1)
+    );
+    assert_eq!(
+      HrmpAcceptedChannelRequestCount::<T>::try_get(c.recipient).ok(),
+      confirmed.then_some(1)
+    );
+    assert!(!HrmpChannels::<T>::contains_key(c));
+    let expected = (!self.full).then(|| vec![(Location::new(0, [Parachain(DEST)]).into(), 1)]);
+    assert_eq!(demand(), expected);
+    let open = |sender| {
+      VersionedXcm::from(Xcm::<()>(vec![HrmpNewChannelOpenRequest {
+        sender,
+        max_capacity: 8,
+        max_message_size: 1024,
+      }]))
+      .encode()
+    };
+    let mut controlled: Vec<_> = (0..if self.full { 33 } else { 32 }).map(topic).collect();
+    if !self.full {
+      controlled.push(if self.accept {
+        VersionedXcm::from(Xcm::<()>(vec![HrmpChannelAccepted { recipient: PEER }])).encode()
+      } else {
+        open(PEER)
+      });
+    }
+    let peer = if self.accept {
+      vec![open(DEST)]
+    } else {
+      vec![]
+    };
+    for (para, bodies) in [(ParaId::from(DEST), controlled), (PEER.into(), peer)] {
+      let at = frame_system::Pallet::<T>::block_number();
+      let meta =
+        dmp::DownwardMessageQueueMeta::<T>::get(para).map(|m| (m.first_full, m.first_free));
+      assert_eq!(
+        meta,
+        (!bodies.is_empty()).then_some((0, bodies.len() as u64))
+      );
+      let pages = dmp::Pallet::<T>::dmq_contents_do_not_call_in_consensus(para);
+      assert_eq!(pages.len(), bodies.len());
+      let mut head = Hash::default();
+      for (page, body) in pages.into_iter().zip(bodies) {
+        assert_eq!((page.sent_at, &page.msg), (at, &body));
+        head = BlakeTwo256::hash_of(&(head, at, T::Hashing::hash_of(&body)));
+      }
+      assert_eq!(dmp::DownwardMessageQueueHeads::<T>::get(para), head);
+    }
+  }
+}

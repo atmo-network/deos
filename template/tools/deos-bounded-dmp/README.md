@@ -289,6 +289,21 @@ Rococo binds `weights::polkadot_runtime_parachains_hrmp::WeightInfo<Runtime>` an
 
 The pinned pallet benchmarks use paras 1 and 2, check success events, and do not fill the notification destination or check refusal. The generated storage comments list `DownwardMessageQueues` and the MQC head, not the current V1 page and its bounds. Neither benchmark establishes a bound for an unknown-version notification to 2000, including the tentative discovery and request updates rolled back on refusal. An unchanged declaration across those outcomes does not show that the coefficient is too low or sufficient. Qualification needs both RefTime and ProofSize for the patched success and rollback paths before selecting a production declaration.
 
+## Benchmark-only direct HRMP fixtures
+
+`check-native.sh --hrmp-benchmarks CARGO_REGISTRY_ARCHIVES` stages a separate overlay in the HRMP pallet's FRAME v2 benchmark module. It adds four `#[benchmark(extra)]` cases; the ordinary relay build never applies this overlay. The native harness runs the generated benchmark setup and verification with a no-op recorder on Rococo Runtime. It does not derive weights from unit-test timing.
+
+| FRAME case | State immediately before the recorded region | Expected dispatch |
+| --- | --- | --- |
+| `controlled_open_last_slot` | No request; 32 messages for 2000 | Open 1033 → 2000 and append the open notice in slot 33. |
+| `controlled_open_full` | No request; 33 messages for 2000 | Refuse the notice; no request or discovery entry survives. |
+| `controlled_accept_last_slot` | Unconfirmed request 2000 → 1033; 32 messages for 2000 | Confirm the request and append the acceptance in slot 33. |
+| `controlled_accept_full` | Same unconfirmed request; 33 messages for 2000 | Refuse the notice; preserve the original request and peer notice. |
+
+Setup enqueues distinct messages through DMP and creates the acceptance prerequisite through HRMP. The fixture requires an unknown version for 2000, a known V5 peer, V5 fallback and an absent discovery queue. Only decoding the prepared pallet call and dispatching it with the parachain origin are inside the recording boundary. Afterward the fixture verifies the inner result, request terms, list and counts, lack of an installed channel, discovery, both page ranges, every ordered body and both MQCs.
+
+This is not yet a benchmark Wasm run or a worst-case state for every HRMP caller. Peer 1033 is a system parachain; these four cases do not exercise a paid channel deposit or a populated discovery queue. Before treating proof or DB results as the full cost, account for the runtime benchmark whitelist: `XcmPallet::VersionDiscoveryQueue` and `SafeXcmVersion` are whitelisted, and FRAME pre-reads whitelisted keys before starting the recorder. Keep verification runs separate from cost samples: the native assertions inspect full queues, while the benchmark runner collects DB counters after the instance returns.
+
 ## Remaining boundary
 
 Bind a state with the intended para and its actual head/code, and replay formation and notification checks through the exact Wasm. Caller/weight coverage and the same backing-to-pruning path on the registered candidate with actual parachain handoff remain open. No stock or Atmo relay compatibility, sustained service or calibrated Weight follows.
