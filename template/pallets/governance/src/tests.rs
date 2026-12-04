@@ -3846,6 +3846,58 @@ fn full_urgent_close_bucket_leaves_the_vote_and_ordinary_maturity_intact() {
   });
 }
 
+#[cfg(feature = "try-runtime")]
+#[test]
+fn deferred_ballot_custody_is_audited_until_the_release_epoch() {
+  use polkadot_sdk::{sp_io::storage, sp_runtime::TryRuntimeError};
+
+  new_test_ext().execute_with(|| {
+    MockProtectionCustody::set(true);
+    drop(Balances::deposit_creating(&PROTECTION_CUSTODY_ACCOUNT, 1));
+    submit_urgent_root_action(100, 6, 1);
+    for voter in [10, 11] {
+      set_veto_vote_weight(voter, 1);
+      assert_ok!(Governance::cast_vote(
+        RuntimeOrigin::signed(voter),
+        42,
+        100,
+        ProposalVoteKind::Pass
+      ));
+    }
+    let frozen = || ProposalVotesByItem::<Test>::get(42, 100).unwrap().encode();
+    let original = frozen();
+    let until = Governance::vote_power_custody(10, 42).unwrap().lock_until;
+    let release = || Governance::unlock_vote_power(RuntimeOrigin::signed(10), 42);
+    let audit_error =
+      |msg| assert_eq!(Governance::do_try_state(), Err(TryRuntimeError::Other(msg)));
+
+    // Maturity has not serviced the proposal; advance the clock without removing its ballots.
+    System::set_block_number(until - 1);
+    assert_ok!(Governance::do_try_state());
+    assert_noop!(release(), Error::<Test>::VotePowerCustodyLockActive);
+    storage::start_transaction();
+    crate::VotePowerCustodyByAccount::<Test>::mutate(10, 42, |p| {
+      p.as_mut().unwrap().lock_until = until - 1;
+    });
+    audit_error("aggregate custody horizon does not cover a live ballot");
+    assert_ok!(release());
+    audit_error("live transferable ballot has no aggregate custody position");
+    storage::rollback_transaction();
+
+    System::set_block_number(until);
+    let before = Balances::free_balance(10);
+    assert_ok!(release());
+    assert_eq!(Balances::free_balance(10), before + 1);
+    assert!(Governance::vote_power_custody(10, 42).is_none());
+    assert!(ActiveProposals::<Test>::contains_key(42, 100));
+    assert_eq!(frozen(), original);
+    assert_ok!(Governance::do_try_state());
+    // The second voter still has a position. Its host ledger must reconcile even at expiry.
+    drop(Balances::deposit_creating(&PROTECTION_CUSTODY_ACCOUNT, 1));
+    audit_error("host custody balance disagrees with aggregate governance positions");
+  });
+}
+
 #[test]
 fn urgent_close_after_the_ordinary_close_adds_no_maturity_touch() {
   new_test_ext().execute_with(|| {

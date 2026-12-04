@@ -504,6 +504,7 @@ impl<T: Config> Pallet<T> {
       }
     }
 
+    let current_epoch = T::EpochProvider::current_epoch();
     let active_proposals = ActiveProposals::<T>::iter(); // deos-bypass: bounded-iter — try-runtime-only full reconciliation
     for (domain, item_id, proposal) in active_proposals {
       let Some(votes) = ProposalVotesByItem::<T>::get(domain, item_id) else {
@@ -512,6 +513,10 @@ impl<T: Config> Pallet<T> {
       let lock_until =
         Self::proposal_governance_lock_until(domain, item_id, proposal.submitted_epoch)
           .map_err(|_| TryRuntimeError::Other("active proposal custody horizon is invalid"))?;
+      // Deferred maturity can retain a frozen ballot after its backing is legally released.
+      if current_epoch >= lock_until {
+        continue;
+      }
       let track_ballots = [
         (
           ProposalTrackFamily::Ordinary,
