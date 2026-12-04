@@ -42,6 +42,7 @@ fn check_query(state: &mut TestExternalities, q: u64, id: Option<u32>) {
 pub(super) fn check(
   state: &mut TestExternalities,
   depth: u32,
+  parent_hash: Hash,
   call: impl Fn(&mut TestExternalities, &str, &[u8]) -> Vec<u8>,
 ) {
   let queue = |s: &mut TestExternalities, id: u32| {
@@ -88,10 +89,10 @@ pub(super) fn check(
     pages
   });
 
-  // Synthetic first header; no seal, PVF, extrinsics, finalization or imported block.
+  // Unsealed first header for the diagnostic raw genesis; this call runs initialization only.
   let header = Header {
     number: 1,
-    parent_hash: Hash::repeat_byte(1),
+    parent_hash,
     state_root: Hash::default(),
     extrinsics_root: Hash::default(),
     digest: Default::default(),

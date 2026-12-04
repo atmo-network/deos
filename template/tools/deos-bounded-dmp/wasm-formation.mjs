@@ -40,9 +40,12 @@ if (action === 'prepare' || action === 'prepare-body' || discovery) {
       `${discovery ? 'discovery' : 'depth'}-${n}`,
       [...preopens(2000, n), ...preopens(2001, discovery ? 3 : 33)],
     ]);
-    if (!discovery) cases.unshift(['empty', []]);
+    if (discovery) cases.push(['scheduled-33', [...preopens(2000, 33), ...preopens(2001, 3)]]);
+    else cases.unshift(['empty', []]);
   }
   for (const [name, channels] of cases) {
+    // The full-queue inclusion control differs from discovery-33 only by para 2000's genesis kind.
+    g.patch.paras.paras[0][1].parachain = name === 'scheduled-33';
     g.patch.hrmp = {preopenHrmpChannels: channels};
     fs.writeFileSync(`${work}/${name}.json`, JSON.stringify(base), {flag: 'wx'});
   }

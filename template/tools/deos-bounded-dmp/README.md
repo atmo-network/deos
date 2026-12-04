@@ -102,14 +102,20 @@ For para 2000 the harness checks queues of length 0, 32 and 33. In the two occup
 
 ## Exact guest: first-block version discovery
 
-Run `check-wasm-body.sh --discovery CANDIDATE_WASM` for two independent genesis exports. HRMP preopens create discovery entries for senders **and** receivers. Para 2000 has 32 or 33 acceptances, para 2001 has three, and each receiver has one or two open requests. All destinations have unknown versions; fallback encoding is V5. The harness verifies the queue of discovery requests before invoking the guest's `Core_initialize_block` with a synthetic first header.
+Run `check-wasm-body.sh --discovery CANDIDATE_WASM` for three independent genesis exports. Two use the on-demand para kind; the third changes only full-queue para 2000 to the genesis kind with assigned coretime. HRMP preopens create discovery entries for senders **and** receivers. Para 2000 has 32 or 33 acceptances, para 2001 has three, and each receiver has one or two open requests. All destinations have unknown versions; fallback encoding is V5. The harness verifies the queue of discovery requests before invoking the guest's `Core_initialize_block` with a synthetic first header.
 
 | Initial depth at para 2000 | Expected result after initialization |
 | --- | --- |
 | 32 | Para 2000 receives `SubscribeVersion` ID 0 in slot 33. Para 2001 retains its discovery request; its DMP queue is unchanged. |
 | 33 | Para 2000 consumes ID 0 without a subscription, query row or DMP append. Para 2001 receives ID 1 in the same initialization. Neither sender remains queued for discovery. |
 
-The check compares the ordered DMP prefixes, recomputes both MQCs, decodes the new notification and checks its height, query row, local notifier, next query ID and the remaining demand. Only first-block initialization is executed. No subscription response, later retry, block finalization, authenticated ancestry or change of policy is implied.
+The check compares the ordered DMP prefixes, recomputes both MQCs, decodes the new notification and checks its height, query row, local notifier, next query ID and the remaining demand. These assertions cover initialization, not a received response or a later retry.
+
+## Exact guest: core assignment without inclusion
+
+The two full-queue `--discovery` arms continue through an inherent-only first relay block. The parent header uses the V1 state root of the corresponding raw genesis, not the raw file hash. The guest builds the timestamp and empty parachains inherent; the harness discards construction writes before applying the returned extrinsics. It requires successful dispatch, checks the finalized header against the author's state root and re-executes the same block through `Core_execute_block` on a separate copy of genesis.
+
+The harness reads the exact genesis schedule for core 0 beginning at block 1: the assigned arm must contain a full allocation to task 2000 with no end or successor; the on-demand control must not have that row. After replay, both states have two active validators but no validator group, visible availability core or claim. The first-block backing prerequisite is therefore **not met**, even in the arm with a recorded schedule. Neither arm may have a pending candidate or change the 33 DMP pages or their MQC after initialization. The stored allocation alone neither makes a core available in that session nor acknowledges DMP. The block has no BABE pre-digest or seal, uses a slot-zero test timestamp, and is not node-import or consensus-finality evidence. The one-byte para head and validation code are fixtures, not a PVF execution or a DEOS registration.
 
 ## Remaining boundary
 
