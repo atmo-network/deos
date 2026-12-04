@@ -70,7 +70,7 @@ Each Active Actor owns exactly one generation-bound process. A serving process h
 
 | Residence | Canonical obligation | Permitted exit |
 | --- | --- | --- |
-| `Live` | One Service ring membership for an admitted Pipeline or an Idle Actor due for a current start check. | One metered turn may retain Live, move to Deadline or Parked, disable, or close. |
+| `Live` | One Service ring membership for an admitted Pipeline or an Idle Actor due for a current start check; also the cleanup-only membership of [declarative Closing](#declarative-closing-service). | One metered turn may retain Live, move to Deadline or Parked, disable, or close, subject to the Actor's authority. |
 | `Pending` | One Service ring membership for paid readiness or an owed current activation check; no Cycle admitted yet. | False refreshes parking evidence; true opens a Cycle no earlier than the next round; resource refusal retains Pending. |
 | `Deadline` | One known future eligibility: paid Idle readiness, a suspended retry or a timed review. | Due extraction returns the process to Service no earlier than the next round. |
 | `Parked` | An Idle process with a generation-bound negative certificate for a parked-balance plan (§3.4). | A qualifying invalidation creates one coalesced `Pending` check. |
@@ -82,7 +82,7 @@ After completion or abort, Idle without a pending signal or Run MUST leave Servi
 
 A useful Idle occurrence preserves its paid latch in one primary Block Deadline when known window/cooldown eligibility is later than `B + 1`; its key is the earlier of eligibility and independent window expiry. Otherwise it publishes Pending Service for `B + 1`. A due Deadline return still obeys the next-round rule. Known future eligibility MUST NOT cause repeated Actor-specific Service checks during the delay.
 
-Park MUST refer to a live generation-bound parked-balance episode and its exact dependency owner. Its sole negative reason is `ParkedBalanceBelowThreshold`; missing episode state is an invariant refusal. Observation predicates, unavailable observation sources and passed observation boundaries MUST NOT create Park residences or bypass useful-readiness payment when returning to Service.
+A `ParkedBalance` Park MUST refer to a live generation-bound parked-balance episode and its exact dependency owner. Its sole negative reason is `ParkedBalanceBelowThreshold`; missing episode state is an invariant refusal. The [declarative pre-Opening park](#declarative-pre-opening-park) owns a distinct obligation on the same process substrate. Observation predicates, unavailable observation sources and passed observation boundaries MUST NOT create Park residences or bypass useful-readiness payment when returning to Service.
 
 The read-only eligibility projection MUST report the authenticated current process residence: Service kind, Deadline key, Parked reason and optional review block, or Disabled. It MUST NOT infer residence from missing membership or expose a Trigger deadline as the residence. Financial waiting preserves its original unpaid temporal obligation independently of the current residence; readiness classification alone is not funding or service admission.
 
@@ -152,7 +152,7 @@ Dependency-source storage MUST be bounded by current registrations rather than h
 
 One pure classifier owns Active-state classification. It validates canonical partitions (§4.5), `CycleState` against the run (§6.1), and current Contract, run, and admission bindings (§4.4), computes stored-state terminal predicates (§10.2), and selects the execution phase in this order: circuit breaker, pause, terminal, block/retry/cadence-tick wait, signal wait, ready. The phases are `GlobalCircuitBreaker`, `Paused`, `WaitingRetry`, `WaitingBlock`, `WaitingCadenceTick`, `WaitingSignal`, and `Ready`.
 
-Opening-specific fee and nonce checks belong to Opening (§6.2), not the classifier. Classification errors are typed and MUST NOT become absence, waiting, or `Ready` (§13.4).
+Opening-specific fee and nonce checks belong to Opening (§6.2), not the classifier. A committed [declarative Closing intent](#declarative-closing-service) authorizes only cleanup when unfrozen, never Opening or a Step. Classification errors are typed and MUST NOT become absence, waiting, or `Ready` (§13.4).
 
 ---
 
@@ -469,7 +469,7 @@ Opening is the only transition that consumes paid readiness into one Cycle. It M
 7. Emit `CycleStarted` (§13.2).
 8. For a nonempty Contract, process Step 0 in the same current-Step transaction (§7.1), including its Action-liability AwaitFunding transition (§10.7); for a zero-Step Contract, finalize atomically (§6.5).
 
-Opening MUST NOT partially occur. Insufficient Pipeline payment follows `on_unfunded`: `Close` invokes minimal apoptosis with `CycleAdmissionInsufficient` (§10.4), while `AwaitFunding` preserves paid readiness and the unpaid Opening (§10.7). Inconsistent hold authority fails closed as an Actor invariant; the prior Trigger fee remains final (§8.3). A Pipeline fee-collection failure despite valid capacity rolls back the entire Opening and keeps the latch consumable. Its enclosing Service turn follows §3.2: qualified complete admission and safe rollback may consume the turn without an Opening, while a capacity barrier or unqualified fault retains the head and stops.
+Opening MUST NOT partially occur. Insufficient Pipeline payment follows `on_unfunded`: `Close` invokes minimal apoptosis with `CycleAdmissionInsufficient` (§10.4), while `AwaitFunding` preserves paid readiness and the unpaid Opening (§10.7). The [declarative profile](#declarative-pre-opening-park) uses its own pre-Opening terminal and fee-admission rules instead of either legacy disposition. Inconsistent hold authority fails closed as an Actor invariant; the prior Trigger fee remains final (§8.3). A Pipeline fee-collection failure despite valid capacity rolls back the entire Opening and keeps the latch consumable. Its enclosing Service turn follows §3.2: qualified complete admission and safe rollback may consume the turn without an Opening, while a capacity barrier or unqualified fault retains the head and stops.
 
 ### 6.3 Current Attempt inputs
 
@@ -487,7 +487,7 @@ A zero-Step Contract has no Task, Step event, tail, or run. A ready zero-Step Cy
 
 A Cycle completes at plan end or on successful `StopCycle` (§7.6). Finalization MUST record the final Step outcome when present (§7.5), emit the boundary events (§13.2), commit the run nonce (§6.4), delete the run while preserving the active-installed run-state hold (§8.2), update `last_cycle_block`, apply terminal precedence (§10.2), and otherwise return to Idle and recompute the Idle residence. Source activity that occurred while Running or Suspended creates no second Cycle or deferred readiness.
 
-Cancellation deletes the run without compensating earlier committed Steps: it emits `CycleCancelled`, then `CycleSummary(Cancelled)`, commits the run nonce, and deletes the run. Contract replacement, deactivation, explicit cancellation, close, and incompatible upgrade own their cancellation reasons (§10.3, §10.5, §14.2).
+Cancellation deletes the run without compensating earlier committed Steps: it emits `CycleCancelled`, then `CycleSummary(Cancelled)`, commits the run nonce, and deletes the run. Contract replacement, deactivation, explicit cancellation, close, and incompatible upgrade own their cancellation reasons (§10.3, §10.5, §14.2). In the declarative profile every terminating transition also settles [cycle backing](#declarative-cycle-fee-reservation) and accounts for the [qualifying Cycle](#declarative-terminal-selection) at the same commit.
 
 ---
 
@@ -495,7 +495,7 @@ Cancellation deletes the run without compensating earlier committed Steps: it em
 
 ### 7.1 One-Step attempt transaction
 
-An Attempt is one admitted execution of exactly one current Step; a retry is a later Attempt at the same cursor. Before reading any predicate or dynamic amount, the scheduler MUST reserve the current Step's maximum Actor Control Weight and maximum Task-effect Weight (§9.1) and, for User Actors, the maximum current Action fee (§8.5). If any reservation does not fit, the Attempt defers without evaluation or mutation.
+An Attempt is one admitted execution of exactly one current Step; a retry is a later Attempt at the same cursor. Before reading any predicate or dynamic amount, the scheduler MUST reserve the current Step's maximum Actor Control Weight and maximum Task-effect Weight (§9.1). If either Weight reservation does not fit, the Attempt defers without evaluation or mutation. For a User Actor, the maximum current Action fee must also be covered under §8.5: check the remaining Cycle reservation in the declarative profile; otherwise reserve from fee-native balance above `MinUserBalance`.
 
 One current-Step transaction atomically owns:
 
@@ -810,9 +810,17 @@ The User fee is charged once at Opening from fee-native balance above `MinUserBa
 
 Insufficient Pipeline payment follows §10.7 before Opening; block capacity refusal never selects insolvency or apoptosis. Collector failure rolls back Opening and preserves the latch (§6.2). Committed Pipeline fees are nonrefundable.
 
+#### Declarative cycle-fee reservation
+
+Under the [declarative profile](#declarative-pre-opening-park), preflight reserves one checked fee-native upper bound for the Cycle: the full Pipeline Machine liability and the sum bound on fees of all reachable Action attempts, including supported retries. The paid Trigger and distinct Close backing are outside this bound. Opening settles the Pipeline Machine fee exactly once from the reservation. Each committed invoked Action settles its exact valid actual fee, including a committed typed failure; a skip, preparation failure, `StopCycle` or rolled-back Attempt incurs no Action fee. Unused per-Attempt allowance remains within the Cycle reservation while the Cycle continues or is suspended. Task spend and auxiliary fees MUST NOT borrow from this reservation, the protected minimum or Close backing.
+
+On every committed exit, the same transaction settles the last owed fee, if any, and releases the entire unspent Cycle reservation to its original backing source. This applies to plan completion, zero Steps, early `StopCycle`, `AbortCycle`, any other terminating Step failure (including retry exhaustion), cancellation, and any transition to `Closing`. A failed Step that continues or suspends is not a Cycle exit: it settles only the fee for its own committed invocation, if any. Settlement preserves all prior committed effects and fees. A refusal of settlement, release or publication rolls back that transition, restoring its prior reservation, progress and authority; it MUST NOT undo an earlier committed prefix. After any committed exit, the Cycle reservation is zero, including throughout deferred `Closing`. Unused backing is released, not a refund of charged fees. Close backing MUST remain untouched by this release.
+
 ### 8.5 Action fee
 
-Before an Action-bearing Task is invoked, the Attempt reserves the maximum Task-effect fee from the User Actor's fee-native balance above `MinUserBalance`:
+In the [declarative profile](#declarative-cycle-fee-reservation), each Action-bearing Attempt, including a retry, checks its maximum fee against the **remaining Cycle reservation**. It MUST NOT reserve that amount again or require free balance above `MinUserBalance` to cover it. If the reservation cannot cover the maximum of a supported Attempt, the transition fails closed as an invariant refusal, not `FundingUnavailable`. A committed invocation pays its exact valid actual fee from the reservation; unused allowance stays there until Cycle exit.
+
+For other User Actors, each Action-bearing Attempt reserves the maximum Task-effect fee from fee-native balance above `MinUserBalance`:
 
 ```text
 cannot reserve -> on_unfunded disposition (§10.7); no Action invocation; no Action fee
@@ -821,9 +829,9 @@ can reserve    -> invoke canonical effect
                   -> charge actual Action fee on success or typed failure
 ```
 
-A retry is a new independently charged Action attempt. Before a Suspended User Actor receives retry execution, the scheduler proves that its fee-native balance above `MinUserBalance` covers the current Action maximum; otherwise it follows `on_unfunded` before invocation (§10.7). Effect and actual-fee settlement form one transaction, so unused liability is released and no debt survives rollback. False precondition, skipped resolution, `FundingUnavailable`, financial waiting and `StopCycle` invoke no Action and charge no Action fee. Invalid or greater-than-reserved actual Weight rolls back the current-Step transaction and fails closed.
+On this per-Attempt balance path, a retry requires fresh coverage of its maximum; otherwise it follows `on_unfunded` before invocation (§10.7). Before collecting a nonzero fee, settlement revalidates that current fee-native spendability covers `MinUserBalance` plus the exact actual fee, and releases unused per-Attempt liability.
 
-Before collecting a nonzero User Action fee, settlement MUST revalidate that current fee-native spendability covers `MinUserBalance` plus the exact actual fee. Arithmetic overflow or a post-effect shortfall is an invariant refusal: the owning Step transaction rolls back effects, fees, progress and events; it creates no new financial-wait episode or Action observation.
+On either path, the effect and actual-fee settlement form one transaction. A false precondition, skipped resolution, `FundingUnavailable`, financial waiting or `StopCycle` incurs no Action fee. Invalid or greater-than-admitted actual Weight, arithmetic overflow or a post-effect shortfall in the applicable backing is an invariant refusal: the owning Step transaction rolls back effects, fees, progress and events; it creates no new financial-wait episode or Action observation.
 
 `StopCycle` work belongs to Control in both admission and actual settlement, with zero economic effect capacity and zero Action fee. Its complete control cost remains inside the prepaid Pipeline Machine owner for User Actors; System fee exemption preserves the same physical resource assignment.
 
@@ -944,11 +952,25 @@ Terminal predicates are evaluated only by their owning transition:
 
 One terminal reducer applies this precedence to the complete candidate transition. A satisfied `close_when` yields one `BehaviorPolicySatisfied` reason irrespective of the number of satisfying clauses. It MUST NOT suppress an Action permitted by the current precondition. Mid-Cycle policy Close cancels with `Closing(BehaviorPolicySatisfied)` and creates no normal Cycle completion observation; a Step that normally completes the Cycle first supplies its qualified completion to the same candidate (§7.7). Cleanup/cancellation events never feed the policy. Active-state hold inconsistency at Opening fails as an Actor invariant rather than a close reason.
 
+#### Declarative terminal selection
+
+The [declarative profile](#declarative-pre-opening-park) defaults to no automatic Cycle limit and no funding threshold. For a configured positive `N`, every opened Cycle with a committed terminal `CycleSummary` qualifies exactly once: `Completed` includes zero Steps, normal completion, all-skipped completion and successful `StopCycle`; `Failed` includes retry exhaustion and `AbortCycle`; `Cancelled` also qualifies. `CycleSuspended` and `CycleContinued` keep the same open nonce, regardless of Attempt count. A nonterminal Step failure, rolled-back transition, pre-Opening refusal, park or deferral does not count toward `N`. Reuse the latest terminated nonce plus `N` with checked horizon and replacement rules (§6.4, §10.1); there is no separate counter or success-only filter. Reaching the target cannot displace a higher-precedence terminal.
+
+The opt-in funding condition is a downward crossing at a positive fee-native threshold `T`: previous sample `>= T` and current sample `< T`. The measure is fee-native sovereign balance politely reducible with preservation after accounting once for the protected minimum, Cycle reservations and distinct Close backing. Equality is not low. Installation or a changed threshold takes a baseline after its own fees and holds settle, without selecting a funding terminal even if the baseline is below `T`. Later samples occur only at admitted inter-Cycle boundaries: after Cycle settlement, or before Opening (including a funding-park review). A sample at or above `T` re-arms the crossing. Freeze, capacity refusal and rollback do not update the sample. There is no mid-Cycle sample, total-owned `ParkedBalance` delta, or ledger ED/reaping terminal.
+
+The reducer runs only at the owning, unfrozen transition. A committed terminal intent cannot be replaced. For a new intent, choose an expired schedule Window first, then a valid owner Close, then an applicable independent safety terminal in its existing order, then the Cycle limit, then the funding crossing. The new Cycle limit and funding crossing do not interrupt an open Cycle. Opening affordability is last: a committed crossing selects `Closing` even if the Cycle cannot be funded; without a winning terminal, insufficient Cycle backing selects pre-Opening park. Neither case opens a Cycle. Refusal to admit or commit the owning transition is not a terminal or a funding result.
+
 ### 10.3 Close
 
-Close is lifecycle cleanup only. It MUST atomically cancel any open run (§6.6), revoke execution authority, remove the Contract, admission authority, hot state, run, detector memberships, residence, deadlines, reverse handles, and holds, release the User slot or mark the System locator vacant (§11.2), and emit `ActorClosed` (§13.2).
+Close is lifecycle cleanup only. It MUST atomically cancel any open run (§6.6), revoke execution authority, remove the Contract, admission authority, hot state, run, detector memberships, residence, deadlines, reverse handles, and holds, release the User slot or mark the System locator vacant (§11.2), and emit `ActorClosed` (§13.2). In the declarative profile, the following split transition terminates the run at intent commit, before the final destructor.
 
 Close MUST NOT enumerate assets, transfer balances, unwind positions, invoke a Task, select a refund recipient, or alter sovereign custody. Explicit User close is available only to the signed owner of a Mutable User Actor; its ordinary transaction fee is paid by the caller and requires no Actor solvency.
+
+#### Declarative Closing service
+
+Committing a terminal intent requires admission of the full transition and its placement. In one commit, record one reason, finalize or cancel the Cycle if open, settle and release all Cycle backing, retire readiness and non-cleanup scheduler authority, and enter `Closing`. `Closing` is cleanup-only: it MUST NOT re-enter Opening, execute a Step, re-arm, replace the Contract or resume through funding, hints or old deadlines. Terminal publication MUST retain the Actor's current ring position if already in Service and make that membership cleanup-only; otherwise it MUST append one generation-bound cleanup-only member through ordinary Service placement. If placement cannot commit, the original obligation survives unchanged. Cleanup is eligible no earlier than B+1, on the same class-neutral Service ring under Q1 and ordinary round order (§3.2), not on a second queue or a priority/sweep bypass.
+
+Machine `Freeze` (§10.6) preserves the committed reason, membership and Close backing without advancing the Actor's turn, charging a fee or destroying state. Thaw restores ordinary eligibility under the existing block-local halt and next-round rules. Service MUST admit complete final Close `Control` Weight on both axes; if it cannot, retain the exact head and stop. Only a fully admitted, safely rolled-back Close may consume a refused turn under §3.2; it preserves the same cleanup obligation. Final Close releases holds and retires the separate, Creation-backed Close reserve under its original ownership, then emits `ActorClosed` as part of that atomic commit. No ordinary execution, terminal publication, re-entry attempt or deferral may spend or release that reserve. It confers neither Weight nor a second cleanup fee.
 
 ### 10.4 Minimal User apoptosis
 
@@ -1043,6 +1065,12 @@ Wait entry, funded resumption and grace expiry MUST have distinguishable typed r
 
 `FinancialWaitEntered` commits only with publication of that unpaid boundary and its expiry authority. Recovery of an unpaid Opening may atomically pay its machine fee and enter a distinct first-Action wait; the recovered Opening receipt precedes the new entry receipt. This is a new unpaid boundary after the old boundary committed, not renewal by a hint or partial payment. No Step result or monitor observation commits for the uninvoked Action.
 
+#### Declarative pre-Opening park
+
+This optional profile specifies a separate effective lifecycle for Mutable User Actors; it does not reinterpret an omitted field or an existing `Close`, `AwaitFunding` or `close_when` policy. A host MUST NOT admit the profile without qualifying its complete authority, fee and resource envelope. A funded Opening uses the [cycle-fee reservation](#declarative-cycle-fee-reservation). At the pre-Opening boundary, run [terminal selection](#declarative-terminal-selection) before fee admission. A winning terminal enters [Closing service](#declarative-closing-service); otherwise inability to reserve the full Cycle liability parks the paid readiness on the canonical process substrate. This creates no Run, fee reservation, debt, unpaid Trigger or financial grace Deadline. The already-paid Trigger remains final.
+
+The funding park is not `ParkedBalance` activation and does not retain a mid-Cycle unpaid Action. A bounded funding hint, review or authorized owner re-arm rechecks the current generation and funds under ordinary B+1 authority; none promises execution or extends a financial grace period. Keep Trigger insolvency, Task input shortfall, capacity and collector refusal separate. Hosts MUST retain a bounded review for an owed check whose hint cannot be published, without a second queue, a full scan or off-chain correctness dependency.
+
 ## 11. Sovereign custody and identifiers
 
 ### 11.1 Sovereign-account derivation
@@ -1076,7 +1104,7 @@ spendable_balance   = balance - current_action_fee_reservation
 preservable_balance = spendable_balance - protected_minimum
 ```
 
-Subtraction saturates only where shown. Every authored debit, including `Percent(100%)`, uses preservable capacity, and no lifecycle branch grants a source-exhaustion privilege.
+For the fee-native asset in the declarative profile, exclude the full remaining Cycle reservation and separate Close backing from spendable balance exactly once (§8.4); the current Action maximum is part of the Cycle reservation, not an additional deduction. Subtraction saturates only where shown. Every authored debit, including `Percent(100%)`, uses preservable capacity, and no lifecycle branch grants a source-exhaustion privilege.
 
 ---
 
@@ -1225,10 +1253,10 @@ Ordering:
 2. Opening emits `PipelineFeeCharged`, then `CycleStarted` (§6.2).
 3. A Step event precedes any Cycle boundary event caused by that Step (§7.5).
 4. Cancellation emits `CycleCancelled`, then `CycleSummary(Cancelled)` (§6.6).
-5. A closing Cycle boundary emits `CycleSummary`, then `ActorClosed` (§10.3); pure Idle close emits only `ActorClosed`.
+5. A closing Cycle boundary emits `CycleSummary` before `ActorClosed` (§10.3); pure Idle close emits only `ActorClosed`. With [declarative Closing](#declarative-closing-service), `ActorClosed` belongs to the later final cleanup, not the terminal-intent commit.
 6. `ActionFeeCharged` is the final receipt of a committed Action-bearing Attempt (§8.5).
 7. Fee-collection or enclosing transaction failure emits no rolled-back event.
-8. Zero-Step Opening emits `CycleStarted`, then `CycleSummary(Completed)`, then optional `ActorClosed` (§6.5).
+8. Zero-Step Opening emits `CycleStarted`, then `CycleSummary(Completed)` (§6.5). If it selects Close, `ActorClosed` follows under the cleanup ordering above.
 9. Redundant latched activity emits no Trigger event (§5.3).
 10. Active creation emits `ActorCreated` only; Dormant-to-Active emits `ActorActivated`. Contract replacement or deactivation emits cancellation events first when a run exists, then `ContractUpdated` or `ActorDeactivated` (§6.6, §10.5).
 
