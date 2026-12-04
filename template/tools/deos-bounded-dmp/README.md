@@ -20,13 +20,14 @@ CARGO_TARGET_DIR="$PWD/template/target" CARGO_BUILD_JOBS=6 \
   "$HOME/.cargo/registry/cache/index.crates.io-1949cf8c6b5b557f"
 ```
 
-The script unpacks verified source in a temporary directory, derives the native harness lock from the shipped `rococo-runtime 40.0.0` lock and checks its exact digest before testing. An unavailable or different lock is not accepted. The subject is the patched native `rococo_runtime::Runtime` with its real DMP, HRMP, XCM router and sudo dispatch, in test externalities. Both paras and version mappings are prepared; the DMP queue starts empty. No joint block or network is started.
+The script unpacks verified source in a temporary directory, derives the native harness lock from the shipped `rococo-runtime 40.0.0` lock and checks its exact digest before testing. An unavailable or different lock is not accepted. The subject is the patched native `rococo_runtime::Runtime` with its real DMP, HRMP, XCM router and sudo dispatch, in test externalities. Both paras are prepared; the DMP queue starts empty. Most controls pin the destination XCM versions. The direct-helper control intentionally leaves para 2000 unknown. No joint block or network is started.
 
 | Path | Positive and negative controls |
 | --- | --- |
 | Direct, sudo, child router | A 105,467-byte body succeeds on empty and in slot 33. A 105,468-byte body is refused twice on empty. A 34th valid body is refused; freeing one slot admits the same body exactly once. |
 | Previously validated router ticket | Validation at depth 32, fill the last slot, refusal at delivery, free one slot and retry with the same message. |
 | System notifications: open, accept, close | Use the actual fixed-format notification, not artificial padding. At full depth the enclosing transition fails. After freeing a slot the exact notification lands in slot 33. Repeating the committed transition cannot append a duplicate. |
+| Direct HRMP open/accept helpers, unknown destination version | With no outer dispatch transaction, full-depth `NotificationNotQueued` must restore the whole state root, including the version-discovery write. Retry after freeing one slot must commit the exact notification and one discovery count; a duplicate transition must change neither. |
 | Compound sudo channel establishment | The second notification meets a full controlled queue. Refusal must restore both histories and all lifecycle state. Retry appends one expected message and one hash-chain link at each destination. |
 
 Every refusal compares ordered bodies, MQC head and the V1 state root. Each successful append compares the complete ordered result and independently computes the next MQC from the old head, relay height and body hash. Slot release uses the relay's actual page-pruning primitive as a fixture; it does not exercise candidate inclusion, prove parachain custody or authorize pruning on a live relay.

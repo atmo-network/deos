@@ -19,6 +19,10 @@ const DEPTH: usize = 33;
 type Queue = dmp::inbound_downward_queue::InboundDownwardQueue<Runtime>;
 
 fn run(test: impl FnOnce()) {
+  run_with_known_versions(&[DEST, PEER], test);
+}
+
+fn run_with_known_versions(known: &[u32], test: impl FnOnce()) {
   sp_io::TestExternalities::default().execute_with(|| {
     System::set_block_number(1);
     let mut cfg = configuration::ActiveConfig::<Runtime>::get();
@@ -47,7 +51,7 @@ fn run(test: impl FnOnce()) {
       ..Default::default()
     }
     .build();
-    for n in [DEST, PEER] {
+    for &n in known {
       assert_ok!(XcmPallet::force_xcm_version(
         RuntimeOrigin::root(),
         Box::new(Location::new(0, [Parachain(n)])),
@@ -247,6 +251,42 @@ impl Notification {
     VersionedXcm::from(Xcm::<()>(vec![instruction])).encode()
   }
 }
+// Unlike a dispatched call, these cross-pallet entrypoints have no outer dispatch rollback.
+// With the destination version unknown, wrapping itself writes to XCM version discovery.
+#[test]
+fn direct_hrmp_helpers_rollback_unknown_version_discovery_and_retry() {
+  use polkadot_runtime_parachains::hrmp::Error as HrmpError;
+  use xcm::VersionedLocation;
+
+  for op in [Notification::Open, Notification::Accept] {
+    run_with_known_versions(&[PEER], || {
+      op.prepare();
+      let send = || match op {
+        Notification::Open => Hrmp::init_open_channel(PEER.into(), DEST.into(), 8, 65536),
+        Notification::Accept => Hrmp::accept_open_channel(PEER.into(), DEST.into()),
+        Notification::Close => unreachable!(),
+      };
+      let discovery = frame_support::storage::storage_prefix(b"XcmPallet", b"VersionDiscoveryQueue");
+      assert!(sp_io::storage::get(&discovery).is_none());
+      fill_to(DEPTH);
+      assert_refusal(|| {
+        let result = send();
+        assert_eq!(result, Err(HrmpError::<Runtime>::NotificationNotQueued.into()));
+        result.is_ok()
+      });
+      assert!(sp_io::storage::get(&discovery).is_none());
+      free_one();
+      assert_append(&op.body(), || send().is_ok());
+      let bytes = sp_io::storage::get(&discovery).expect("successful unknown-version wrap");
+      assert_eq!(
+        Vec::<(VersionedLocation, u32)>::decode_all(&mut &bytes[..]).unwrap(),
+        vec![(Location::new(0, [Parachain(DEST)]).into(), 1)]
+      );
+      assert_refusal(|| send().is_ok());
+    });
+  }
+}
+
 // First notification goes to the peer; refusal of the second must roll back BOTH destinations.
 #[test]
 fn compound_notification_refusal_keeps_both_histories_retryable() {
