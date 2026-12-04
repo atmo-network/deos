@@ -104,6 +104,7 @@ fn check_schedule(session: u32, height: u32, mut api: impl FnMut(&str, &[u8]) ->
 pub(super) fn check(
   s: &mut TestExternalities,
   replay: &mut TestExternalities,
+  recovery: bool,
   call: impl Fn(&mut TestExternalities, &str, &[u8]) -> Vec<u8>,
 ) {
   let mut parent = super::scheduling::genesis_header(s);
@@ -129,15 +130,14 @@ pub(super) fn check(
   assert_eq!(super::scheduling::genesis_header(s), parent);
   assert_eq!(epoch.duration, 600);
   // One block before and one at the boundary. Empty slots are not fabricated blocks.
-  for (height, slot_number, session) in [
-    (1, 1u64, 0u32),
-    (2, 600, 0),
-    (3, 601, 1),
-    (4, 602, 1),
-    (5, 603, 1),
-    (6, 604, 1),
-    (7, 605, 1),
-  ] {
+  let mut remaining = Vec::new();
+  for height in 1..=if recovery { 36 } else { 7 } {
+    let slot_number = if height == 1 {
+      1
+    } else {
+      598 + u64::from(height)
+    };
+    let session = u32::from(height >= 3);
     let slot = Slot::from(slot_number);
     let epoch_method = if height == 3 {
       "BabeApi_next_epoch"
@@ -209,6 +209,9 @@ pub(super) fn check(
       } else {
         check_schedule(session, height, |method, args| call(state, method, args));
       }
+      if recovery && height >= 6 {
+        super::discovery::quiet(state, height, &remaining, &call);
+      }
       for (pallet, field, value) in [
         ("Timestamp", "Now", timestamp),
         ("Babe", "CurrentSlot", u64::from(slot)),
@@ -225,6 +228,9 @@ pub(super) fn check(
       assert_eq!(mqc, original_mqc);
     }
     println!("secondary VRF: height={height} slot={slot_number} author={index} timestamp={timestamp} epoch={session} replay root={:?}; DMP suffix and MQC matched",done.state_root);
+    if recovery && height >= 6 {
+      remaining = super::discovery::demand(s);
+    }
     parent = done;
   }
 }

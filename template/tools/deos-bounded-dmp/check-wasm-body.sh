@@ -2,18 +2,21 @@
 set -euo pipefail
 
 usage() {
-  printf '%s\n' 'Usage: check-wasm-body.sh [--discovery|--slot] CANDIDATE_WASM' \
+  printf '%s\n' 'Usage: check-wasm-body.sh [--discovery|--slot|--recovery] CANDIDATE_WASM' \
     'Checks body/queue admission, candidate counts and HRMP notification rollback on synthetic relay states.' \
     'Use --discovery for first-block discovery, core assignment/replay and unknown-version HRMP notification checks.' \
     'Use --slot to replay secondary VRF blocks across the first session boundary and verify backing, availability and DMP prefix removal.' \
+    'Use --recovery to follow the released queue through discovery backlog drain without new traffic to para 2000.' \
     'Requires the verified polkadot CLI, Node, Rust 1.94.1 and the cached executor graph.' \
     'Uses a temporary genesis/host workspace; set CARGO_TARGET_DIR to retain compiled host dependencies.'
 }
 case ${1:-} in -h|--help) usage; exit 0;; esac
 action=prepare-body; arms=(empty depth-32 depth-33)
-if [[ ${1:-} == --discovery ]]; then shift; action=prepare-discovery; arms=(discovery-32 discovery-33 scheduled-33 discovery-empty); fi
-slot=false
-if [[ ${1:-} == --slot ]]; then shift; action=prepare-discovery; arms=(scheduled-33); slot=true; fi
+mode=
+case ${1:-} in
+  --discovery) shift; action=prepare-discovery; arms=(discovery-32 discovery-33 scheduled-33 discovery-empty);;
+  --slot|--recovery) mode=${1#--}; shift; action=prepare-discovery; arms=(scheduled-33);;
+esac
 [[ $# == 1 && -f $1 ]] || { usage >&2; exit 2; }
 profile=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 repo=$(cd "$profile/../../.." && pwd)
@@ -35,7 +38,6 @@ cd "$work"
 cargo +1.94.1 metadata --offline --format-version 1 >/dev/null
 printf '%s  Cargo.lock\n' 6f2b29ad40a4ee33f76a8d19c0364ccc41f6394f1647fd6f0ac15f59cd05e065 | sha256sum --check
 for arm in "${arms[@]}"; do
-  mode=$arm; if $slot; then mode=slot; fi
-  cargo +1.94.1 run --offline --locked --bin wasm-body -- guest.wasm "$arm.raw.json" "$mode"
+  cargo +1.94.1 run --offline --locked --bin wasm-body -- guest.wasm "$arm.raw.json" "${mode:-$arm}"
 done
 cargo +1.94.1 clippy --offline --locked --all-targets -- -D warnings

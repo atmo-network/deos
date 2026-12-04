@@ -175,7 +175,7 @@ pub(super) fn check_receipt(
       CoreIndex(0),
       GroupIndex(0),
     )],
-    5 | 7 => vec![],
+    5 | 7.. => vec![],
     _ => unreachable!(),
   };
   assert_eq!(events, expected_events);

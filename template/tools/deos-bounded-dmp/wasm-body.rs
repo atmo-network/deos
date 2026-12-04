@@ -80,7 +80,7 @@ fn main() {
   let depth = match arm {
     "empty" | "discovery-empty" => 0u32,
     "depth-32" | "discovery-32" => 32,
-    "depth-33" | "discovery-33" | "scheduled-33" | "slot" => 33,
+    "depth-33" | "discovery-33" | "scheduled-33" | "slot" | "recovery" => 33,
     _ => panic!("unknown genesis arm: {arm}"),
   };
   let code = fs::read(&args[0]).unwrap();
@@ -119,10 +119,11 @@ fn main() {
   };
   let executor = sc_executor::WasmExecutor::<sp_io::SubstrateHostFunctions>::builder().build();
   // TestExternalities::new replaces :code with empty bytes, even for an imported raw spec.
-  let replay =
-    (depth == 33 && matches!(arm, "discovery-33" | "scheduled-33" | "slot")).then(|| {
-      sp_io::TestExternalities::new_with_code_and_state(&code, storage.clone(), StateVersion::V1)
-    });
+  let replay = (depth == 33
+    && matches!(arm, "discovery-33" | "scheduled-33" | "slot" | "recovery"))
+  .then(|| {
+    sp_io::TestExternalities::new_with_code_and_state(&code, storage.clone(), StateVersion::V1)
+  });
   let mut state =
     sp_io::TestExternalities::new_with_code_and_state(&code, storage, StateVersion::V1);
   state.execute_with(|| assert_eq!(&sp_io::storage::get(b":code").unwrap()[..], code.as_slice()));
@@ -140,8 +141,8 @@ fn main() {
     assert!(!native);
     result.unwrap()
   };
-  if arm == "slot" {
-    slot::check(&mut state, &mut replay.unwrap(), call);
+  if matches!(arm, "slot" | "recovery") {
+    slot::check(&mut state, &mut replay.unwrap(), arm == "recovery", call);
     return;
   }
   if arm == "discovery-empty" {

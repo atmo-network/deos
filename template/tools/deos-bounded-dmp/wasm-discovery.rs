@@ -39,27 +39,90 @@ fn check_query(state: &mut TestExternalities, q: u64, id: Option<u32>) {
   );
 }
 
+fn queue(
+  s: &mut TestExternalities,
+  id: u32,
+  call: impl FnOnce(&mut TestExternalities, &str, &[u8]) -> Vec<u8>,
+) -> Vec<InboundDownwardMessage> {
+  let reply = call(s, "ParachainHost_dmq_contents", &id.encode());
+  let pages = Vec::<InboundDownwardMessage>::decode_all(&mut &reply[..]).unwrap();
+  let mut head = Hash::default();
+  for p in &pages {
+    head = BlakeTwo256::hash_of(&(head, p.sent_at, BlakeTwo256::hash_of(&p.msg)));
+  }
+  let key = well_known_keys::dmq_mqc_head(id.into());
+  s.execute_with(|| assert_eq!(&sp_io::storage::get(&key).unwrap()[..], head.as_bytes()));
+  pages
+}
+pub(super) fn demand(s: &mut TestExternalities) -> Vec<(VersionedLocation, u32)> {
+  let bytes = xcm_value(s, b"VersionDiscoveryQueue", &[]).unwrap();
+  Vec::<(VersionedLocation, u32)>::decode_all(&mut &bytes[..]).unwrap()
+}
+
+pub(super) fn quiet(
+  s: &mut TestExternalities,
+  height: u32,
+  previous: &[(VersionedLocation, u32)],
+  call: impl FnOnce(&mut TestExternalities, &str, &[u8]) -> Vec<u8>,
+) {
+  let current = demand(s);
+  check_registration(s, 2000, None);
+  check_query(s, 0, None); // first initialization consumed this ID without sending
+  let counter = u64::from(height.min(34)) + 1;
+  assert_eq!(xcm_value(s, b"QueryCounter", &[]), Some(counter.encode()));
+  check_query(s, counter, None);
+  if height == 6 {
+    // At inclusion the higher-ranked three receivers and two of the remaining peers
+    // have already been served. All surviving destinations had one open from 2000.
+    assert_eq!(current.len(), 28);
+    let mut ids = std::collections::BTreeSet::new();
+    for (loc, count) in &current {
+      assert_eq!(*count, 1);
+      assert!(ids.insert(
+        (1003..1033)
+          .find(|id| dest(*id) == *loc)
+          .expect("receiver demand")
+      ));
+    }
+  } else if let Some(((loc, count), rest)) = previous.split_last() {
+    assert_eq!(current, rest);
+    assert_eq!(*count, 1);
+    let id = (1003..1033).find(|id| dest(*id) == *loc).unwrap();
+    let q = counter - 1;
+    check_registration(s, id, Some(q));
+    check_query(s, q, Some(id));
+    // Check that this ID actually reached the intended peer, rather than only
+    // increasing the global counter while another destination was refused.
+    let pages = queue(s, id, call);
+    assert_eq!(pages.len(), 2);
+    assert_eq!(
+      (pages[0].sent_at, &pages[0].msg),
+      (
+        0,
+        &VersionedXcm::from(Xcm::<()>(vec![HrmpNewChannelOpenRequest {
+          sender: 2000,
+          max_capacity: 8,
+          max_message_size: 65536
+        }]))
+        .encode()
+      )
+    );
+    let wire = VersionedXcm::<()>::decode_all(&mut &pages[1].msg[..]).unwrap();
+    assert_eq!(pages[1].sent_at, height);
+    assert!(
+      matches!(wire,VersionedXcm::V5(Xcm(ref inst)) if matches!(inst.as_slice(),[SubscribeVersion{query_id,max_response_weight},SetTopic(_)] if *query_id==q && *max_response_weight==Weight::zero()))
+    );
+  } else {
+    assert!(height > 34 && current.is_empty());
+  }
+}
 pub(super) fn check(
   state: &mut TestExternalities,
   depth: u32,
   parent_hash: Hash,
   call: impl Fn(&mut TestExternalities, &str, &[u8]) -> Vec<u8>,
 ) {
-  let queue = |s: &mut TestExternalities, id: u32| {
-    let reply = call(s, "ParachainHost_dmq_contents", &id.encode());
-    let pages = Vec::<InboundDownwardMessage>::decode_all(&mut &reply[..]).unwrap();
-    let mut head = Hash::default();
-    for p in &pages {
-      head = BlakeTwo256::hash_of(&(head, p.sent_at, BlakeTwo256::hash_of(&p.msg)));
-    }
-    let key = well_known_keys::dmq_mqc_head(id.into());
-    s.execute_with(|| assert_eq!(&sp_io::storage::get(&key).unwrap()[..], head.as_bytes()));
-    pages
-  };
-  let demand = |s: &mut TestExternalities| {
-    let bytes = xcm_value(s, b"VersionDiscoveryQueue", &[]).unwrap();
-    Vec::<(VersionedLocation, u32)>::decode_all(&mut &bytes[..]).unwrap()
-  };
+  let queue = |s: &mut TestExternalities, id: u32| queue(s, id, &call);
   // Each receiver gets one open request per sender, and each sender gets one acceptance
   // per channel. Three acceptances keep the ready sender above every receiver (at most two).
   let mut expected: Vec<_> = (0..depth)

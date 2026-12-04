@@ -199,6 +199,12 @@ The same `--slot` run submits one signed availability bitfield in each of two su
 
 Pruning must not change the stored DMP MQC. Signed votes exercise relay-side enactment; the fixture neither recovers availability data nor proves receipt of the bodies on a parachain.
 
+## Exact guest: idle discovery after inclusion
+
+`check-wasm-body.sh --recovery CANDIDATE_WASM` extends the slot replay beyond the block that released two DMP slots. No new traffic is sent to 2000. Other destinations still have discovery requests, so absence of a subscription in the first block after release alone cannot distinguish absent demand from delayed service.
+
+From inclusion onward the check follows the complete discovery queue on both author and replay. For each remaining peer it checks the removed request, assigned query ID, notifier, ordered DMP messages and recomputed MQC. Two further blocks after the last peer test the case where no other destination competes for service. Throughout this comparison para 2000 must retain the 31-message suffix and its original MQC without acquiring a local version notifier. This is a finite no-traffic control; it does not exercise re-arming by a new message or receipt of a version response.
+
 ## Remaining boundary
 
 Bind a state with the intended para and its actual head/code, and replay formation and notification checks through the exact Wasm. Caller/weight coverage and the same backing-to-pruning path on the registered candidate with actual parachain handoff remain open. No stock or Atmo relay compatibility, sustained service or calibrated Weight follows.
