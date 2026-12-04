@@ -199,6 +199,20 @@ Use `1eef1dbd…` for independent review, **not** as an approval. Raw receipts r
 | Caller | The cited Hickory and native ECDSA restrictions concern particular host APIs; zstd 0397/0400 concerns the inspected stream reader. The source checks include the conditional Hickory DNSSEC and Dalek compiler guards, not an ELF measurement. | Check remaining direct k256/crypto-bigint consumers. Script 04 accepts a supplied Wasm path; its post-Create raw-code check does not authenticate that input before execution. Independently inspect the immutable saved guest's full hash/imports before any separately approved invocation. |
 | Native producer | Script 02 can retain a target directory, but its normal artifact messages do not establish which effective zstd definitions and object bytes entered the final ELF. Neither the absence of an explicit legacy macro flag nor a multithreading-related object name proves the corresponding configuration. | Demonstrate the capture method on an innocuous fixture first; preserve effective definitions and commands through object, archive, selected members and final linkage. Changed capture inputs need a new basis and review; only the real admitted build could produce evidence for its own ELF. |
 
+## Fixed-basis registry row ledger
+
+[Exact material rows by source and Linux selection](builder19-fixed-rows.tsv) are the review input, not a disposition or independent sign-off. Cargo Audit 0.22.2 rescanned the staged lock in `attempt.g6wOre` with the same clean RustSec checkout `5cbfe494…`, no fetch and no yanked check. It exited **1**; its JSON was byte-identical to the combined trial report `b2d008f0…`. This is a replay at that revision, not a newer advisory refresh.
+
+For each of the two fixed-host attempts, compare the metadata coordinates and feature tree to the sealed basis `1eef1dbd…`; resolve the tree's package lines, checking local paths, to 585 unique IDs. Join each vulnerability and unsound row on exact name/version/source to its unique lock record and verify the checksum; retain advisory ID and kind. For every joined coordinate present in platform metadata, the sealed inventory and actual registry archive SHA-256 also equal the lock checksum in both captures. The two independently extracted inputs produced the same LF-terminated TSV (SHA-256 `c3bb653f1058fe91c693fa4844967463a5f063e7a1e3886c8036e252f49c1415`).
+
+| Scope | Vulnerability rows | Unsound rows |
+| --- | ---: | ---: |
+| In the normal/build tree | 21 | 11 |
+| In platform metadata, outside that tree | 15 | 0 |
+| In lock only, outside platform metadata | 0 | 1 |
+
+The lock-only row is `event-listener 5.3.1 / RUSTSEC-2026-0221`. All 48 reported material rows identify crates.io registry packages; none tests the three local substitutions. The 781 lock entries, 688 metadata packages, 585 selected package IDs and 32 selected findings count different things. No compiled unit, changed generator output, source-level applicability or ELF property follows from this join.
+
 ## Reproduction
 
 In the read-only staged Builder19 crate, Cargo 1.94.1 `tree --locked --offline --target x86_64-unknown-linux-gnu -e normal,build --prefix none --format '{p}'` produced 585 distinct package identities. Repeating Script 02's `tree --locked --offline --edges features,normal,build --target x86_64-unknown-linux-gnu` matched the prepared feature tree byte for byte. Plain and feature tree SHA-256: `e269175313fae3ca1c214212d2792221bbfae5bc1c42a5c0e710fbb21c5de8e4` and `c2270700f593fcfd69de67fee543b7c4bd0d22951eb8c409c25eb2f3c301f044`.
