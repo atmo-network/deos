@@ -209,6 +209,21 @@ Use `1eef1dbd…` for independent review, **not** as an approval. Raw receipts r
 | Caller | The cited Hickory and native ECDSA restrictions concern particular host APIs; zstd 0397/0400 concerns the inspected stream reader. The source checks include the conditional Hickory DNSSEC and Dalek compiler guards, not an ELF measurement. | Check remaining direct k256/crypto-bigint consumers. Script 04 accepts a supplied Wasm path; its post-Create raw-code check does not authenticate that input before execution. Independently inspect the immutable saved guest's full hash/imports before any separately approved invocation. |
 | Native producer | Script 02 can retain a target directory, but its normal artifact messages do not establish which effective zstd definitions and object bytes entered the final ELF. Neither the absence of an explicit legacy macro flag nor a multithreading-related object name proves the corresponding configuration. | Demonstrate the capture method on an innocuous fixture first; preserve effective definitions and commands through object, archive, selected members and final linkage. Changed capture inputs need a new basis and review; only the real admitted build could produce evidence for its own ELF. |
 
+## Selected Protobuf generator edges
+
+All five dependency changes identified in the four unchanged-version generator records are selected Linux inputs. Compare exact registry IDs and edge kinds in `metadata.resolve.nodes[].deps` with membership in the sealed normal/build feature trees of maintained basis `949af0e8…` and both copies of `1eef1dbd…`. Each changed edge is an unconditional normal dependency **of the generator**. The generator's role in its consumer is separate:
+
+| Consumer and incoming edge | Generator | Generator dependency: maintained → proposed |
+| --- | --- | --- |
+| sc-network 0.58.0, build dependency | prost-build 0.13.2 | heck 0.5.0 → 0.4.1; its itertools stays at 0.13.0. |
+| litep2p 0.14.3, build dependency | prost-build 0.14.1 | heck 0.5.0 → 0.4.1; itertools 0.14.0 → 0.10.5. |
+| prost 0.13.5, normal dependency on proc-macro | prost-derive 0.13.5 | itertools 0.14.0 → 0.10.5. |
+| prost 0.14.1, normal dependency on proc-macro | prost-derive 0.14.1 | itertools 0.14.0 → 0.10.5. |
+
+Both old and new helper versions already appear elsewhere in the package selection in **both** resolutions. Comparing selected package sets therefore misses which implementation each generator uses. The sc-network and litep2p build scripts specify one and six protobuf inputs respectively. The generators use heck for identifier casing; prost-build 0.14.1 uses itertools in code generation and external path handling; both derive crates use it for duplicate detection. Across all three captures the two build scripts, seven input schemas and six cited generator source files matched the corresponding sealed inventory hashes and verified crate archive members.
+
+This is static evidence of build inputs. Neither build script, protoc nor the proc-macros were run in this check. It demonstrates neither changed generated Rust nor equivalence: keep these edges in the construction review regardless of whether a later admitted build produces identical output.
+
 ## Fixed-basis registry row ledger
 
 [Exact material rows by source and Linux selection](builder19-fixed-rows.tsv) are the review input, not a disposition or independent sign-off. Cargo Audit 0.22.2 rescanned the staged lock in `attempt.g6wOre` with the same clean RustSec checkout `5cbfe494…`, no fetch and no yanked check. It exited **1**; its JSON was byte-identical to the combined trial report `b2d008f0…`. This is a replay at that revision, not a newer advisory refresh.
