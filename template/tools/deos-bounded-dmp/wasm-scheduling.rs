@@ -1,9 +1,9 @@
 //! Offline relay runtime control. Neither genesis contains an executable parachain PVF.
 use codec::{DecodeAll, Encode};
 use polkadot_primitives::{
-  well_known_keys, CommittedCandidateReceiptV2, CoreIndex, CoreState, GroupRotationInfo, Hash,
-  Header, Id, InboundDownwardMessage, InherentData, ValidatorId, ValidatorIndex,
-  PARACHAINS_INHERENT_IDENTIFIER,
+  well_known_keys, BackedCandidate, CommittedCandidateReceiptV2, CoreIndex, CoreState,
+  GroupRotationInfo, Hash, Header, Id, InboundDownwardMessage, InherentData, ValidatorId,
+  ValidatorIndex, PARACHAINS_INHERENT_IDENTIFIER,
 };
 use sp_core::storage::StateVersion;
 use sp_io::TestExternalities;
@@ -64,7 +64,7 @@ pub(super) fn check(
     scheduled.then(|| (vec![(2u8, para, 57600u16)], None::<u32>, None::<u32>).encode())
   );
   // Existing unsealed slot-zero control; the guest sets its minimum timestamp.
-  let header = replay_inherent_block(s, replay, parent, 0, &call);
+  let header = replay_inherent_block(s, replay, parent, 0, vec![], &call);
   assert_eq!(snapshot(s), before);
   assert_eq!(snapshot(replay), before);
   let claims = call(replay, "ParachainHost_claim_queue", &[]);
@@ -104,11 +104,12 @@ pub(super) fn replay_inherent_block(
   replay: &mut TestExternalities,
   parent: &Header,
   timestamp: u64,
+  backed_candidates: Vec<BackedCandidate<Hash>>,
   call: impl Fn(&mut TestExternalities, &str, &[u8]) -> Vec<u8>,
 ) -> Header {
   let paras = InherentData {
     bitfields: vec![],
-    backed_candidates: vec![],
+    backed_candidates,
     disputes: vec![],
     parent_header: parent.clone(),
   };

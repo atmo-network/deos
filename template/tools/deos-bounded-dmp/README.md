@@ -177,9 +177,15 @@ The guest initializes the header with that pre-digest, applies timestamp and emp
 
 ## Exact guest: first session boundary
 
-The same `--slot` run authors three linked blocks at slots 1, 600 and 601, not 601 consecutive blocks. Slot 600 is the last slot of epoch 0. For slot 601 the host reads the next epoch from the parent guest and uses its authorities, randomness and index for the secondary VRF. Each block contains a timestamp and empty parachains inherent. Replay starts from an independent genesis and executes the identical block sequence without seeding scheduler or session storage.
+The first three linked blocks in the `--slot` run use slots 1, 600 and 601, not 601 consecutive blocks. Slot 600 is the last slot of epoch 0. For slot 601 the host reads the next epoch from the parent guest and uses its authorities, randomness and index for the secondary VRF. Each block contains a timestamp and empty parachains inherent. Replay starts from an independent genesis and executes the identical block sequence without seeding scheduler or session storage.
 
 At each height the checker compares the active epoch to the epoch used for the proof, reads the Session pallet's index, and separately checks the para-host session index for the child, validator group, availability cores, claim queue and pending candidates. At slot 600 the session remains zero with no groups, cores or claims. At slot 601 the session and epoch become one. Group 0 contains validator indices 0 and 1; core 0 is scheduled for para 2000, with five consecutive claims for it. No pending candidate appears and the 33 DMP pages and MQC stay unchanged. A scheduled core is an opportunity to submit a candidate, not backing, availability, PVF execution or an acknowledgement. These unsealed blocks exercise runtime execution, not node import or consensus finality.
+
+## Exact guest: backing without DMP acknowledgement
+
+At slot 602 a fourth block carries one synthetic V2 candidate for para 2000. The host checks the free-core PVD against block 3's number, state root and original para head, and the code hash against the one-byte fixture. It binds the descriptor and both development validator statements to the actual relay parent, core and session. The statements are signed in group order and the host rejects either signature when checked against the previous session context. No malformed signature is submitted to the guest in this check.
+
+The candidate declares two processed downward messages and a new head. The guest-generated inherent must retain the complete submitted candidate. After block execution and independent replay, the pending receipt must match the full descriptor and commitments, core 0 must be occupied by its hash with no availability votes, and the original para head, all 33 messages and their MQC must remain intact. The proof-of-validity and erasure hashes are placeholders. This establishes relay backing on the fixture, not PVF execution, availability or parachain custody.
 
 ## Remaining boundary
 

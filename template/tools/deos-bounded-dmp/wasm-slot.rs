@@ -1,4 +1,6 @@
 //! Synthetic scheduled genesis, public development authorities only. No header seal or node import.
+#[path = "wasm-backing.rs"]
+mod backing;
 use codec::{DecodeAll, Encode};
 use polkadot_primitives::{
   well_known_keys, CommittedCandidateReceiptV2, CoreIndex, CoreState, GroupRotationInfo, Hash,
@@ -126,9 +128,9 @@ pub(super) fn check(
   assert_eq!(super::scheduling::genesis_header(s), parent);
   assert_eq!(epoch.duration, 600);
   // One block before and one at the boundary. Empty slots are not fabricated blocks.
-  for (height, slot_number, session) in [(1, 1u64, 0u32), (2, 600, 0), (3, 601, 1)] {
+  for (height, slot_number, session) in [(1, 1u64, 0u32), (2, 600, 0), (3, 601, 1), (4, 602, 1)] {
     let slot = Slot::from(slot_number);
-    let epoch_method = if session == 1 {
+    let epoch_method = if height == 3 {
       "BabeApi_next_epoch"
     } else {
       "BabeApi_current_epoch"
@@ -144,6 +146,8 @@ pub(super) fn check(
       }
     );
     assert_eq!(selected.duration, epoch.duration);
+    let candidate =
+      (height == 4).then(|| backing::prepare(&parent, |method, args| call(s, method, args)));
     let (index, pre) = pre_digest(&selected, slot);
     let mut header = Header {
       number: height,
@@ -159,7 +163,9 @@ pub(super) fn check(
       ExtrinsicInclusionMode::AllExtrinsics
     );
     let timestamp = u64::from(slot).checked_mul(cfg.slot_duration).unwrap();
-    let done = super::scheduling::replay_inherent_block(s, replay, &parent, timestamp, &call);
+    let backed = candidate.iter().cloned().collect();
+    let done =
+      super::scheduling::replay_inherent_block(s, replay, &parent, timestamp, backed, &call);
     assert_eq!(done.digest.logs.first(), Some(&pre));
     for state in [&mut *s, &mut *replay] {
       let active = Epoch::decode_all(&mut &call(state, "BabeApi_current_epoch", &[])[..]).unwrap();
@@ -176,7 +182,11 @@ pub(super) fn check(
           .unwrap_or_default(),
         session
       );
-      check_schedule(session, height, |method, args| call(state, method, args));
+      if let Some(backed) = &candidate {
+        backing::check_pending(state, backed.candidate(), height, &call);
+      } else {
+        check_schedule(session, height, |method, args| call(state, method, args));
+      }
       for (pallet, field, value) in [
         ("Timestamp", "Now", timestamp),
         ("Babe", "CurrentSlot", u64::from(slot)),

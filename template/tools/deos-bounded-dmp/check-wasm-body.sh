@@ -5,7 +5,7 @@ usage() {
   printf '%s\n' 'Usage: check-wasm-body.sh [--discovery|--slot] CANDIDATE_WASM' \
     'Checks body/queue admission, candidate counts and HRMP notification rollback on synthetic relay states.' \
     'Use --discovery for first-block discovery, core assignment/replay and unknown-version HRMP notification checks.' \
-    'Use --slot to replay secondary VRF blocks across the first session boundary on the scheduled genesis.' \
+    'Use --slot to replay secondary VRF blocks across the first session boundary and check a synthetic pending receipt.' \
     'Requires the verified polkadot CLI, Node, Rust 1.94.1 and the cached executor graph.' \
     'Uses a temporary genesis/host workspace; set CARGO_TARGET_DIR to retain compiled host dependencies.'
 }
@@ -30,7 +30,7 @@ for arm in "${arms[@]}"; do
 done
 # The host graph is independent of the guest. Never update the template or guest locks.
 cp "$profile/wasm-call.toml" "$work/Cargo.toml"
-cp "$profile/wasm-body.rs" "$profile/wasm-discovery.rs" "$profile/wasm-hrmp.rs" "$profile/request-reads.rs" "$profile/wasm-scheduling.rs" "$profile/wasm-slot.rs" "$repo/template/Cargo.lock" "$work/"
+cp "$profile/wasm-body.rs" "$profile/wasm-discovery.rs" "$profile/wasm-hrmp.rs" "$profile/request-reads.rs" "$profile/wasm-scheduling.rs" "$profile/wasm-slot.rs" "$profile/wasm-backing.rs" "$repo/template/Cargo.lock" "$work/"
 cd "$work"
 cargo +1.94.1 metadata --offline --format-version 1 >/dev/null
 printf '%s  Cargo.lock\n' 6f2b29ad40a4ee33f76a8d19c0364ccc41f6394f1647fd6f0ac15f59cd05e065 | sha256sum --check
