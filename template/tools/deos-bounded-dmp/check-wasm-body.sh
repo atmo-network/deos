@@ -4,7 +4,7 @@ set -euo pipefail
 usage() {
   printf '%s\n' 'Usage: check-wasm-body.sh [--discovery] CANDIDATE_WASM' \
     'Checks body/queue admission, candidate counts and HRMP notification rollback on synthetic relay states.' \
-    'Use --discovery for first-block discovery, core assignment/replay and bidirectional system-channel checks.' \
+    'Use --discovery for first-block discovery, core assignment/replay and unknown-version HRMP notification checks.' \
     'Requires the verified polkadot CLI, Node, Rust 1.94.1 and the cached executor graph.' \
     'Uses a temporary genesis/host workspace; set CARGO_TARGET_DIR to retain compiled host dependencies.'
 }

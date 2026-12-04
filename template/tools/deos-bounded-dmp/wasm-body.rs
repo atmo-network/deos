@@ -138,7 +138,7 @@ fn main() {
     result.unwrap()
   };
   if arm == "discovery-empty" {
-    hrmp::bidirectional(&mut state, call);
+    hrmp::unknown_versions(&mut state, call);
     return;
   }
   if arm.starts_with("discovery-") || arm == "scheduled-33" {

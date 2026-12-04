@@ -23,6 +23,8 @@ enum ChannelEvent {
   Requested(Id, Id, u32, u32),
   #[codec(index = 1)]
   Canceled(Id, HrmpChannelId),
+  #[codec(index = 2)]
+  Accepted(Id, Id),
   #[codec(index = 3)]
   Closed(Id, HrmpChannelId),
   #[codec(index = 4)]
@@ -331,7 +333,132 @@ pub(super) fn close(
   }
 }
 
-pub(super) fn bidirectional(
+// This unrelated open observes discovery demand after all subject calls have returned.
+fn discovery_probe(
+  args: &mut Vec<u8>,
+  events: &mut Vec<RelayEvent>,
+) -> (VersionedLocation, Vec<VersionedXcm<()>>) {
+  use RelayEvent::{Hrmp, Utility};
+  let probe = Id::from(2001);
+  let target = Id::from(1001);
+  ([24u8, 7, 50, 0], probe, [60u8, 0], target, 2u32, 64u32).encode_to(args);
+  events.extend([
+    Hrmp(ChannelEvent::Requested(probe, target, 2, 64)),
+    Utility(Item::DispatchedAs(Ok(()))),
+    Utility(Item::Completed),
+    Utility(Item::CompletedWithErrors),
+  ]);
+  (
+    Location::new(0, [Parachain(target.into())]).into(),
+    vec![VersionedXcm::from(Xcm(vec![HrmpNewChannelOpenRequest {
+      sender: probe.into(),
+      max_capacity: 2,
+      max_message_size: 64,
+    }]))],
+  )
+}
+
+fn direct_notifications(discovery: &[u8], mut dry_run: impl FnMut(&[u8]) -> Vec<u8>) {
+  use RelayEvent::{Hrmp, Utility};
+  let dest = Id::from(2000);
+  let peer = Id::from(1000);
+  let loc = |para: Id| VersionedLocation::from(Location::new(0, [Parachain(para.into())]));
+  for accept in [false, true] {
+    let (sender, recipient) = if accept { (dest, peer) } else { (peer, dest) };
+    let channel = HrmpChannelId { sender, recipient };
+    let open = (
+      [24u8, 7, 50, 0],
+      sender,
+      [60u8, 0],
+      recipient,
+      8u32,
+      65536u32,
+    );
+    let open_notice = VersionedXcm::from(Xcm(vec![HrmpNewChannelOpenRequest {
+      sender: sender.into(),
+      max_capacity: 8,
+      max_message_size: 65536,
+    }]));
+    for depth in [32u8, 33] {
+      let fits = depth == 32;
+      let mut args = (
+        [0u8, 0, 24, 4],
+        Compact(u32::from(depth) + 4 + u32::from(accept)),
+      )
+        .encode();
+      let mut events = vec![];
+      let mut demand = vec![];
+      let mut forwarded = vec![];
+      if accept {
+        open.encode_to(&mut args);
+        events.extend([
+          Hrmp(ChannelEvent::Requested(sender, recipient, 8, 65536)),
+          Utility(Item::DispatchedAs(Ok(()))),
+          Utility(Item::Completed),
+        ]);
+        demand.push((loc(peer), 1u32));
+        forwarded.push((loc(peer), vec![open_notice.clone()]));
+      }
+      let mut controlled = fill(&mut args, depth);
+      events.extend((0..depth).map(|_| Utility(Item::Completed)));
+      for _ in 0..2 {
+        if accept {
+          ([24u8, 7, 50, 0], recipient, [60u8, 1], sender).encode_to(&mut args);
+        } else {
+          open.encode_to(&mut args);
+        }
+      }
+      if fits {
+        events.extend([
+          Hrmp(if accept {
+            ChannelEvent::Accepted(sender, recipient)
+          } else {
+            ChannelEvent::Requested(sender, recipient, 8, 65536)
+          }),
+          Utility(Item::DispatchedAs(Ok(()))),
+          Utility(Item::Completed),
+          hrmp_failure(if accept { 10 } else { 7 }),
+        ]);
+        controlled.push(if accept {
+          VersionedXcm::from(Xcm(vec![HrmpChannelAccepted {
+            recipient: recipient.into(),
+          }]))
+        } else {
+          open_notice.clone()
+        });
+        demand.push((loc(dest), 1u32));
+      } else {
+        events.extend([hrmp_failure(20), hrmp_failure(20)]);
+      }
+      // Sender cancellation distinguishes absent, outstanding and confirmed requests.
+      ([24u8, 7, 50, 0], sender, [60u8, 6], &channel, 1u32).encode_to(&mut args);
+      if fits != accept {
+        events.extend([
+          Hrmp(ChannelEvent::Canceled(sender, channel.clone())),
+          Utility(Item::DispatchedAs(Ok(()))),
+          Utility(Item::Completed),
+        ]);
+      } else {
+        events.push(hrmp_failure(if accept { 17 } else { 16 }));
+      }
+      forwarded.push(discovery_probe(&mut args, &mut events));
+      forwarded.push((loc(dest), controlled));
+      xcm::latest::VERSION.encode_to(&mut args);
+      let (reply, reads) = request_reads::observe(discovery, || dry_run(&args));
+      let effects = Result::<CallDryRunEffects<RelayEvent>, Error>::decode_all(&mut &reply[..])
+        .unwrap()
+        .unwrap();
+      effects.execution_result.unwrap();
+      assert!(effects.local_xcm.is_none());
+      assert_eq!(effects.emitted_events, events);
+      assert_eq!(effects.forwarded_xcms, forwarded);
+      assert_eq!(reads.last(), Some(&Some(demand).encode()));
+      println!("direct HRMP: accept={accept}, depth={depth}; request outcome, complete histories and discovery demand matched");
+    }
+  }
+}
+
+pub(super) fn unknown_versions(
   state: &mut TestExternalities,
   call: impl Fn(&mut TestExternalities, &str, &[u8]) -> Vec<u8>,
 ) {
@@ -348,6 +475,11 @@ pub(super) fn bidirectional(
     &twox_128(b"VersionDiscoveryQueue"),
   ]
   .concat();
+  direct_notifications(&discovery, |args| {
+    let result = call(state, "DryRunApi_dry_run_call", args);
+    assert_eq!(root(state), before);
+    result
+  });
   let open = |sender: Id, capacity, size| {
     VersionedXcm::from(Xcm::<()>(vec![HrmpNewChannelOpenRequest {
       sender: sender.into(),
@@ -397,16 +529,7 @@ pub(super) fn bidirectional(
         events.push(hrmp_failure(16));
       }
     }
-    // One unrelated open observes the exact discovery queue *after* the prior items returned.
-    let probe = Id::from(2001);
-    let target = Id::from(1001);
-    ([24u8, 7, 50, 0], probe, [60u8, 0], target, 2u32, 64u32).encode_to(&mut args);
-    events.extend([
-      Hrmp(ChannelEvent::Requested(probe, target, 2, 64)),
-      Utility(Item::DispatchedAs(Ok(()))),
-      Utility(Item::Completed),
-      Utility(Item::CompletedWithErrors),
-    ]);
+    let probe_notice = discovery_probe(&mut args, &mut events);
     xcm::latest::VERSION.encode_to(&mut args);
     let (reply, reads) =
       request_reads::observe(&discovery, || call(state, "DryRunApi_dry_run_call", &args));
@@ -428,10 +551,7 @@ pub(super) fn bidirectional(
       controlled.extend([accept(peer), open(peer, cap, size)]);
       demand.extend([(loc(peer), 2u32), (loc(sender), 2u32)]);
     }
-    forwarded.extend([
-      (loc(target), vec![open(probe, 2, 64)]),
-      (loc(sender), controlled),
-    ]);
+    forwarded.extend([probe_notice, (loc(sender), controlled)]);
     assert_eq!(effects.forwarded_xcms, forwarded);
     assert_eq!(
       reads.last(),
