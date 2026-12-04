@@ -119,6 +119,27 @@ For registry Hickory 0.25.2 rows 0119 (name encoding) and 0491 (message decoding
 
 The inspected Builder entry and library, chain-spec builder and genesis caller, executor, basic externalities, extension map, I/O host and tracing sources matched their sealed archive members. Reopen on any change to the command, network initialization, guest-to-host capability set, externalities provider, or dispatch/serialization path. This is not a DNSSEC guarantee, an exclusion for actual networking commands, an ELF call-graph proof, or a successful genesis export.
 
+## Advisory refresh — 2026-12-04
+
+At 09:50 UTC an isolated Git checkout fetched HEAD directly from `https://github.com/RustSec/advisory-db.git`: commit `5cbfe494a310f0527586e8caed26224659dc12c5`, tree `93807af9bf73a4685f185f7e3916758ab1ffdaa9`, a descendant of the historical DB. The checkout was clean. Cargo Audit 0.22.2 scanned both unchanged locks with `--no-fetch --no-yanked --json`, no ignore/target/severity filters and no stale override. Both exited 1 with findings. The JSON reports 1,597 advisories but omits the DB commit; the separate Git check binds the revision. No Builder compilation or execution took place.
+
+| Lock / Linux normal-build selection | Material lock rows | Selected rows | Delta from historical selection |
+| --- | ---: | ---: | --- |
+| Maintained (585 packages) | 53 | 37 | +9, none retired; all 28 earlier selected advisory files unchanged |
+| Original archive (589 packages, comparison only) | 108 | 92 | +11, none retired; not the maintained build |
+
+Material means vulnerabilities plus unsound warnings, as in the original join. The raw report SHA-256 values are `c6de3bdfd5d9eecc874f9f232ec1d62d18c2737913e659a4807d1ac3b41c0be7` (maintained) and `696ee39a29380a8ca310fe68f6269ca273bb49616b608dba1b64bdab280b6696` (original). For the maintained selection, sorted LF-terminated `advisory|package|version` lines after exact registry-source matching hash to `22dc18bc7da8f0002232641308834682e8b07486437585709b76329eb63603a0`. Nine selected unmaintained warnings are separate; chrono 0.4.40 / 0543 is new in that category.
+
+| Newly reported maintained registry package | RUSTSEC-2026 suffixes | Next decision |
+| --- | --- | --- |
+| hickory-proto 0.25.2 | 0549, 0550, 0551 | Verify the new DNSSEC-specific paths against the actual selected source/features. |
+| wasmtime 36.0.20 | 0566, 0569, 0571 | All three primary advisories list ≥36.0.21, <37 as patched. Screen an isolated compatible lock update and coupled dependencies; a version range is not evidence that the actual Builder graph resolves or qualifies. |
+| url 2.5.4 | 0592 | Check compatible correction (primary range ≥2.5.9) and exact caller. |
+| curve25519-dalek 4.1.3 | 0620 | Assess the selected backend/caller or upgrade path; the listed patch begins at 5.1.0, not a 4.x update. |
+| snow 0.9.6 | 0626 | Check the listed patch line ^0.9.7 and the actual networking role. |
+
+**Path-package countercheck:** diffing advisory files for the three maintained path package names adds only the three Hickory entries above. At base 0.24.4, 0549 is explicitly unaffected (<0.25.0-alpha.3); 0550 and 0551 remain in range. Review those two against the local source and selected features, independently of the 37 registry rows. A registry-only scan would silently omit them. No current approval follows from the historical 81-row worklist.
+
 ## Reproduction
 
 In the read-only staged Builder19 crate, Cargo 1.94.1 `tree --locked --offline --target x86_64-unknown-linux-gnu -e normal,build --prefix none --format '{p}'` produced 585 distinct package identities. Repeating Script 02's `tree --locked --offline --edges features,normal,build --target x86_64-unknown-linux-gnu` matched the prepared feature tree byte for byte. Plain and feature tree SHA-256: `e269175313fae3ca1c214212d2792221bbfae5bc1c42a5c0e710fbb21c5de8e4` and `c2270700f593fcfd69de67fee543b7c4bd0d22951eb8c409c25eb2f3c301f044`.
