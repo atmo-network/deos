@@ -242,6 +242,18 @@ For each of the two fixed-host attempts, compare the metadata coordinates and fe
 
 The lock-only row is `event-listener 5.3.1 / RUSTSEC-2026-0221`. All 48 reported material rows identify crates.io registry packages; none tests the three local substitutions. The 781 lock entries, 688 metadata packages, 585 selected package IDs and 32 selected findings count different things. No compiled unit, changed generator output, source-level applicability or ELF property follows from this join.
 
+## Fixed-basis source payload
+
+Both copies of `1eef1dbd…` were checked against GNU tar extractions in a network-disabled, read-only container with temporary scratch. The check did not run package code or reuse the producer's archive parser. It recomputed the construction digest for each arm and joined every registry archive to its exact name/version/source checksum in the combined lock. The 688 metadata packages comprise 684 registry packages, three local substitutions audited above and the prepared Builder19 root. This is coverage of the proposed inputs, not evidence that all 688 would compile.
+
+| Input | File comparison, per capture |
+| --- | --- |
+| 684 registry archives | Both caches matched their archive pins. The extracted and sealed file lists matched all 24,254 regular archive members (273,374,502 uncompressed bytes); SHA-256 matched for each file and the staged modes matched the receipt. The only extra files were 684 Cargo unpack markers, each `.cargo-ok` containing exactly `{"v":1}`. |
+| Builder19 root | Both `source.crate` files matched `2d0eaaa8…`. All 37 archive paths were present with no extras; 35 files were byte-identical. The original copies of Cargo.toml and Cargo.lock matched the archive. |
+| Two root overrides | The prepared manifest is the original plus exactly the three specified local crates.io patches (SHA-256 `6db79cb0177a8e16aa00b461412fd9b1cbf9ee5c974dd7f7d82f1a0eb81aa2d9`). The replacement lock matched the independently replayed trial patch against live lock `84f701e7…`, yielding `e7ecca7c…` in both arms. |
+
+Run `p29-builder19-fixed-archive-members` exited 0; result stdout SHA-256 `618dd1abcd6c4255a55cb11b1e08b070673ec97d8c088701074c08dd089a8dbd`. For reproduction, hash compact JSON of ordered triples `[packageId, archiveSha256, memberListDigest]`: registry packages in sealed order, then the root. Each member list is compact JSON of sorted `[relativePath, originalFileSha256]` pairs, excluding unpack markers and using original root members. Ledger SHA-256: `f5dc30c758565c0499affb7dd8588e625ef31a30fae8ba596cd70bac6a07b082`. This checks source identity and allowed transformations, not advisory applicability, native compiler flags or ELF linkage.
+
 ## Reproduction
 
 In the read-only staged Builder19 crate, Cargo 1.94.1 `tree --locked --offline --target x86_64-unknown-linux-gnu -e normal,build --prefix none --format '{p}'` produced 585 distinct package identities. Repeating Script 02's `tree --locked --offline --edges features,normal,build --target x86_64-unknown-linux-gnu` matched the prepared feature tree byte for byte. Plain and feature tree SHA-256: `e269175313fae3ca1c214212d2792221bbfae5bc1c42a5c0e710fbb21c5de8e4` and `c2270700f593fcfd69de67fee543b7c4bd0d22951eb8c409c25eb2f3c301f044`.
