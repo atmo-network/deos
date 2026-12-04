@@ -133,12 +133,20 @@ Material means vulnerabilities plus unsound warnings, as in the original join. T
 | Newly reported maintained registry package | RUSTSEC-2026 suffixes | Next decision |
 | --- | --- | --- |
 | hickory-proto 0.25.2 | 0549, 0550, 0551 | Verify the new DNSSEC-specific paths against the actual selected source/features. |
-| wasmtime 36.0.20 | 0566, 0569, 0571 | All three primary advisories list ≥36.0.21, <37 as patched. Screen an isolated compatible lock update and coupled dependencies; a version range is not evidence that the actual Builder graph resolves or qualifies. |
+| wasmtime 36.0.20 | 0566, 0569, 0571 | The isolated 36.0.21 resolution below clears these three matches at this DB revision. The maintained lock still selects 36.0.20. |
 | url 2.5.4 | 0592 | Check compatible correction (primary range ≥2.5.9) and exact caller. |
 | curve25519-dalek 4.1.3 | 0620 | Assess the selected backend/caller or upgrade path; the listed patch begins at 5.1.0, not a 4.x update. |
 | snow 0.9.6 | 0626 | Check the listed patch line ^0.9.7 and the actual networking role. |
 
 **Path-package countercheck:** diffing advisory files for the three maintained path package names adds only the three Hickory entries above. At base 0.24.4, 0549 is explicitly unaffected (<0.25.0-alpha.3); 0550 and 0551 remain in range. Review those two against the local source and selected features, independently of the 37 registry rows. A registry-only scan would silently omit them. No current approval follows from the historical 81-row worklist.
+
+## Wasmtime 36.0.21 resolution trial (not installed)
+
+Start with a separate copy of the prepared Builder19 manifest and maintained lock `84f701e7…`. Cargo 1.94.1 `update --offline -p wasmtime@36.0.20 --precise 36.0.21` resolved with the cached index in a network-disabled Linux container. Locked platform metadata and normal/build tree generation succeeded without compiling Builder19. Trial lock SHA-256: `092b8803fb776d915300575a65599ecc43ede70a2434d69285c3c82c7afc795e`. Reuse a regenerated trial only if its digest matches; `--precise` pins Wasmtime, not every coupled update.
+
+The lock changed 29 package versions, not one. Of those, 26 occur in the selected Linux tree; internal-fiber, internal-winch and winch-codegen changed only in the lock. The selected set still has 585 package identities, with identical displayed feature sets after one-to-one version substitution, including proc-macro entries. Cranelift codegen is 0.123.21; some companion crates resolved to 0.123.23. Matching names/features do not imply matching code or a new source approval. Trial tree SHA-256 (`--prefix none --format '{p}|{f}'`): `023a0d61f9997e1f95f74956709722da8d56825a31d0d9a624636a74ec96e4ba`.
+
+Cargo Audit 0.22.2 at the same clean RustSec commit `5cbfe494…` still exits 1. Material lock rows fall from 53 to 50. The selected registry set falls from 37 to 34: exactly Wasmtime 0566/0569/0571 leave, no selected finding enters. All three primary records include 36.0.21 in their patched 36.x range. Report SHA-256 `5cac2ef1376389c12a3d9e07f5ff8f95e44b9c4f4b11e4bbbab95d3b81d467eb`; selected identity digest `6068b480778b07addb221d1bc7160cdee551ec5f5376fbd4fd268666f6d6bbd2` uses the refresh convention above. The two additional local-source rows remain independent. This is resolver and audit evidence only: neither compilation compatibility nor preset behavior was tested. Do not copy the candidate over the maintained lock, update its security pins, or reuse the old construction review solely on this result.
 
 ## Reproduction
 
