@@ -23,6 +23,8 @@ enum ChannelEvent {
   Requested(Id, Id, u32, u32),
   #[codec(index = 1)]
   Canceled(Id, HrmpChannelId),
+  #[codec(index = 3)]
+  Closed(Id, HrmpChannelId),
   #[codec(index = 4)]
   ForceOpened(Id, Id, u32, u32),
   #[codec(index = 5)]
@@ -244,6 +246,89 @@ fn replacement(depth: u8, dry_run: impl FnOnce(&[u8]) -> Vec<u8>) {
     [(loc(peer), notices), (loc(sender), controlled)]
   );
   println!("forced replacement: depth={depth}; request read by owner cancellation, events and both DMQs matched");
+}
+
+// Compare close processing on one genesis-opened channel. Do not equate an accepted
+// close request with removal of the channel, or outer dry-run rollback with item rollback.
+pub(super) fn close(
+  state: &mut TestExternalities,
+  call: impl Fn(&mut TestExternalities, &str, &[u8]) -> Vec<u8>,
+) {
+  use RelayEvent::{Hrmp, Utility};
+  initialize(state, &call);
+  let root = |s: &mut TestExternalities| s.execute_with(|| sp_io::storage::root(StateVersion::V1));
+  let before = root(state);
+  let sender = Id::from(2000);
+  let peer = Id::from(1000);
+  let channel = HrmpChannelId {
+    sender,
+    recipient: peer,
+  };
+  let key = polkadot_primitives::well_known_keys::hrmp_channels(channel.clone());
+  let row = state.execute_with(|| sp_io::storage::get(&key).expect("preopened channel"));
+  // SDK Get trace returns the presence tag followed by the raw stored value.
+  let present = [&[1u8][..], &row[..]].concat();
+  let absent = [0u8];
+  for depth in [32u8, 33] {
+    let fits = depth == 32;
+    let mut args = ([0u8, 0, 24, 4], Compact(u32::from(depth) + 6)).encode();
+    let mut messages = fill(&mut args, depth);
+    let mut events: Vec<_> = (0..depth).map(|_| Utility(Item::Completed)).collect();
+    let close = ([24u8, 7, 50, 0], peer, [60u8, 2], &channel);
+    close.encode_to(&mut args);
+    close.encode_to(&mut args);
+    ([60u8, 5], 0u32).encode_to(&mut args); // count the pending closes before removal
+    ([60u8, 5], 1u32).encode_to(&mut args); // actually process any surviving request
+    ([24u8, 7, 0, 1], [9u8; 32], [60u8, 9], sender, peer).encode_to(&mut args); // probe the channel
+    close.encode_to(&mut args);
+    xcm::latest::VERSION.encode_to(&mut args);
+    if fits {
+      events.extend([
+        Hrmp(ChannelEvent::Closed(peer, channel.clone())),
+        Utility(Item::DispatchedAs(Ok(()))),
+        Utility(Item::Completed),
+        hrmp_failure(14),
+        hrmp_failure(18),
+        Utility(Item::Completed),
+        hrmp_failure(16),
+        hrmp_failure(13),
+      ]);
+      messages.push(VersionedXcm::from(Xcm(vec![HrmpChannelClosing {
+        initiator: peer.into(),
+        sender: sender.into(),
+        recipient: peer.into(),
+      }])));
+    } else {
+      events.extend([
+        hrmp_failure(20),
+        hrmp_failure(20),
+        Utility(Item::Completed),
+        Utility(Item::Completed),
+        Hrmp(ChannelEvent::DepositsUpdated(sender, peer)),
+        Utility(Item::DispatchedAs(Ok(()))),
+        Utility(Item::Completed),
+        hrmp_failure(20),
+      ]);
+    }
+    events.push(Utility(Item::CompletedWithErrors));
+    let (reply, reads) =
+      request_reads::observe(&key, || call(state, "DryRunApi_dry_run_call", &args));
+    let effects = Result::<CallDryRunEffects<RelayEvent>, Error>::decode_all(&mut &reply[..])
+      .unwrap()
+      .unwrap();
+    effects.execution_result.unwrap();
+    assert!(effects.local_xcm.is_none());
+    assert_eq!(effects.emitted_events, events);
+    let dest = VersionedLocation::from(Location::new(0, [Parachain(sender.into())]));
+    assert_eq!(effects.forwarded_xcms, [(dest, messages)]);
+    assert_eq!(reads.first(), Some(&present));
+    assert_eq!(
+      reads.last().map(Vec::as_slice),
+      Some(if fits { &absent[..] } else { &present[..] })
+    );
+    assert_eq!(root(state), before);
+    println!("HRMP close: depth={depth}, removed={fits}; notification, process witnesses and final channel read matched");
+  }
 }
 
 pub(super) fn bidirectional(

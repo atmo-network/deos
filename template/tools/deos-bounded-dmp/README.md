@@ -116,6 +116,17 @@ The `--discovery` route includes an empty genesis with unknown destination versi
 
 A zero-deposit channel check probes both directions after processing. An unrelated open then reads the existing discovery queue before adding its own entry; the host checks that read and the probe's separate forwarded notice. The simulation neither signs nor imports a block and does not free a slot between attempts.
 
+## Exact guest: channel close under DMP pressure
+
+The default `check-wasm-body.sh` run starts with channel 2000 → 1000 opened at genesis. Inside each dry-run, after DMP clearing, it fills para 2000's queue with distinct messages. Para 1000 requests closure twice; the manager then processes requests with count witnesses zero and one. A deposit check and a final close probe whether the channel still exists.
+
+| Slots free at 2000 | Requests and processing | Result inside the simulation |
+| --- | --- | --- |
+| One | First request emits one closing notice; duplicate reports closure underway. Zero witness fails; one succeeds. | The channel row is absent; the final close finds no channel. |
+| None | Both requests return `NotificationNotQueued`; even a zero witness suffices for processing. | The deposit check succeeds, the final close again reaches notification refusal, and the complete channel row matches its original bytes. |
+
+The checker compares all forwarded messages, including the entire initial batch prefix, and every item event. It does not send an HRMP payload, import a block, or perform a retry after inclusion releases space.
+
 ## Exact guest: router admission with occupied queues
 
 The same script exports two more genesis states. Both contain 33 acceptance notifications for para 2001; para 2000 has 32 in one state and 33 in the other. The guest builds these queues by preopening HRMP channels, not by inserting raw pages. The harness reads each queue with `ParachainHost_dmq_contents` and checks every block number and encoded notification in order.

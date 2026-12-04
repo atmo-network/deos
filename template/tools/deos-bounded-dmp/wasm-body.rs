@@ -221,6 +221,10 @@ fn main() {
       assert_eq!(contents(&mut state), expected);
       assert_eq!(root(&mut state), before);
     }
+    if depth == 32 {
+      // This genesis already contains the established 2000 -> 1000 channel.
+      hrmp::close(&mut state, call);
+    }
     return;
   }
   for (id, size, allowed) in [
