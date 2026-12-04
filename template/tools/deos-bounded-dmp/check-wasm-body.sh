@@ -2,12 +2,12 @@
 set -euo pipefail
 
 usage() {
-  printf '%s\n' 'Usage: check-wasm-body.sh [--discovery|--slot|--recovery|--replacement] CANDIDATE_WASM' \
+  printf '%s\n' 'Usage: check-wasm-body.sh [--discovery|--slot|--recovery|--replacement|--compound] CANDIDATE_WASM' \
     'Checks body/queue admission, candidate counts and HRMP notification rollback on synthetic relay states.' \
     'Use --discovery for first-block discovery, core assignment/replay and unknown-version HRMP notification checks.' \
     'Use --slot to replay secondary VRF blocks across the first session boundary and verify backing, availability and DMP prefix removal.' \
     'Use --recovery to compare idle and fresh-message discovery after inclusion frees two slots.' \
-    'Use --replacement for a committed HRMP manager refusal and same-chain retry after inclusion.' \
+    'Use --replacement or --compound to test the corresponding HRMP call before and after slot release.' \
     'Requires the verified polkadot CLI, Node, Rust 1.94.1 and the cached executor graph.' \
     'Uses a temporary genesis/host workspace; set CARGO_TARGET_DIR to retain compiled host dependencies.'
 }
@@ -16,7 +16,7 @@ action=prepare-body; arms=(empty depth-32 depth-33)
 mode=
 case ${1:-} in
   --discovery) shift; action=prepare-discovery; arms=(discovery-32 discovery-33 scheduled-33 discovery-empty);;
-  --replacement) mode=replacement; shift; action=prepare-replacement; arms=(scheduled-33);;
+  --replacement|--compound) mode=${1#--}; shift; action=prepare-replacement; arms=(scheduled-33);;
   --slot|--recovery) mode=${1#--}; shift; action=prepare-discovery; arms=(scheduled-33);;
 esac
 [[ $# == 1 && -f $1 ]] || { usage >&2; exit 2; }

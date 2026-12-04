@@ -112,7 +112,11 @@ pub(super) fn check(
   let mut parent = super::scheduling::genesis_header(s);
   let genesis = parent.hash();
   let recovery = mode == "recovery";
-  let replace = mode == "replacement";
+  let manager = match mode {
+    "replacement" => Some(replacement::Case::Replacement),
+    "compound" => Some(replacement::Case::Compound),
+    _ => None,
+  };
   let mut recovered = None;
   let cfg = BabeConfiguration::decode_all(&mut &call(s, "BabeApi_configuration", &[])[..]).unwrap();
   let epoch = Epoch::decode_all(&mut &call(s, "BabeApi_current_epoch", &[])[..]).unwrap();
@@ -139,7 +143,7 @@ pub(super) fn check(
   let mut remaining = Vec::new();
   for height in 1..=if recovery {
     39
-  } else if replace {
+  } else if manager.is_some() {
     9
   } else {
     7
@@ -197,8 +201,8 @@ pub(super) fn check(
     );
     let timestamp = u64::from(slot).checked_mul(cfg.slot_duration).unwrap();
     let backed = candidate.iter().cloned().collect();
-    let extra = if replace {
-      replacement::transaction(genesis, &parent, &call(s, "Core_version", &[]))
+    let extra = if let Some(case) = manager {
+      replacement::transaction(case, genesis, &parent, &call(s, "Core_version", &[]))
     } else {
       (height == 37)
         .then(|| super::discovery::traffic(genesis, &parent, &call(s, "Core_version", &[])))
@@ -210,8 +214,8 @@ pub(super) fn check(
       disputes: vec![],
     };
     let execute = || super::scheduling::replay_block(s, replay, timestamp, paras, extra, &call);
-    let done = if replace && replacement::has_call(height) {
-      replacement::check_manager_result(height, execute)
+    let done = if let Some(case) = manager.filter(|_| replacement::has_call(height)) {
+      replacement::check_manager_result(case, height, execute)
     } else {
       execute()
     };
@@ -252,9 +256,10 @@ pub(super) fn check(
       let (pages, mqc) = queue(state);
       let pruned = if height >= 6 { 2 } else { 0 };
       let prefix = &original_pages[pruned..];
-      if replace {
+      if let Some(case) = manager {
         assert_eq!(&pages[..prefix.len()], prefix);
         replacement::check(
+          case,
           state,
           height,
           &pages[prefix.len()..],

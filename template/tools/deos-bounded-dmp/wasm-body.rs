@@ -82,7 +82,8 @@ fn main() {
   let depth = match arm {
     "empty" | "discovery-empty" => 0u32,
     "depth-32" | "discovery-32" => 32,
-    "depth-33" | "discovery-33" | "scheduled-33" | "slot" | "recovery" | "replacement" => 33,
+    "depth-33" | "discovery-33" | "scheduled-33" | "slot" | "recovery" | "replacement"
+    | "compound" => 33,
     _ => panic!("unknown genesis arm: {arm}"),
   };
   let code = fs::read(&args[0]).unwrap();
@@ -124,7 +125,7 @@ fn main() {
   let replay = (depth == 33
     && matches!(
       arm,
-      "discovery-33" | "scheduled-33" | "slot" | "recovery" | "replacement"
+      "discovery-33" | "scheduled-33" | "slot" | "recovery" | "replacement" | "compound"
     ))
   .then(|| {
     sp_io::TestExternalities::new_with_code_and_state(&code, storage.clone(), StateVersion::V1)
@@ -146,7 +147,7 @@ fn main() {
     assert!(!native);
     result.unwrap()
   };
-  if matches!(arm, "slot" | "recovery" | "replacement") {
+  if matches!(arm, "slot" | "recovery" | "replacement" | "compound") {
     slot::check(&mut state, &mut replay.unwrap(), arm, call);
     return;
   }

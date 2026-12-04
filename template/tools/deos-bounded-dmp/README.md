@@ -231,6 +231,12 @@ The checker verifies both appended MQC links starting from the preserved head af
 
 This tests one relay-side management and processing path on the synthetic pair. It does not import a sealed block, send an HRMP payload or register the DEOS parachain.
 
+## Exact guest: compound establishment after refusal
+
+`check-wasm-body.sh --compound CANDIDATE_WASM` uses the same genesis and endpoints as `--replacement`, but starts with no pending request. In blocks 4 and 5 the manager calls `sudo_establish_hrmp_channel(2000, 1033, 8, 1024)`. Both inner calls must return `NotificationNotQueued`: the open notice to 1033 cannot survive refusal of the acceptance at full para 2000. Both histories and MQCs, the request row and list, the sender and recipient counts, and the channel row are checked after each block.
+
+After inclusion frees two slots in block 6, the identical inner call must succeed in block 7: one open notice to 1033, one acceptance to 2000 and one confirmed request. Processing in block 8 must install the channel and clear the request and its counts. The block 9 duplicate must return `OpenHrmpChannelAlreadyExists` without another notice. The signed fixture runs offline, with independent block replay; it neither imports a sealed block nor checks HRMP payload delivery.
+
 ## Remaining boundary
 
 Bind a state with the intended para and its actual head/code, and replay formation and notification checks through the exact Wasm. Caller/weight coverage and the same backing-to-pruning path on the registered candidate with actual parachain handoff remain open. No stock or Atmo relay compatibility, sustained service or calibrated Weight follows.
