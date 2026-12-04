@@ -254,6 +254,19 @@ Both copies of `1eef1dbd…` were checked against GNU tar extractions in a netwo
 
 Run `p29-builder19-fixed-archive-members` exited 0; result stdout SHA-256 `618dd1abcd6c4255a55cb11b1e08b070673ec97d8c088701074c08dd089a8dbd`. For reproduction, hash compact JSON of ordered triples `[packageId, archiveSha256, memberListDigest]`: registry packages in sealed order, then the root. Each member list is compact JSON of sorted `[relativePath, originalFileSha256]` pairs, excluding unpack markers and using original root members. Ledger SHA-256: `f5dc30c758565c0499affb7dd8588e625ef31a30fae8ba596cd70bac6a07b082`. This checks source identity and allowed transformations, not advisory applicability, native compiler flags or ELF linkage.
 
+## Native capture method: controlled fixture only
+
+The [fixture](builder19-native-fixture/check.sh) uses synthetic C and Rust sources only. In the fixed review image `1f1453fb…`, mount that directory read-only at `/fixture`, the pinned Rust 1.94.1 toolchain at `/tc` and an empty writable directory at `/out`; run `RUSTC=/tc/bin/rustc bash /fixture/check.sh /out` with networking disabled. No project, dependency source, guest or Builder binary is required. The fixture records its own explicit command lines, working directories and compiler response files.
+
+GCC 13.3.0 compiled the same source twice: one translation unit used a headerless source default (7); the other overrode it (13). A separate macro dump using the same options confirmed the definitions; the **actual compiler-saved preprocessed inputs** contained the corresponding expanded return values. GCC's saved intermediate alone did not retain the definitions. Both objects matched byte-for-byte when read from the static archive and each bundled Rust rlib. Both rlibs held both C members; archive membership alone could not distinguish the final selections.
+
+| Rust caller | Linker extraction reason (member / symbol) | Unreferenced C symbol | Executed result | ELF SHA-256 prefix |
+| --- | --- | --- | ---: | --- |
+| First | libbridge.rlib(first.o) / first_value | second_value absent | 7 | `fb6fbce82d2be9ec` |
+| Second | libbridge.rlib(second.o) / second_value | first_value absent | 13 | `5c46e976d9032788` |
+
+The same native archive `f6f14e617928b3c802d65a3e302f0daa522d32ade3455c554707b9fa9f4a7eca` fed both links. LLD extraction records, final symbol tables and executed synthetic values agreed in each arm. The fixture supplies compiler and link diagnostics explicitly, unlike Script 02. It does **not** observe arbitrary Cargo children or transient child response files, prove zstd configuration, or attest any Builder ELF. A diagnostic rerun cannot qualify an earlier unobserved ELF. Demonstrate capture at the producer's child-process boundary and bind any changed flags, tools or wrapper to a fresh independently reviewed basis before compilation.
+
 ## Reproduction
 
 In the read-only staged Builder19 crate, Cargo 1.94.1 `tree --locked --offline --target x86_64-unknown-linux-gnu -e normal,build --prefix none --format '{p}'` produced 585 distinct package identities. Repeating Script 02's `tree --locked --offline --edges features,normal,build --target x86_64-unknown-linux-gnu` matched the prepared feature tree byte for byte. Plain and feature tree SHA-256: `e269175313fae3ca1c214212d2792221bbfae5bc1c42a5c0e710fbb21c5de8e4` and `c2270700f593fcfd69de67fee543b7c4bd0d22951eb8c409c25eb2f3c301f044`.
