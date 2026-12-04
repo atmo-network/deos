@@ -94,6 +94,12 @@ The same script exports two more genesis states. Both contain 33 acceptance noti
 
 With those queues intact, the harness queries delivery fees for a topic-only XCM and a maximum-size body. Para 2000 must return a quote for both with one free slot and `Unroutable` for both at depth 33. Para 2001 must continue to quote both at depth 33. Each query must preserve the state root and each queue must still return its original messages. Neither occupied state is passed to the dry-run API. No ticket is kept or delivered in this test.
 
+## Exact guest: candidate processed count
+
+`check-wasm-body.sh` also calls `ParachainHost_check_validation_outputs` against the same three unmodified genesis exports. Its host uses the SDK's `CandidateCommitments` to encode the input. All queued messages were sent at relay block zero and are eligible; the HRMP watermark is zero and all other commitment fields stay fixed.
+
+For para 2000 the harness checks queues of length 0, 32 and 33. In the two occupied states, para 1032 has respectively one or two open requests and para 1033 has none. For each of these seven destination/state pairs it tries counts 0–34 and `u32::MAX`. Only zero is admissible for an empty queue, and only 1 through that destination's queue length for a nonempty one. Each answer must preserve the state root; the complete ordered queue must match before and after the sweep. A positive answer does not back a candidate, prove parachain processing, or prune a page.
+
 ## Remaining boundary
 
 Bind a state with the intended para and its actual head/code, and replay formation and notification checks through the exact Wasm. Caller/weight coverage and the same backing-to-pruning path on the registered candidate with actual parachain handoff remain open. No stock or Atmo relay compatibility, sustained service or calibrated Weight follows.

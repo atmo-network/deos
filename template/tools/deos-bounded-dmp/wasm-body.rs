@@ -1,5 +1,6 @@
-//! Exact relay Wasm: body dry-runs on empty queues and router validation on occupied queues.
+//! Exact relay Wasm: body dry-runs, router admission and candidate output checks.
 use codec::{DecodeAll, Encode};
+use polkadot_primitives::{CandidateCommitments, Id, InboundDownwardMessage};
 use sp_core::{
   storage::{StateVersion, Storage},
   traits::{CallContext, CodeExecutor, RuntimeCode, WrappedRuntimeCode},
@@ -27,6 +28,40 @@ fn body(size: usize) -> VersionedXcm<()> {
   assert_eq!(body.encoded_size(), size);
   body.check_is_decodable().unwrap();
   body
+}
+
+// Only the processed count varies within a destination. Querying the runtime API does
+// not submit a candidate; observe the entire eligible queue on both sides of the sweep.
+fn check_processed_counts(id: u32, length: u32, mut read: impl FnMut(&str, &[u8]) -> Vec<u8>) {
+  let dest = Id::from(id);
+  let contents =
+    |bytes: Vec<u8>| Vec::<InboundDownwardMessage>::decode_all(&mut &bytes[..]).unwrap();
+  let before = contents(read("ParachainHost_dmq_contents", &dest.encode()));
+  assert_eq!(before.len(), length as usize);
+  assert!(before.iter().all(|m| m.sent_at == 0));
+  for count in (0..=34).chain([u32::MAX]) {
+    let outputs = CandidateCommitments {
+      processed_downward_messages: count,
+      hrmp_watermark: 0u32,
+      ..Default::default()
+    };
+    let reply = read(
+      "ParachainHost_check_validation_outputs",
+      &(dest, outputs).encode(),
+    );
+    let accepted = bool::decode_all(&mut &reply[..]).unwrap();
+    let expected = if length == 0 {
+      count == 0
+    } else {
+      (1..=length).contains(&count)
+    };
+    assert_eq!(accepted, expected, "para={id} depth={length} count={count}");
+  }
+  assert_eq!(
+    contents(read("ParachainHost_dmq_contents", &dest.encode())),
+    before
+  );
+  println!("candidate outputs: para={id} depth={length}; 36 counts checked, queue unchanged");
 }
 
 fn main() {
@@ -87,6 +122,19 @@ fn main() {
     assert!(!native);
     result.unwrap()
   };
+  let mut check = |id, length| {
+    check_processed_counts(id, length, |method, input| {
+      let response = call(&mut state, method, input);
+      assert_eq!(root(&mut state), before, "{method} changed state");
+      response
+    })
+  };
+  check(2000, depth);
+  if depth != 0 {
+    // At 32 only para 2001 has sent an open request to 1032; at 33 both senders have.
+    check(1032, if depth == 32 { 1 } else { 2 });
+    check(1033, 0);
+  }
   let quote = |state: &mut sp_io::TestExternalities,
                dest: &VersionedLocation,
                xcm: &VersionedXcm<()>,

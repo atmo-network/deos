@@ -3,7 +3,7 @@ set -euo pipefail
 
 usage() {
   printf '%s\n' 'Usage: check-wasm-body.sh CANDIDATE_WASM' \
-    'Checks body and queue admission on synthetic relay genesis states. Occupied queues are queried without dry-run.' \
+    'Checks body/queue admission and candidate processed counts on synthetic relay genesis states.' \
     'Requires the verified polkadot CLI, Node, Rust 1.94.1 and the cached executor graph.' \
     'Uses a temporary genesis/host workspace; set CARGO_TARGET_DIR to retain compiled host dependencies.'
 }
@@ -27,7 +27,7 @@ cp "$profile/wasm-call.toml" "$work/Cargo.toml"
 cp "$profile/wasm-body.rs" "$repo/template/Cargo.lock" "$work/"
 cd "$work"
 cargo +1.94.1 metadata --offline --format-version 1 >/dev/null
-printf '%s  Cargo.lock\n' 66bd111cdfc51ebfb4a17ce7192baaeae29728872085668419feb799efbf4fc9 | sha256sum --check
+printf '%s  Cargo.lock\n' 229e435c3c981926145583484dec4764db0369073e176e200084f42c409ab6bf | sha256sum --check
 for depth in 0 32 33; do
   arm=depth-$depth; if [[ $depth == 0 ]]; then arm=empty; fi
   cargo +1.94.1 run --offline --locked --bin wasm-body -- guest.wasm "$arm.raw.json" "$depth"
