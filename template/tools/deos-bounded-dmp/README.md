@@ -291,7 +291,7 @@ The pinned pallet benchmarks use paras 1 and 2, check success events, and do not
 
 ## Benchmark-only direct HRMP fixtures
 
-`check-native.sh --hrmp-benchmarks CARGO_REGISTRY_ARCHIVES` stages a separate overlay in the HRMP pallet's FRAME v2 benchmark module. It adds four `#[benchmark(extra)]` cases; the ordinary relay build never applies this overlay. The native harness runs the generated benchmark setup and verification with a no-op recorder on Rococo Runtime. It does not derive weights from unit-test timing.
+`check-native.sh --hrmp-benchmarks CARGO_REGISTRY_ARCHIVES` stages a separate overlay in the HRMP pallet's FRAME v2 benchmark module. It supplies the four `#[benchmark(extra)]` endpoints below and a separate whitelist comparison. The ordinary relay build never applies this overlay. The native harness runs the generated benchmark setup and verification with a no-op recorder on Rococo Runtime. It does not derive weights from unit-test timing.
 
 | FRAME case | State immediately before the recorded region | Expected dispatch |
 | --- | --- | --- |
@@ -311,6 +311,14 @@ Use a fresh build directory and the same offline Cargo archive inputs as for the
 `check-hrmp-benchmarks.sh BENCHMARK_WASM EXPECTED_SHA256` asks the verified bencher to construct synthetic genesis from that guest's `local_testnet` preset. It patches the inputs before genesis construction: V5 fallback, known V5 at 1033 but not 2000, two validators per core, 65,536-byte HRMP message ceiling and 512 KiB host DMP body ceiling. At this last setting the stock DMP depth threshold is 64, so it cannot explain a refusal at 33. The native benchmark fixture uses the same 512 KiB ceiling. Its initial 1 MiB control did not isolate the depth predicate: both limits rejected at 33.
 
 The checker selects exactly the four extra cases and leaves verification enabled. It requires a result row for each named case and one separate DB and timing result per row. These runs check reachability and postconditions; a list of exported names alone would not. The resulting observations are not reference-host calibration, and the checker neither generates nor installs weights.
+
+## Attributing the two XCM whitelist entries
+
+Use `check-hrmp-benchmarks.sh --whitelist BENCHMARK_WASM EXPECTED_SHA256` with a diagnostic guest containing `controlled_notification_whitelist`. The same guest runs the four original endpoints as controls and visits all 16 categories of the extra case. The setting is a benchmark parameter, not consensus storage. Its upper two bits select open/accept and available/full capacity; its lower two bits remove neither key, only `VersionDiscoveryQueue`, only `SafeXcmVersion`, or both. The checker requires exactly one row for every category in each sample set.
+
+The fixture checks that each target occurs exactly once as a main-trie key in the supplied whitelist. It preserves all other entries and their order. FRAME commits setup, pre-reads the remaining list and resets the DB tracker before the recorded dispatch. All arms retain the same dispatch and postcondition checks. For each endpoint the unchanged-list arm must reproduce the original endpoint's proof and DB counters before comparing any removal.
+
+The printed proof bytes are the recorder's increment during dispatch, not the size of an isolated key or the total block witness. Read/write counts come from the separate tracking pass. A discarded write may have incurred execution work even when no write reaches the backend. Compare each removal to the same endpoint's unchanged list, and compare the joint change directly; two single-key proof deltas need not add. No timing slope or production coefficient across these categories has a useful interpretation.
 
 ## Remaining boundary
 

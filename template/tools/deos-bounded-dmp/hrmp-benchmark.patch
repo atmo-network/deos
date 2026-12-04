@@ -3,7 +3,7 @@
 @@ -152,0 +153,2 @@
 +#[path = "direct_notification.rs"]
 +mod direct_notification;
-@@ -155,0 +158,57 @@
+@@ -155,0 +158,70 @@
 +	// Use the generated setup/record/verify implementation, without measuring the native host.
 +	#[cfg(feature = "std")]
 +	impl<T: Config> Pallet<T> where <T as frame_system::Config>::RuntimeOrigin: From<crate::Origin> {
@@ -54,6 +54,19 @@
 +	#[benchmark(extra)]
 +	fn controlled_accept_full() {
 +		let fixture = super::direct_notification::Fixture::prepare::<T>(true, true);
++		let result;
++		#[block]
++		{
++			result = fixture.dispatch::<T>();
++		}
++		fixture.verify::<T>(result);
++	}
++
++	// Categorical diagnostic matrix, never a regression dimension for generated weights.
++	#[benchmark(extra)]
++	fn controlled_notification_whitelist(s: Linear<0, 15>) {
++		let fixture = super::direct_notification::Fixture::prepare::<T>(s & 8 != 0, s & 4 != 0);
++		super::direct_notification::select_whitelist(s & 3);
 +		let result;
 +		#[block]
 +		{

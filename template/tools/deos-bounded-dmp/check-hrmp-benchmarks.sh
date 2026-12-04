@@ -2,13 +2,16 @@
 set -euo pipefail
 
 usage() {
-  printf '%s\n' 'Usage: check-hrmp-benchmarks.sh BENCHMARK_WASM EXPECTED_SHA256' \
+  printf '%s\n' 'Usage: check-hrmp-benchmarks.sh [--whitelist] BENCHMARK_WASM EXPECTED_SHA256' \
     'Verify the four extra HRMP cases in the separately built non-fast diagnostic relay Wasm.' \
     'Use the digest of the non-fast output from check-wasm-build.sh --hrmp-benchmarks.' \
     'Requires the verified frame-omni-bencher and Node. Builds temporary synthetic genesis from local_testnet.' \
-    'Runs verification and one diagnostic sample per branch. No production weights, node or network.'
+    'Use --whitelist to compare discovery/version pre-reads in the same guest and genesis at each endpoint.' \
+    'Runs verification and one diagnostic sample per case. No production weights, node or network.'
 }
 case ${1:-} in -h|--help) usage; exit 0;; esac
+mode=endpoints
+if [[ ${1:-} == --whitelist ]]; then mode=whitelist; shift; fi
 [[ $# == 2 && -f $1 && $2 =~ ^[0-9a-f]{64}$ ]] || { usage >&2; exit 2; }
 profile=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 repo=$(cd "$profile/../../.." && pwd)
@@ -27,22 +30,9 @@ printf '%s\n' '{
 }' > genesis-patch.json
 pallet=polkadot_runtime_parachains::hrmp
 cases=controlled_open_last_slot,controlled_open_full,controlled_accept_last_slot,controlled_accept_full
+steps=2
+if [[ $mode == whitelist ]]; then cases+=,controlled_notification_whitelist; steps=16; fi
 "$bencher" v1 benchmark pallet --runtime guest.wasm --genesis-builder runtime --genesis-builder-preset local_testnet \
   --genesis-patch genesis-patch.json --pallet "$pallet" --extrinsic "$cases" --extra \
-  --steps 2 --repeat 1 --min-duration 0 --json-file results.json > bencher.log 2>&1 || { tail -60 bencher.log >&2; exit 1; }
-node --input-type=module - "$pallet" "$cases" <<'JS'
-import assert from 'node:assert/strict';
-import fs from 'node:fs';
-const [pallet, cases] = process.argv.slice(2);
-const rows = JSON.parse(fs.readFileSync('results.json'));
-assert.deepEqual(rows.map(r => r.benchmark).sort(), cases.split(',').sort());
-for (const row of rows) {
-  assert.equal(row.pallet, pallet);
-  assert.equal(row.instance, 'Hrmp');
-  for (const samples of [row.db_results, row.time_results]) {
-    assert.equal(samples.length, 1);
-    assert.deepEqual(samples[0].components, []);
-  }
-  console.log(`verified ${row.pallet}::${row.benchmark} (separate DB and time passes; not calibrated)`);
-}
-JS
+  --steps "$steps" --repeat 1 --min-duration 0 --json-file results.json > bencher.log 2>&1 || { tail -60 bencher.log >&2; exit 1; }
+node "$profile/hrmp-benchmark-results.mjs" results.json "$pallet" "$cases" "$mode"

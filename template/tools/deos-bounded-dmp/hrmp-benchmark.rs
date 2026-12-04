@@ -23,6 +23,27 @@ fn demand() -> Option<Vec<(VersionedLocation, u32)>> {
     .map(|v| DecodeAll::decode_all(&mut &v[..]).expect("Rococo version discovery"))
 }
 
+// Change only the host's list, before FRAME commits setup and pre-reads the remaining keys.
+pub(super) fn select_whitelist(mask: u32) {
+  use frame_benchmarking::benchmarking::{get_whitelist, set_whitelist};
+  let mut list = get_whitelist();
+  for (bit, field) in [
+    (1, &b"VersionDiscoveryQueue"[..]),
+    (2, &b"SafeXcmVersion"[..]),
+  ] {
+    let key = storage_prefix(b"XcmPallet", field);
+    let matches = |entry: &frame_support::traits::TrackedStorageKey| {
+      entry.child_trie_key.is_none() && entry.key == key
+    };
+    assert_eq!(list.iter().filter(|entry| matches(entry)).count(), 1);
+    if mask & bit != 0 {
+      list.retain(|entry| !matches(entry));
+    }
+  }
+  set_whitelist(list.clone());
+  assert_eq!(get_whitelist(), list);
+}
+
 fn topic(i: u8) -> Vec<u8> {
   VersionedXcm::from(Xcm::<()>(vec![SetTopic([i; 32])])).encode()
 }
