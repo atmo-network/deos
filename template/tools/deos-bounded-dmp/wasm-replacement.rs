@@ -40,6 +40,34 @@ impl Case {
 const SENDER: u32 = 2000;
 const PEER: u32 = 1033;
 
+// Inspect the inner call declaration without the signed sudo/dispatch_as wrapper.
+// A bare extrinsic is an input to the information API only: it is never submitted.
+pub(super) fn check_direct_declaration(case: Case, call: impl FnOnce(&str, &[u8]) -> Vec<u8>) {
+  let channel = case.channel();
+  let (blob, expected) = match case {
+    Case::DirectOpen => (
+      (5u8, [60u8, 0], channel.recipient, 8u32, 1024u32).encode(),
+      Weight::from_parts(804_902_000, 3_975),
+    ),
+    Case::DirectAccept => (
+      (5u8, [60u8, 1], channel.sender).encode(),
+      Weight::from_parts(629_023_000, 4_187),
+    ),
+    _ => unreachable!("only direct HRMP calls"),
+  };
+  let xt = OpaqueExtrinsic::from_blob(blob);
+  let args = (&xt, u32::try_from(xt.encoded_size()).unwrap()).encode();
+  let reply = call("TransactionPaymentApi_query_info", &args);
+  // RuntimeDispatchInfo: Weight, DispatchClass (Normal = 0), partial fee (Balance).
+  let info = <(Weight, u8, u128)>::decode_all(&mut &reply[..]).unwrap();
+  assert_eq!(info, (expected, 0, 0));
+  println!(
+    "{case:?}: declared {} ps / {} B (bare call info)",
+    expected.ref_time(),
+    expected.proof_size()
+  );
+}
+
 pub(super) fn has_call(height: u32) -> bool {
   matches!(height, 4 | 5 | 7..=9)
 }

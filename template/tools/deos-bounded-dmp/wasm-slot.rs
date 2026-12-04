@@ -206,6 +206,14 @@ pub(super) fn check(
       ExtrinsicInclusionMode::decode_all(&mut &result[..]).unwrap(),
       ExtrinsicInclusionMode::AllExtrinsics
     );
+    if let Some(case) = manager.filter(|case| case.direct() && matches!(height, 5 | 7)) {
+      let root = |s: &mut TestExternalities| {
+        s.execute_with(|| sp_io::storage::root(sp_core::storage::StateVersion::V1))
+      };
+      let before = root(s);
+      replacement::check_direct_declaration(case, |method, args| call(s, method, args));
+      assert_eq!(root(s), before, "dispatch-info query changed state");
+    }
     let timestamp = u64::from(slot).checked_mul(cfg.slot_duration).unwrap();
     let backed = candidate.iter().cloned().collect();
     let extra = if let Some(fixture) = &sizes {

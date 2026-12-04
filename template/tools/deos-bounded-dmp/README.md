@@ -276,6 +276,19 @@ After inclusion frees two slots in block 6, the identical inner call must succee
 
 In each sequence the block 7 notification creates one discovery entry but no subscription yet. The preopens leave discovery demand for other destinations even though their versions are known after genesis. The checker retains their ordered entries and query rows. Block 8 initialization consumes the new entry for 2000 and appends `SubscribeVersion` for ID 8; the duplicate HRMP call must not create another notice or discovery entry. Block 9 retains the exact 33 messages and MQC from block 8. This checks local registration and the inactive query row, not a received version response or delivery to an executing parachain.
 
+## Declared Weight of direct HRMP calls
+
+In each `--direct` sequence the host queries `TransactionPaymentApi_query_info` before the block 5 refusal and block 7 success. The query takes a bare extrinsic containing the inner HRMP call, not the signed manager wrapper. It must leave the initialized state root unchanged and return the same Normal-class declaration in both states. The bare extrinsic is never applied; its zero partial fee says nothing about authorization or cost.
+
+| Inner call | Historical base RefTime (ps) | DB reads/writes | Guest declaration (ps / proof bytes) |
+| --- | ---: | ---: | ---: |
+| `hrmp_init_open_channel` | 54,902,000 | 10 / 5 | 804,902,000 / 3,975 |
+| `hrmp_accept_open_channel` | 54,023,000 | 7 / 4 | 629,023,000 / 4,187 |
+
+Rococo binds `weights::polkadot_runtime_parachains_hrmp::WeightInfo<Runtime>` and charges 25,000,000 ps per DB read and 100,000,000 per write. The counts in the table are inputs to those formulas, not observed accesses in the replay. The declared proof bytes are estimates from the generated file, not witnesses measured by this query.
+
+The pinned pallet benchmarks use paras 1 and 2, check success events, and do not fill the notification destination or check refusal. The generated storage comments list `DownwardMessageQueues` and the MQC head, not the current V1 page and its bounds. Neither benchmark establishes a bound for an unknown-version notification to 2000, including the tentative discovery and request updates rolled back on refusal. An unchanged declaration across those outcomes does not show that the coefficient is too low or sufficient. Qualification needs both RefTime and ProofSize for the patched success and rollback paths before selecting a production declaration.
+
 ## Remaining boundary
 
 Bind a state with the intended para and its actual head/code, and replay formation and notification checks through the exact Wasm. Caller/weight coverage and the same backing-to-pruning path on the registered candidate with actual parachain handoff remain open. No stock or Atmo relay compatibility, sustained service or calibrated Weight follows.
