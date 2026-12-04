@@ -11,6 +11,8 @@ use xcm_runtime_apis::dry_run::{CallDryRunEffects, Error};
 
 #[path = "wasm-discovery.rs"]
 mod discovery;
+#[path = "wasm-hrmp.rs"]
+mod hrmp;
 #[path = "wasm-scheduling.rs"]
 mod scheduling;
 
@@ -257,4 +259,5 @@ fn main() {
       println!("{name}: para={id} body={size} forwarded={allowed}");
     }
   }
+  hrmp::compound(&mut state, call);
 }

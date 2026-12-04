@@ -88,6 +88,12 @@ In the empty-DMP state the same tagged, versioned body goes through three paths.
 
 The quote validates the route; it does not reserve a queue slot or hand a ticket to the caller. Each simulated send starts a new dispatch. The dry-run API clears the queues before dispatch and rolls back afterward, including on success. Its output is evidence of simulated enqueue, not a persistent DMP page, a stale-ticket test or a parachain receipt.
 
+## Exact guest: compound HRMP refusal
+
+The default `check-wasm-body.sh` run also initializes an empty state at block 1 so that FRAME emits events. Inside each dry-run, a Root `Utility::force_batch` first queues 32 or 33 distinct topic messages for para 2000, then tries twice to establish the same HRMP channel from 2000 to 1000. Filling the queue inside the simulation avoids losing the pressure to dry-run's initial queue clearing. Successful batch items stay visible to later items; the outer dispatch result alone does not distinguish success from refusal.
+
+With one slot free, the first establishment must send the open notice to 1000 and append the acceptance in slot 33 at 2000. The repeated open must report `OpenHrmpChannelAlreadyRequested` without appending anything. With no room, both establishments must report `NotificationNotQueued`; all 33 earlier messages must survive unchanged and no open notice may remain at the peer. The second error also checks that no earlier open request blocks the retry. This observes the simulated call's effects, not a committed block, a release of capacity, or every storage key touched by HRMP.
+
 ## Exact guest: router admission with occupied queues
 
 The same script exports two more genesis states. Both contain 33 acceptance notifications for para 2001; para 2000 has 32 in one state and 33 in the other. The guest builds these queues by preopening HRMP channels, not by inserting raw pages. The harness reads each queue with `ParachainHost_dmq_contents` and checks every block number and encoded notification in order.
