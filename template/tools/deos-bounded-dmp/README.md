@@ -76,9 +76,17 @@ This binds the destination-specific **depth** boundary for one mandatory writer 
 
 ## Exact guest: DMP body size with an empty queue
 
-Run `check-wasm-body.sh CANDIDATE_WASM` with the pinned CLI, Rust 1.94.1 and the offline host dependencies. Set `CARGO_TARGET_DIR` to reuse compiled dependencies. The script stages a separate executor from `wasm-call.toml`, checks its resolved lock and uses the pinned guest both to generate an empty-DMP raw genesis and to run `DryRunApi_dry_run_call`. Both destinations have synthetic one-byte heads and code. Neither the host nor the script builds a relay or parachain guest.
+Run `check-wasm-body.sh CANDIDATE_WASM` with the pinned CLI, Rust 1.94.1 and the offline host dependencies. Set `CARGO_TARGET_DIR` to reuse compiled dependencies. The script stages a separate executor from `wasm-call.toml`, checks its resolved lock and uses the pinned guest both to generate an empty-DMP raw genesis and to call the fee-query and dry-run APIs. Both synthetic destinations have one-byte heads and code, a known XCM version (5) and no fallback version. Neither the host nor the script builds a relay or parachain guest.
 
-The control simulates the Root downward-XCM wrapper. It requires the complete forwarded XCM for a 105,467-byte encoded body to para 2000, a typed `ExceedsMaxMessageSize` with no forwarded XCM at 105,468 bytes, and exact forwarding of the larger body to para 2001. The host ceiling is 512 KiB. Each dry-run must restore its entry root, including the successful calls: this API deliberately rolls back all simulated dispatches. A forwarded message here is not a committed DMP page or a parachain receipt.
+The same tagged, versioned body goes through three paths. The explicit trailing topic keeps the router from appending bytes; the host ceiling is 512 KiB. Each column below is checked against the same entry state.
+
+| Guest call | 2000: 105,467 B; 2001: 105,468 B | 2000: 105,468 B |
+| --- | --- | --- |
+| `XcmPaymentApi_query_delivery_fees` | One positive quote in the relay asset; storage root unchanged | `Unroutable`; storage root unchanged |
+| Dry-run: Root downward-XCM wrapper | Exact forwarded XCM at the requested destination | `ExceedsMaxMessageSize`; nothing forwarded |
+| Dry-run: Root `XcmPallet::send` through the child router | Exact forwarded XCM at the requested destination | `SendFailure`; nothing forwarded |
+
+The quote validates the route; it does not reserve a queue slot or hand a ticket to the caller. Each simulated send starts a new dispatch. The dry-run API clears the queues before dispatch and rolls back afterward, including on success. Its output is evidence of simulated enqueue, not a persistent DMP page, a stale-ticket test or a parachain receipt.
 
 ## Remaining boundary
 

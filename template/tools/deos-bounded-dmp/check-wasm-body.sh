@@ -3,7 +3,7 @@ set -euo pipefail
 
 usage() {
   printf '%s\n' 'Usage: check-wasm-body.sh CANDIDATE_WASM' \
-    'Runs offline Root dry-runs in the pinned relay guest with synthetic para heads/code.' \
+    'Checks child-router quotes and two Root send paths in the pinned relay guest with synthetic para heads/code.' \
     'Requires the verified polkadot CLI, Node, Rust 1.94.1 and the cached executor graph.' \
     'Uses a temporary genesis/host workspace; set CARGO_TARGET_DIR to retain compiled host dependencies.'
 }

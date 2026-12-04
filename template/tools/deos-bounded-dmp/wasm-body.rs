@@ -5,7 +5,7 @@ use sp_core::{
   traits::{CallContext, CodeExecutor, RuntimeCode, WrappedRuntimeCode},
 };
 use std::{borrow::Cow, fs};
-use xcm::{latest::prelude::*, VersionedLocation, VersionedXcm};
+use xcm::{latest::prelude::*, VersionedAssetId, VersionedAssets, VersionedLocation, VersionedXcm};
 use xcm_runtime_apis::dry_run::{CallDryRunEffects, Error};
 
 fn body(size: usize) -> VersionedXcm<()> {
@@ -72,48 +72,77 @@ fn main() {
   let root =
     |s: &mut sp_io::TestExternalities| s.execute_with(|| sp_io::storage::root(StateVersion::V1));
   let before = root(&mut state);
+  let call = |state: &mut sp_io::TestExternalities, method: &str, input: &[u8]| {
+    let (result, native) = executor.call(
+      &mut state.ext(),
+      &subject,
+      method,
+      input,
+      CallContext::Onchain { import: false },
+    );
+    assert!(!native);
+    result.unwrap()
+  };
   for (id, size, allowed) in [
     (2000u32, 105_467, true),
     (2000, 105_468, false),
     (2001, 105_468, true),
   ] {
     let xcm = body(size);
-    // Rococo OriginCaller::system(Root), ParasSudoWrapper::sudo_queue_downward_xcm,
-    // ParaId, VersionedXcm, requested effects XCM version. No signature or block is simulated.
-    let input = ([0u8, 0, 250, 4], id, &xcm, xcm::latest::VERSION).encode();
-    let (result, native) = executor.call(
-      &mut state.ext(),
-      &subject,
-      "DryRunApi_dry_run_call",
-      &input,
-      CallContext::Onchain { import: false },
-    );
-    assert!(!native);
-    let response = result.unwrap();
-    let effects = Result::<CallDryRunEffects<()>, Error>::decode_all(&mut &response[..])
-      .unwrap()
-      .unwrap();
-    assert!(effects.emitted_events.is_empty() && effects.local_xcm.is_none());
+    let dest = VersionedLocation::from(Location::new(0, [Parachain(id)]));
+    let fee_id = AssetId(Location::here());
+    let quote_args = (&dest, &xcm, VersionedAssetId::from(fee_id.clone())).encode();
+    let response = call(&mut state, "XcmPaymentApi_query_delivery_fees", &quote_args);
+    let quote =
+      Result::<VersionedAssets, xcm_runtime_apis::fees::Error>::decode_all(&mut &response[..])
+        .unwrap();
     if allowed {
-      effects.execution_result.unwrap();
-      let dest = VersionedLocation::from(Location::new(0, [Parachain(id)]));
-      assert_eq!(effects.forwarded_xcms, vec![(dest, vec![xcm])]);
-    } else {
-      let error = effects.execution_result.unwrap_err().error;
+      let fees = Assets::try_from(quote.unwrap()).unwrap();
       assert!(
-        matches!(error, sp_runtime::DispatchError::Module(m) if m.index == 250 && m.error == [2,0,0,0]),
-        "{error:?}"
+        matches!(fees.inner().as_slice(), [Asset { id, fun: Fungible(amount) }]
+        if id == &fee_id && *amount > 0)
       );
-      assert!(effects.forwarded_xcms.is_empty());
+    } else {
+      assert_eq!(
+        quote.unwrap_err(),
+        xcm_runtime_apis::fees::Error::Unroutable
+      );
     }
-    assert_eq!(root(&mut state), before);
-    println!(
-      "para={id} body={size}: {}",
-      if allowed {
-        "exact message in dry-run result"
-      } else {
-        "ExceedsMaxMessageSize; no forwarded message"
-      }
+    assert_eq!(
+      root(&mut state),
+      before,
+      "quote must not enqueue or reserve"
     );
+
+    // Compare the direct Root wrapper with Root XcmPallet::send (router validate and deliver).
+    // Both receive the same versioned body with an explicit topic, so routing adds no bytes.
+    for (name, pallet, expected_error, args) in [
+      ("sudo", 250, 2, ([250u8, 4], id, &xcm).encode()),
+      ("router", 99, 1, ([99u8, 0], &dest, &xcm).encode()),
+    ] {
+      let input = [[0u8, 0].as_slice(), &args, &xcm::latest::VERSION.encode()].concat();
+      let response = call(&mut state, "DryRunApi_dry_run_call", &input);
+      let effects = Result::<CallDryRunEffects<()>, Error>::decode_all(&mut &response[..])
+        .unwrap()
+        .unwrap();
+      assert!(effects.emitted_events.is_empty() && effects.local_xcm.is_none());
+      if allowed {
+        effects.execution_result.unwrap();
+        assert_eq!(
+          effects.forwarded_xcms,
+          vec![(dest.clone(), vec![xcm.clone()])]
+        );
+      } else {
+        let error = effects.execution_result.unwrap_err().error;
+        assert!(
+          matches!(error, sp_runtime::DispatchError::Module(m)
+          if m.index == pallet && m.error == [expected_error,0,0,0]),
+          "{name}: {error:?}"
+        );
+        assert!(effects.forwarded_xcms.is_empty());
+      }
+      assert_eq!(root(&mut state), before);
+      println!("{name}: para={id} body={size} forwarded={allowed}");
+    }
   }
 }

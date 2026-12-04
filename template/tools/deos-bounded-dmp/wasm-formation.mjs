@@ -23,6 +23,12 @@ if (action === 'prepare' || action === 'prepare-body') {
   assert.equal(g.patch.paras, undefined);
   assert.equal(g.patch.hrmp, undefined);
   const ids = action === 'prepare-body' ? [2000, 2001] : [2000, 2001, ...peers];
+  if (action === 'prepare-body') {
+    // Make router validation independent of discovery bookkeeping and fallback conversion.
+    assert.equal(g.patch.xcmPallet, undefined);
+    g.patch.xcmPallet = {safeXcmVersion: null, supportedVersion:
+      ids.map(id => [{parents: 0, interior: {X1: [{Parachain: id}]}}, 5])};
+  }
   g.patch.paras = {paras: ids.map(id => [id, {
     genesis_head: '0x01', validation_code: '0x01', parachain: false,
   }])};
