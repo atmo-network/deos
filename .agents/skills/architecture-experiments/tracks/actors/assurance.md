@@ -8688,6 +8688,42 @@ The delayed-visit correction that was carried as detached evidence is now in sel
 
 This is a correctness change only: no weight, quarter, admission, retention or custody semantics move, and it is independent of the retirement allocator.
 
+## P29 isolated native receipt controls
+
+**PASS for the synthetic receipt rules only.** Against the diagnostic contract at `0fcbedef`, [the standalone fixture](../../../release-assurance/references/cc-receipt-fixture/pair.mjs) used pinned cc-rs **1.2.58** (crate SHA-256 `e1e928d4b69e3077709075a938a05ffbedfa53a84c8f766efbf8220bb1ff60e1`, fixture-only lock `73d25ce736c0fda5d185c7d603e3ef4b0f310534cc9c6f96e26080b0b4e0ef78`). The inputs were two minimal C files and one preprocessed .S constant. No Builder, zstd, guest, release lock or approval was an input. Run `p29-fixture-receipt-final` exited 0; its stdout file hashes to `454e90446f610f1a900a425e51763790747f48247618bcb0cb409ae0a26a3a8d`.
+
+Reproduce from the repo root using a prepopulated local Cargo registry and the pinned image already present in rootless Podman. The test owns its own lock. Never generate or update a release lock. The launcher creates a fresh work mount for each container; use a new empty run directory. Paths of immutable mounts are construction inputs, so relocating the fixture/vendor can change the basis. Attempt IDs, container IDs and records must differ across runs; no cross-host byte identity is promised.
+
+```bash
+fixture="$PWD/.agents/skills/release-assurance/references/cc-receipt-fixture"
+export RUST_TOOLCHAIN_DIR="$HOME/.rustup/toolchains/1.94.1-x86_64-unknown-linux-gnu"
+node22="$HOME/.local/share/fnm/node-versions/v22.23.5/installation/bin/node"
+scratch=$(mktemp -d "$HOME/.cache/deos-cc-receipts.XXXXXX")
+mkdir "$scratch/final"
+(cd "$fixture" && PATH="$RUST_TOOLCHAIN_DIR/bin:$PATH" cargo vendor --locked --offline --versioned-dirs "$scratch/vendor")
+"$node22" "$fixture/pair.mjs" "$scratch/final" "$scratch/vendor"
+cmp "$scratch"/{final/A,final/B}/work/target/x86_64-unknown-linux-gnu/release/sample
+```
+
+**Launch and completion.** The host compared Podman's actual image/ID, created state, hostname, read-only root, disabled network/capabilities and mount list to the requested launch before starting it. Neither the host inspection nor the host receipt was writable inside the build. Both attempts used image `1f1453fb64adc905678ae5cbd13e2c99b48c9513ba7726b3126b4b0090700e2d` and fixture basis `c53ff6d7e154fb7cbe3ed61e59445e081919e96e87532f68cf4a46402a8e6159`. Each had 40 paired start/terminal records (13 compiler drivers, 10 cc1, 4 assembler, 4 archiver, 3 link drivers, 3 collect2 and 3 LLD). Required calls exited zero; expected negative probes were classified separately and checked against the direct GCC control. This trusts the local launcher/engine and fixture, not remote attestation.
+
+**Native and ELF attribution.** Product compiles overlapped. Each arm saw three ar cq batches followed by the required ar s. The actual saved preprocessing outputs contained 7 for C and .S; the two referenced values summed to 14. Archive and rlib object bytes matched. Map, extraction reasons, input section table and ELF symbols distinguished retained code, discarded code in that same member, and an unextracted member. Exactly one matching Cargo bin/release artifact matched the actual link output. Cargo's public rlib filename differed from the hashed deps filename LLD consumed; the verifier uses the actual link arguments and requires byte equality to Cargo's reported rlib. Both 436,656-byte ELFs compared identical, SHA-256 `246694aa33064b3023f9b72e3a7144a168307b2beea9649a6c0e68a89b7ea21e`.
+
+| Attempt | Host launch digest | Diagnostic manifest digest | Original receipt file SHA-256 |
+| --- | --- | --- | --- |
+| A: `8d76fa42-01c9-4cc6-8154-9a54d46e71e7` | `a74f175a62bcc60e6764059423ac890af7fc7c4e0d21ef3ea66d35661c7be87e` | `991eb481c56b6c7059e790068ffa15d37468c0588a6a71b07f083836b50ffbe2` | `2f3907f8d16affef7457e99c0bdfb8c85d9676920c68b4e61e34d6f9ce003baa` |
+| B: `f94abbca-1ffe-45a6-863e-dfb3abf4d83b` | `39ea9022f5db27a5ac0fd61117a0370dc46e31236ff94374e785a783caa9414f` | `419d7f6f0fd5ae009a2ddde92e69cb9fe3080f9326ada245716554677473cee9` | `dfc01cd08dafb05af4a442e3b989c05bdc948c87a2d009115eaf9c9fe0d43e01` |
+
+The launch/manifest digests above are of compact JSON; receipt-file hashes include the final LF. Each receipt also binds its basis, checked container exit, ELF size/hash and attempt ID. The raw local outputs for this run are under `~/.cache/deos-cc-receipts.6swJ3L/final/{A,B,failed-index}/`.
+
+| Control | Observed refusal |
+| --- | --- |
+| Remove A's mandatory index terminal only; independently remove the whole invocation | `MISSING_TERMINAL`; `MISSING_REQUIRED_AR_INDEX`. |
+| Substitute B's genuine index terminal in A; independently substitute B's whole invocation | Both rejected as `FOREIGN_ATTEMPT` before comparison with the sealed manifest. Neither ELF nor either original receipt was modified. |
+| Separate failure-only container, withdraw the archive immediately before the real ar s | Required child exited 1, Cargo/container exited 101. Rejected as `REQUIRED_EXIT ar 1`; no complete receipt written. |
+
+The full pair and refusal controls were rerun with the corrected diagnostic path and final verifier. Earlier checks exposed rustc's linker-flavor inference from a wrapper basename, Podman's null representation for dropped capabilities, and Cargo's public-versus-linked rlib paths. These corrections were confined to the fixture. The result closes the receipt-rule test only, not a production producer, complete observation of arbitrary children, source admission, ELF qualification or guest execution. **P29-03 remains NO-GO.**
+
 ## Remaining Qualification
 
 The useful gain is a working corrected-source observation method and clearer resource ownership, not accepted budgets. Remaining prerequisites are a concrete target-host RefTime/error model, complete legal state/presence/mutation/root/commit ProofSize, independently sound same-domain K and coherent production source/fees/identity/Wasm acceptance. Either resource axis may be investigated separately under a new bounded falsifiable question; production prices are not prerequisites for every diagnostic.
