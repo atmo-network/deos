@@ -512,6 +512,17 @@ fn direct_hrmp_helpers_rollback_unknown_version_discovery_and_retry() {
   }
 }
 
+// Compare each destination's complete queue and hash chain against the messages it should receive.
+fn assert_notices(id: u32, (mut queue, mut head): QueueSnapshot, notes: &[Instruction<()>]) {
+  for instruction in notes {
+    let bytes = VersionedXcm::from(Xcm(vec![instruction.clone()])).encode();
+    let at = System::block_number();
+    head = BlakeTwo256::hash_of(&(head, at, BlakeTwo256::hash_of(&bytes)));
+    queue.push((at, bytes));
+  }
+  assert_eq!(destination_snapshot(id), (queue, head));
+}
+
 // First notification goes to the peer; refusal of the second must roll back BOTH destinations.
 #[test]
 fn compound_notification_refusal_keeps_both_histories_retryable() {
@@ -527,24 +538,136 @@ fn compound_notification_refusal_keeps_both_histories_retryable() {
       .is_ok()
     };
     fill_to(DEPTH);
-    let (mut peer, old_head) = destination_snapshot(PEER);
+    let peer = destination_snapshot(PEER);
     assert_refusal(send);
-    assert_eq!(destination_snapshot(PEER), (peer.clone(), old_head));
+    assert_eq!(destination_snapshot(PEER), peer);
     free_one();
     assert_append(&Notification::Accept.body(), send);
-    let note = VersionedXcm::from(Xcm::<()>(vec![HrmpNewChannelOpenRequest {
-      sender: DEST,
-      max_capacity: 8,
-      max_message_size: 65536,
-    }]))
-    .encode();
-    let expected_head = BlakeTwo256::hash_of(&(
-      old_head,
-      System::block_number(),
-      BlakeTwo256::hash_of(&note),
-    ));
-    peer.push((System::block_number(), note));
-    assert_eq!(destination_snapshot(PEER), (peer, expected_head));
+    assert_notices(
+      PEER,
+      peer,
+      &[HrmpNewChannelOpenRequest {
+        sender: DEST,
+        max_capacity: 8,
+        max_message_size: 65536,
+      }],
+    );
+  });
+}
+
+#[test]
+fn bidirectional_system_open_needs_two_slots_at_the_controlled_para() {
+  use frame_support::{assert_noop, traits::Get};
+  use polkadot_runtime_parachains::hrmp::{Config, Error, HrmpChannels};
+  use xcm::VersionedLocation;
+
+  run_with_known_versions(&[], || {
+    let establish = || {
+      Hrmp::establish_channel_with_system(
+        RuntimeOrigin::from(origin::Origin::Parachain(DEST.into())),
+        PEER.into(),
+      )
+    };
+    let (max_message_size, max_capacity) =
+      <Runtime as Config>::DefaultChannelSizeAndCapacityWithSystem::get();
+    let discovery = frame_support::storage::storage_prefix(b"XcmPallet", b"VersionDiscoveryQueue");
+    assert!(sp_io::storage::get(&discovery).is_none());
+    fill_to(DEPTH - 1);
+    let controlled = snapshot();
+    let peer = destination_snapshot(PEER);
+    // Open to PEER and accept to DEST fit; reverse open to DEST would be message 34.
+    assert_noop!(establish(), Error::<Runtime>::NotificationNotQueued);
+    assert_eq!(snapshot(), controlled);
+    assert_eq!(destination_snapshot(PEER), peer);
+    assert!(sp_io::storage::get(&discovery).is_none());
+
+    free_one();
+    let controlled = snapshot();
+    assert_ok!(establish());
+    assert_notices(
+      DEST,
+      controlled,
+      &[
+        HrmpChannelAccepted { recipient: PEER },
+        HrmpNewChannelOpenRequest {
+          sender: PEER,
+          max_capacity,
+          max_message_size,
+        },
+      ],
+    );
+    assert_notices(
+      PEER,
+      peer,
+      &[
+        HrmpNewChannelOpenRequest {
+          sender: DEST,
+          max_capacity,
+          max_message_size,
+        },
+        HrmpChannelAccepted { recipient: DEST },
+      ],
+    );
+    let bytes = sp_io::storage::get(&discovery).expect("committed version discovery");
+    assert_eq!(
+      Vec::<(VersionedLocation, u32)>::decode_all(&mut &bytes[..]).unwrap(),
+      [PEER, DEST].map(|p| (Location::new(0, [Parachain(p)]).into(), 2))
+    );
+    assert_noop!(
+      establish(),
+      Error::<Runtime>::OpenHrmpChannelAlreadyRequested
+    );
+    assert_ok!(Hrmp::force_process_hrmp_open(RuntimeOrigin::root(), 2));
+    for (from, to) in [(DEST, PEER), (PEER, DEST)] {
+      let channel = HrmpChannels::<Runtime>::get(HrmpChannelId {
+        sender: from.into(),
+        recipient: to.into(),
+      })
+      .unwrap();
+      assert_eq!(
+        (channel.max_message_size, channel.max_capacity),
+        (max_message_size, max_capacity)
+      );
+    }
+  });
+}
+
+#[test]
+fn forced_replacement_restores_the_original_request_on_notification_refusal() {
+  use frame_support::assert_noop;
+  use polkadot_runtime_parachains::hrmp::{Error, HrmpChannels};
+
+  run(|| {
+    assert_ok!(Hrmp::init_open_channel(DEST.into(), PEER.into(), 2, 64));
+    let force =
+      || Hrmp::force_open_hrmp_channel(RuntimeOrigin::root(), DEST.into(), PEER.into(), 8, 1024);
+    fill_to(DEPTH);
+    let controlled = snapshot();
+    let peer = destination_snapshot(PEER);
+    // Cancellation and the replacement notification to PEER precede the full DEST refusal.
+    assert_noop!(force(), Error::<Runtime>::NotificationNotQueued);
+    assert_eq!(snapshot(), controlled);
+    assert_eq!(destination_snapshot(PEER), peer);
+
+    free_one();
+    assert_append(&Notification::Accept.body(), || force().is_ok());
+    assert_notices(
+      PEER,
+      peer,
+      &[HrmpNewChannelOpenRequest {
+        sender: DEST,
+        max_capacity: 8,
+        max_message_size: 1024,
+      }],
+    );
+    assert_ok!(Hrmp::force_process_hrmp_open(RuntimeOrigin::root(), 1));
+    let channel = HrmpChannels::<Runtime>::get(HrmpChannelId {
+      sender: DEST.into(),
+      recipient: PEER.into(),
+    })
+    .unwrap();
+    assert_eq!((channel.max_message_size, channel.max_capacity), (1024, 8));
+    assert_noop!(force(), Error::<Runtime>::OpenHrmpChannelAlreadyExists);
   });
 }
 
