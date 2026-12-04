@@ -134,9 +134,9 @@ Material means vulnerabilities plus unsound warnings, as in the original join. T
 | --- | --- | --- |
 | hickory-proto 0.25.2 | 0549, 0550, 0551 | Verify the new DNSSEC-specific paths against the actual selected source/features. |
 | wasmtime 36.0.20 | 0566, 0569, 0571 | The isolated 36.0.21 resolution below clears these three matches at this DB revision. The maintained lock still selects 36.0.20. |
-| url 2.5.4 | 0592 | Check compatible correction (primary range ≥2.5.9) and exact caller. |
+| url 2.5.4 | 0592 | 2.5.9 satisfies the primary patched range; the combined lock trial below removes this registry finding. |
 | curve25519-dalek 4.1.3 | 0620 | Assess the selected backend/caller or upgrade path; the listed patch begins at 5.1.0, not a 4.x update. |
-| snow 0.9.6 | 0626 | Check the listed patch line ^0.9.7 and the actual networking role. |
+| snow 0.9.6 | 0626 | 0.9.7 satisfies the primary patched range; the combined lock trial below removes this registry finding. |
 
 **Path-package countercheck:** diffing advisory files for the three maintained path package names adds only the three Hickory entries above. At base 0.24.4, 0549 is explicitly unaffected (<0.25.0-alpha.3); 0550 and 0551 remain in range. Review those two against the local source and selected features, independently of the 37 registry rows. A registry-only scan would silently omit them. No current approval follows from the historical 81-row worklist.
 
@@ -147,6 +147,20 @@ Start with a separate copy of the prepared Builder19 manifest and maintained loc
 The lock changed 29 package versions, not one. Of those, 26 occur in the selected Linux tree; internal-fiber, internal-winch and winch-codegen changed only in the lock. The selected set still has 585 package identities, with identical displayed feature sets after one-to-one version substitution, including proc-macro entries. Cranelift codegen is 0.123.21; some companion crates resolved to 0.123.23. Matching names/features do not imply matching code or a new source approval. Trial tree SHA-256 (`--prefix none --format '{p}|{f}'`): `023a0d61f9997e1f95f74956709722da8d56825a31d0d9a624636a74ec96e4ba`.
 
 Cargo Audit 0.22.2 at the same clean RustSec commit `5cbfe494…` still exits 1. Material lock rows fall from 53 to 50. The selected registry set falls from 37 to 34: exactly Wasmtime 0566/0569/0571 leave, no selected finding enters. All three primary records include 36.0.21 in their patched 36.x range. Report SHA-256 `5cac2ef1376389c12a3d9e07f5ff8f95e44b9c4f4b11e4bbbab95d3b81d467eb`; selected identity digest `6068b480778b07addb221d1bc7160cdee551ec5f5376fbd4fd268666f6d6bbd2` uses the refresh convention above. The two additional local-source rows remain independent. This is resolver and audit evidence only: neither compilation compatibility nor preset behavior was tested. Do not copy the candidate over the maintained lock, update its security pins, or reuse the old construction review solely on this result.
+
+## Combined correction screen (not installed)
+
+Three independent copies started at the Wasmtime trial lock `092b8803…`. Cargo 1.94.1 ran `update --offline -p url@2.5.4 --precise 2.5.9`, `update --offline -p snow@0.9.6 --precise 0.9.7`, or both in that order. The missing snow archive was acquired into a private cache and matched the crates.io index checksum before offline resolution. Locked target metadata and normal/build feature trees succeeded in all three network-disabled runs; none compiled Builder19. Each graph retained 585 selected package identities with identical displayed feature sets after its version substitutions.
+
+| Trial | Version changes beyond Wasmtime trial | Lock SHA-256 | Material lock / selected registry findings at 5cbfe494 |
+| --- | --- | --- | --- |
+| url only | url 2.5.9, form_urlencoded 1.2.3, idna 1.1.0, percent-encoding 2.3.2 | `9f5cb0da5d6dbd913e4b55772b5e8bdf7a5afe44251898652d267b54396e884e` | 49 / 33; only 0592 removed |
+| snow only | snow 0.9.7 | `8cee737b6e9aa2e08efa3933586b364cc04adbeac685c2796d99e8a8b9144ec7` | 49 / 33; only 0626 removed |
+| Both | The same five substitutions | `e7ecca7cce3f80e3504def96349ac1057e473b0f4ae2619b4868c6c0c59328eb` | 48 / 32; both removed, none added |
+
+All three audit invocations still exit 1. Relative to the **maintained** lock (`84f701e7…`), the combined trial removes five selected findings (37 → 32), three from Wasmtime and one each from url and snow. The selected identity digest is `64b879d8d960e911ad217fc14912d8be4b93b8776d1a3d701984f7da162dd6d0`; combined report and tree SHA-256 are `b2d008f021262e250b5f2ac0fb6276f925b2aa6a08fbfbf42c8d7779e7b0adfe` and `75ea6e0c9f6630d1963874217cda151293c5416a51b295a8d0df81af98f1334e`. Range matches, path-source review, new dependency bytes, producer provenance and executable behavior are distinct checks; previous independent approvals do not transfer.
+
+**Reconstruct for review only:** in a separate directory copy the unchanged `maintenance.lock` with SHA-256 `84f701e7f87d8c21b31583b9dfaac8d13069401cea6e9a42c83f8a67dad55459`. Apply the [combined trial delta](builder19-combined-trial.patch) there using `git apply --unidiff-zero` only after verifying that base. Require the exact combined digest in the table before reuse. This roundtrip reproduces the tested bytes without relying on a particular mutable Cargo index. The patch is a private review input, not a project build dependency or permission to replace the maintained lock.
 
 ## Reproduction
 
