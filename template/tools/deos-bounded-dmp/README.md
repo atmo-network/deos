@@ -105,6 +105,17 @@ In the same empty-state mode, a separate dry-run opens a request for channel 200
 
 The harness checks every item event and both ordered message lists. The SDK host's `state` trace supplies the complete SCALE value returned by `Get` for this channel's request key; the checker requires a read of the replacement terms and the final read matching the expected row. Without this observation a successful cancellation would establish an unconfirmed request, not its stored terms. The observer changes no guest code or storage. Neither arm executes a retry after a real slot release.
 
+## Exact guest: bidirectional system channel
+
+The `--discovery` route includes an empty genesis with unknown destination versions and fallback V5. A simulated para 2000 calls `establish_channel_with_system(1000)` twice inside a batch that preserves independent item outcomes. Distinct messages first fill its DMP queue to depth 31 or 32. The guest must satisfy both directions within one establishment; it cannot leave the first direction open if the reverse open notice does not fit.
+
+| Free slots at 2000 | Item results | Observable state inside the dry-run |
+| --- | --- | --- |
+| Two | Establishment succeeds; duplicate reports an existing request | Each destination gets its exact open and acceptance in order. Processing two requests creates both channels. Discovery demand for each destination is two. |
+| One | Both attempts return `NotificationNotQueued` | Neither destination retains a partial notice; all prefix messages survive. Zero open-request witnesses suffice for processing and neither channel exists. Neither destination retains discovery demand. |
+
+A zero-deposit channel check probes both directions after processing. An unrelated open then reads the existing discovery queue before adding its own entry; the host checks that read and the probe's separate forwarded notice. The simulation neither signs nor imports a block and does not free a slot between attempts.
+
 ## Exact guest: router admission with occupied queues
 
 The same script exports two more genesis states. Both contain 33 acceptance notifications for para 2001; para 2000 has 32 in one state and 33 in the other. The guest builds these queues by preopening HRMP channels, not by inserting raw pages. The harness reads each queue with `ParachainHost_dmq_contents` and checks every block number and encoded notification in order.
@@ -119,7 +130,7 @@ For para 2000 the harness checks queues of length 0, 32 and 33. In the two occup
 
 ## Exact guest: first-block version discovery
 
-Run `check-wasm-body.sh --discovery CANDIDATE_WASM` for three independent genesis exports. Two use the on-demand para kind; the third changes only full-queue para 2000 to the genesis kind with assigned coretime. HRMP preopens create discovery entries for senders **and** receivers. Para 2000 has 32 or 33 acceptances, para 2001 has three, and each receiver has one or two open requests. All destinations have unknown versions; fallback encoding is V5. The harness verifies the queue of discovery requests before invoking the guest's `Core_initialize_block` with a synthetic first header.
+Run `check-wasm-body.sh --discovery CANDIDATE_WASM` for the bidirectional empty-state check above and three preopen states. Two preopen states use the on-demand para kind; the third changes only full-queue para 2000 to the genesis kind with assigned coretime. HRMP preopens create discovery entries for senders **and** receivers. Para 2000 has 32 or 33 acceptances, para 2001 has three, and each receiver has one or two open requests. All destinations have unknown versions; fallback encoding is V5. The harness verifies the queue of discovery requests before invoking the guest's `Core_initialize_block` with a synthetic first header.
 
 | Initial depth at para 2000 | Expected result after initialization |
 | --- | --- |

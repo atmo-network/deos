@@ -76,7 +76,7 @@ fn main() {
   assert_eq!(args.len(), 3);
   let arm = args[2].to_str().unwrap();
   let depth = match arm {
-    "empty" => 0u32,
+    "empty" | "discovery-empty" => 0u32,
     "depth-32" | "discovery-32" => 32,
     "depth-33" | "discovery-33" | "scheduled-33" => 33,
     _ => panic!("unknown genesis arm: {arm}"),
@@ -137,6 +137,10 @@ fn main() {
     assert!(!native);
     result.unwrap()
   };
+  if arm == "discovery-empty" {
+    hrmp::bidirectional(&mut state, call);
+    return;
+  }
   if arm.starts_with("discovery-") || arm == "scheduled-33" {
     let parent = scheduling::genesis_header(&mut state);
     discovery::check(&mut state, depth, parent.hash(), call);

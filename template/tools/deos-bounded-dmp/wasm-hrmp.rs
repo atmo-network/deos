@@ -25,6 +25,10 @@ enum ChannelEvent {
   Canceled(Id, HrmpChannelId),
   #[codec(index = 4)]
   ForceOpened(Id, Id, u32, u32),
+  #[codec(index = 5)]
+  SystemOpened(Id, Id, u32, u32),
+  #[codec(index = 6)]
+  DepositsUpdated(Id, Id),
 }
 #[derive(Debug, Decode, PartialEq)]
 enum Item {
@@ -38,9 +42,9 @@ enum Item {
   DispatchedAs(Result<(), DispatchError>),
 }
 
-pub(super) fn compound(
+fn initialize(
   state: &mut TestExternalities,
-  call: impl Fn(&mut TestExternalities, &str, &[u8]) -> Vec<u8>,
+  call: impl FnOnce(&mut TestExternalities, &str, &[u8]) -> Vec<u8>,
 ) {
   // FRAME omits events at genesis. Initialize once so the simulation exposes inner errors.
   let parent = super::scheduling::genesis_header(state);
@@ -54,6 +58,34 @@ pub(super) fn compound(
     ExtrinsicInclusionMode::decode_all(&mut &reply[..]).unwrap(),
     ExtrinsicInclusionMode::AllExtrinsics
   );
+}
+
+fn hrmp_failure(code: u8) -> RelayEvent {
+  RelayEvent::Utility(Item::Failed(DispatchError::Module(
+    sp_runtime::ModuleError {
+      index: 60,
+      error: [code, 0, 0, 0],
+      message: None,
+    },
+  )))
+}
+
+// Prefixes are constructed inside the batch, after DryRunApi's initial queue clearing.
+fn fill(args: &mut Vec<u8>, depth: u8) -> Vec<VersionedXcm<()>> {
+  (0..depth)
+    .map(|tag| {
+      let msg = VersionedXcm::from(Xcm::<()>(vec![SetTopic([tag; 32])]));
+      ([250u8, 4], 2000u32, &msg).encode_to(args);
+      msg
+    })
+    .collect()
+}
+
+pub(super) fn compound(
+  state: &mut TestExternalities,
+  call: impl Fn(&mut TestExternalities, &str, &[u8]) -> Vec<u8>,
+) {
+  initialize(state, &call);
   let root = |s: &mut TestExternalities| s.execute_with(|| sp_io::storage::root(StateVersion::V1));
   let before = root(state);
   let sender = 2000u32;
@@ -63,12 +95,7 @@ pub(super) fn compound(
     // Utility::force_batch keeps successful items. Populate the DMQ *after* dry-run queue clearing;
     // then call the same compound wrapper twice without clearing anything between attempts.
     let mut args = ([0u8, 0, 24, 4], Compact(u32::from(depth) + 2)).encode();
-    let mut controlled = Vec::new();
-    for tag in 0..depth {
-      let msg = VersionedXcm::from(Xcm::<()>(vec![SetTopic([tag; 32])]));
-      ([250u8, 4], sender, &msg).encode_to(&mut args);
-      controlled.push(msg);
-    }
+    let mut controlled = fill(&mut args, depth);
     let establish = ([250u8, 5], sender, peer, 8u32, 65536u32);
     establish.encode_to(&mut args);
     establish.encode_to(&mut args);
@@ -145,7 +172,6 @@ fn replacement(depth: u8, dry_run: impl FnOnce(&[u8]) -> Vec<u8>) {
     Utility(Item::DispatchedAs(Ok(()))),
     Utility(Item::Completed),
   ];
-  let mut controlled = vec![];
   let mut notices = vec![];
   let notice = |capacity, size| {
     VersionedXcm::from(Xcm::<()>(vec![HrmpNewChannelOpenRequest {
@@ -155,12 +181,8 @@ fn replacement(depth: u8, dry_run: impl FnOnce(&[u8]) -> Vec<u8>) {
     }]))
   };
   notices.push(notice(2, 64));
-  for tag in 0..depth {
-    let msg = VersionedXcm::from(Xcm::<()>(vec![SetTopic([tag; 32])]));
-    ([250u8, 4], sender, &msg).encode_to(&mut args);
-    controlled.push(msg);
-    events.push(Utility(Item::Completed));
-  }
+  let mut controlled = fill(&mut args, depth);
+  events.extend((0..depth).map(|_| Utility(Item::Completed)));
   ([60u8, 7], sender, peer, 8u32, 1024u32).encode_to(&mut args);
   ([24u8, 7, 50, 0], sender, [60u8, 6], &channel, 1u32).encode_to(&mut args);
   xcm::latest::VERSION.encode_to(&mut args);
@@ -177,15 +199,6 @@ fn replacement(depth: u8, dry_run: impl FnOnce(&[u8]) -> Vec<u8>) {
     .unwrap();
   effects.execution_result.unwrap();
   assert!(effects.local_xcm.is_none());
-  let failed = |code| {
-    Utility(Item::Failed(DispatchError::Module(
-      sp_runtime::ModuleError {
-        index: 60,
-        error: [code, 0, 0, 0],
-        message: None,
-      },
-    )))
-  };
   // Option<HrmpOpenChannelRequest>: confirmed, age, deposit, max size, capacity and total size.
   let row = |confirmed: bool, size: u32, capacity: u32| {
     Some((confirmed, 0u32, 0u128, size, capacity, 8192u32)).encode()
@@ -198,7 +211,7 @@ fn replacement(depth: u8, dry_run: impl FnOnce(&[u8]) -> Vec<u8>) {
   );
   if depth == 33 {
     events.extend([
-      failed(20),
+      hrmp_failure(20),
       Hrmp(ChannelEvent::Canceled(sender, channel)),
       Utility(Item::DispatchedAs(Ok(()))),
       Utility(Item::Completed),
@@ -212,7 +225,7 @@ fn replacement(depth: u8, dry_run: impl FnOnce(&[u8]) -> Vec<u8>) {
     events.extend([
       Hrmp(ChannelEvent::ForceOpened(sender, peer, 8, 1024)),
       Utility(Item::Completed),
-      failed(17),
+      hrmp_failure(17),
     ]);
     assert_eq!(
       reads.last(),
@@ -231,4 +244,116 @@ fn replacement(depth: u8, dry_run: impl FnOnce(&[u8]) -> Vec<u8>) {
     [(loc(peer), notices), (loc(sender), controlled)]
   );
   println!("forced replacement: depth={depth}; request read by owner cancellation, events and both DMQs matched");
+}
+
+pub(super) fn bidirectional(
+  state: &mut TestExternalities,
+  call: impl Fn(&mut TestExternalities, &str, &[u8]) -> Vec<u8>,
+) {
+  use sp_io::hashing::twox_128;
+  use RelayEvent::{Hrmp, Utility};
+  initialize(state, &call);
+  let root = |s: &mut TestExternalities| s.execute_with(|| sp_io::storage::root(StateVersion::V1));
+  let before = root(state);
+  let sender = Id::from(2000);
+  let peer = Id::from(1000);
+  let loc = |para: Id| VersionedLocation::from(Location::new(0, [Parachain(para.into())]));
+  let discovery = [
+    &twox_128(b"XcmPallet")[..],
+    &twox_128(b"VersionDiscoveryQueue"),
+  ]
+  .concat();
+  let open = |sender: Id, capacity, size| {
+    VersionedXcm::from(Xcm::<()>(vec![HrmpNewChannelOpenRequest {
+      sender: sender.into(),
+      max_capacity: capacity,
+      max_message_size: size,
+    }]))
+  };
+  let accept = |recipient: Id| {
+    VersionedXcm::from(Xcm::<()>(vec![HrmpChannelAccepted {
+      recipient: recipient.into(),
+    }]))
+  };
+  // Rococo gives system channels 100% of the fixture's configured HRMP limits.
+  let (cap, size) = (8u32, 1u32 << 20);
+  for depth in [31u8, 32] {
+    let fits = depth == 31;
+    let mut args = ([0u8, 0, 24, 4], Compact(u32::from(depth) + 6)).encode();
+    let mut controlled = fill(&mut args, depth);
+    let mut events: Vec<_> = (0..depth).map(|_| Utility(Item::Completed)).collect();
+    let establish = ([24u8, 7, 50, 0], sender, [60u8, 10], peer);
+    establish.encode_to(&mut args);
+    establish.encode_to(&mut args);
+    if fits {
+      events.extend([
+        Hrmp(ChannelEvent::SystemOpened(sender, peer, cap, size)),
+        Hrmp(ChannelEvent::SystemOpened(peer, sender, cap, size)),
+        Utility(Item::DispatchedAs(Ok(()))),
+        Utility(Item::Completed),
+        hrmp_failure(7),
+      ]);
+    } else {
+      events.extend([hrmp_failure(20), hrmp_failure(20)]);
+    }
+    // A zero witness must suffice after refusal; process both confirmed requests after success.
+    ([60u8, 4], if fits { 2u32 } else { 0u32 }).encode_to(&mut args);
+    events.push(Utility(Item::Completed));
+    for (from, to) in [(sender, peer), (peer, sender)] {
+      // Permissionless deposit check on the simulated signed origin. Both deposits are zero.
+      ([24u8, 7, 0, 1], [9u8; 32], [60u8, 9], from, to).encode_to(&mut args);
+      if fits {
+        events.extend([
+          Hrmp(ChannelEvent::DepositsUpdated(from, to)),
+          Utility(Item::DispatchedAs(Ok(()))),
+          Utility(Item::Completed),
+        ]);
+      } else {
+        events.push(hrmp_failure(16));
+      }
+    }
+    // One unrelated open observes the exact discovery queue *after* the prior items returned.
+    let probe = Id::from(2001);
+    let target = Id::from(1001);
+    ([24u8, 7, 50, 0], probe, [60u8, 0], target, 2u32, 64u32).encode_to(&mut args);
+    events.extend([
+      Hrmp(ChannelEvent::Requested(probe, target, 2, 64)),
+      Utility(Item::DispatchedAs(Ok(()))),
+      Utility(Item::Completed),
+      Utility(Item::CompletedWithErrors),
+    ]);
+    xcm::latest::VERSION.encode_to(&mut args);
+    let (reply, reads) =
+      request_reads::observe(&discovery, || call(state, "DryRunApi_dry_run_call", &args));
+    let effects = Result::<CallDryRunEffects<RelayEvent>, Error>::decode_all(&mut &reply[..])
+      .unwrap()
+      .unwrap();
+    effects.execution_result.unwrap();
+    assert!(effects.local_xcm.is_none());
+    assert_eq!(effects.emitted_events, events);
+    let partial = Some(vec![(loc(peer), 1u32), (loc(sender), 1u32)]).encode();
+    assert!(
+      reads.contains(&partial),
+      "reverse open must reach version wrapping"
+    );
+    let mut demand = vec![];
+    let mut forwarded = vec![];
+    if fits {
+      forwarded.push((loc(peer), vec![open(sender, cap, size), accept(sender)]));
+      controlled.extend([accept(peer), open(peer, cap, size)]);
+      demand.extend([(loc(peer), 2u32), (loc(sender), 2u32)]);
+    }
+    forwarded.extend([
+      (loc(target), vec![open(probe, 2, 64)]),
+      (loc(sender), controlled),
+    ]);
+    assert_eq!(effects.forwarded_xcms, forwarded);
+    assert_eq!(
+      reads.last(),
+      Some(&Some(demand).encode()),
+      "unexpected discovery demand before unrelated open"
+    );
+    assert_eq!(root(state), before);
+    println!("bidirectional HRMP: depth={depth}, channels={}, discovery and both message histories matched",if fits {2} else {0});
+  }
 }

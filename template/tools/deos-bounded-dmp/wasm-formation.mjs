@@ -40,7 +40,7 @@ if (action === 'prepare' || action === 'prepare-body' || discovery) {
       `${discovery ? 'discovery' : 'depth'}-${n}`,
       [...preopens(2000, n), ...preopens(2001, discovery ? 3 : 33)],
     ]);
-    if (discovery) cases.push(['scheduled-33', [...preopens(2000, 33), ...preopens(2001, 3)]]);
+    if (discovery) cases.push(['scheduled-33', [...preopens(2000, 33), ...preopens(2001, 3)]], ['discovery-empty', []]);
     else cases.unshift(['empty', []]);
   }
   for (const [name, channels] of cases) {

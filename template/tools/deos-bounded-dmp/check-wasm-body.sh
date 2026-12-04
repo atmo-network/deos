@@ -4,13 +4,13 @@ set -euo pipefail
 usage() {
   printf '%s\n' 'Usage: check-wasm-body.sh [--discovery] CANDIDATE_WASM' \
     'Checks body/queue admission, candidate counts and HRMP notification rollback on synthetic relay states.' \
-    'Use --discovery for first-block discovery and an inherent-only core assignment / replay control.' \
+    'Use --discovery for first-block discovery, core assignment/replay and bidirectional system-channel checks.' \
     'Requires the verified polkadot CLI, Node, Rust 1.94.1 and the cached executor graph.' \
     'Uses a temporary genesis/host workspace; set CARGO_TARGET_DIR to retain compiled host dependencies.'
 }
 case ${1:-} in -h|--help) usage; exit 0;; esac
 action=prepare-body; arms=(empty depth-32 depth-33)
-if [[ ${1:-} == --discovery ]]; then shift; action=prepare-discovery; arms=(discovery-32 discovery-33 scheduled-33); fi
+if [[ ${1:-} == --discovery ]]; then shift; action=prepare-discovery; arms=(discovery-32 discovery-33 scheduled-33 discovery-empty); fi
 [[ $# == 1 && -f $1 ]] || { usage >&2; exit 2; }
 profile=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 repo=$(cd "$profile/../../.." && pwd)
