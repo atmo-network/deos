@@ -138,9 +138,14 @@ pub(super) fn signed_fixture(
     None::<[u8; 32]>,
   );
   let payload = (&function, extra, implicit).encode();
-  assert!(payload.len() <= 256);
+  // SDK SignedPayload signs the full payload up to 256 B and its Blake2 hash above that.
+  let signed = if payload.len() > 256 {
+    pair.sign(&sp_io::hashing::blake2_256(&payload))
+  } else {
+    pair.sign(&payload)
+  };
   let signer = MultiAddress::<AccountId32, ()>::Id(pair.public().into());
-  let signature = MultiSignature::from(pair.sign(&payload));
+  let signature = MultiSignature::from(signed);
   OpaqueExtrinsic::from_blob((0x84u8, signer, signature, extra, function).encode())
 }
 
@@ -149,7 +154,7 @@ pub(super) fn replay_block(
   replay: &mut TestExternalities,
   timestamp: u64,
   paras: InherentData<Header>,
-  extra: Option<OpaqueExtrinsic>,
+  extra: Option<(OpaqueExtrinsic, sp_runtime::DispatchOutcome)>,
   call: impl Fn(&mut TestExternalities, &str, &[u8]) -> Vec<u8>,
 ) -> Header {
   let parent = &paras.parent_header;
@@ -169,13 +174,17 @@ pub(super) fn replay_block(
   assert_eq!(&xt.inner()[1..3], &[54, 0], "expected ParaInherent::enter");
   assert_eq!(&xt.inner()[3..], paras.encode());
   assert_eq!(&xts[0].inner()[1..3], &[2, 0], "expected Timestamp::set");
+  let (extra, expected) = extra.unzip();
   xts.extend(extra);
-  for xt in &xts {
+  for (xt, dispatch) in xts.iter().zip([Ok(()), Ok(())].into_iter().chain(expected)) {
     let out = call(s, "BlockBuilder_apply_extrinsic", &xt.encode());
-    ApplyExtrinsicResult::decode_all(&mut &out[..])
-      .unwrap()
-      .unwrap()
-      .unwrap();
+    // Refused dispatch is still an included, valid extrinsic; invalid transactions never pass.
+    assert_eq!(
+      ApplyExtrinsicResult::decode_all(&mut &out[..])
+        .unwrap()
+        .unwrap(),
+      dispatch
+    );
   }
   let out = call(s, "BlockBuilder_finalize_block", &[]);
   let header = Header::decode_all(&mut &out[..]).unwrap();

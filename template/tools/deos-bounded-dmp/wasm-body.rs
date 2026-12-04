@@ -81,7 +81,13 @@ fn main() {
   let arm = args[2].to_str().unwrap();
   let slot_replay = matches!(
     arm,
-    "slot" | "recovery" | "replacement" | "compound" | "direct-open" | "direct-accept"
+    "slot"
+      | "recovery"
+      | "replacement"
+      | "compound"
+      | "direct-open"
+      | "direct-accept"
+      | "signed-size"
   );
   let depth = match arm {
     "empty" | "discovery-empty" => 0u32,

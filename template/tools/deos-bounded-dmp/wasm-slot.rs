@@ -3,6 +3,8 @@
 mod backing;
 #[path = "wasm-replacement.rs"]
 mod replacement;
+#[path = "wasm-signed-size.rs"]
+mod signed_size;
 use codec::{DecodeAll, Encode};
 use polkadot_primitives::{
   well_known_keys, CommittedCandidateReceiptV2, CoreIndex, CoreState, GroupRotationInfo, Hash,
@@ -112,6 +114,7 @@ pub(super) fn check(
   let mut parent = super::scheduling::genesis_header(s);
   let genesis = parent.hash();
   let recovery = mode == "recovery";
+  let sizes = (mode == "signed-size").then(signed_size::Fixture::new);
   let manager = match mode {
     "replacement" => Some(replacement::Case::Replacement),
     "compound" => Some(replacement::Case::Compound),
@@ -145,6 +148,8 @@ pub(super) fn check(
   let mut remaining = Vec::new();
   for height in 1..=if recovery {
     39
+  } else if sizes.is_some() {
+    10
   } else if manager.is_some() {
     9
   } else {
@@ -203,11 +208,16 @@ pub(super) fn check(
     );
     let timestamp = u64::from(slot).checked_mul(cfg.slot_duration).unwrap();
     let backed = candidate.iter().cloned().collect();
-    let extra = if let Some(case) = manager {
-      replacement::transaction(case, genesis, &parent, &call(s, "Core_version", &[]))
+    let extra = if let Some(fixture) = &sizes {
+      fixture.transaction(genesis, &parent, &call(s, "Core_version", &[]))
     } else {
-      (height == 37)
-        .then(|| super::discovery::traffic(genesis, &parent, &call(s, "Core_version", &[])))
+      let xt = if let Some(case) = manager {
+        replacement::transaction(case, genesis, &parent, &call(s, "Core_version", &[]))
+      } else {
+        (height == 37)
+          .then(|| super::discovery::traffic(genesis, &parent, &call(s, "Core_version", &[])))
+      };
+      xt.map(|xt| (xt, Ok(())))
     };
     let paras = polkadot_primitives::InherentData {
       parent_header: parent.clone(),
@@ -258,7 +268,17 @@ pub(super) fn check(
       let (pages, mqc) = queue(state);
       let pruned = if height >= 6 { 2 } else { 0 };
       let prefix = &original_pages[pruned..];
-      if let Some(case) = manager {
+      if let Some(fixture) = &sizes {
+        assert_eq!(&pages[..prefix.len()], prefix);
+        fixture.check(
+          state,
+          height,
+          &pages[prefix.len()..],
+          &original_mqc,
+          &mqc,
+          &call,
+        );
+      } else if let Some(case) = manager {
         assert_eq!(&pages[..prefix.len()], prefix);
         replacement::check(
           case,

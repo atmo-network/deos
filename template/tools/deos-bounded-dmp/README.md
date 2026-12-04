@@ -88,6 +88,19 @@ In the empty-DMP state the same tagged, versioned body goes through three paths.
 
 The quote validates the route; it does not reserve a queue slot or hand a ticket to the caller. Each simulated send starts a new dispatch. The dry-run API clears the queues before dispatch and rolls back afterward, including on success. Its output is evidence of simulated enqueue, not a persistent DMP page, a stale-ticket test or a parachain receipt.
 
+## Exact guest: signed-origin body size in committed blocks
+
+`check-wasm-body.sh --signed-size CANDIDATE_WASM` uses the full scheduled genesis with known V5 endpoints, then waits for inclusion to remove two of para 2000's 33 messages. The test signs ordinary `XcmPallet::send` calls using the public development Bob key. Each mortal transaction is bound to the synthetic genesis and its relay parent. The explicit `SetTopic` is retained; the router prepends `DescendOrigin` with Bob's account. The body limit applies to the resulting versioned XCM, not the authored message, signing payload or extrinsic length.
+
+| Block | Destination and routed size | Expected state after authoring and replay |
+| --- | --- | --- |
+| 7 | 2000, 105,468 B | Valid extrinsic, dispatch `SendFailure`; both free slots remain and the 31-message suffix and MQC are unchanged. |
+| 8 | 2000, 105,467 B | The exact routed bytes occupy slot 32, following the original suffix. |
+| 9 | 2000, 105,468 B | `SendFailure` even with the last slot free. No change to either destination's DMP. |
+| 10 | 1033, the same 105,468 B | One exact page and one MQC link at the peer; no change at 2000. |
+
+The comparison is over persisted relay queues and their MQCs. A dispatch error does not roll back the entire signed extrinsic or imply the block root is unchanged. No parachain executes the payload in this test.
+
 ## Exact guest: compound HRMP refusal
 
 The default `check-wasm-body.sh` run also initializes an empty state at block 1 so that FRAME emits events. Inside each dry-run, a Root `Utility::force_batch` first queues 32 or 33 distinct topic messages for para 2000, then tries twice to establish the same HRMP channel from 2000 to 1000. Filling the queue inside the simulation avoids losing the pressure to dry-run's initial queue clearing. Successful batch items stay visible to later items; the outer dispatch result alone does not distinguish success from refusal.
