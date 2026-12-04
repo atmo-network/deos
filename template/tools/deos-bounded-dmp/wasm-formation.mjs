@@ -1,0 +1,77 @@
+// Diagnostic genesis inputs only. Never substitute code or queue values into exported storage.
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+
+const [action, work, wasm] = process.argv.slice(2);
+const load = name => JSON.parse(fs.readFileSync(`${work}/${name}.json`));
+const guest = '0x' + fs.readFileSync(wasm).toString('hex');
+const arms = [['last-slot', 2000, 33], ['full', 2000, 34], ['other-destination', 2001, 34]];
+const peers = Array.from({length: 34}, (_, i) => 1000 + i);
+if (action === 'prepare') {
+  const base = load('origin');
+  assert.equal(base.id, 'rococo_local_testnet');
+  const g = base.genesis.runtimeGenesis;
+  assert.deepEqual(Object.keys(g).sort(), ['code', 'patch']);
+  assert.notEqual(g.code, guest);
+  g.code = guest;
+  const cfg = g.patch.configuration.config;
+  assert.equal(cfg.scheduler_params.max_validators_per_core, 1);
+  cfg.scheduler_params.max_validators_per_core = 2;
+  // Make both inherited limits nonbinding: 32 MiB / 512 KiB = 64; allow all 34 channels.
+  cfg.max_downward_message_size = 512 * 1024;
+  cfg.hrmp_max_parachain_outbound_channels = 34;
+  assert.equal(g.patch.paras, undefined);
+  assert.equal(g.patch.hrmp, undefined);
+  g.patch.paras = {paras: [2000, 2001, ...peers].map(id => [id, {
+    genesis_head: '0x01', validation_code: '0x01', parachain: false,
+  }])};
+  for (const [name, sender, n] of arms) {
+    // All arms have the same guest, test-only para head/code, limits and para set.
+    g.patch.hrmp = {preopenHrmpChannels: peers.slice(0, n).map(peer => [sender, peer, 8, 65536])};
+    fs.writeFileSync(`${work}/${name}.json`, JSON.stringify(base), {flag: 'wx'});
+  }
+} else if (action === 'verify') {
+  // SCALE layouts from polkadot-runtime-parachains 30.0.0: one page per message, u64 page index.
+  const dmp = '0x63f78c98723ddc9073523ef3beefda0c';
+  const page = dmp + '34d894ec6fadffc214525dde845b9027';
+  const meta = dmp + '7f844f1b092b14ba86a0f98c46129443';
+  const compactId = id => {
+    const b = Buffer.alloc(2);
+    b.writeUInt16LE(id * 4 + 1);
+    return b.toString('hex');
+  };
+  for (const [name, sender, n] of arms.filter(([name]) => name !== 'full')) {
+    const {top, childrenDefault} = load(name + '.raw').genesis.raw;
+    assert.deepEqual(childrenDefault, {});
+    assert.equal(top['0x3a636f6465'], guest);
+    const expected = new Map(), expectedLengths = new Map([[sender, n]]);
+    peers.slice(0, n).forEach((peer, i) => {
+      // Block 0, compact byte length, version 5, one instruction, then its fields.
+      expected.set(sender + '/' + i, '0x0000000014050408' + compactId(peer));
+      expected.set(peer + '/0', '0x0000000028050407' + compactId(sender) + '0200040020');
+      expectedLengths.set(peer, 1);
+    });
+    for (const [key, value] of Object.entries(top)) {
+      if (key.startsWith(page)) {
+        const suffix = Buffer.from(key.slice(page.length), 'hex');
+        assert.equal(suffix.length, 36); // Blake2_128Concat(u32), Twox64Concat(u64)
+        const slot = suffix.readUInt32LE(16) + '/' + suffix.readBigUInt64LE(28);
+        assert.equal(value, expected.get(slot), name + ' page ' + slot);
+        expected.delete(slot);
+      } else if (key.startsWith(meta)) {
+        const suffix = Buffer.from(key.slice(meta.length), 'hex');
+        assert.equal(suffix.length, 12);
+        const id = suffix.readUInt32LE(8), bounds = Buffer.from(value.slice(2), 'hex');
+        assert.equal(bounds.length, 16);
+        assert.equal(bounds.readBigUInt64LE(), 0n);
+        assert.equal(Number(bounds.readBigUInt64LE(8)), expectedLengths.get(id));
+        expectedLengths.delete(id);
+      }
+    }
+    assert.equal(expected.size, 0);
+    assert.equal(expectedLengths.size, 0);
+    console.log(`${name}: verified :code, ${2*n} ordered notification pages and ${n+1} queue ranges`);
+  }
+} else {
+  throw Error('unknown action');
+}

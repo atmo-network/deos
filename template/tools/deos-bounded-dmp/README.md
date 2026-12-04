@@ -62,6 +62,18 @@ CARGO_BUILD_JOBS=6 bwrap --ro-bind / / --dev-bind /dev /dev --proc /proc --tmpfs
   /home/llb/.cache/deos-bounded-relay-wasm.M1071A
 ```
 
+## Exact guest: HRMP preopens at genesis
+
+Run `check-wasm-formation.sh CANDIDATE_WASM` with the same verified relay CLI. It calls the guest's genesis builder with synthetic one-byte heads and validation codes, not the DEOS para guest. The fixture raises the outbound channel limit to 34 and sets the host body ceiling to 512 KiB (stock depth 64), so neither inherited limit decides slot 34. No raw storage is edited. These test inputs are not a launch preset.
+
+| Notification destination | Preopens | Expected guest result |
+| --- | ---: | --- |
+| 2000 | 33 | Export succeeds. All 33 acceptance pages at the sender and one open-request page per peer match block zero, the exact encoded messages and queue ranges. |
+| 2000 | 34 | Genesis construction traps in `GenesisBuilder_build_state`; no raw file is produced. The backtrace does not identify a typed dispatch error or expose an intermediate state. |
+| 2001 (control) | 34 | The same guest exports all 68 expected pages. Only the sending para differs from the refused input. |
+
+This binds the destination-specific **depth** boundary for one mandatory writer to the saved guest. It does not test the independent body ceiling, dispatch rollback in a running block, queue pruning or delivery to any parachain.
+
 ## Remaining boundary
 
 Bind a state with the intended para and its actual head/code, and replay formation and notification checks through the exact Wasm. Caller/weight coverage and the same backing-to-pruning path on the registered candidate with actual parachain handoff remain open. No stock or Atmo relay compatibility, sustained service or calibrated Weight follows.
