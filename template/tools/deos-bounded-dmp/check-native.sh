@@ -20,10 +20,7 @@ source "$profile/_profile.sh"
 stage_profile "$profile" "$archives" "$work"
 cd "$work"
 if ((bench)); then
-  src=polkadot/runtime/parachains/src/hrmp
-  printf '%s  %s\n' 4f0e4b4d5f8244e8cc92eba9bb353e36164a4842dea6b6d1d5b3da4dcabacdc6 "$src/benchmarking.rs" | sha256sum --check
-  git apply --unidiff-zero "$profile/hrmp-benchmark.patch"
-  cp "$profile/hrmp-benchmark.rs" "$src/direct_notification.rs"
+  stage_hrmp_benchmarks "$profile"
   cp "$profile/hrmp-benchmark-tests.rs" formation_checks.rs
   flags=(--features rococo-runtime/runtime-benchmarks)
   count=4

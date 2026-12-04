@@ -32,6 +32,7 @@ pub(super) struct Fixture {
   accept: bool,
   full: bool,
   encoded_call: Vec<u8>,
+  prior_list: Option<Vec<u8>>,
 }
 
 impl Fixture {
@@ -85,6 +86,14 @@ impl Fixture {
         proposed_max_message_size: 1024,
       }
     };
+    // Genesis may have processed zero preopens and stored an encoded empty list.
+    // Refusal must preserve those bytes (or the absence of the key), not normalize them.
+    let prior_list = unhashed::get_raw(&HrmpOpenChannelRequestsList::<T>::hashed_key());
+    if accept {
+      assert_eq!(prior_list, Some(vec![channel.clone()].encode()));
+    } else if let Some(bytes) = &prior_list {
+      assert_eq!(bytes, &Vec::<HrmpChannelId>::new().encode());
+    }
     assert_eq!(demand(), None);
     for i in 0..if full { 33 } else { 32 } {
       dmp::Pallet::<T>::queue_downward_message(&config, DEST.into(), topic(i)).unwrap();
@@ -94,6 +103,7 @@ impl Fixture {
       accept,
       full,
       encoded_call: call.encode(),
+      prior_list,
     }
   }
 
@@ -143,10 +153,12 @@ impl Fixture {
         )
       );
     }
-    assert_eq!(
-      HrmpOpenChannelRequestsList::<T>::try_get().ok(),
-      exists.then(|| vec![c.clone()])
-    );
+    let list = unhashed::get_raw(&HrmpOpenChannelRequestsList::<T>::hashed_key());
+    if self.full {
+      assert_eq!(list, self.prior_list);
+    } else {
+      assert_eq!(list, Some(vec![c.clone()].encode()));
+    }
     assert_eq!(
       HrmpOpenChannelRequestCount::<T>::try_get(c.sender).ok(),
       exists.then_some(1)

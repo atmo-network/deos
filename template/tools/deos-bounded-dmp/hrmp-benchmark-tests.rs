@@ -6,7 +6,8 @@ use xcm::latest::{Junction::Parachain, Location, VERSION};
 fn verify(accept: bool, full: bool) {
   sp_io::TestExternalities::default().execute_with(|| {
     let mut cfg = configuration::ActiveConfig::<Runtime>::get();
-    cfg.max_downward_message_size = 1 << 20;
+    // Leave the stock depth threshold (64) strictly above both controlled states.
+    cfg.max_downward_message_size = 512 * 1024;
     cfg.hrmp_max_parachain_inbound_channels = 4;
     cfg.hrmp_max_parachain_outbound_channels = 4;
     cfg.hrmp_channel_max_capacity = 8;

@@ -25,3 +25,12 @@ cb1ee98cde6629ff9b6ef0ee7089c84369c2f040e9323ecb05cba10dbac75b7a  polkadot/runti
 7022ce9b38cfbd4ef7851749be75ddea0a40f525161833536a9adfc41ddc6f2f  polkadot/runtime/parachains/src/dmp/inbound_downward_queue.rs
 EOF
 )
+
+# Apply only to a freshly staged profile, never to the ordinary guest.
+stage_hrmp_benchmarks() (
+  local profile=$1 src
+  src=polkadot/runtime/parachains/src/hrmp
+  printf '%s  %s\n' 4f0e4b4d5f8244e8cc92eba9bb353e36164a4842dea6b6d1d5b3da4dcabacdc6 "$src/benchmarking.rs" | sha256sum --check
+  git apply --unidiff-zero "$profile/hrmp-benchmark.patch"
+  cp "$profile/hrmp-benchmark.rs" "$src/direct_notification.rs"
+)
