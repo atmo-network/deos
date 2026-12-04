@@ -185,6 +185,49 @@ fn full_width_and_last_slot_are_inclusive_on_each_payload_path() {
     });
   }
 }
+// This runtime API checks commitments at the current relay parent; it does not enact them.
+#[test]
+fn candidate_processed_count_tracks_the_destination_without_pruning() {
+  run(|| {
+    for pending in [0, 1, DEPTH - 1, DEPTH] {
+      fill_to(pending);
+      let before = snapshot();
+      let root = sp_io::storage::root(StateVersion::V1);
+      let check = |para: u32, count: u32, expected: bool| {
+        let outputs = polkadot_primitives::CandidateCommitments {
+          processed_downward_messages: count,
+          hrmp_watermark: System::block_number(),
+          ..Default::default()
+        };
+        let reply = rococo_runtime::api::dispatch(
+          "ParachainHost_check_validation_outputs",
+          &(Id::from(para), outputs).encode(),
+        )
+        .expect("pinned Rococo ParachainHost API");
+        assert_eq!(
+          bool::decode_all(&mut &reply[..]).unwrap(),
+          expected,
+          "para={para}, controlled depth={pending}, processed={count}"
+        );
+        assert_eq!(sp_io::storage::root(StateVersion::V1), root);
+      };
+      // All of this fixture's queued messages are at or before the relay parent.
+      for count in 0..=DEPTH as u32 + 1 {
+        let eligible = if pending == 0 {
+          count == 0
+        } else {
+          (1..=pending as u32).contains(&count)
+        };
+        check(DEST, count, eligible);
+      }
+      check(DEST, u32::MAX, false);
+      check(PEER, 0, true);
+      check(PEER, 1, false);
+      assert_eq!(snapshot(), before);
+    }
+  });
+}
+
 #[test]
 fn router_ticket_rechecks_depth_at_delivery() {
   run(|| {
