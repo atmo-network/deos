@@ -189,6 +189,16 @@ Compared to the unmodified-lock preparation at `949af0e8…`, both inventories c
 
 Use `1eef1dbd…` for independent review, **not** as an approval. Raw receipts retain attempt-specific paths and are not expected to match each other. Both have `purpose=source-only`, `securityQualified=false` and no approved target; neither is a Builder ELF producer receipt. This control establishes repeatability in the stated input layout, not across arbitrary hosts or toolchains.
 
+## Independent fixed-host review
+
+**Decision: defer construction.** The read-only review of `1eef1dbd…` at `717d51a6` completed with three usable reports: inventory and caller reviews were degraded; the producer-route review completed but did not qualify an ELF. The merged report (run `p29-fixed-basis-independent-review-r2`, delivered SHA-256 `a49b5ecc687042605a37e107e0f480b07d852074ed97ded6f196ce400bd64d56`) supports withholding approval, not a finding that a future binary is vulnerable. Neither the historical acceptance nor the live lock changed.
+
+| Lens | Supported finding | Unresolved boundary |
+| --- | --- | --- |
+| Inventory | Five changed registry coordinates fall in RustSec patched ranges. Four unchanged-version prost-build/derive package records change dependencies on heck or itertools. | Distinguish selected build/proc-macro edges from lock-only changes; no generated-code difference was demonstrated. Independently reconcile the 48 material / 32 selected registry rows, historical 81 and 14 substitutions, including three local source identities, against archives and Git blobs. |
+| Caller | The cited Hickory and native ECDSA restrictions concern particular host APIs; zstd 0397/0400 concerns the inspected stream reader. The source checks include the conditional Hickory DNSSEC and Dalek compiler guards, not an ELF measurement. | Check remaining direct k256/crypto-bigint consumers. Script 04 accepts a supplied Wasm path; its post-Create raw-code check does not authenticate that input before execution. Independently inspect the immutable saved guest's full hash/imports before any separately approved invocation. |
+| Native producer | Script 02 can retain a target directory, but its normal artifact messages do not establish which effective zstd definitions and object bytes entered the final ELF. Neither the absence of an explicit legacy macro flag nor a multithreading-related object name proves the corresponding configuration. | Demonstrate the capture method on an innocuous fixture first; preserve effective definitions and commands through object, archive, selected members and final linkage. Changed capture inputs need a new basis and review; only the real admitted build could produce evidence for its own ELF. |
+
 ## Reproduction
 
 In the read-only staged Builder19 crate, Cargo 1.94.1 `tree --locked --offline --target x86_64-unknown-linux-gnu -e normal,build --prefix none --format '{p}'` produced 585 distinct package identities. Repeating Script 02's `tree --locked --offline --edges features,normal,build --target x86_64-unknown-linux-gnu` matched the prepared feature tree byte for byte. Plain and feature tree SHA-256: `e269175313fae3ca1c214212d2792221bbfae5bc1c42a5c0e710fbb21c5de8e4` and `c2270700f593fcfd69de67fee543b7c4bd0d22951eb8c409c25eb2f3c301f044`.
