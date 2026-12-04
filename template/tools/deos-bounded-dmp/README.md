@@ -167,6 +167,12 @@ The two full-queue `--discovery` arms continue through an inherent-only first re
 
 The harness reads the exact genesis schedule for core 0 beginning at block 1: the assigned arm must contain a full allocation to task 2000 with no end or successor; the on-demand control must not have that row. After replay, both states have two active validators but no validator group, visible availability core or claim. The first-block backing prerequisite is therefore **not met**, even in the arm with a recorded schedule. Neither arm may have a pending candidate or change the 33 DMP pages or their MQC after initialization. The stored allocation alone neither makes a core available in that session nor acknowledges DMP. The block has no BABE pre-digest or seal, uses a slot-zero test timestamp, and is not node-import or consensus-finality evidence. The one-byte para head and validation code are fixtures, not a PVF execution or a DEOS registration.
 
+## Exact guest: first BABE slot
+
+Run `check-wasm-body.sh --slot CANDIDATE_WASM` on the same assigned, full-queue genesis. The guest BABE APIs supply the slot duration, epoch length, mode, randomness and authority list. The checker requires `PrimaryAndSecondaryVRFSlots` and both expected public development authorities in order. It selects the secondary author using the SDK's big-endian hash residue and generates a VRF proof for slot 1 and epoch 0. Host verification must pass for that author and fail for the other authority, the next slot and the next epoch.
+
+The guest initializes the header with that pre-digest, applies timestamp and empty parachains inherents and finalizes. Independent execution of the same block from genesis must reproduce the root. Both states must show the expected timestamp, current slot and epoch start, and retain para 2000's complete 33-message history and MQC. The check compares roots within a run; it does not pin VRF proof bytes. This is runtime execution plus a host check of the VRF, not verification of a header seal, node import, session rotation or candidate inclusion.
+
 ## Remaining boundary
 
 Bind a state with the intended para and its actual head/code, and replay formation and notification checks through the exact Wasm. Caller/weight coverage and the same backing-to-pruning path on the registered candidate with actual parachain handoff remain open. No stock or Atmo relay compatibility, sustained service or calibrated Weight follows.

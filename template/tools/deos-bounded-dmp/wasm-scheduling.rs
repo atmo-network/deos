@@ -63,51 +63,9 @@ pub(super) fn check(
     assignment,
     scheduled.then(|| (vec![(2u8, para, 57600u16)], None::<u32>, None::<u32>).encode())
   );
-  // Slot-zero fixture: the runtime chooses at least its minimum timestamp. No BABE seal,
-  // author signature, backed candidate, availability votes or externally supplied receipts.
-  let paras = InherentData {
-    bitfields: vec![],
-    backed_candidates: vec![],
-    disputes: vec![],
-    parent_header: parent.clone(),
-  };
-  let inputs = BTreeMap::from([
-    (*b"timstap0", 0u64.encode()),
-    (PARACHAINS_INHERENT_IDENTIFIER, paras.encode()),
-  ]);
-  // The client discards inherent-construction writes; preserve that boundary for a direct Wasm call.
-  let entry = root(s);
-  s.execute_with(sp_io::storage::start_transaction);
-  let generated = call(s, "BlockBuilder_inherent_extrinsics", &inputs.encode());
-  s.execute_with(sp_io::storage::rollback_transaction);
-  assert_eq!(root(s), entry);
-  let xts = Vec::<OpaqueExtrinsic>::decode_all(&mut &generated[..]).unwrap();
-  assert_eq!(xts.len(), 2);
-  let xt = &xts[1];
-  assert_eq!(&xt.inner()[1..3], &[54, 0], "expected ParaInherent::enter");
-  assert_eq!(&xt.inner()[3..], paras.encode());
-  assert_eq!(&xts[0].inner()[1..3], &[2, 0], "expected Timestamp::set");
-  for xt in &xts {
-    let out = call(s, "BlockBuilder_apply_extrinsic", &xt.encode());
-    ApplyExtrinsicResult::decode_all(&mut &out[..])
-      .unwrap()
-      .unwrap()
-      .unwrap();
-  }
-  let out = call(s, "BlockBuilder_finalize_block", &[]);
-  let header = Header::decode_all(&mut &out[..]).unwrap();
-  assert_eq!(header.number, 1);
-  assert_eq!(header.parent_hash, parent.hash());
-  assert_eq!(header.state_root, root(s));
+  // Existing unsealed slot-zero control; the guest sets its minimum timestamp.
+  let header = replay_inherent_block(s, replay, parent, 0, &call);
   assert_eq!(snapshot(s), before);
-  let block = Block {
-    header,
-    extrinsics: xts,
-  };
-  assert_eq!(root(replay), parent.state_root);
-  let out = call(replay, "Core_execute_block", &block.encode());
-  <()>::decode_all(&mut &out[..]).unwrap();
-  assert_eq!(root(replay), block.header.state_root);
   assert_eq!(snapshot(replay), before);
   let claims = call(replay, "ParachainHost_claim_queue", &[]);
   let claims = BTreeMap::<CoreIndex, VecDeque<Id>>::decode_all(&mut &claims[..]).unwrap();
@@ -134,9 +92,61 @@ pub(super) fn check(
       .unwrap()
       .is_empty()
   );
-  assert_eq!(root(replay), block.header.state_root);
+  assert_eq!(root(replay), header.state_root);
   println!(
     "inherent-only block: genesis_assignment={scheduled}, author/replay root={:?}, pending=0, DMP=33",
-    block.header.state_root
+    header.state_root
   );
+}
+
+pub(super) fn replay_inherent_block(
+  s: &mut TestExternalities,
+  replay: &mut TestExternalities,
+  parent: &Header,
+  timestamp: u64,
+  call: impl Fn(&mut TestExternalities, &str, &[u8]) -> Vec<u8>,
+) -> Header {
+  let paras = InherentData {
+    bitfields: vec![],
+    backed_candidates: vec![],
+    disputes: vec![],
+    parent_header: parent.clone(),
+  };
+  let inputs = BTreeMap::from([
+    (*b"timstap0", timestamp.encode()),
+    (PARACHAINS_INHERENT_IDENTIFIER, paras.encode()),
+  ]);
+  // The client discards inherent-construction writes; preserve that boundary for a direct Wasm call.
+  let entry = root(s);
+  s.execute_with(sp_io::storage::start_transaction);
+  let generated = call(s, "BlockBuilder_inherent_extrinsics", &inputs.encode());
+  s.execute_with(sp_io::storage::rollback_transaction);
+  assert_eq!(root(s), entry);
+  let xts = Vec::<OpaqueExtrinsic>::decode_all(&mut &generated[..]).unwrap();
+  assert_eq!(xts.len(), 2);
+  let xt = &xts[1];
+  assert_eq!(&xt.inner()[1..3], &[54, 0], "expected ParaInherent::enter");
+  assert_eq!(&xt.inner()[3..], paras.encode());
+  assert_eq!(&xts[0].inner()[1..3], &[2, 0], "expected Timestamp::set");
+  for xt in &xts {
+    let out = call(s, "BlockBuilder_apply_extrinsic", &xt.encode());
+    ApplyExtrinsicResult::decode_all(&mut &out[..])
+      .unwrap()
+      .unwrap()
+      .unwrap();
+  }
+  let out = call(s, "BlockBuilder_finalize_block", &[]);
+  let header = Header::decode_all(&mut &out[..]).unwrap();
+  assert_eq!(header.number, 1);
+  assert_eq!(header.parent_hash, parent.hash());
+  assert_eq!(header.state_root, root(s));
+  let block = Block {
+    header,
+    extrinsics: xts,
+  };
+  assert_eq!(root(replay), parent.state_root);
+  let out = call(replay, "Core_execute_block", &block.encode());
+  <()>::decode_all(&mut &out[..]).unwrap();
+  assert_eq!(root(replay), block.header.state_root);
+  block.header
 }
