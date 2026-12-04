@@ -7,7 +7,7 @@ const load = name => JSON.parse(fs.readFileSync(`${work}/${name}.json`));
 const guest = '0x' + fs.readFileSync(wasm).toString('hex');
 const arms = [['last-slot', 2000, 33], ['full', 2000, 34], ['other-destination', 2001, 34]];
 const peers = Array.from({length: 34}, (_, i) => 1000 + i);
-if (action === 'prepare') {
+if (action === 'prepare' || action === 'prepare-body') {
   const base = load('origin');
   assert.equal(base.id, 'rococo_local_testnet');
   const g = base.genesis.runtimeGenesis;
@@ -22,10 +22,12 @@ if (action === 'prepare') {
   cfg.hrmp_max_parachain_outbound_channels = 34;
   assert.equal(g.patch.paras, undefined);
   assert.equal(g.patch.hrmp, undefined);
-  g.patch.paras = {paras: [2000, 2001, ...peers].map(id => [id, {
+  const ids = action === 'prepare-body' ? [2000, 2001] : [2000, 2001, ...peers];
+  g.patch.paras = {paras: ids.map(id => [id, {
     genesis_head: '0x01', validation_code: '0x01', parachain: false,
   }])};
-  for (const [name, sender, n] of arms) {
+  // Body-size dry runs use two registered synthetic destinations and no DMP history.
+  for (const [name, sender, n] of action === 'prepare-body' ? [['empty', 2000, 0]] : arms) {
     // All arms have the same guest, test-only para head/code, limits and para set.
     g.patch.hrmp = {preopenHrmpChannels: peers.slice(0, n).map(peer => [sender, peer, 8, 65536])};
     fs.writeFileSync(`${work}/${name}.json`, JSON.stringify(base), {flag: 'wx'});

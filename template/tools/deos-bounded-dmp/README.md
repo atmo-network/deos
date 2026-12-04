@@ -74,6 +74,12 @@ Run `check-wasm-formation.sh CANDIDATE_WASM` with the same verified relay CLI. I
 
 This binds the destination-specific **depth** boundary for one mandatory writer to the saved guest. It does not test the independent body ceiling, dispatch rollback in a running block, queue pruning or delivery to any parachain.
 
+## Exact guest: DMP body size with an empty queue
+
+Run `check-wasm-body.sh CANDIDATE_WASM` with the pinned CLI, Rust 1.94.1 and the offline host dependencies. Set `CARGO_TARGET_DIR` to reuse compiled dependencies. The script stages a separate executor from `wasm-call.toml`, checks its resolved lock and uses the pinned guest both to generate an empty-DMP raw genesis and to run `DryRunApi_dry_run_call`. Both destinations have synthetic one-byte heads and code. Neither the host nor the script builds a relay or parachain guest.
+
+The control simulates the Root downward-XCM wrapper. It requires the complete forwarded XCM for a 105,467-byte encoded body to para 2000, a typed `ExceedsMaxMessageSize` with no forwarded XCM at 105,468 bytes, and exact forwarding of the larger body to para 2001. The host ceiling is 512 KiB. Each dry-run must restore its entry root, including the successful calls: this API deliberately rolls back all simulated dispatches. A forwarded message here is not a committed DMP page or a parachain receipt.
+
 ## Remaining boundary
 
 Bind a state with the intended para and its actual head/code, and replay formation and notification checks through the exact Wasm. Caller/weight coverage and the same backing-to-pruning path on the registered candidate with actual parachain handoff remain open. No stock or Atmo relay compatibility, sustained service or calibrated Weight follows.
