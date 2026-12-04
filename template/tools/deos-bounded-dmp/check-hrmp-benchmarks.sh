@@ -2,16 +2,17 @@
 set -euo pipefail
 
 usage() {
-  printf '%s\n' 'Usage: check-hrmp-benchmarks.sh [--whitelist] BENCHMARK_WASM EXPECTED_SHA256' \
+  printf '%s\n' 'Usage: check-hrmp-benchmarks.sh [--whitelist|--discovery-occupancy] BENCHMARK_WASM EXPECTED_SHA256' \
     'Verify the four extra HRMP cases in the separately built non-fast diagnostic relay Wasm.' \
     'Use the digest of the non-fast output from check-wasm-build.sh --hrmp-benchmarks.' \
     'Requires the verified frame-omni-bencher and Node. Builds temporary synthetic genesis from local_testnet.' \
     'Use --whitelist to compare discovery/version pre-reads in the same guest and genesis at each endpoint.' \
+    'Use --discovery-occupancy for the original controls plus matched absent, update and append discovery states.' \
     'Runs verification and one diagnostic sample per case. No production weights, node or network.'
 }
 case ${1:-} in -h|--help) usage; exit 0;; esac
 mode=endpoints
-if [[ ${1:-} == --whitelist ]]; then mode=whitelist; shift; fi
+case ${1:-} in --whitelist|--discovery-occupancy) mode=${1#--}; shift;; esac
 [[ $# == 2 && -f $1 && $2 =~ ^[0-9a-f]{64}$ ]] || { usage >&2; exit 2; }
 profile=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 repo=$(cd "$profile/../../.." && pwd)
@@ -31,8 +32,12 @@ printf '%s\n' '{
 pallet=polkadot_runtime_parachains::hrmp
 cases=controlled_open_last_slot,controlled_open_full,controlled_accept_last_slot,controlled_accept_full
 steps=2
-if [[ $mode == whitelist ]]; then cases+=,controlled_notification_whitelist; steps=16; fi
+range=()
+if [[ $mode != endpoints ]]; then
+  cases+=,controlled_notification_whitelist
+  if [[ $mode == whitelist ]]; then steps=16; range=(--high 15); else steps=64; fi
+fi
 "$bencher" v1 benchmark pallet --runtime guest.wasm --genesis-builder runtime --genesis-builder-preset local_testnet \
   --genesis-patch genesis-patch.json --pallet "$pallet" --extrinsic "$cases" --extra \
-  --steps "$steps" --repeat 1 --min-duration 0 --json-file results.json > bencher.log 2>&1 || { tail -60 bencher.log >&2; exit 1; }
+  --steps "$steps" "${range[@]}" --repeat 1 --min-duration 0 --json-file results.json > bencher.log 2>&1 || { tail -60 bencher.log >&2; exit 1; }
 node "$profile/hrmp-benchmark-results.mjs" results.json "$pallet" "$cases" "$mode"

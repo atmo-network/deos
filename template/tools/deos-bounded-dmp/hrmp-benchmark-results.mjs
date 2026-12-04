@@ -21,9 +21,10 @@ for (const name of endpoints) {
   console.log(`verified ${row.pallet}::${name} (separate DB and time passes; not calibrated)`);
 }
 
-if (mode === 'whitelist') {
+if (mode === 'whitelist' || mode === 'discovery-occupancy') {
+  const setups = mode === 'whitelist' ? ['original'] : ['original', 'matched_empty', 'update', 'append'];
   const matrix = lookup.get('controlled_notification_whitelist');
-  const indices = Array.from({length: 16}, (_, i) => i);
+  const indices = Array.from({length: setups.length * 16}, (_, i) => i);
   const byIndex = samples => {
     const map = new Map();
     for (const sample of samples) {
@@ -43,12 +44,16 @@ if (mode === 'whitelist') {
     return x;
   });
   const labels = ['neither', 'discovery', 'fallback', 'both'];
-  console.log('endpoint,removed,proof_bytes,reads,repeat_reads,writes,repeat_writes');
+  const prefix = setups.length === 1 ? [] : ['setup'];
+  console.log([...prefix, 'endpoint', 'removed', 'proof_bytes', 'reads', 'repeat_reads', 'writes', 'repeat_writes'].join(','));
   for (const [i, name] of endpoints.entries()) {
     const base = metrics(lookup.get(name).db_results[0]);
     assert.deepEqual(metrics(samples.get(4 * i)), base, name + ': unchanged whitelist differs from original endpoint');
-    for (const [mask, label] of labels.entries()) {
-      console.log([name, label, ...metrics(samples.get(4 * i + mask))].join(','));
+    for (const [group, setup] of setups.entries()) {
+      for (const [mask, label] of labels.entries()) {
+        const index = group * 16 + 4 * i + mask;
+        console.log([...(prefix.length ? [setup] : []), name, label, ...metrics(samples.get(index))].join(','));
+      }
     }
   }
 }

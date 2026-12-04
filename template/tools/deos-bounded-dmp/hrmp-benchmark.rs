@@ -1,6 +1,5 @@
 //! Diagnostic benchmark setup and verification for the fresh controlled Rococo profile only.
 use super::*;
-use codec::DecodeAll;
 use frame_support::{
   storage::{storage_prefix, unhashed},
   traits::UnfilteredDispatchable,
@@ -18,9 +17,52 @@ use xcm::{
 const DEST: u32 = 2000;
 const PEER: u32 = 1033;
 
-fn demand() -> Option<Vec<(VersionedLocation, u32)>> {
-  unhashed::get_raw(&storage_prefix(b"XcmPallet", b"VersionDiscoveryQueue"))
-    .map(|v| DecodeAll::decode_all(&mut &v[..]).expect("Rococo version discovery"))
+const OTHER: u32 = 2001;
+
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum DemandSetup {
+  Original,
+  MatchedEmpty,
+  Update,
+  Append,
+}
+
+impl DemandSetup {
+  pub(super) fn from_index(index: u32) -> Self {
+    match index {
+      0 => Self::Original,
+      1 => Self::MatchedEmpty,
+      2 => Self::Update,
+      3 => Self::Append,
+      _ => unreachable!("invalid benchmark category"),
+    }
+  }
+
+  fn first(self) -> Option<u32> {
+    match self {
+      Self::Original | Self::MatchedEmpty => None,
+      Self::Update => Some(DEST),
+      Self::Append => Some(OTHER),
+    }
+  }
+
+  fn check(self, committed: bool) {
+    let entry = |id, count: u32| {
+      (
+        VersionedLocation::from(Location::new(0, [Parachain(id)])),
+        count,
+      )
+    };
+    let mut expected = Vec::new();
+    if let Some(first) = self.first() {
+      expected.push(entry(first, if committed && first == DEST { 2 } else { 1 }));
+    }
+    if committed && self.first() != Some(DEST) {
+      expected.push(entry(DEST, 1));
+    }
+    let raw = unhashed::get_raw(&storage_prefix(b"XcmPallet", b"VersionDiscoveryQueue"));
+    assert_eq!(raw, (!expected.is_empty()).then(|| expected.encode()));
+  }
 }
 
 // Change only the host's list, before FRAME commits setup and pre-reads the remaining keys.
@@ -54,6 +96,7 @@ pub(super) struct Fixture {
   full: bool,
   encoded_call: Vec<u8>,
   prior_list: Option<Vec<u8>>,
+  setup: DemandSetup,
 }
 
 impl Fixture {
@@ -61,10 +104,18 @@ impl Fixture {
   where
     <T as frame_system::Config>::RuntimeOrigin: From<crate::Origin>,
   {
+    Self::prepare_with::<T>(accept, full, DemandSetup::Original)
+  }
+
+  pub(super) fn prepare_with<T: Config>(accept: bool, full: bool, setup: DemandSetup) -> Self
+  where
+    <T as frame_system::Config>::RuntimeOrigin: From<crate::Origin>,
+  {
     frame_system::Pallet::<T>::set_block_number(1u32.into());
     let config = configuration::ActiveConfig::<T>::get();
     assert!(config.hrmp_channel_max_capacity >= 8 && config.hrmp_channel_max_message_size >= 1024);
-    for id in [DEST, PEER] {
+    let other = (setup != DemandSetup::Original).then_some(OTHER);
+    for id in [DEST, PEER].into_iter().chain(other) {
       register_parachain_with_balance::<T>(id.into(), T::Currency::minimum_balance());
       assert_eq!(dmp::Pallet::<T>::dmq_length(id.into()), 0);
     }
@@ -75,7 +126,10 @@ impl Fixture {
       unhashed::get::<u32>(&storage_prefix(b"XcmPallet", b"SafeXcmVersion")),
       Some(version)
     );
-    for (para, expected) in [(DEST, None), (PEER, Some(version))] {
+    for (para, expected) in [(DEST, None), (PEER, Some(version))]
+      .into_iter()
+      .chain(other.map(|id| (id, None)))
+    {
       let location = VersionedLocation::from(Location::new(0, [Parachain(para)]));
       let key = [
         storage_prefix(b"XcmPallet", b"SupportedVersion").as_slice(),
@@ -115,8 +169,26 @@ impl Fixture {
     } else if let Some(bytes) = &prior_list {
       assert_eq!(bytes, &Vec::<HrmpChannelId>::new().encode());
     }
-    assert_eq!(demand(), None);
-    for i in 0..if full { 33 } else { 32 } {
+    DemandSetup::Original.check(false);
+    // Keep the same tags, pages and MQCs in all three matched arms. Only wrapping a
+    // topic for one unknown destination through the actual HRMP sender creates demand.
+    if other.is_some() {
+      for id in [DEST, OTHER] {
+        if setup.first() == Some(id) {
+          Hrmp::<T>::send_to_para(
+            "discovery fixture",
+            &config,
+            id.into(),
+            Hrmp::<T>::wrap_notification(|| Xcm(vec![SetTopic([0; 32])])),
+          )
+          .unwrap();
+        } else {
+          dmp::Pallet::<T>::queue_downward_message(&config, id.into(), topic(0)).unwrap();
+        }
+      }
+    }
+    setup.check(false);
+    for i in u8::from(other.is_some())..if full { 33 } else { 32 } {
       dmp::Pallet::<T>::queue_downward_message(&config, DEST.into(), topic(i)).unwrap();
     }
     Self {
@@ -125,6 +197,7 @@ impl Fixture {
       full,
       encoded_call: call.encode(),
       prior_list,
+      setup,
     }
   }
 
@@ -189,8 +262,7 @@ impl Fixture {
       confirmed.then_some(1)
     );
     assert!(!HrmpChannels::<T>::contains_key(c));
-    let expected = (!self.full).then(|| vec![(Location::new(0, [Parachain(DEST)]).into(), 1)]);
-    assert_eq!(demand(), expected);
+    self.setup.check(!self.full);
     let open = |sender| {
       VersionedXcm::from(Xcm::<()>(vec![HrmpNewChannelOpenRequest {
         sender,
@@ -212,7 +284,11 @@ impl Fixture {
     } else {
       vec![]
     };
-    for (para, bodies) in [(ParaId::from(DEST), controlled), (PEER.into(), peer)] {
+    let other = (self.setup != DemandSetup::Original).then(|| (OTHER.into(), vec![topic(0)]));
+    for (para, bodies) in [(ParaId::from(DEST), controlled), (PEER.into(), peer)]
+      .into_iter()
+      .chain(other)
+    {
       let at = frame_system::Pallet::<T>::block_number();
       let meta =
         dmp::DownwardMessageQueueMeta::<T>::get(para).map(|m| (m.first_full, m.first_free));

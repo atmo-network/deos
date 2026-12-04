@@ -300,7 +300,7 @@ The pinned pallet benchmarks use paras 1 and 2, check success events, and do not
 | `controlled_accept_last_slot` | Unconfirmed request 2000 → 1033; 32 messages for 2000 | Confirm the request and append the acceptance in slot 33. |
 | `controlled_accept_full` | Same unconfirmed request; 33 messages for 2000 | Refuse the notice; preserve the original request and peer notice. |
 
-Setup enqueues distinct messages through DMP and creates the acceptance prerequisite through HRMP. The fixture requires an unknown version for 2000, a known V5 peer, V5 fallback and an absent discovery queue. Only decoding the prepared pallet call and dispatching it with the parachain origin are inside the recording boundary. Afterward the fixture verifies the inner result, request terms, list and counts, lack of an installed channel, discovery, both page ranges, every ordered body and both MQCs.
+Setup enqueues distinct messages through DMP and creates the acceptance prerequisite through HRMP. The original endpoints require an unknown version for 2000, a known V5 peer, V5 fallback and an absent discovery queue. Only decoding the prepared pallet call and dispatching it with the parachain origin are inside the recording boundary. Afterward the fixture verifies the inner result, request terms, list and counts, lack of an installed channel, discovery, both page ranges, every ordered body and both MQCs.
 
 The native run has no Wasm recording, and the fixture is not a worst case for every HRMP caller. Peer 1033 is a system parachain; these four cases do not exercise a paid channel deposit or a populated discovery queue. Before treating proof or DB results as the full cost, account for the runtime benchmark whitelist: `XcmPallet::VersionDiscoveryQueue` and `SafeXcmVersion` are whitelisted, and FRAME pre-reads whitelisted keys before starting the recorder. Keep verification runs separate from cost samples: the native assertions inspect full queues, while the benchmark runner collects DB counters after the instance returns.
 
@@ -319,6 +319,18 @@ Use `check-hrmp-benchmarks.sh --whitelist BENCHMARK_WASM EXPECTED_SHA256` with a
 The fixture checks that each target occurs exactly once as a main-trie key in the supplied whitelist. It preserves all other entries and their order. FRAME commits setup, pre-reads the remaining list and resets the DB tracker before the recorded dispatch. All arms retain the same dispatch and postcondition checks. For each endpoint the unchanged-list arm must reproduce the original endpoint's proof and DB counters before comparing any removal.
 
 The printed proof bytes are the recorder's increment during dispatch, not the size of an isolated key or the total block witness. Read/write counts come from the separate tracking pass. A discarded write may have incurred execution work even when no write reaches the backend. Compare each removal to the same endpoint's unchanged list, and compare the joint change directly; two single-key proof deltas need not add. No timing slope or production coefficient across these categories has a useful interpretation.
+
+## Measuring one prior discovery entry
+
+`check-hrmp-benchmarks.sh --discovery-occupancy BENCHMARK_WASM EXPECTED_SHA256` checks 64 categories on one guest and genesis. The first 16 reproduce the original layout. The remaining three sets of 16 share an additional unknown-version para (2001), one tag-zero message at 2001 and an identical first tagged page at 2000. All retain the same 32/33 controlled depths. The four whitelist masks apply independently at each HRMP endpoint. Use the matched empty set, not the original 16, as the baseline for occupancy deltas.
+
+| Setup | Discovery before dispatch | After successful open or acceptance |
+| --- | --- | --- |
+| Matched empty | Key absent | One entry: (2000, 1) |
+| Update | (2000, 1) | (2000, 2) |
+| Append | (2001, 1) | (2001, 1), then (2000, 1) |
+
+Setup sends the first topic to both destinations. For the selected unknown destination it uses the pallet's actual HRMP version wrapper and notification sender; the other topic enters DMP already encoded. The matched empty arm enqueues both encoded topics without requesting a version. No setup writes a discovery row directly. Verification compares exact SCALE bytes (including presence) against the expected entries after success or refusal, and checks all three queues and MQCs. The native control compares all enumerable main-trie key/value pairs except the discovery key across the three matched setups before dispatch. One prior entry is not the configured maximum; these samples do not price a production path.
 
 ## Remaining boundary
 
