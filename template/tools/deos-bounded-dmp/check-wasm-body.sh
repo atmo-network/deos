@@ -3,7 +3,7 @@ set -euo pipefail
 
 usage() {
   printf '%s\n' 'Usage: check-wasm-body.sh [--discovery] CANDIDATE_WASM' \
-    'Checks body/queue admission, candidate counts and compound HRMP refusal on synthetic relay states.' \
+    'Checks body/queue admission, candidate counts and HRMP notification rollback on synthetic relay states.' \
     'Use --discovery for first-block discovery and an inherent-only core assignment / replay control.' \
     'Requires the verified polkadot CLI, Node, Rust 1.94.1 and the cached executor graph.' \
     'Uses a temporary genesis/host workspace; set CARGO_TARGET_DIR to retain compiled host dependencies.'
@@ -27,10 +27,10 @@ for arm in "${arms[@]}"; do
 done
 # The host graph is independent of the guest. Never update the template or guest locks.
 cp "$profile/wasm-call.toml" "$work/Cargo.toml"
-cp "$profile/wasm-body.rs" "$profile/wasm-discovery.rs" "$profile/wasm-hrmp.rs" "$profile/wasm-scheduling.rs" "$repo/template/Cargo.lock" "$work/"
+cp "$profile/wasm-body.rs" "$profile/wasm-discovery.rs" "$profile/wasm-hrmp.rs" "$profile/request-reads.rs" "$profile/wasm-scheduling.rs" "$repo/template/Cargo.lock" "$work/"
 cd "$work"
 cargo +1.94.1 metadata --offline --format-version 1 >/dev/null
-printf '%s  Cargo.lock\n' 229e435c3c981926145583484dec4764db0369073e176e200084f42c409ab6bf | sha256sum --check
+printf '%s  Cargo.lock\n' 9d265a4993389a3dbdfb399a89e865f9f9fc78864e4d64296e8c1379ce5fad7a | sha256sum --check
 for arm in "${arms[@]}"; do
   cargo +1.94.1 run --offline --locked --bin wasm-body -- guest.wasm "$arm.raw.json" "$arm"
 done

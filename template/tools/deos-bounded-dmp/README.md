@@ -94,6 +94,17 @@ The default `check-wasm-body.sh` run also initializes an empty state at block 1 
 
 With one slot free, the first establishment must send the open notice to 1000 and append the acceptance in slot 33 at 2000. The repeated open must report `OpenHrmpChannelAlreadyRequested` without appending anything. With no room, both establishments must report `NotificationNotQueued`; all 33 earlier messages must survive unchanged and no open notice may remain at the peer. The second error also checks that no earlier open request blocks the retry. This observes the simulated call's effects, not a committed block, a release of capacity, or every storage key touched by HRMP.
 
+## Exact guest: forced HRMP replacement
+
+In the same empty-state mode, a separate dry-run opens a request for channel 2000 → 1000 with capacity 2 and a 64-byte message limit. After filling the controlled queue, the manager attempts to replace the request with capacity 8 and a 1,024-byte limit. A final cancellation by the original sender probes the request left by the manager. All calls are simulated; no key signs and no channel is created on a network.
+
+| Depth before replacement | Manager call | Request read by sender cancellation |
+| --- | --- | --- |
+| 32 | Succeeds; the peer sees the replacement notice and the acceptance takes slot 33 | Confirmed, capacity 8, limit 1,024 B. Cancellation fails with `OpenHrmpChannelAlreadyConfirmed`. |
+| 33 | `NotificationNotQueued`; the peer retains only the original notice | Unconfirmed, capacity 2, limit 64 B. Cancellation succeeds. |
+
+The harness checks every item event and both ordered message lists. The SDK host's `state` trace supplies the complete SCALE value returned by `Get` for this channel's request key; the checker requires a read of the replacement terms and the final read matching the expected row. Without this observation a successful cancellation would establish an unconfirmed request, not its stored terms. The observer changes no guest code or storage. Neither arm executes a retry after a real slot release.
+
 ## Exact guest: router admission with occupied queues
 
 The same script exports two more genesis states. Both contain 33 acceptance notifications for para 2001; para 2000 has 32 in one state and 33 in the other. The guest builds these queues by preopening HRMP channels, not by inserting raw pages. The harness reads each queue with `ParachainHost_dmq_contents` and checks every block number and encoded notification in order.

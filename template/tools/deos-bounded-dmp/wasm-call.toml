@@ -13,6 +13,8 @@ serde_json = "=1.0.150"
 sp-core = "=43.0.0"
 sp-io = "=49.0.0"
 sp-runtime = "=49.0.0"
+tracing = "=0.1.44"
+tracing-subscriber = { version = "=0.3.19", default-features = false, features = ["registry"] }
 xcm = { package = "staging-xcm", version = "=25.0.0" }
 xcm-runtime-apis = "=0.17.0"
 [[bin]]
