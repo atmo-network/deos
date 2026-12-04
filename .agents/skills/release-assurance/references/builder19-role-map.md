@@ -33,9 +33,21 @@ Join the [archive finding index](builder19-original-rows.tsv) by package and arc
 ## What the join proves
 
 - **Same alert (28):** the maintained audit reports the same advisory ID on the exact selected registry package name/version/source. Reachability and the guarded caller's disposition remain to be reviewed.
-- **Version changed (39):** the old registry coordinate is not selected. No newly selected registry finding appeared in its place in this audit. Check the replacement versions against each advisory's primary ranges and any non-version prerequisites before claiming remediation.
+- **Version changed (39):** the old registry coordinate is not selected. Each original alert has a selected version explicitly within its advisory’s patched range. That does not clear other selected versions of the same package; see the sibling results below.
 - **Local source (14):** the old registry coordinate is absent and a path package is selected on that line. A different source identity is not a fix. Bind each local patch and inspect its applicable source/features; the sibling registry Hickory version is separately classified.
 - Of 44 maintained lockfile findings (vulnerability or unsound), 28 matched selected package identities; all 28 were already indexed. The other 16 are outside this Linux normal/build selection: quinn-proto 0.11.14 (7), rustls-webpki 0.101.4 (4), and one each for ring 0.16.20, h2 0.3.26, event-listener 5.3.1, libp2p-quic 0.11.1 and quinn-udp 0.5.4. This is not a current advisory refresh, an all-target exclusion, or evidence that Cargo compiled a binary.
+
+## Primary range check for changed registry versions
+
+At the pinned RustSec revision, read `crates/<package>/<advisory>.md` for each of the 39 original changed-version rows. Check the TOML advisory ID, package and non-withdrawal, and match the actual selected versions against `versions.patched` and `versions.unaffected` with Rust `semver 1.0.28` (including the build metadata on zstd-sys). As a positive control every original version fell outside both lists and was present in the original audit. Comparing **every** selected sibling produced 54 checks: 39 patched, six explicitly unaffected, nine still in range. The 54 outcomes matched membership in the maintained audit by advisory ID and exact registry package coordinate.
+
+| Sibling checked in addition to the patched version | Range result at the historical DB |
+| --- | --- |
+| `zstd 0.12.4` | Explicitly unaffected for RUSTSEC-2026-0391. |
+| `rustix 0.37.23`, `0.38.42` | Both explicitly unaffected for RUSTSEC-2026-0486. |
+| `zstd-safe 6.0.6` | Of the twelve original 7.2.4 alerts, 0396, 0398 and 0405 are explicitly unaffected; 0395, 0397, 0399–0404 and 0406 remain in range (all RUSTSEC-2026). These nine are already in the 28 same-alert rows, not new findings. |
+
+For a byte-level reproduction, iterate the original TSV in file order, restrict to `Version changed`, and emit one tab-separated line per current version in table order: advisory ID, package, archive version, current version, and `patched`, `unaffected` or `in-range` (neither safe range). The 54 LF-terminated lines without a header hash to SHA-256 `294dd97bea1621a78795044c7660ab0295f9dc7400ede94f11a3895c7bb285ae`. This is a version-range result only; it confers no source/API, binary or caller approval.
 
 ## Reproduction
 
