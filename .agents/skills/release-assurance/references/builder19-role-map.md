@@ -62,6 +62,16 @@ All three path package digests in construction basis `949af0e8…` matched both 
 | [LRU 0.12.3](../../../../template/vendor/lru-0.12.3/SECURITY-BACKPORT.md); `default,hashbrown` | 2026-0002, 0253 | Both mutable iterator directions yield keys through shared references. In `pop`, detachment precedes reclamation and key drop. These source corrections do not rely on the caller never using the APIs. No new Miri or executable result. |
 | [webpki-roots 0.25.4](../../../../template/vendor/webpki-roots/SECURITY-BACKPORT.md); no features | 2026-0381 | Direct comparison of ordered `TLS_SERVER_ROOTS` records to the published base found exactly the named emSign ECC Root CA - G3 removed, all other records identical (147 → 146). Applies only to this bundle, not other trust stores. |
 
+**Rebinding local inputs to the combined fixed-host basis.** Both captures of `1eef1dbd…` used the same read-only proposed project. Each of the 197 local paths, file hashes and permission modes in their three package inventories matched that staged tree. Its complete relative path sets, bytes (Git blob IDs) and executable bits also matched Git at review revision `717d51a6`. For each base crate, both Cargo caches contained archives matching the SHA-256 in the committed package note; the packaged VCS identifier also matched the note. This checks the declared archive identity, not an independent upstream VCS checkout. Comparing all extracted base members to the staged package, including files outside `src/`, gave:
+
+| Path package | Files: base → staged | Modified files | Added / omitted relative to base |
+| --- | ---: | --- | --- |
+| hickory-proto | 172 → 174 | Cargo.lock, Cargo.toml, src/op/message.rs, src/rr/domain/name.rs, src/serialize/binary/encoder.rs | Added SECURITY-BACKPORT.md and tests/security_wire.rs; none omitted. |
+| lru | 9 → 8 | src/lib.rs | Added Cargo.lock, SECURITY-BACKPORT.md and tests/security_backport.rs; omitted .cargo_vcs_info.json, .github/workflows/main.yml, .gitignore and CHANGELOG.md. |
+| webpki-roots | 15 → 15 | .gitignore, Cargo.toml, src/lib.rs | Added Cargo.lock and SECURITY-BACKPORT.md; omitted .github/dependabot.yml and .github/workflows/build.yml. |
+
+The fixed basis selects all three exact path identities. Their platform metadata features match the sets in the historical table above. This establishes which files to review for the 14 historical substitutions and the separate December Hickory rows; it does not endorse their source-level dispositions, certify a registry sibling or prove what was compiled.
+
 ## Registry source check: zstd-safe 6.0.6
 
 On the exact Linux normal/build graph, reverse selection from `zstd-safe@6.0.6` has just one direct parent (`zstd 0.12.4`), then `sp-maybe-compressed-blob 11.1.0` and `sc-executor-common 0.47.0`. The two wrappers 6.0.6 and 7.4.0 remain distinct Rust packages even though both select the same `zstd-sys 2.1.2+zstd.1.5.7`. The safe-6 and sys packages select only `std`; zstd 0.12.4 selects no features. The inspected reader, raw decoder, safe-6 implementation, native build script, SDK blob/executor and genesis caller files matched their respective source archive members. Classification below is specific to these nine 2026 advisory rows and this build basis.
