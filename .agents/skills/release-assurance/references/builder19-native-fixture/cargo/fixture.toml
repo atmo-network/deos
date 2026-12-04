@@ -1,0 +1,16 @@
+[package]
+name = "native-fixture"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[lib]
+name = "bridge"
+path = "bridge.rs"
+
+[[bin]]
+name = "sample"
+path = "main.rs"
+
+[features]
+second = []
