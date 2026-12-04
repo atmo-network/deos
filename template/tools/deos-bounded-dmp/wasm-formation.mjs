@@ -7,7 +7,8 @@ const load = name => JSON.parse(fs.readFileSync(`${work}/${name}.json`));
 const guest = '0x' + fs.readFileSync(wasm).toString('hex');
 const arms = [['last-slot', 2000, 33], ['full', 2000, 34], ['other-destination', 2001, 34]];
 const peers = Array.from({length: 34}, (_, i) => 1000 + i);
-if (action === 'prepare' || action === 'prepare-body') {
+const discovery = action === 'prepare-discovery';
+if (action === 'prepare' || action === 'prepare-body' || discovery) {
   const base = load('origin');
   assert.equal(base.id, 'rococo_local_testnet');
   const g = base.genesis.runtimeGenesis;
@@ -23,19 +24,24 @@ if (action === 'prepare' || action === 'prepare-body') {
   assert.equal(g.patch.paras, undefined);
   assert.equal(g.patch.hrmp, undefined);
   const ids = [2000, 2001, ...peers];
-  if (action === 'prepare-body') {
-    // Make router validation independent of discovery bookkeeping and fallback conversion.
+  if (action !== 'prepare') {
+    // For discovery, preopen notices generate demand at both ends; use safe V5 at initialization.
     assert.equal(g.patch.xcmPallet, undefined);
-    g.patch.xcmPallet = {safeXcmVersion: null, supportedVersion:
-      ids.map(id => [{parents: 0, interior: {X1: [{Parachain: id}]}}, 5])};
+    g.patch.xcmPallet = {safeXcmVersion: discovery ? 5 : null, supportedVersion:
+      (discovery ? [] : ids).map(id => [{parents: 0, interior: {X1: [{Parachain: id}]}}, 5])};
   }
   g.patch.paras = {paras: ids.map(id => [id, {
     genesis_head: '0x01', validation_code: '0x01', parachain: false,
   }])};
   const preopens = (sender, n) => peers.slice(0, n).map(peer => [sender, peer, 8, 65536]);
-  const cases = action === 'prepare-body'
-    ? [['empty', []], ...[32, 33].map(n => [`depth-${n}`, [...preopens(2000, n), ...preopens(2001, 33)]])]
-    : arms.map(([name, sender, n]) => [name, preopens(sender, n)]);
+  let cases = arms.map(([name, sender, n]) => [name, preopens(sender, n)]);
+  if (action !== 'prepare') {
+    cases = [32, 33].map(n => [
+      `${discovery ? 'discovery' : 'depth'}-${n}`,
+      [...preopens(2000, n), ...preopens(2001, discovery ? 3 : 33)],
+    ]);
+    if (!discovery) cases.unshift(['empty', []]);
+  }
   for (const [name, channels] of cases) {
     g.patch.hrmp = {preopenHrmpChannels: channels};
     fs.writeFileSync(`${work}/${name}.json`, JSON.stringify(base), {flag: 'wx'});

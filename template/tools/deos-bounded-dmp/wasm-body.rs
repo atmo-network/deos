@@ -9,6 +9,9 @@ use std::{borrow::Cow, fs};
 use xcm::{latest::prelude::*, VersionedAssetId, VersionedAssets, VersionedLocation, VersionedXcm};
 use xcm_runtime_apis::dry_run::{CallDryRunEffects, Error};
 
+#[path = "wasm-discovery.rs"]
+mod discovery;
+
 fn body(size: usize) -> VersionedXcm<()> {
   let make = |n| {
     VersionedXcm::from(Xcm(vec![
@@ -67,8 +70,13 @@ fn check_processed_counts(id: u32, length: u32, mut read: impl FnMut(&str, &[u8]
 fn main() {
   let args: Vec<_> = std::env::args_os().skip(1).collect();
   assert_eq!(args.len(), 3);
-  let depth: u32 = args[2].to_str().unwrap().parse().unwrap();
-  assert!(matches!(depth, 0 | 32 | 33));
+  let arm = args[2].to_str().unwrap();
+  let depth = match arm {
+    "empty" => 0u32,
+    "depth-32" | "discovery-32" => 32,
+    "depth-33" | "discovery-33" => 33,
+    _ => panic!("unknown genesis arm: {arm}"),
+  };
   let code = fs::read(&args[0]).unwrap();
   let raw: serde_json::Value = serde_json::from_slice(&fs::read(&args[1]).unwrap()).unwrap();
   assert_eq!(
@@ -122,6 +130,10 @@ fn main() {
     assert!(!native);
     result.unwrap()
   };
+  if arm.starts_with("discovery-") {
+    discovery::check(&mut state, depth, call);
+    return;
+  }
   let mut check = |id, length| {
     check_processed_counts(id, length, |method, input| {
       let response = call(&mut state, method, input);

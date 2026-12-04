@@ -100,6 +100,17 @@ With those queues intact, the harness queries delivery fees for a topic-only XCM
 
 For para 2000 the harness checks queues of length 0, 32 and 33. In the two occupied states, para 1032 has respectively one or two open requests and para 1033 has none. For each of these seven destination/state pairs it tries counts 0–34 and `u32::MAX`. Only zero is admissible for an empty queue, and only 1 through that destination's queue length for a nonempty one. Each answer must preserve the state root; the complete ordered queue must match before and after the sweep. A positive answer does not back a candidate, prove parachain processing, or prune a page.
 
+## Exact guest: first-block version discovery
+
+Run `check-wasm-body.sh --discovery CANDIDATE_WASM` for two independent genesis exports. HRMP preopens create discovery entries for senders **and** receivers. Para 2000 has 32 or 33 acceptances, para 2001 has three, and each receiver has one or two open requests. All destinations have unknown versions; fallback encoding is V5. The harness verifies the queue of discovery requests before invoking the guest's `Core_initialize_block` with a synthetic first header.
+
+| Initial depth at para 2000 | Expected result after initialization |
+| --- | --- |
+| 32 | Para 2000 receives `SubscribeVersion` ID 0 in slot 33. Para 2001 retains its discovery request; its DMP queue is unchanged. |
+| 33 | Para 2000 consumes ID 0 without a subscription, query row or DMP append. Para 2001 receives ID 1 in the same initialization. Neither sender remains queued for discovery. |
+
+The check compares the ordered DMP prefixes, recomputes both MQCs, decodes the new notification and checks its height, query row, local notifier, next query ID and the remaining demand. Only first-block initialization is executed. No subscription response, later retry, block finalization, authenticated ancestry or change of policy is implied.
+
 ## Remaining boundary
 
 Bind a state with the intended para and its actual head/code, and replay formation and notification checks through the exact Wasm. Caller/weight coverage and the same backing-to-pruning path on the registered candidate with actual parachain handoff remain open. No stock or Atmo relay compatibility, sustained service or calibrated Weight follows.

@@ -2,12 +2,15 @@
 set -euo pipefail
 
 usage() {
-  printf '%s\n' 'Usage: check-wasm-body.sh CANDIDATE_WASM' \
+  printf '%s\n' 'Usage: check-wasm-body.sh [--discovery] CANDIDATE_WASM' \
     'Checks body/queue admission and candidate processed counts on synthetic relay genesis states.' \
+    'Use --discovery instead for paired first-block XCM discovery controls at depths 32/33.' \
     'Requires the verified polkadot CLI, Node, Rust 1.94.1 and the cached executor graph.' \
     'Uses a temporary genesis/host workspace; set CARGO_TARGET_DIR to retain compiled host dependencies.'
 }
 case ${1:-} in -h|--help) usage; exit 0;; esac
+action=prepare-body; arms=(empty depth-32 depth-33)
+if [[ ${1:-} == --discovery ]]; then shift; action=prepare-discovery; arms=(discovery-32 discovery-33); fi
 [[ $# == 1 && -f $1 ]] || { usage >&2; exit 2; }
 profile=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 repo=$(cd "$profile/../../.." && pwd)
@@ -18,18 +21,17 @@ printf '%s  %s\n' "$profile_wasm_sha" "$work/guest.wasm" | sha256sum --check
 "$repo/scripts/01-download-binaries.sh" --check --only polkadot >/dev/null
 cli=${DEOS_BINARY_DIR:-$repo/bin}/polkadot
 "$cli" export-chain-spec --chain rococo-local --output "$work/origin.json"
-node "$profile/wasm-formation.mjs" prepare-body "$work" "$work/guest.wasm"
-for arm in empty depth-32 depth-33; do
+node "$profile/wasm-formation.mjs" "$action" "$work" "$work/guest.wasm"
+for arm in "${arms[@]}"; do
   "$cli" export-chain-spec --chain "$work/$arm.json" --raw --output "$work/$arm.raw.json"
 done
 # The host graph is independent of the guest. Never update the template or guest locks.
 cp "$profile/wasm-call.toml" "$work/Cargo.toml"
-cp "$profile/wasm-body.rs" "$repo/template/Cargo.lock" "$work/"
+cp "$profile/wasm-body.rs" "$profile/wasm-discovery.rs" "$repo/template/Cargo.lock" "$work/"
 cd "$work"
 cargo +1.94.1 metadata --offline --format-version 1 >/dev/null
 printf '%s  Cargo.lock\n' 229e435c3c981926145583484dec4764db0369073e176e200084f42c409ab6bf | sha256sum --check
-for depth in 0 32 33; do
-  arm=depth-$depth; if [[ $depth == 0 ]]; then arm=empty; fi
-  cargo +1.94.1 run --offline --locked --bin wasm-body -- guest.wasm "$arm.raw.json" "$depth"
+for arm in "${arms[@]}"; do
+  cargo +1.94.1 run --offline --locked --bin wasm-body -- guest.wasm "$arm.raw.json" "$arm"
 done
 cargo +1.94.1 clippy --offline --locked --all-targets -- -D warnings
