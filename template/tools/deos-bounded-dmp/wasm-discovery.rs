@@ -116,6 +116,94 @@ pub(super) fn quiet(
     assert!(height > 34 && current.is_empty());
   }
 }
+// This in-memory call can only be used on this synthetic fork: both the synthetic genesis
+// and the immediately preceding relay block are part of its mortal signing payload.
+pub(super) fn traffic(
+  genesis: Hash,
+  parent: &Header,
+  version: &[u8],
+) -> sp_runtime::OpaqueExtrinsic {
+  use codec::Compact;
+  use sp_core::{sr25519, Pair};
+  use sp_runtime::{generic::Era, AccountId32, MultiAddress, MultiSignature, OpaqueExtrinsic};
+  assert_eq!(parent.number, 36);
+  let era = Era::mortal(4, parent.number.into());
+  assert_eq!(era.birth(37), 36);
+  let runtime = sc_executor::RuntimeVersion::decode_all(&mut &version[..]).unwrap();
+  let bob = sr25519::Pair::from_string("//Bob", None).unwrap();
+  let msg = VersionedXcm::from(Xcm::<()>(vec![SetTopic([37; 32])]));
+  let send = ([99u8, 0], dest(2000), msg);
+  // Rococo TxExtension: era, nonce, tip, disabled metadata hash (other explicit fields are unit).
+  let extra = (era, Compact(0u32), Compact(0u128), 0u8);
+  let implicit = (
+    runtime.spec_version,
+    runtime.transaction_version,
+    genesis,
+    parent.hash(),
+    None::<[u8; 32]>,
+  );
+  let payload = (&send, extra, implicit).encode();
+  assert!(payload.len() <= 256);
+  let signer = MultiAddress::<AccountId32, ()>::Id(bob.public().into());
+  let signature = MultiSignature::from(bob.sign(&payload));
+  OpaqueExtrinsic::from_blob((0x84u8, signer, signature, extra, send).encode())
+}
+
+pub(super) fn fresh(
+  s: &mut TestExternalities,
+  height: u32,
+  tail: &[InboundDownwardMessage],
+  previous_mqc: &[u8],
+  actual_mqc: &[u8],
+) {
+  use sp_core::{sr25519, Pair};
+  assert!((37..=39).contains(&height));
+  let sent = height >= 38;
+  let q = 35u64;
+  assert_eq!(tail.len(), 1 + usize::from(sent));
+  assert_eq!(tail[0].sent_at, 37);
+  let bob = sr25519::Pair::from_string("//Bob", None).unwrap().public();
+  let origin = Junction::AccountId32 {
+    network: Some(NetworkId::ByGenesis(xcm::latest::ROCOCO_GENESIS_HASH)),
+    id: bob.0,
+  };
+  assert_eq!(
+    tail[0].msg,
+    VersionedXcm::from(Xcm::<()>(vec![
+      DescendOrigin(origin.into()),
+      SetTopic([37; 32])
+    ]))
+    .encode()
+  );
+  let expected = if sent { vec![] } else { vec![(dest(2000), 1)] };
+  assert_eq!(demand(s), expected);
+  check_registration(s, 2000, sent.then_some(q));
+  check_query(s, q, sent.then_some(2000));
+  check_query(s, 0, None);
+  check_query(s, q + 1, None);
+  assert_eq!(
+    xcm_value(s, b"QueryCounter", &[]),
+    Some((q + u64::from(sent)).encode())
+  );
+  if sent {
+    assert_eq!(tail[1].sent_at, 38);
+    let wire = VersionedXcm::<()>::decode_all(&mut &tail[1].msg[..]).unwrap();
+    assert!(
+      matches!(wire,VersionedXcm::V5(Xcm(ref inst)) if matches!(inst.as_slice(),[SubscribeVersion{query_id,max_response_weight},SetTopic(_)] if *query_id==q && *max_response_weight==Weight::zero()))
+    );
+  }
+  let mut head = Hash::from_slice(previous_mqc);
+  for page in tail {
+    head = BlakeTwo256::hash_of(&(head, page.sent_at, BlakeTwo256::hash_of(&page.msg)));
+  }
+  assert_eq!(head.as_bytes(), actual_mqc);
+  println!(
+    "fresh discovery: block={height} new pages={} subscription={sent} query counter={}",
+    tail.len(),
+    q + u64::from(sent)
+  );
+}
+
 pub(super) fn check(
   state: &mut TestExternalities,
   depth: u32,

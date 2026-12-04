@@ -6,7 +6,7 @@ usage() {
     'Checks body/queue admission, candidate counts and HRMP notification rollback on synthetic relay states.' \
     'Use --discovery for first-block discovery, core assignment/replay and unknown-version HRMP notification checks.' \
     'Use --slot to replay secondary VRF blocks across the first session boundary and verify backing, availability and DMP prefix removal.' \
-    'Use --recovery to follow the released queue through discovery backlog drain without new traffic to para 2000.' \
+    'Use --recovery to compare idle and fresh-message discovery after inclusion frees two slots.' \
     'Requires the verified polkadot CLI, Node, Rust 1.94.1 and the cached executor graph.' \
     'Uses a temporary genesis/host workspace; set CARGO_TARGET_DIR to retain compiled host dependencies.'
 }

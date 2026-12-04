@@ -201,9 +201,21 @@ Pruning must not change the stored DMP MQC. Signed votes exercise relay-side ena
 
 ## Exact guest: idle discovery after inclusion
 
-`check-wasm-body.sh --recovery CANDIDATE_WASM` extends the slot replay beyond the block that released two DMP slots. No new traffic is sent to 2000. Other destinations still have discovery requests, so absence of a subscription in the first block after release alone cannot distinguish absent demand from delayed service.
+`check-wasm-body.sh --recovery CANDIDATE_WASM` extends the slot replay beyond the block that released two DMP slots. Through block 36 no new traffic is sent to 2000. Other destinations still have discovery requests, so absence of a subscription in the first block after release alone cannot distinguish absent demand from delayed service.
 
-From inclusion onward the check follows the complete discovery queue on both author and replay. For each remaining peer it checks the removed request, assigned query ID, notifier, ordered DMP messages and recomputed MQC. Two further blocks after the last peer test the case where no other destination competes for service. Throughout this comparison para 2000 must retain the 31-message suffix and its original MQC without acquiring a local version notifier. This is a finite no-traffic control; it does not exercise re-arming by a new message or receipt of a version response.
+From inclusion onward the check follows the complete discovery queue on both author and replay. For each remaining peer it checks the removed request, assigned query ID, notifier, ordered DMP messages and recomputed MQC. Two further blocks after the last peer test the case where no other destination competes for service. Throughout this comparison para 2000 must retain the 31-message suffix and its original MQC without acquiring a local version notifier. This is the no-traffic control for the next three blocks.
+
+## Exact guest: fresh traffic after inclusion
+
+Block 37 carries one ordinary `XcmPallet::send` to para 2000 from the public Bob development identity. The offline test constructs a mortal transaction bound to this synthetic genesis and block 36; it does not use Root, write a discovery row or contact a node. The same extrinsic bytes follow the inherents in independent replay.
+
+| Block | Expected DMP and discovery state for para 2000 |
+| --- | --- |
+| 37 | The original 31 messages followed by the sender's tagged XCM with its descended account origin. One demand entry; next ID 35, with no notifier or query registered. |
+| 38 | One `SubscribeVersion` for query 35 takes the last slot. The demand entry is consumed. The local notifier maps to 35, the query is inactive pending a response, and the next ID is 36. |
+| 39 | No new message, demand or query. The full queue and MQC still equal block 38's. |
+
+The checker verifies both appended MQC links starting from the preserved head after pruning. Sending a subscription and recording the local query do not establish that the parachain received it or answered.
 
 ## Remaining boundary
 

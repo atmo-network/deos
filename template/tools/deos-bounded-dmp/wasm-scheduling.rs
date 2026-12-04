@@ -1,9 +1,9 @@
 //! Offline relay runtime control. Neither genesis contains an executable parachain PVF.
 use codec::{DecodeAll, Encode};
 use polkadot_primitives::{
-  well_known_keys, BackedCandidate, CommittedCandidateReceiptV2, CoreIndex, CoreState,
-  GroupRotationInfo, Hash, Header, Id, InboundDownwardMessage, InherentData, ValidatorId,
-  ValidatorIndex, PARACHAINS_INHERENT_IDENTIFIER,
+  well_known_keys, CommittedCandidateReceiptV2, CoreIndex, CoreState, GroupRotationInfo, Hash,
+  Header, Id, InboundDownwardMessage, InherentData, ValidatorId, ValidatorIndex,
+  PARACHAINS_INHERENT_IDENTIFIER,
 };
 use sp_core::storage::StateVersion;
 use sp_io::TestExternalities;
@@ -64,7 +64,19 @@ pub(super) fn check(
     scheduled.then(|| (vec![(2u8, para, 57600u16)], None::<u32>, None::<u32>).encode())
   );
   // Existing unsealed slot-zero control; the guest sets its minimum timestamp.
-  let header = replay_inherent_block(s, replay, parent, 0, vec![], vec![], &call);
+  let header = replay_block(
+    s,
+    replay,
+    0,
+    InherentData {
+      parent_header: parent.clone(),
+      bitfields: vec![],
+      backed_candidates: vec![],
+      disputes: vec![],
+    },
+    None,
+    &call,
+  );
   assert_eq!(snapshot(s), before);
   assert_eq!(snapshot(replay), before);
   let claims = call(replay, "ParachainHost_claim_queue", &[]);
@@ -99,21 +111,15 @@ pub(super) fn check(
   );
 }
 
-pub(super) fn replay_inherent_block(
+pub(super) fn replay_block(
   s: &mut TestExternalities,
   replay: &mut TestExternalities,
-  parent: &Header,
   timestamp: u64,
-  backed_candidates: Vec<BackedCandidate<Hash>>,
-  bitfields: polkadot_primitives::UncheckedSignedAvailabilityBitfields,
+  paras: InherentData<Header>,
+  extra: Option<OpaqueExtrinsic>,
   call: impl Fn(&mut TestExternalities, &str, &[u8]) -> Vec<u8>,
 ) -> Header {
-  let paras = InherentData {
-    bitfields,
-    backed_candidates,
-    disputes: vec![],
-    parent_header: parent.clone(),
-  };
+  let parent = &paras.parent_header;
   let inputs = BTreeMap::from([
     (*b"timstap0", timestamp.encode()),
     (PARACHAINS_INHERENT_IDENTIFIER, paras.encode()),
@@ -124,12 +130,13 @@ pub(super) fn replay_inherent_block(
   let generated = call(s, "BlockBuilder_inherent_extrinsics", &inputs.encode());
   s.execute_with(sp_io::storage::rollback_transaction);
   assert_eq!(root(s), entry);
-  let xts = Vec::<OpaqueExtrinsic>::decode_all(&mut &generated[..]).unwrap();
+  let mut xts = Vec::<OpaqueExtrinsic>::decode_all(&mut &generated[..]).unwrap();
   assert_eq!(xts.len(), 2);
   let xt = &xts[1];
   assert_eq!(&xt.inner()[1..3], &[54, 0], "expected ParaInherent::enter");
   assert_eq!(&xt.inner()[3..], paras.encode());
   assert_eq!(&xts[0].inner()[1..3], &[2, 0], "expected Timestamp::set");
+  xts.extend(extra);
   for xt in &xts {
     let out = call(s, "BlockBuilder_apply_extrinsic", &xt.encode());
     ApplyExtrinsicResult::decode_all(&mut &out[..])

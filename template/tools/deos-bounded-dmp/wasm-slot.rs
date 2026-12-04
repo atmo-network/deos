@@ -108,6 +108,8 @@ pub(super) fn check(
   call: impl Fn(&mut TestExternalities, &str, &[u8]) -> Vec<u8>,
 ) {
   let mut parent = super::scheduling::genesis_header(s);
+  let genesis = parent.hash();
+  let mut recovered = None;
   let cfg = BabeConfiguration::decode_all(&mut &call(s, "BabeApi_configuration", &[])[..]).unwrap();
   let epoch = Epoch::decode_all(&mut &call(s, "BabeApi_current_epoch", &[])[..]).unwrap();
   assert_eq!(cfg.allowed_slots, AllowedSlots::PrimaryAndSecondaryVRFSlots);
@@ -131,7 +133,7 @@ pub(super) fn check(
   assert_eq!(epoch.duration, 600);
   // One block before and one at the boundary. Empty slots are not fabricated blocks.
   let mut remaining = Vec::new();
-  for height in 1..=if recovery { 36 } else { 7 } {
+  for height in 1..=if recovery { 39 } else { 7 } {
     let slot_number = if height == 1 {
       1
     } else {
@@ -185,9 +187,15 @@ pub(super) fn check(
     );
     let timestamp = u64::from(slot).checked_mul(cfg.slot_duration).unwrap();
     let backed = candidate.iter().cloned().collect();
-    let done = super::scheduling::replay_inherent_block(
-      s, replay, &parent, timestamp, backed, bitfields, &call,
-    );
+    let extra = (height == 37)
+      .then(|| super::discovery::traffic(genesis, &parent, &call(s, "Core_version", &[])));
+    let paras = polkadot_primitives::InherentData {
+      parent_header: parent.clone(),
+      bitfields,
+      backed_candidates: backed,
+      disputes: vec![],
+    };
+    let done = super::scheduling::replay_block(s, replay, timestamp, paras, extra, &call);
     assert_eq!(done.digest.logs.first(), Some(&pre));
     for state in [&mut *s, &mut *replay] {
       let active = Epoch::decode_all(&mut &call(state, "BabeApi_current_epoch", &[])[..]).unwrap();
@@ -209,7 +217,7 @@ pub(super) fn check(
       } else {
         check_schedule(session, height, |method, args| call(state, method, args));
       }
-      if recovery && height >= 6 {
+      if recovery && (6..=36).contains(&height) {
         super::discovery::quiet(state, height, &remaining, &call);
       }
       for (pallet, field, value) in [
@@ -224,11 +232,23 @@ pub(super) fn check(
       }
       let (pages, mqc) = queue(state);
       let pruned = if height >= 6 { 2 } else { 0 };
-      assert_eq!(pages.as_slice(), &original_pages[pruned..]);
-      assert_eq!(mqc, original_mqc);
+      let prefix = &original_pages[pruned..];
+      if height <= 36 {
+        assert_eq!(pages.as_slice(), prefix);
+        assert_eq!(mqc, original_mqc);
+      } else {
+        assert_eq!(&pages[..prefix.len()], prefix);
+        super::discovery::fresh(state, height, &pages[prefix.len()..], &original_mqc, &mqc);
+        if height == 38 && recovered.is_none() {
+          recovered = Some((pages.clone(), mqc.clone()));
+        }
+        if height >= 38 {
+          assert_eq!(Some(&(pages, mqc)), recovered.as_ref());
+        }
+      }
     }
     println!("secondary VRF: height={height} slot={slot_number} author={index} timestamp={timestamp} epoch={session} replay root={:?}; DMP suffix and MQC matched",done.state_root);
-    if recovery && height >= 6 {
+    if recovery && (6..36).contains(&height) {
       remaining = super::discovery::demand(s);
     }
     parent = done;
