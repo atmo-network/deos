@@ -120,15 +120,24 @@ pub(super) fn check(
     let id = Id::from(2000);
     let raw = call(s, "ParachainHost_dmq_contents", &id.encode());
     let pages = Vec::<InboundDownwardMessage>::decode_all(&mut &raw[..]).unwrap();
-    assert_eq!(pages.len(), 33);
     let mqc = s.execute_with(|| sp_io::storage::get(&well_known_keys::dmq_mqc_head(id)).unwrap());
     (pages, mqc)
   };
-  let before = queue(s);
+  let (original_pages, original_mqc) = queue(s);
+  assert_eq!(original_pages.len(), 33);
+  let mut receipt = None;
   assert_eq!(super::scheduling::genesis_header(s), parent);
   assert_eq!(epoch.duration, 600);
   // One block before and one at the boundary. Empty slots are not fabricated blocks.
-  for (height, slot_number, session) in [(1, 1u64, 0u32), (2, 600, 0), (3, 601, 1), (4, 602, 1)] {
+  for (height, slot_number, session) in [
+    (1, 1u64, 0u32),
+    (2, 600, 0),
+    (3, 601, 1),
+    (4, 602, 1),
+    (5, 603, 1),
+    (6, 604, 1),
+    (7, 605, 1),
+  ] {
     let slot = Slot::from(slot_number);
     let epoch_method = if height == 3 {
       "BabeApi_next_epoch"
@@ -148,6 +157,18 @@ pub(super) fn check(
     assert_eq!(selected.duration, epoch.duration);
     let candidate =
       (height == 4).then(|| backing::prepare(&parent, |method, args| call(s, method, args)));
+    if let Some(ref backed) = candidate {
+      receipt = Some(backed.candidate().clone());
+    }
+    let bitfields = if matches!(height, 5 | 6) {
+      vec![backing::availability_vote(
+        &parent,
+        height - 5,
+        |method, args| call(s, method, args),
+      )]
+    } else {
+      vec![]
+    };
     let (index, pre) = pre_digest(&selected, slot);
     let mut header = Header {
       number: height,
@@ -164,8 +185,9 @@ pub(super) fn check(
     );
     let timestamp = u64::from(slot).checked_mul(cfg.slot_duration).unwrap();
     let backed = candidate.iter().cloned().collect();
-    let done =
-      super::scheduling::replay_inherent_block(s, replay, &parent, timestamp, backed, &call);
+    let done = super::scheduling::replay_inherent_block(
+      s, replay, &parent, timestamp, backed, bitfields, &call,
+    );
     assert_eq!(done.digest.logs.first(), Some(&pre));
     for state in [&mut *s, &mut *replay] {
       let active = Epoch::decode_all(&mut &call(state, "BabeApi_current_epoch", &[])[..]).unwrap();
@@ -182,8 +204,8 @@ pub(super) fn check(
           .unwrap_or_default(),
         session
       );
-      if let Some(backed) = &candidate {
-        backing::check_pending(state, backed.candidate(), height, &call);
+      if let Some(subject) = &receipt {
+        backing::check_receipt(state, subject, height, &call);
       } else {
         check_schedule(session, height, |method, args| call(state, method, args));
       }
@@ -197,9 +219,12 @@ pub(super) fn check(
           value.encode()
         );
       }
-      assert_eq!(queue(state), before);
+      let (pages, mqc) = queue(state);
+      let pruned = if height >= 6 { 2 } else { 0 };
+      assert_eq!(pages.as_slice(), &original_pages[pruned..]);
+      assert_eq!(mqc, original_mqc);
     }
-    println!("secondary VRF: height={height} slot={slot_number} author={index} timestamp={timestamp} epoch={session} replay root={:?}; 33 pages and MQC unchanged",done.state_root);
+    println!("secondary VRF: height={height} slot={slot_number} author={index} timestamp={timestamp} epoch={session} replay root={:?}; DMP suffix and MQC matched",done.state_root);
     parent = done;
   }
 }

@@ -110,12 +110,42 @@ pub(super) fn prepare(
   BackedCandidate::new(receipt, votes, group.iter().map(|_| true).collect(), core)
 }
 
-pub(super) fn check_pending(
+// Sign against the individual bitfield block's parent, not the backing parent.
+pub(super) fn availability_vote(
+  parent: &Header,
+  voter: u32,
+  mut api: impl FnMut(&str, &[u8]) -> Vec<u8>,
+) -> polkadot_primitives::UncheckedSignedAvailabilityBitfield {
+  use polkadot_primitives::{AvailabilityBitfield, UncheckedSignedAvailabilityBitfield};
+  let session_index =
+    u32::decode_all(&mut &api("ParachainHost_session_index_for_child", &[])[..]).unwrap();
+  assert_eq!(session_index, 1);
+  let validators =
+    Vec::<ValidatorId>::decode_all(&mut &api("ParachainHost_validators", &[])[..]).unwrap();
+  let context = SigningContext {
+    session_index,
+    parent_hash: parent.hash(),
+  };
+  let field = AvailabilityBitfield([true].into_iter().collect());
+  let public = &validators[voter as usize];
+  let key = ["//Alice", "//Bob"]
+    .into_iter()
+    .map(|uri| ValidatorPair::from_string(uri, None).unwrap())
+    .find(|pair| pair.public() == *public)
+    .unwrap();
+  let payload = (&field, &context).encode();
+  let signature = key.sign(&payload);
+  assert!(ValidatorPair::verify(&signature, &payload, public));
+  UncheckedSignedAvailabilityBitfield::new(field, ValidatorIndex(voter), signature)
+}
+
+pub(super) fn check_receipt(
   state: &mut TestExternalities,
   receipt: &CommittedCandidateReceiptV2<Hash>,
   height: u32,
   call: impl Fn(&mut TestExternalities, &str, &[u8]) -> Vec<u8>,
 ) {
+  use polkadot_primitives::{CandidateEvent, GroupIndex};
   let para = Id::from(2000);
   let pending = Vec::<CommittedCandidateReceiptV2<Hash>>::decode_all(
     &mut &call(
@@ -125,26 +155,64 @@ pub(super) fn check_pending(
     )[..],
   )
   .unwrap();
-  assert_eq!(pending.as_slice(), std::slice::from_ref(receipt));
   let cores =
     Vec::<CoreState>::decode_all(&mut &call(state, "ParachainHost_availability_cores", &[])[..])
       .unwrap();
+  let events =
+    Vec::<CandidateEvent>::decode_all(&mut &call(state, "ParachainHost_candidate_events", &[])[..])
+      .unwrap();
+  let new_head = &receipt.commitments.head_data;
+  let expected_events = match height {
+    4 => vec![CandidateEvent::CandidateBacked(
+      receipt.to_plain(),
+      new_head.clone(),
+      CoreIndex(0),
+      GroupIndex(0),
+    )],
+    6 => vec![CandidateEvent::CandidateIncluded(
+      receipt.to_plain(),
+      new_head.clone(),
+      CoreIndex(0),
+      GroupIndex(0),
+    )],
+    5 | 7 => vec![],
+    _ => unreachable!(),
+  };
+  assert_eq!(events, expected_events);
+  let included = height >= 6;
+  let head = state.execute_with(|| sp_io::storage::get(&well_known_keys::para_head(para)).unwrap());
+  assert_eq!(
+    HeadData::decode_all(&mut &head[..]).unwrap(),
+    if included {
+      new_head.clone()
+    } else {
+      HeadData(vec![1])
+    }
+  );
+  if included {
+    assert!(pending.is_empty());
+    assert!(matches!(cores.as_slice(),[CoreState::Scheduled(c)] if c.para_id==para));
+    println!(
+      "after block={height}: pending=0, included this block={}, new head intact",
+      height == 6
+    );
+    return;
+  }
+  assert_eq!(pending.as_slice(), std::slice::from_ref(receipt));
   let [CoreState::Occupied(occupied)] = cores.as_slice() else {
     panic!("expected one occupied core: {cores:?}")
   };
   assert_eq!(occupied.candidate_hash, receipt.hash());
   assert_eq!(occupied.candidate_descriptor, receipt.descriptor);
-  assert_eq!(occupied.occupied_since, height);
+  assert_eq!(occupied.occupied_since, 4);
   assert_eq!(occupied.group_responsible.0, 0);
-  assert_eq!(occupied.availability.len(), 2);
-  assert!(!occupied.availability.any());
-  let head = state.execute_with(|| sp_io::storage::get(&well_known_keys::para_head(para)).unwrap());
   assert_eq!(
-    HeadData::decode_all(&mut &head[..]).unwrap(),
-    HeadData(vec![1])
+    occupied.availability.iter().by_vals().collect::<Vec<_>>(),
+    [height == 5, false]
   );
   println!(
-    "backing: block={height} pending={:?} core=0, availability=0/2, genesis head intact",
-    receipt.hash()
+    "after block={height}: pending={:?}, core=0, availability={}/2, genesis head intact",
+    receipt.hash(),
+    occupied.availability.count_ones()
   );
 }

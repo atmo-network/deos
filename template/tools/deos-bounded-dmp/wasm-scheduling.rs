@@ -64,7 +64,7 @@ pub(super) fn check(
     scheduled.then(|| (vec![(2u8, para, 57600u16)], None::<u32>, None::<u32>).encode())
   );
   // Existing unsealed slot-zero control; the guest sets its minimum timestamp.
-  let header = replay_inherent_block(s, replay, parent, 0, vec![], &call);
+  let header = replay_inherent_block(s, replay, parent, 0, vec![], vec![], &call);
   assert_eq!(snapshot(s), before);
   assert_eq!(snapshot(replay), before);
   let claims = call(replay, "ParachainHost_claim_queue", &[]);
@@ -105,10 +105,11 @@ pub(super) fn replay_inherent_block(
   parent: &Header,
   timestamp: u64,
   backed_candidates: Vec<BackedCandidate<Hash>>,
+  bitfields: polkadot_primitives::UncheckedSignedAvailabilityBitfields,
   call: impl Fn(&mut TestExternalities, &str, &[u8]) -> Vec<u8>,
 ) -> Header {
   let paras = InherentData {
-    bitfields: vec![],
+    bitfields,
     backed_candidates,
     disputes: vec![],
     parent_header: parent.clone(),

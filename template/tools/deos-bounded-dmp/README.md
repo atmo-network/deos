@@ -187,6 +187,18 @@ At slot 602 a fourth block carries one synthetic V2 candidate for para 2000. The
 
 The candidate declares two processed downward messages and a new head. The guest-generated inherent must retain the complete submitted candidate. After block execution and independent replay, the pending receipt must match the full descriptor and commitments, core 0 must be occupied by its hash with no availability votes, and the original para head, all 33 messages and their MQC must remain intact. The proof-of-validity and erasure hashes are placeholders. This establishes relay backing on the fixture, not PVF execution, availability or parachain custody.
 
+## Exact guest: availability and DMP prefix removal
+
+The same `--slot` run submits one signed availability bitfield in each of two successive blocks. Each vote identifies core 0 and is signed against its own relay parent in session 1. The guest-generated inherent must preserve the bitfield. Both the author and the independent replay check the full pending receipt, the installed head, core state, candidate events and the complete ordered DMP suffix against genesis.
+
+| Block (slot) | Availability input | Expected relay state after execution |
+| --- | --- | --- |
+| 5 (603) | Validator 0 | Same occupied core and pending receipt, only bit 0 set. Original head and all 33 messages remain. |
+| 6 (604) | Validator 1 | Exactly one inclusion event for the receipt. The new head is installed, the receipt is no longer pending, and precisely the oldest two messages are removed. |
+| 7 (605) | No votes or candidates | No further candidate event. The new head and the same 31 messages remain. |
+
+Pruning must not change the stored DMP MQC. Signed votes exercise relay-side enactment; the fixture neither recovers availability data nor proves receipt of the bodies on a parachain.
+
 ## Remaining boundary
 
 Bind a state with the intended para and its actual head/code, and replay formation and notification checks through the exact Wasm. Caller/weight coverage and the same backing-to-pruning path on the registered candidate with actual parachain handoff remain open. No stock or Atmo relay compatibility, sustained service or calibrated Weight follows.
