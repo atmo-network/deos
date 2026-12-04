@@ -34,7 +34,7 @@ Join the [archive finding index](builder19-original-rows.tsv) by package and arc
 
 - **Same alert (28):** the maintained audit reports the same advisory ID on the exact selected registry package name/version/source. Reachability and the guarded caller's disposition remain to be reviewed.
 - **Version changed (39):** the old registry coordinate is not selected. Each original alert has a selected version explicitly within its advisory’s patched range. That does not clear other selected versions of the same package; see the sibling results below.
-- **Local source (14):** the old registry coordinate is absent and a path package is selected on that line. A different source identity is not a fix. Bind each local patch and inspect its applicable source/features; the sibling registry Hickory version is separately classified.
+- **Local source (14):** the old registry coordinate is absent and a path package is selected on that line. The local-source checks below distinguish backports, absent features and the published base correction. None transfers to a registry sibling.
 - Of 44 maintained lockfile findings (vulnerability or unsound), 28 matched selected package identities; all 28 were already indexed. The other 16 are outside this Linux normal/build selection: quinn-proto 0.11.14 (7), rustls-webpki 0.101.4 (4), and one each for ring 0.16.20, h2 0.3.26, event-listener 5.3.1, libp2p-quic 0.11.1 and quinn-udp 0.5.4. This is not a current advisory refresh, an all-target exclusion, or evidence that Cargo compiled a binary.
 
 ## Primary range check for changed registry versions
@@ -48,6 +48,19 @@ At the pinned RustSec revision, read `crates/<package>/<advisory>.md` for each o
 | `zstd-safe 6.0.6` | Of the twelve original 7.2.4 alerts, 0396, 0398 and 0405 are explicitly unaffected; 0395, 0397, 0399–0404 and 0406 remain in range (all RUSTSEC-2026). These nine are already in the 28 same-alert rows, not new findings. |
 
 For a byte-level reproduction, iterate the original TSV in file order, restrict to `Version changed`, and emit one tab-separated line per current version in table order: advisory ID, package, archive version, current version, and `patched`, `unaffected` or `in-range` (neither safe range). The 54 LF-terminated lines without a header hash to SHA-256 `294dd97bea1621a78795044c7660ab0295f9dc7400ede94f11a3895c7bb285ae`. This is a version-range result only; it confers no source/API, binary or caller approval.
+
+## Local-source check for the 14 substitutions
+
+All three path package digests in construction basis `949af0e8…` matched both the staged sources and the checkout, using the producer’s package tree projection (skip only package-root `target` and `.git`). Against the pinned crates.io bases named in the package notes, changed `src/` files were confined to Hickory's encoder, name and message readers; LRU's library; and the roots library. Offline locked Linux normal/build `cargo tree --prefix none --format '{p}|{f}'` produced SHA-256 `ae3ffe7370368e17452a773db3a0689053c0971f3f9a0f6e271e4560ade8ab89` and confirmed the selected features in the table. These are source-level dispositions for the 14 indexed rows at the historical DB, not compilation, runtime tests or independent approval.
+
+| Local base / features | RustSec rows | Evidence for this source role |
+| --- | --- | --- |
+| [Hickory 0.24.4](../../../../template/vendor/hickory-proto/SECURITY-BACKPORT.md); `mdns,socket2,tokio,tokio-runtime` | 2025-0006 | The base satisfies the advisory's patched 0.24 range; the vendor delta does not change the DNSSEC verifier source. |
+| Same | 2026-0119, 0491 | Source backports: the encoder and name emitter cap stored candidates at 64 and compression attempts at 120; both readers limit initial allocation to eight and full message decoding delegates to the question reader. These are local changes, not claims that published 0.24.4 was fixed. |
+| Same | 2026-0487, 0489, 0490 | The affected text parser is behind `text-parsing` in `src/serialize/mod.rs`; that feature is absent. This says nothing about a build enabling it or about the separate registry 0.25.2. |
+| Same | 2026-0505, 0511, 0512, 0530, 0531 | DNSSEC validation is behind `dnssec` in `src/rr/mod.rs` and `src/xfer/mod.rs`; the selected features do not admit it. No DNSSEC repair is claimed. |
+| [LRU 0.12.3](../../../../template/vendor/lru-0.12.3/SECURITY-BACKPORT.md); `default,hashbrown` | 2026-0002, 0253 | Both mutable iterator directions yield keys through shared references. In `pop`, detachment precedes reclamation and key drop. These source corrections do not rely on the caller never using the APIs. No new Miri or executable result. |
+| [webpki-roots 0.25.4](../../../../template/vendor/webpki-roots/SECURITY-BACKPORT.md); no features | 2026-0381 | Direct comparison of ordered `TLS_SERVER_ROOTS` records to the published base found exactly the named emSign ECC Root CA - G3 removed, all other records identical (147 → 146). Applies only to this bundle, not other trust stores. |
 
 ## Reproduction
 
