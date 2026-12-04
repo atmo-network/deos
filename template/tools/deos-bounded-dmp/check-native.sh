@@ -19,5 +19,5 @@ cd "$work"
 log="$work/tests.log"
 cargo +1.94.1 test --locked --offline --test bounded_dmp -- --test-threads=1 >"$log" 2>&1 || { tail -80 "$log" >&2; exit 1; }
 grep -E 'test .*\.\.\.|test result:' "$log"
-grep -qF '9 passed; 0 failed' "$log"
+grep -qF '10 passed; 0 failed' "$log"
 cargo +1.94.1 clippy --locked --offline --all-targets -- -D warnings

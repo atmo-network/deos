@@ -476,6 +476,102 @@ impl Notification {
     VersionedXcm::from(Xcm::<()>(vec![instruction])).encode()
   }
 }
+// This checks local subscription registration, not a version response from either child.
+#[test]
+fn version_discovery_hook_does_not_register_an_undelivered_subscription() {
+  use frame_support::{traits::Hooks, Blake2_128Concat, Twox64Concat};
+  use xcm::VersionedLocation;
+
+  #[frame_support::storage_alias(verbatim)]
+  type VersionNotifiers =
+    StorageDoubleMap<XcmPallet, Twox64Concat, u32, Blake2_128Concat, VersionedLocation, u64>;
+  #[frame_support::storage_alias(verbatim)]
+  type QueryCounter = StorageValue<XcmPallet, u64, frame_support::pallet_prelude::ValueQuery>;
+
+  run_with_known_versions(&[], || {
+    let location = |id| Location::new(0, [Parachain(id)]);
+    let notifier =
+      |id| VersionNotifiers::get(xcm::latest::VERSION, VersionedLocation::from(location(id)));
+    let discovery = || {
+      let key = frame_support::storage::storage_prefix(b"XcmPallet", b"VersionDiscoveryQueue");
+      sp_io::storage::get(&key)
+        .map(|v| Vec::<(VersionedLocation, u32)>::decode_all(&mut &v[..]).unwrap())
+        .unwrap_or_default()
+    };
+    let traffic = |id, tag| {
+      let msg = Xcm(vec![SetTopic([tag; 32])]);
+      send_xcm::<XcmRouter>(location(id), msg).unwrap();
+    };
+    let hook = || {
+      XcmPallet::on_initialize(System::block_number());
+    };
+    let check_sent = |id, q, (mut old, head): QueueSnapshot| {
+      let (queue, mqc) = destination_snapshot(id);
+      let (at, bytes) = queue.last().unwrap();
+      assert_eq!(*at, System::block_number());
+      let wire = VersionedXcm::<()>::decode_all(&mut &bytes[..]).unwrap();
+      let msg = Xcm::<()>::try_from(wire).unwrap();
+      assert!(
+        matches!(msg.0.as_slice(), [SubscribeVersion { query_id, max_response_weight }, SetTopic(_)]
+        if *query_id == q && *max_response_weight == Weight::zero())
+      );
+      assert_eq!(
+        mqc,
+        BlakeTwo256::hash_of(&(head, at, BlakeTwo256::hash_of(bytes)))
+      );
+      old.push((*at, bytes.clone()));
+      assert_eq!(queue, old);
+      assert_eq!(notifier(id), Some(q));
+      assert!(XcmPallet::query(&q).is_some());
+    };
+    assert_ok!(XcmPallet::force_default_xcm_version(
+      RuntimeOrigin::root(),
+      Some(xcm::latest::VERSION)
+    ));
+    fill_to(DEPTH - 2);
+    traffic(DEST, 81);
+    traffic(PEER, 82);
+    traffic(DEST, 83);
+    assert_eq!(
+      discovery(),
+      vec![(location(DEST).into(), 2), (location(PEER).into(), 1)]
+    );
+    assert_eq!(QueryCounter::get(), 0);
+
+    // Highest-demand DEST is full. The same hook may still subscribe to the lower-ranked peer.
+    let full = snapshot();
+    let peer = destination_snapshot(PEER);
+    System::set_block_number(2);
+    hook();
+    assert_eq!(snapshot(), full);
+    assert_eq!(QueryCounter::get(), 2);
+    assert!(XcmPallet::query(&0).is_none());
+    assert_eq!(notifier(DEST), None);
+    check_sent(PEER, 1, peer);
+    assert!(discovery().is_empty());
+
+    free_one();
+    let room = snapshot();
+    hook();
+    assert_eq!(
+      snapshot(),
+      room,
+      "slot release did not recreate discovery demand"
+    );
+    assert_eq!(QueryCounter::get(), 2);
+    assert_eq!(notifier(DEST), None);
+
+    traffic(DEST, 84);
+    assert_eq!(discovery(), vec![(location(DEST).into(), 1)]);
+    free_one();
+    let room = snapshot();
+    hook();
+    check_sent(DEST, 2, room);
+    assert_eq!(QueryCounter::get(), 3);
+    assert!(discovery().is_empty());
+  });
+}
+
 // Unlike a dispatched call, these cross-pallet entrypoints have no outer dispatch rollback.
 // With the destination version unknown, wrapping itself writes to XCM version discovery.
 #[test]
