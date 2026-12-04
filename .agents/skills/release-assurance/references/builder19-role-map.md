@@ -132,13 +132,13 @@ Material means vulnerabilities plus unsound warnings, as in the original join. T
 
 | Newly reported maintained registry package | RUSTSEC-2026 suffixes | Next decision |
 | --- | --- | --- |
-| hickory-proto 0.25.2 | 0549, 0550, 0551 | Verify the new DNSSEC-specific paths against the actual selected source/features. |
+| hickory-proto 0.25.2 | 0549, 0550, 0551 | DNSSEC prerequisites checked on the combined trial below; repeat on feature or source drift. |
 | wasmtime 36.0.20 | 0566, 0569, 0571 | The isolated 36.0.21 resolution below clears these three matches at this DB revision. The maintained lock still selects 36.0.20. |
 | url 2.5.4 | 0592 | 2.5.9 satisfies the primary patched range; the combined lock trial below removes this registry finding. |
-| curve25519-dalek 4.1.3 | 0620 | Assess the selected backend/caller or upgrade path; the listed patch begins at 5.1.0, not a 4.x update. |
+| curve25519-dalek 4.1.3 | 0620 | The listed patch begins at 5.1.0. The stable-compiler exclusion on 4.1.3 below is conditional, not a version fix. |
 | snow 0.9.6 | 0626 | 0.9.7 satisfies the primary patched range; the combined lock trial below removes this registry finding. |
 
-**Path-package countercheck:** diffing advisory files for the three maintained path package names adds only the three Hickory entries above. At base 0.24.4, 0549 is explicitly unaffected (<0.25.0-alpha.3); 0550 and 0551 remain in range. Review those two against the local source and selected features, independently of the 37 registry rows. A registry-only scan would silently omit them. No current approval follows from the historical 81-row worklist.
+**Path-package countercheck:** diffing advisory files for the three maintained path package names adds only the three Hickory entries above. At base 0.24.4, 0549 is explicitly unaffected (<0.25.0-alpha.3); 0550 and 0551 remain in range. Those two need a path-source disposition independently of the 37 registry rows; see the combined trial below. A registry-only scan would silently omit them. No current approval follows from the historical 81-row worklist.
 
 ## Wasmtime 36.0.21 resolution trial (not installed)
 
@@ -161,6 +161,18 @@ Three independent copies started at the Wasmtime trial lock `092b8803…`. Cargo
 All three audit invocations still exit 1. Relative to the **maintained** lock (`84f701e7…`), the combined trial removes five selected findings (37 → 32), three from Wasmtime and one each from url and snow. The selected identity digest is `64b879d8d960e911ad217fc14912d8be4b93b8776d1a3d701984f7da162dd6d0`; combined report and tree SHA-256 are `b2d008f021262e250b5f2ac0fb6276f925b2aa6a08fbfbf42c8d7779e7b0adfe` and `75ea6e0c9f6630d1963874217cda151293c5416a51b295a8d0df81af98f1334e`. Range matches, path-source review, new dependency bytes, producer provenance and executable behavior are distinct checks; previous independent approvals do not transfer.
 
 **Reconstruct for review only:** in a separate directory copy the unchanged `maintenance.lock` with SHA-256 `84f701e7f87d8c21b31583b9dfaac8d13069401cea6e9a42c83f8a67dad55459`. Apply the [combined trial delta](builder19-combined-trial.patch) there using `git apply --unidiff-zero` only after verifying that base. Require the exact combined digest in the table before reuse. This roundtrip reproduces the tested bytes without relying on a particular mutable Cargo index. The patch is a private review input, not a project build dependency or permission to replace the maintained lock.
+
+## Remaining December advisory delta on the combined trial
+
+At trial lock `e7ecca7c…`, five of the nine new registry rows leave the affected version ranges. These four remain reported among the 32 selected registry findings. The local source is counted separately. The Linux normal/build feature tree and platform metadata agreed on the three package/feature selections; the reviewed registry files matched their published archive members. This is a source review using the proposed producer settings, not a build receipt or independent approval.
+
+| Package | New 2026 rows | Evidence and reopening condition |
+| --- | --- | --- |
+| Registry hickory-proto 0.25.2 | 0549, 0550, 0551 | The primary records concern DNSSEC negative-answer or proof validation. `src/lib.rs` admits `dnssec` (including its validation handle in `dnssec/mod.rs`) only for `dnssec-aws-lc-rs` or `dnssec-ring`. Neither is selected by `futures-io,std,tokio`. No wire-parser exclusion or DNSSEC repair follows. |
+| Local hickory-proto 0.24.4 | 0549 unaffected by range; 0550, 0551 in range | Independently of registry audit output, 0.24.4 is below the first affected 0549 version. For the other two, `src/rr/mod.rs` and `src/xfer/mod.rs` guard DNSSEC validation with `dnssec`, absent from `mdns,socket2,tokio,tokio-runtime`. The two path rows are **not** included in the 32. Reopen either Hickory conclusion on a feature, module-gate or producer change. |
+| Registry curve25519-dalek 4.1.3 | 0620 | For this specific crate version, `build.rs` emits `cfg(nightly)` only if `rustc_version` reports Nightly. Both the IFMA module and AVX-512 runtime selection require that cfg. The proposed Script 02 producer pins stable rustc 1.94.1, empty RUSTFLAGS and no injected cfg. Thus x86_64 SIMD may be compiled without the affected AVX-512 branch; runtime CPU capability alone cannot select code absent at compilation. This does not rely on signatures being unused, imply a patched 4.x crate or transfer to a different toolchain/override. Verify these premises in the new source capture and eventual compiler evidence. |
+
+**Candidate decision:** prefer the combined lock to the Wasmtime-only or unchanged lock **for a new source-only capture**: five exact, newly reported registry coordinates are removed, no selected registry finding enters, and the remaining delta has named source prerequisites. The candidate must get its own source identity and independent decision. This recommendation neither modifies the project lock nor grants compilation, installation or Script 04 execution.
 
 ## Reproduction
 
