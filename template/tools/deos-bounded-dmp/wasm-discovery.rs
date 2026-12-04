@@ -116,37 +116,23 @@ pub(super) fn quiet(
     assert!(height > 34 && current.is_empty());
   }
 }
-// This in-memory call can only be used on this synthetic fork: both the synthetic genesis
-// and the immediately preceding relay block are part of its mortal signing payload.
 pub(super) fn traffic(
   genesis: Hash,
   parent: &Header,
   version: &[u8],
 ) -> sp_runtime::OpaqueExtrinsic {
-  use codec::Compact;
   use sp_core::{sr25519, Pair};
-  use sp_runtime::{generic::Era, AccountId32, MultiAddress, MultiSignature, OpaqueExtrinsic};
   assert_eq!(parent.number, 36);
-  let era = Era::mortal(4, parent.number.into());
-  assert_eq!(era.birth(37), 36);
-  let runtime = sc_executor::RuntimeVersion::decode_all(&mut &version[..]).unwrap();
   let bob = sr25519::Pair::from_string("//Bob", None).unwrap();
   let msg = VersionedXcm::from(Xcm::<()>(vec![SetTopic([37; 32])]));
-  let send = ([99u8, 0], dest(2000), msg);
-  // Rococo TxExtension: era, nonce, tip, disabled metadata hash (other explicit fields are unit).
-  let extra = (era, Compact(0u32), Compact(0u128), 0u8);
-  let implicit = (
-    runtime.spec_version,
-    runtime.transaction_version,
+  super::scheduling::signed_fixture(
     genesis,
-    parent.hash(),
-    None::<[u8; 32]>,
-  );
-  let payload = (&send, extra, implicit).encode();
-  assert!(payload.len() <= 256);
-  let signer = MultiAddress::<AccountId32, ()>::Id(bob.public().into());
-  let signature = MultiSignature::from(bob.sign(&payload));
-  OpaqueExtrinsic::from_blob((0x84u8, signer, signature, extra, send).encode())
+    parent,
+    version,
+    &bob,
+    0,
+    ([99u8, 0], dest(2000), msg),
+  )
 }
 
 pub(super) fn fresh(

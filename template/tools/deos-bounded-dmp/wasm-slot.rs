@@ -1,6 +1,8 @@
 //! Synthetic scheduled genesis, public development authorities only. No header seal or node import.
 #[path = "wasm-backing.rs"]
 mod backing;
+#[path = "wasm-replacement.rs"]
+mod replacement;
 use codec::{DecodeAll, Encode};
 use polkadot_primitives::{
   well_known_keys, CommittedCandidateReceiptV2, CoreIndex, CoreState, GroupRotationInfo, Hash,
@@ -104,11 +106,13 @@ fn check_schedule(session: u32, height: u32, mut api: impl FnMut(&str, &[u8]) ->
 pub(super) fn check(
   s: &mut TestExternalities,
   replay: &mut TestExternalities,
-  recovery: bool,
+  mode: &str,
   call: impl Fn(&mut TestExternalities, &str, &[u8]) -> Vec<u8>,
 ) {
   let mut parent = super::scheduling::genesis_header(s);
   let genesis = parent.hash();
+  let recovery = mode == "recovery";
+  let replace = mode == "replacement";
   let mut recovered = None;
   let cfg = BabeConfiguration::decode_all(&mut &call(s, "BabeApi_configuration", &[])[..]).unwrap();
   let epoch = Epoch::decode_all(&mut &call(s, "BabeApi_current_epoch", &[])[..]).unwrap();
@@ -133,7 +137,13 @@ pub(super) fn check(
   assert_eq!(epoch.duration, 600);
   // One block before and one at the boundary. Empty slots are not fabricated blocks.
   let mut remaining = Vec::new();
-  for height in 1..=if recovery { 39 } else { 7 } {
+  for height in 1..=if recovery {
+    39
+  } else if replace {
+    9
+  } else {
+    7
+  } {
     let slot_number = if height == 1 {
       1
     } else {
@@ -187,15 +197,24 @@ pub(super) fn check(
     );
     let timestamp = u64::from(slot).checked_mul(cfg.slot_duration).unwrap();
     let backed = candidate.iter().cloned().collect();
-    let extra = (height == 37)
-      .then(|| super::discovery::traffic(genesis, &parent, &call(s, "Core_version", &[])));
+    let extra = if replace {
+      replacement::transaction(genesis, &parent, &call(s, "Core_version", &[]))
+    } else {
+      (height == 37)
+        .then(|| super::discovery::traffic(genesis, &parent, &call(s, "Core_version", &[])))
+    };
     let paras = polkadot_primitives::InherentData {
       parent_header: parent.clone(),
       bitfields,
       backed_candidates: backed,
       disputes: vec![],
     };
-    let done = super::scheduling::replay_block(s, replay, timestamp, paras, extra, &call);
+    let execute = || super::scheduling::replay_block(s, replay, timestamp, paras, extra, &call);
+    let done = if replace && replacement::has_call(height) {
+      replacement::check_manager_result(height, execute)
+    } else {
+      execute()
+    };
     assert_eq!(done.digest.logs.first(), Some(&pre));
     for state in [&mut *s, &mut *replay] {
       let active = Epoch::decode_all(&mut &call(state, "BabeApi_current_epoch", &[])[..]).unwrap();
@@ -233,7 +252,17 @@ pub(super) fn check(
       let (pages, mqc) = queue(state);
       let pruned = if height >= 6 { 2 } else { 0 };
       let prefix = &original_pages[pruned..];
-      if height <= 36 {
+      if replace {
+        assert_eq!(&pages[..prefix.len()], prefix);
+        replacement::check(
+          state,
+          height,
+          &pages[prefix.len()..],
+          &original_mqc,
+          &mqc,
+          &call,
+        );
+      } else if height <= 36 {
         assert_eq!(pages.as_slice(), prefix);
         assert_eq!(mqc, original_mqc);
       } else {

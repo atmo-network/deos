@@ -1,8 +1,7 @@
 //! Examine item outcomes inside the simulation; a dry-run root comparison alone cannot show rollback.
+use super::storage_trace as request_reads;
 use codec::{Compact, Decode, DecodeAll, Encode};
 use polkadot_primitives::{Header, HrmpChannelId, Id};
-#[path = "request-reads.rs"]
-mod request_reads;
 use sp_core::storage::StateVersion;
 use sp_io::TestExternalities;
 use sp_runtime::{DispatchError, ExtrinsicInclusionMode};

@@ -111,6 +111,39 @@ pub(super) fn check(
   );
 }
 
+// Only in-memory development extrinsics bound to synthetic genesis and a specific parent.
+pub(super) fn signed_fixture(
+  genesis: Hash,
+  parent: &Header,
+  version: &[u8],
+  pair: &sp_core::sr25519::Pair,
+  nonce: u32,
+  function: impl Encode,
+) -> sp_runtime::OpaqueExtrinsic {
+  use codec::Compact;
+  use sp_core::Pair;
+  use sp_runtime::{generic::Era, AccountId32, MultiAddress, MultiSignature, OpaqueExtrinsic};
+  let era = Era::mortal(4, parent.number.into());
+  assert_eq!(
+    era.birth(u64::from(parent.number) + 1),
+    u64::from(parent.number)
+  );
+  let runtime = sc_executor::RuntimeVersion::decode_all(&mut &version[..]).unwrap();
+  let extra = (era, Compact(nonce), Compact(0u128), 0u8);
+  let implicit = (
+    runtime.spec_version,
+    runtime.transaction_version,
+    genesis,
+    parent.hash(),
+    None::<[u8; 32]>,
+  );
+  let payload = (&function, extra, implicit).encode();
+  assert!(payload.len() <= 256);
+  let signer = MultiAddress::<AccountId32, ()>::Id(pair.public().into());
+  let signature = MultiSignature::from(pair.sign(&payload));
+  OpaqueExtrinsic::from_blob((0x84u8, signer, signature, extra, function).encode())
+}
+
 pub(super) fn replay_block(
   s: &mut TestExternalities,
   replay: &mut TestExternalities,

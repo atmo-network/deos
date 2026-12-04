@@ -217,6 +217,20 @@ Block 37 carries one ordinary `XcmPallet::send` to para 2000 from the public Bob
 
 The checker verifies both appended MQC links starting from the preserved head after pruning. Sending a subscription and recording the local query do not establish that the parachain received it or answered.
 
+## Exact guest: replacement retry after inclusion
+
+`check-wasm-body.sh --replacement CANDIDATE_WASM` uses the full scheduled genesis with V5 known for the two endpoints, 2000 and 1033. This isolates mandatory HRMP notices from discovery traffic. Channel 2000 → 1033 is initially absent. Mortal development-manager calls are confined to the synthetic chain; the test does not write HRMP or DMP rows. It checks both endpoint histories and MQCs, the complete open-request and channel rows after each block, and the inner sudo result from individual System event appends in authoring and replay.
+
+| Block | Expected result |
+| --- | --- |
+| 4 | Para-origin setup opens an unconfirmed request for capacity 2, message limit 64 B. Only the peer receives the open notice. |
+| 5 | The manager attempts replacement at depth 33. `NotificationNotQueued` leaves the original request intact and neither destination gains a notice. |
+| 6 | Availability-based inclusion removes the oldest two DMP messages; it does not change the request. |
+| 7 | The same manager call succeeds. The peer gets one replacement notice and para 2000 gets one acceptance. The confirmed request now specifies 8 messages and 1,024 B. |
+| 8–9 | Manager processing consumes the request and installs a channel with the replacement terms. A duplicate attempt on that channel returns `OpenHrmpChannelAlreadyExists` without changing either history. |
+
+This tests one relay-side management and processing path on the synthetic pair. It does not import a sealed block, send an HRMP payload or register the DEOS parachain.
+
 ## Remaining boundary
 
 Bind a state with the intended para and its actual head/code, and replay formation and notification checks through the exact Wasm. Caller/weight coverage and the same backing-to-pruning path on the registered candidate with actual parachain handoff remain open. No stock or Atmo relay compatibility, sustained service or calibrated Weight follows.

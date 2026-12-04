@@ -7,7 +7,8 @@ const load = name => JSON.parse(fs.readFileSync(`${work}/${name}.json`));
 const guest = '0x' + fs.readFileSync(wasm).toString('hex');
 const arms = [['last-slot', 2000, 33], ['full', 2000, 34], ['other-destination', 2001, 34]];
 const peers = Array.from({length: 34}, (_, i) => 1000 + i);
-const discovery = action === 'prepare-discovery';
+const replacement = action === 'prepare-replacement';
+const discovery = action === 'prepare-discovery' || replacement;
 if (action === 'prepare' || action === 'prepare-body' || discovery) {
   const base = load('origin');
   assert.equal(base.id, 'rococo_local_testnet');
@@ -28,7 +29,7 @@ if (action === 'prepare' || action === 'prepare-body' || discovery) {
     // For discovery, preopen notices generate demand at both ends; use safe V5 at initialization.
     assert.equal(g.patch.xcmPallet, undefined);
     g.patch.xcmPallet = {safeXcmVersion: discovery ? 5 : null, supportedVersion:
-      (discovery ? [] : ids).map(id => [{parents: 0, interior: {X1: [{Parachain: id}]}}, 5])};
+      (replacement ? [2000, 1033] : discovery ? [] : ids).map(id => [{parents: 0, interior: {X1: [{Parachain: id}]}}, 5])};
   }
   g.patch.paras = {paras: ids.map(id => [id, {
     genesis_head: '0x01', validation_code: '0x01', parachain: false,
@@ -43,6 +44,7 @@ if (action === 'prepare' || action === 'prepare-body' || discovery) {
     if (discovery) cases.push(['scheduled-33', [...preopens(2000, 33), ...preopens(2001, 3)]], ['discovery-empty', []]);
     else cases.unshift(['empty', []]);
   }
+  if (replacement) cases = cases.filter(([name]) => name === 'scheduled-33');
   for (const [name, channels] of cases) {
     // The full-queue inclusion control differs from discovery-33 only by para 2000's genesis kind.
     g.patch.paras.paras[0][1].parachain = name === 'scheduled-33';
