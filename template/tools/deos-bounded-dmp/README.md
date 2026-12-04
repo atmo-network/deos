@@ -26,12 +26,13 @@ The script unpacks verified source in a temporary directory, derives the native 
 | --- | --- |
 | Direct, sudo, child router | A 105,467-byte body succeeds on empty and in slot 33. A 105,468-byte body is refused twice on empty. A 34th valid body is refused; freeing one slot admits the same body exactly once. |
 | Candidate processed count | Dispatch `ParachainHost_check_validation_outputs` on the native runtime with otherwise fixed commitments. At depths 0, 1, 32 and 33 compare every count 0–34 plus `u32::MAX` with the eligible range. An empty peer cannot acknowledge para 2000’s queue. Check the state root after every answer. |
+| Availability and enactment | Start from one prepared pending receipt for an accepted count of two. Send two signed availability votes, then the third, via `ParaInherent::enter`. Before the threshold the queue and para head must not change; after it only the first two bodies may be removed. Preserve the later arrival and MQC, and do not prune again in an empty inherent. |
 | Previously validated router ticket | Validation at depth 32, fill the last slot, refusal at delivery, free one slot and retry with the same message. |
 | System notifications: open, accept, close | Use the actual fixed-format notification, not artificial padding. At full depth the enclosing transition fails. After freeing a slot the exact notification lands in slot 33. Repeating the committed transition cannot append a duplicate. |
 | Direct HRMP open/accept helpers, unknown destination version | With no outer dispatch transaction, full-depth `NotificationNotQueued` must restore the whole state root, including the version-discovery write. Retry after freeing one slot must commit the exact notification and one discovery count; a duplicate transition must change neither. |
 | Compound sudo channel establishment | The second notification meets a full controlled queue. Refusal must restore both histories and all lifecycle state. Retry appends one expected message and one hash-chain link at each destination. |
 
-Every refusal compares ordered bodies, MQC head and the V1 state root. Each successful append compares the complete ordered result and independently computes the next MQC from the old head, relay height and body hash. The processed-count query uses messages eligible at the current relay parent. Its boolean result neither acknowledges delivery nor removes a page. Slot release uses the relay's actual page-pruning primitive as a fixture; it does not exercise candidate inclusion, prove parachain custody or authorize pruning on a live relay.
+Every refusal compares ordered bodies, MQC head and the V1 state root. Each successful append compares the complete ordered result and independently computes the next MQC from the old head, relay height and body hash. The processed-count query uses messages eligible at the current relay parent. Its boolean result neither acknowledges delivery nor removes a page. The formation/retry tests free one slot using the page-pruning primitive. In the availability test only, the native inclusion inherent performs the pruning: the test seeds the pinned SDK pending row and checks it through the public pending-candidates API before voting. This does not validate candidate backing, PVF execution, parachain custody or live relay ancestry.
 
 ## Diagnostic Wasm and raw genesis
 
@@ -60,4 +61,4 @@ CARGO_BUILD_JOBS=6 bwrap --ro-bind / / --dev-bind /dev /dev --proc /proc --tmpfs
 
 ## Remaining boundary
 
-Bind a state with the intended para and its actual head/code, and replay formation and notification checks through the exact Wasm. Caller/weight coverage, actual inclusion/pruning and the joint parachain candidate remain open. No stock or Atmo relay compatibility, sustained service or calibrated Weight follows.
+Bind a state with the intended para and its actual head/code, and replay formation and notification checks through the exact Wasm. Caller/weight coverage, backing and inclusion/pruning on the registered candidate, and the joint parachain run remain open. No stock or Atmo relay compatibility, sustained service or calibrated Weight follows.
