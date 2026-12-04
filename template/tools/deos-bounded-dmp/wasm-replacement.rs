@@ -1,8 +1,6 @@
 //! Fixed offline HRMP manager cases against an unoccupied channel on the scheduled fixture.
 use codec::{DecodeAll, Encode};
-use polkadot_primitives::{
-  well_known_keys, Hash, Header, HrmpChannelId, Id, InboundDownwardMessage,
-};
+use polkadot_primitives::{well_known_keys, Hash, Header, HrmpChannelId, InboundDownwardMessage};
 use sp_core::{sr25519, Pair};
 use sp_io::{
   hashing::{twox_128, twox_64},
@@ -18,6 +16,25 @@ use xcm::{latest::prelude::*, VersionedXcm};
 pub(super) enum Case {
   Replacement,
   Compound,
+  DirectOpen,
+  DirectAccept,
+}
+
+impl Case {
+  pub(super) fn direct(self) -> bool {
+    matches!(self, Self::DirectOpen | Self::DirectAccept)
+  }
+  fn channel(self) -> HrmpChannelId {
+    let (sender, recipient) = if self == Self::DirectOpen {
+      (PEER, SENDER)
+    } else {
+      (SENDER, PEER)
+    };
+    HrmpChannelId {
+      sender: sender.into(),
+      recipient: recipient.into(),
+    }
+  }
 }
 
 const SENDER: u32 = 2000;
@@ -52,6 +69,46 @@ pub(super) fn transaction(
     9 => 4,
     _ => unreachable!(),
   };
+  if case.direct() {
+    let channel = case.channel();
+    let via_para = [24u8, 7, 50, 0];
+    return Some(if height == 9 {
+      signed_fixture(
+        genesis,
+        parent,
+        version,
+        &alice,
+        nonce,
+        (sudo, via_para, channel.sender, [60u8, 6], &channel, 1u32),
+      )
+    } else if case == Case::DirectOpen || height == 4 {
+      signed_fixture(
+        genesis,
+        parent,
+        version,
+        &alice,
+        nonce,
+        (
+          sudo,
+          via_para,
+          channel.sender,
+          [60u8, 0],
+          channel.recipient,
+          8u32,
+          1024u32,
+        ),
+      )
+    } else {
+      signed_fixture(
+        genesis,
+        parent,
+        version,
+        &alice,
+        nonce,
+        (sudo, via_para, channel.recipient, [60u8, 1], channel.sender),
+      )
+    });
+  }
   if case == Case::Compound && height != 8 {
     return Some(signed_fixture(
       genesis,
@@ -95,8 +152,12 @@ pub(super) fn check_manager_result(
   // ApplyExtrinsic(2) follows the timestamp and para inherents. Check author and replay.
   let prefix = (0u8, 2u32, [255u8, 0]).encode();
   let expected = match height {
-    4 if case == Case::Compound => Some(20),
+    4 if matches!(case, Case::Compound | Case::DirectOpen) => Some(20),
     5 => Some(20),
+    8 if case == Case::DirectOpen => Some(7),
+    8 if case == Case::DirectAccept => Some(10),
+    9 if case == Case::DirectOpen => None,
+    9 if case == Case::DirectAccept => Some(17),
     9 => Some(6),
     _ => None,
   }
@@ -129,10 +190,7 @@ pub(super) fn check(
   mqc: &[u8],
   call: impl Fn(&mut TestExternalities, &str, &[u8]) -> Vec<u8>,
 ) {
-  let channel = HrmpChannelId {
-    sender: Id::from(SENDER),
-    recipient: Id::from(PEER),
-  };
+  let channel = case.channel();
   let encoded = channel.encode();
   let key = [
     &twox_128(b"Hrmp")[..],
@@ -142,11 +200,14 @@ pub(super) fn check(
   ]
   .concat();
   let row = state.execute_with(|| sp_io::storage::get(&key).map(|v| v.to_vec()));
-  let request = match height {
-    4..=6 if case == Case::Replacement => Some((false, 0u32, 0u128, 64u32, 2u32, 8192u32).encode()),
-    7 => Some((true, 0u32, 0u128, 1024u32, 8u32, 8192u32).encode()),
+  let terms = match (case, height) {
+    (Case::Replacement, 4..=6) => Some((false, 64u32, 2u32)),
+    (Case::DirectAccept, 4..=6) | (Case::DirectOpen, 7..=8) => Some((false, 1024, 8)),
+    (Case::DirectAccept, 7..=9) | (Case::Compound | Case::Replacement, 7) => Some((true, 1024, 8)),
     _ => None,
   };
+  let request =
+    terms.map(|(confirmed, size, cap)| (confirmed, 0u32, 0u128, size, cap, 8192u32).encode());
   assert_eq!(row, request, "request after block {height}");
   let list_key = [twox_128(b"Hrmp"), twox_128(b"HrmpOpenChannelRequestsList")].concat();
   let requests = state
@@ -165,13 +226,13 @@ pub(super) fn check(
   for (field, id, count) in [
     (
       "HrmpOpenChannelRequestCount",
-      SENDER,
+      channel.sender,
       u32::from(request.is_some()),
     ),
     (
       "HrmpAcceptedChannelRequestCount",
-      PEER,
-      u32::from(height == 7),
+      channel.recipient,
+      u32::from(terms.is_some_and(|(confirmed, _, _)| confirmed)),
     ),
   ] {
     let k = [
@@ -191,7 +252,7 @@ pub(super) fn check(
   });
   assert_eq!(
     installed,
-    (height >= 8).then(|| (
+    (!case.direct() && height >= 8).then(|| (
       8u32,
       8192u32,
       1024u32,
@@ -204,20 +265,45 @@ pub(super) fn check(
       .encode())
   );
   let mut controlled = Hash::from_slice(base);
-  assert_eq!(tail.len(), usize::from(height >= 7));
+  let subscribed = case.direct() && height >= 8;
+  assert_eq!(
+    tail.len(),
+    usize::from(height >= 7) + usize::from(subscribed)
+  );
   if height >= 7 {
-    let notice =
-      VersionedXcm::from(Xcm::<()>(vec![HrmpChannelAccepted { recipient: PEER }])).encode();
+    let instruction = if case == Case::DirectOpen {
+      HrmpNewChannelOpenRequest {
+        sender: PEER,
+        max_capacity: 8,
+        max_message_size: 1024,
+      }
+    } else {
+      HrmpChannelAccepted { recipient: PEER }
+    };
+    let notice = VersionedXcm::from(Xcm::<()>(vec![instruction])).encode();
     assert_eq!((tail[0].sent_at, &tail[0].msg), (7, &notice));
     controlled = link(controlled, 7, &notice);
+  }
+  if case.direct() {
+    super::super::discovery::direct_state(state, height);
+    if subscribed {
+      super::super::discovery::subscription(&tail[1], 8, 8);
+      controlled = link(controlled, 8, &tail[1].msg);
+    }
   }
   assert_eq!(controlled.as_bytes(), mqc);
   let bytes = call(state, "ParachainHost_dmq_contents", &PEER.encode());
   let peer = Vec::<InboundDownwardMessage>::decode_all(&mut &bytes[..]).unwrap();
   let mut expected = vec![];
   let mut head = Hash::default();
-  for (at, capacity, size) in [(4, 2, 64), (7, 8, 1024)] {
-    if height >= at && (at == 7 || case == Case::Replacement) {
+  let notices: &[(u32, u32, u32)] = match case {
+    Case::Replacement => &[(4, 2, 64), (7, 8, 1024)],
+    Case::Compound => &[(7, 8, 1024)],
+    Case::DirectAccept => &[(4, 8, 1024)],
+    Case::DirectOpen => &[],
+  };
+  for &(at, capacity, size) in notices {
+    if height >= at {
       let body = VersionedXcm::from(Xcm::<()>(vec![HrmpNewChannelOpenRequest {
         sender: SENDER,
         max_capacity: capacity,
@@ -240,7 +326,7 @@ pub(super) fn check(
   assert_eq!(stored, head);
   if height >= 4 {
     println!(
-      "{case:?}: block={height} peer notices={} acceptances={} channel installed={}",
+      "{case:?}: block={height} peer notices={} controlled appends={} channel installed={}",
       peer.len(),
       tail.len(),
       installed.is_some()

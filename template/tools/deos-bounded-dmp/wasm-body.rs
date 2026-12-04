@@ -79,11 +79,15 @@ fn main() {
   let args: Vec<_> = std::env::args_os().skip(1).collect();
   assert_eq!(args.len(), 3);
   let arm = args[2].to_str().unwrap();
+  let slot_replay = matches!(
+    arm,
+    "slot" | "recovery" | "replacement" | "compound" | "direct-open" | "direct-accept"
+  );
   let depth = match arm {
     "empty" | "discovery-empty" => 0u32,
     "depth-32" | "discovery-32" => 32,
-    "depth-33" | "discovery-33" | "scheduled-33" | "slot" | "recovery" | "replacement"
-    | "compound" => 33,
+    "depth-33" | "discovery-33" | "scheduled-33" => 33,
+    _ if slot_replay => 33,
     _ => panic!("unknown genesis arm: {arm}"),
   };
   let code = fs::read(&args[0]).unwrap();
@@ -122,12 +126,7 @@ fn main() {
   };
   let executor = sc_executor::WasmExecutor::<sp_io::SubstrateHostFunctions>::builder().build();
   // TestExternalities::new replaces :code with empty bytes, even for an imported raw spec.
-  let replay = (depth == 33
-    && matches!(
-      arm,
-      "discovery-33" | "scheduled-33" | "slot" | "recovery" | "replacement" | "compound"
-    ))
-  .then(|| {
+  let replay = (slot_replay || matches!(arm, "discovery-33" | "scheduled-33")).then(|| {
     sp_io::TestExternalities::new_with_code_and_state(&code, storage.clone(), StateVersion::V1)
   });
   let mut state =
@@ -147,7 +146,7 @@ fn main() {
     assert!(!native);
     result.unwrap()
   };
-  if matches!(arm, "slot" | "recovery" | "replacement" | "compound") {
+  if slot_replay {
     slot::check(&mut state, &mut replay.unwrap(), arm, call);
     return;
   }

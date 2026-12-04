@@ -135,6 +135,59 @@ pub(super) fn traffic(
   )
 }
 
+pub(super) fn retry_state(s: &mut TestExternalities, waiting: bool, sent: bool, q: u64) {
+  let expected = if waiting {
+    vec![(dest(2000), 1)]
+  } else {
+    vec![]
+  };
+  assert_eq!(demand(s), expected);
+  check_registration(s, 2000, sent.then_some(q));
+  check_query(s, q, sent.then_some(2000));
+  check_query(s, 0, None);
+  check_query(s, q + 1, None);
+  assert_eq!(
+    xcm_value(s, b"QueryCounter", &[]),
+    Some((q + u64::from(sent)).encode())
+  );
+}
+// Preopening HRMP channels registers demand before genesis installs the known-version
+// entries. A refusal must preserve the competing queue, not merely omit para 2000.
+pub(super) fn direct_state(s: &mut TestExternalities, height: u32) {
+  // At height 1, ID 0 fails for full 2000, and ID 1 succeeds for next-ranked 2001.
+  let mut remaining: Vec<_> = (1003..1033)
+    .map(|id| (id, 1u32))
+    .chain((1000..1003).map(|id| (id, 2)))
+    .collect();
+  check_query(s, 0, None);
+  check_query(s, 1, Some(2001));
+  for n in 2..=height {
+    let (served, _) = remaining.pop().unwrap();
+    check_query(s, u64::from(n), Some(served));
+    check_registration(s, served, Some(u64::from(n)));
+    if n == 7 {
+      remaining.push((2000, 1));
+    }
+  }
+  assert_eq!(
+    demand(s),
+    remaining
+      .into_iter()
+      .map(|(id, count)| (dest(id), count))
+      .collect::<Vec<_>>()
+  );
+  check_registration(s, 2000, (height >= 8).then_some(8));
+  let next = u64::from(height) + 1;
+  check_query(s, next, None);
+  assert_eq!(xcm_value(s, b"QueryCounter", &[]), Some(next.encode()));
+}
+pub(super) fn subscription(page: &InboundDownwardMessage, height: u32, q: u64) {
+  assert_eq!(page.sent_at, height);
+  let wire = VersionedXcm::<()>::decode_all(&mut &page.msg[..]).unwrap();
+  assert!(
+    matches!(wire,VersionedXcm::V5(Xcm(ref inst)) if matches!(inst.as_slice(),[SubscribeVersion{query_id,max_response_weight},SetTopic(_)] if *query_id==q && *max_response_weight==Weight::zero()))
+  );
+}
 pub(super) fn fresh(
   s: &mut TestExternalities,
   height: u32,
@@ -161,22 +214,9 @@ pub(super) fn fresh(
     ]))
     .encode()
   );
-  let expected = if sent { vec![] } else { vec![(dest(2000), 1)] };
-  assert_eq!(demand(s), expected);
-  check_registration(s, 2000, sent.then_some(q));
-  check_query(s, q, sent.then_some(2000));
-  check_query(s, 0, None);
-  check_query(s, q + 1, None);
-  assert_eq!(
-    xcm_value(s, b"QueryCounter", &[]),
-    Some((q + u64::from(sent)).encode())
-  );
+  retry_state(s, !sent, sent, q);
   if sent {
-    assert_eq!(tail[1].sent_at, 38);
-    let wire = VersionedXcm::<()>::decode_all(&mut &tail[1].msg[..]).unwrap();
-    assert!(
-      matches!(wire,VersionedXcm::V5(Xcm(ref inst)) if matches!(inst.as_slice(),[SubscribeVersion{query_id,max_response_weight},SetTopic(_)] if *query_id==q && *max_response_weight==Weight::zero()))
-    );
+    subscription(&tail[1], 38, q);
   }
   let mut head = Hash::from_slice(previous_mqc);
   for page in tail {

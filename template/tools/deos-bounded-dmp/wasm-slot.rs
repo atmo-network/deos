@@ -115,6 +115,8 @@ pub(super) fn check(
   let manager = match mode {
     "replacement" => Some(replacement::Case::Replacement),
     "compound" => Some(replacement::Case::Compound),
+    "direct-open" => Some(replacement::Case::DirectOpen),
+    "direct-accept" => Some(replacement::Case::DirectAccept),
     _ => None,
   };
   let mut recovered = None;
@@ -267,6 +269,12 @@ pub(super) fn check(
           &mqc,
           &call,
         );
+        if case.direct() && height >= 8 {
+          if recovered.is_none() {
+            recovered = Some((pages.clone(), mqc.clone()));
+          }
+          assert_eq!(Some(&(pages, mqc)), recovered.as_ref());
+        }
       } else if height <= 36 {
         assert_eq!(pages.as_slice(), prefix);
         assert_eq!(mqc, original_mqc);

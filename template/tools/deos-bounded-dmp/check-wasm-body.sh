@@ -2,12 +2,13 @@
 set -euo pipefail
 
 usage() {
-  printf '%s\n' 'Usage: check-wasm-body.sh [--discovery|--slot|--recovery|--replacement|--compound] CANDIDATE_WASM' \
+  printf '%s\n' 'Usage: check-wasm-body.sh [--discovery|--slot|--recovery|--replacement|--compound|--direct] CANDIDATE_WASM' \
     'Checks body/queue admission, candidate counts and HRMP notification rollback on synthetic relay states.' \
     'Use --discovery for first-block discovery, core assignment/replay and unknown-version HRMP notification checks.' \
     'Use --slot to replay secondary VRF blocks across the first session boundary and verify backing, availability and DMP prefix removal.' \
     'Use --recovery to compare idle and fresh-message discovery after inclusion frees two slots.' \
     'Use --replacement or --compound to test the corresponding HRMP call before and after slot release.' \
+    'Use --direct to retry para-origin open and acceptance with an unknown destination version.' \
     'Requires the verified polkadot CLI, Node, Rust 1.94.1 and the cached executor graph.' \
     'Uses a temporary genesis/host workspace; set CARGO_TARGET_DIR to retain compiled host dependencies.'
 }
@@ -16,6 +17,7 @@ action=prepare-body; arms=(empty depth-32 depth-33)
 mode=
 case ${1:-} in
   --discovery) shift; action=prepare-discovery; arms=(discovery-32 discovery-33 scheduled-33 discovery-empty);;
+  --direct) mode=direct; shift; action=prepare-direct; arms=(scheduled-33);;
   --replacement|--compound) mode=${1#--}; shift; action=prepare-replacement; arms=(scheduled-33);;
   --slot|--recovery) mode=${1#--}; shift; action=prepare-discovery; arms=(scheduled-33);;
 esac
@@ -40,6 +42,9 @@ cd "$work"
 cargo +1.94.1 metadata --offline --format-version 1 >/dev/null
 printf '%s  Cargo.lock\n' 6f2b29ad40a4ee33f76a8d19c0364ccc41f6394f1647fd6f0ac15f59cd05e065 | sha256sum --check
 for arm in "${arms[@]}"; do
-  cargo +1.94.1 run --offline --locked --bin wasm-body -- guest.wasm "$arm.raw.json" "${mode:-$arm}"
+  checks=("${mode:-$arm}"); if [[ $mode == direct ]]; then checks=(direct-open direct-accept); fi
+  for check in "${checks[@]}"; do
+    cargo +1.94.1 run --offline --locked --bin wasm-body -- guest.wasm "$arm.raw.json" "$check"
+  done
 done
 cargo +1.94.1 clippy --offline --locked --all-targets -- -D warnings

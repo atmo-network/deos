@@ -237,6 +237,17 @@ This tests one relay-side management and processing path on the synthetic pair. 
 
 After inclusion frees two slots in block 6, the identical inner call must succeed in block 7: one open notice to 1033, one acceptance to 2000 and one confirmed request. Processing in block 8 must install the channel and clear the request and its counts. The block 9 duplicate must return `OpenHrmpChannelAlreadyExists` without another notice. The signed fixture runs offline, with independent block replay; it neither imports a sealed block nor checks HRMP payload delivery.
 
+## Exact guest: direct notification retry after inclusion
+
+`check-wasm-body.sh --direct CANDIDATE_WASM` runs two independent nine-block sequences from the same raw genesis. Only para 2000 has an unknown XCM version; V5 is the fallback. The public development manager supplies the parachain origin for the individual HRMP dispatchables. Within each sequence, the failed request, inclusion and retry are linked blocks on one state, not independent dry-runs.
+
+| Call by para 1033 | Full queue at 2000 | Retry in block 7 after two slots are released |
+| --- | --- | --- |
+| Open 1033 → 2000 | No open request, notice or new discovery demand survives. | One unconfirmed request and one open notice. The sender can cancel it in block 9. |
+| Accept 2000 → 1033 | The original request stays unconfirmed. Its open notice to known-version 1033 survives; no acceptance or new demand for 2000 appears. | The original request becomes confirmed and one acceptance reaches 2000. Sender cancellation is refused. |
+
+In each sequence the block 7 notification creates one discovery entry but no subscription yet. The preopens leave discovery demand for other destinations even though their versions are known after genesis. The checker retains their ordered entries and query rows. Block 8 initialization consumes the new entry for 2000 and appends `SubscribeVersion` for ID 8; the duplicate HRMP call must not create another notice or discovery entry. Block 9 retains the exact 33 messages and MQC from block 8. This checks local registration and the inactive query row, not a received version response or delivery to an executing parachain.
+
 ## Remaining boundary
 
 Bind a state with the intended para and its actual head/code, and replay formation and notification checks through the exact Wasm. Caller/weight coverage and the same backing-to-pruning path on the registered candidate with actual parachain handoff remain open. No stock or Atmo relay compatibility, sustained service or calibrated Weight follows.
