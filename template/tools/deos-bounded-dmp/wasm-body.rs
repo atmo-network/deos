@@ -75,6 +75,31 @@ fn check_processed_counts(id: u32, length: u32, mut read: impl FnMut(&str, &[u8]
   println!("candidate outputs: para={id} depth={length}; 36 counts checked, queue unchanged");
 }
 
+fn check_quote(
+  dest: &VersionedLocation,
+  xcm: &VersionedXcm<()>,
+  allowed: bool,
+  call: impl FnOnce(&str, &[u8]) -> Vec<u8>,
+) {
+  let fee_id = AssetId(Location::here());
+  let quote_args = (dest, xcm, VersionedAssetId::from(fee_id.clone())).encode();
+  let response = call("XcmPaymentApi_query_delivery_fees", &quote_args);
+  let quote =
+    Result::<VersionedAssets, xcm_runtime_apis::fees::Error>::decode_all(&mut &response[..])
+      .unwrap();
+  if allowed {
+    let fees = Assets::try_from(quote.unwrap()).unwrap();
+    assert!(
+      matches!(fees.inner().as_slice(), [Asset { id, fun: Fungible(amount) }]
+        if id == &fee_id && *amount > 0)
+    );
+  } else {
+    assert_eq!(
+      quote.unwrap_err(),
+      xcm_runtime_apis::fees::Error::Unroutable
+    );
+  }
+}
 fn main() {
   let args: Vec<_> = std::env::args_os().skip(1).collect();
   assert_eq!(args.len(), 3);
@@ -191,24 +216,7 @@ fn main() {
                dest: &VersionedLocation,
                xcm: &VersionedXcm<()>,
                allowed: bool| {
-    let fee_id = AssetId(Location::here());
-    let quote_args = (dest, xcm, VersionedAssetId::from(fee_id.clone())).encode();
-    let response = call(state, "XcmPaymentApi_query_delivery_fees", &quote_args);
-    let quote =
-      Result::<VersionedAssets, xcm_runtime_apis::fees::Error>::decode_all(&mut &response[..])
-        .unwrap();
-    if allowed {
-      let fees = Assets::try_from(quote.unwrap()).unwrap();
-      assert!(
-        matches!(fees.inner().as_slice(), [Asset { id, fun: Fungible(amount) }]
-        if id == &fee_id && *amount > 0)
-      );
-    } else {
-      assert_eq!(
-        quote.unwrap_err(),
-        xcm_runtime_apis::fees::Error::Unroutable
-      );
-    }
+    check_quote(dest, xcm, allowed, |method, args| call(state, method, args));
     assert_eq!(root(state), before, "quote must not enqueue or reserve");
   };
 

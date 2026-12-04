@@ -149,7 +149,7 @@ pub(super) fn check(
   for height in 1..=if recovery {
     39
   } else if sizes.is_some() {
-    10
+    12
   } else if manager.is_some() {
     9
   } else {
@@ -225,7 +225,26 @@ pub(super) fn check(
       backed_candidates: backed,
       disputes: vec![],
     };
-    let execute = || super::scheduling::replay_block(s, replay, timestamp, paras, extra, &call);
+    let traced_xt = if let Some(fixture) = sizes.as_ref().filter(|_| height >= 11) {
+      let root = |s: &mut TestExternalities| {
+        s.execute_with(|| sp_io::storage::root(sp_core::storage::StateVersion::V1))
+      };
+      let before = root(s);
+      fixture.quote(height, |method, args| call(s, method, args));
+      assert_eq!(root(s), before, "fee quote changed the initialized state");
+      Some(extra.as_ref().unwrap().0.encode())
+    } else {
+      None
+    };
+    let checked_call = |state: &mut TestExternalities, method: &str, input: &[u8]| {
+      if method == "BlockBuilder_apply_extrinsic" && traced_xt.as_deref() == Some(input) {
+        signed_size::Fixture::observe_send(height, || call(state, method, input))
+      } else {
+        call(state, method, input)
+      }
+    };
+    let execute =
+      || super::scheduling::replay_block(s, replay, timestamp, paras, extra, checked_call);
     let done = if let Some(case) = manager.filter(|_| replacement::has_call(height)) {
       replacement::check_manager_result(case, height, execute)
     } else {

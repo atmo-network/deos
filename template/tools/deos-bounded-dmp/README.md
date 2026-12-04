@@ -101,6 +101,21 @@ The quote validates the route; it does not reserve a queue slot or hand a ticket
 
 The comparison is over persisted relay queues and their MQCs. A dispatch error does not roll back the entire signed extrinsic or imply the block root is unchanged. No parachain executes the payload in this test.
 
+## Exact guest: a fee quote is not a DMP ticket
+
+The last two `--signed-size` blocks use the **same routed 105,467-byte body** for para 2000. With one slot left, a fee query returns a positive quote without changing the state root. An ordinary signed send then takes slot 33. At full depth the next fee query returns `Unroutable`; a fresh signed send returns dispatch `SendFailure`. Both chains of messages and their MQCs are checked after independent block replay. The calls use separate transactions, not a ticket kept from the quote.
+
+A read-only host trace selects the V1 queue-bounds key inside the individual guest calls. Each quote reads it once. During the successful signed dispatch the reads are `[2,34)` three times, then `[2,35)` once. The pinned source maps these to route validation, final enqueue validation, page insertion and the post-insertion length check. The full-queue refusal reads `[2,35)` once. These are storage accesses, not four distinct proof charges, and the trace does not inject a queue update.
+
+| Pinned source boundary | Ticket lifetime |
+| --- | --- |
+| `ChildParachainRouter` in `polkadot-runtime-common 34.0.0`, wrapped by Rococo's `WithUniqueTopic` | Internal value holds configuration, destination and encoded body; the wrapper also carries a topic. It contains no slot reservation. Delivery calls `queue_downward_message`, which reads current occupancy. |
+| XCM payment API and executor delivery-fee estimation | Validation discards the ticket; only fees are used. No public call accepts a ticket from a prior quote. |
+| Ordinary XCM send, remote transfer and treasury payment | Validation and delivery are synchronous. The intervening fee path uses the configured local Balances adapter and treasury fee handler, not a child-message append. Local transfer execution in `execute_xcm_transfer` precedes remote-send validation; a treasury query ID is not a delivery ticket. |
+| Executor sends, subscriptions and coretime notifications | Executor sends may take a fee before delivery; the V5 `send_xcm` helper validates and delivers consecutively. Rococo's asset locker, exchanger and message exporter are `()`; generic bridge and lock adapters do not establish another ticket lifetime here. |
+
+No reviewed caller of the pinned ordinary guest exposes, stores or hands off a live ticket across another DMP append. The **changed-depth** delivery refusal is therefore covered by the native `router_ticket_rechecks_depth_at_delivery` test; the guest run covers ordinary final validation at unchanged pre-append depth. This classification depends on the router, callers and fee/asset adapters. Revisit it if any of them changes; do not add a consensus export to expose an otherwise internal ticket.
+
 ## Exact guest: compound HRMP refusal
 
 The default `check-wasm-body.sh` run also initializes an empty state at block 1 so that FRAME emits events. Inside each dry-run, a Root `Utility::force_batch` first queues 32 or 33 distinct topic messages for para 2000, then tries twice to establish the same HRMP channel from 2000 to 1000. Filling the queue inside the simulation avoids losing the pressure to dry-run's initial queue clearing. Successful batch items stay visible to later items; the outer dispatch result alone does not distinguish success from refusal.

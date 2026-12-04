@@ -56,7 +56,8 @@ impl Fixture {
     let height = parent.number + 1;
     let (to, body, ok) = match height {
       7 | 9 => (DEST, &self.oversized, false),
-      8 => (DEST, &self.limit, true),
+      8 | 11 => (DEST, &self.limit, true),
+      12 => (DEST, &self.limit, false),
       10 => (PEER, &self.oversized, true),
       _ => return None,
     };
@@ -81,6 +82,46 @@ impl Fixture {
     println!("signed send: block={height} para={to} authored={} routed={} extrinsic={} expected={dispatch:?}",body.input.encoded_size(),body.wire.len(),xt.encoded_size());
     Some((xt, dispatch))
   }
+  // Select a single storage key inside one guest call. The SDK trace encodes the
+  // optional raw value, not a length-prefixed Vec. Neither quotes nor diagnostics write it.
+  fn bounds_key() -> Vec<u8> {
+    use sp_io::hashing::{twox_128, twox_64};
+    [
+      &twox_128(b"Dmp")[..],
+      &twox_128(b"DownwardMessageQueueMeta"),
+      &twox_64(&DEST.encode()),
+      &DEST.encode(),
+    ]
+    .concat()
+  }
+  pub(super) fn quote(&self, height: u32, call: impl FnOnce(&str, &[u8]) -> Vec<u8>) {
+    let wire = VersionedXcm::<()>::decode_all(&mut &self.limit.wire[..]).unwrap();
+    let dest = VersionedLocation::from(Location::new(0, [Parachain(DEST)]));
+    let (_, reads) = super::super::storage_trace::observe(&Self::bounds_key(), || {
+      super::super::check_quote(&dest, &wire, height == 11, call)
+    });
+    let end = if height == 11 { 34u64 } else { 35 };
+    assert_eq!(reads, [Some((2u64, end)).encode()], "fee-only validation");
+  }
+  pub(super) fn observe_send(height: u32, call: impl FnOnce() -> Vec<u8>) -> Vec<u8> {
+    let (result, reads) = super::super::storage_trace::observe(&Self::bounds_key(), call);
+    let at_last = Some((2u64, 34u64)).encode();
+    let full = Some((2u64, 35u64)).encode();
+    let expected = if height == 11 {
+      vec![at_last.clone(), at_last.clone(), at_last, full]
+    } else {
+      vec![full]
+    };
+    assert_eq!(
+      reads, expected,
+      "queue bounds read during signed send at {height}"
+    );
+    println!(
+      "signed send: block={height}, exact queue metadata reads={}",
+      reads.len()
+    );
+    result
+  }
   pub(super) fn check(
     &self,
     state: &mut TestExternalities,
@@ -94,16 +135,17 @@ impl Fixture {
       BlakeTwo256::hash_of(&(head, at, BlakeTwo256::hash_of(&body)))
     };
     let mut expected = Hash::from_slice(base);
-    assert_eq!(tail.len(), usize::from(height >= 8));
-    if let Some(page) = tail.first() {
-      assert_eq!(page.sent_at, 8);
+    let arrivals: Vec<_> = [8u32, 11].into_iter().filter(|at| *at <= height).collect();
+    assert_eq!(tail.len(), arrivals.len());
+    for (page, at) in tail.iter().zip(arrivals) {
+      assert_eq!(page.sent_at, at);
       assert!(page.msg == self.limit.wire, "controlled body differs");
-      expected = link(expected, 8, &self.limit.wire);
+      expected = link(expected, at, &self.limit.wire);
     }
     assert_eq!(expected.as_bytes(), actual_mqc);
     let raw = call(state, "ParachainHost_dmq_contents", &PEER.encode());
     let peer = Vec::<InboundDownwardMessage>::decode_all(&mut &raw[..]).unwrap();
-    assert_eq!(peer.len(), usize::from(height == 10));
+    assert_eq!(peer.len(), usize::from(height >= 10));
     let head = state.execute_with(|| {
       sp_io::storage::get(&well_known_keys::dmq_mqc_head(Id::from(PEER)))
         .map(|v| Hash::from_slice(&v))
