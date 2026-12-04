@@ -169,9 +169,17 @@ The harness reads the exact genesis schedule for core 0 beginning at block 1: th
 
 ## Exact guest: first BABE slot
 
+The first block is the baseline for the session-boundary comparison below.
+
 Run `check-wasm-body.sh --slot CANDIDATE_WASM` on the same assigned, full-queue genesis. The guest BABE APIs supply the slot duration, epoch length, mode, randomness and authority list. The checker requires `PrimaryAndSecondaryVRFSlots` and both expected public development authorities in order. It selects the secondary author using the SDK's big-endian hash residue and generates a VRF proof for slot 1 and epoch 0. Host verification must pass for that author and fail for the other authority, the next slot and the next epoch.
 
-The guest initializes the header with that pre-digest, applies timestamp and empty parachains inherents and finalizes. Independent execution of the same block from genesis must reproduce the root. Both states must show the expected timestamp, current slot and epoch start, and retain para 2000's complete 33-message history and MQC. The check compares roots within a run; it does not pin VRF proof bytes. This is runtime execution plus a host check of the VRF, not verification of a header seal, node import, session rotation or candidate inclusion.
+The guest initializes the header with that pre-digest, applies timestamp and empty parachains inherents and finalizes. Independent execution of the same block from genesis must reproduce the root. Both states must show the expected timestamp, current slot and epoch start, and retain para 2000's complete 33-message history and MQC. The check compares roots within a run; it does not pin VRF proof bytes. The first block by itself does not establish a session change.
+
+## Exact guest: first session boundary
+
+The same `--slot` run authors three linked blocks at slots 1, 600 and 601, not 601 consecutive blocks. Slot 600 is the last slot of epoch 0. For slot 601 the host reads the next epoch from the parent guest and uses its authorities, randomness and index for the secondary VRF. Each block contains a timestamp and empty parachains inherent. Replay starts from an independent genesis and executes the identical block sequence without seeding scheduler or session storage.
+
+At each height the checker compares the active epoch to the epoch used for the proof, reads the Session pallet's index, and separately checks the para-host session index for the child, validator group, availability cores, claim queue and pending candidates. At slot 600 the session remains zero with no groups, cores or claims. At slot 601 the session and epoch become one. Group 0 contains validator indices 0 and 1; core 0 is scheduled for para 2000, with five consecutive claims for it. No pending candidate appears and the 33 DMP pages and MQC stay unchanged. A scheduled core is an opportunity to submit a candidate, not backing, availability, PVF execution or an acknowledgement. These unsealed blocks exercise runtime execution, not node import or consensus finality.
 
 ## Remaining boundary
 

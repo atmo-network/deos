@@ -5,7 +5,7 @@ usage() {
   printf '%s\n' 'Usage: check-wasm-body.sh [--discovery|--slot] CANDIDATE_WASM' \
     'Checks body/queue admission, candidate counts and HRMP notification rollback on synthetic relay states.' \
     'Use --discovery for first-block discovery, core assignment/replay and unknown-version HRMP notification checks.' \
-    'Use --slot to replay the first block with a secondary VRF pre-digest on the scheduled genesis.' \
+    'Use --slot to replay secondary VRF blocks across the first session boundary on the scheduled genesis.' \
     'Requires the verified polkadot CLI, Node, Rust 1.94.1 and the cached executor graph.' \
     'Uses a temporary genesis/host workspace; set CARGO_TARGET_DIR to retain compiled host dependencies.'
 }

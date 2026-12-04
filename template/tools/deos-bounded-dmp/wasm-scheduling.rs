@@ -137,7 +137,7 @@ pub(super) fn replay_inherent_block(
   }
   let out = call(s, "BlockBuilder_finalize_block", &[]);
   let header = Header::decode_all(&mut &out[..]).unwrap();
-  assert_eq!(header.number, 1);
+  assert_eq!(header.number, parent.number.checked_add(1).unwrap());
   assert_eq!(header.parent_hash, parent.hash());
   assert_eq!(header.state_root, root(s));
   let block = Block {

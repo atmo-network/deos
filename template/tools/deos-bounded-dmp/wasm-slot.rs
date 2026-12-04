@@ -1,6 +1,9 @@
 //! Synthetic scheduled genesis, public development authorities only. No header seal or node import.
 use codec::{DecodeAll, Encode};
-use polkadot_primitives::{well_known_keys, Header, Id, InboundDownwardMessage};
+use polkadot_primitives::{
+  well_known_keys, CommittedCandidateReceiptV2, CoreIndex, CoreState, GroupRotationInfo, Hash,
+  Header, Id, InboundDownwardMessage, ValidatorId, ValidatorIndex,
+};
 use sp_consensus_babe::{
   digests::{CompatibleDigestItem, PreDigest, SecondaryVRFPreDigest},
   make_vrf_sign_data, AllowedSlots, BabeConfiguration, Epoch, Slot,
@@ -14,13 +17,94 @@ use sp_io::{
   TestExternalities,
 };
 use sp_runtime::{DigestItem, ExtrinsicInclusionMode};
+use std::collections::{BTreeMap, VecDeque};
+
+fn pre_digest(epoch: &Epoch, slot: Slot) -> (usize, DigestItem) {
+  assert_eq!(
+    epoch.config.allowed_slots,
+    AllowedSlots::PrimaryAndSecondaryVRFSlots
+  );
+  let pairs = ["//Alice", "//Bob"].map(|uri| sr25519::Pair::from_string(uri, None).unwrap());
+  assert_eq!(epoch.authorities.len(), pairs.len());
+  for ((id, weight), pair) in epoch.authorities.iter().zip(&pairs) {
+    assert_eq!(id.encode(), pair.public().encode());
+    assert_eq!(*weight, 1);
+  }
+  // SDK secondary_slot_author hashes SCALE(randomness, slot) and takes the big-endian residue.
+  let draw = U256::from_big_endian(&(epoch.randomness, slot).using_encoded(blake2_256));
+  let index = (draw % U256::from(pairs.len())).as_usize();
+  let input = make_vrf_sign_data(&epoch.randomness, slot, epoch.epoch_index);
+  let proof = pairs[index].vrf_sign(&input);
+  let author = pairs[index].public();
+  assert!(author.vrf_verify(&input, &proof));
+  assert!(!pairs[1 - index].public().vrf_verify(&input, &proof));
+  assert!(!author.vrf_verify(
+    &make_vrf_sign_data(&epoch.randomness, slot + 1, epoch.epoch_index),
+    &proof
+  ));
+  assert!(!author.vrf_verify(
+    &make_vrf_sign_data(&epoch.randomness, slot, epoch.epoch_index ^ 1),
+    &proof
+  ));
+  let pre = DigestItem::babe_pre_digest(PreDigest::SecondaryVRF(SecondaryVRFPreDigest {
+    slot,
+    authority_index: index as u32,
+    vrf_signature: proof,
+  }));
+  (index, pre)
+}
+
+// Read the scheduler projection for the child of this finalized relay block.
+fn check_schedule(session: u32, height: u32, mut api: impl FnMut(&str, &[u8]) -> Vec<u8>) {
+  let index = u32::decode_all(&mut &api("ParachainHost_session_index_for_child", &[])[..]).unwrap();
+  let (groups, rotation) = <(Vec<Vec<ValidatorIndex>>, GroupRotationInfo)>::decode_all(
+    &mut &api("ParachainHost_validator_groups", &[])[..],
+  )
+  .unwrap();
+  let validators =
+    Vec::<ValidatorId>::decode_all(&mut &api("ParachainHost_validators", &[])[..]).unwrap();
+  let cores =
+    Vec::<CoreState>::decode_all(&mut &api("ParachainHost_availability_cores", &[])[..]).unwrap();
+  let claims = BTreeMap::<CoreIndex, VecDeque<Id>>::decode_all(
+    &mut &api("ParachainHost_claim_queue", &[])[..],
+  )
+  .unwrap();
+  let para = Id::from(2000);
+  let pending = Vec::<CommittedCandidateReceiptV2<Hash>>::decode_all(
+    &mut &api(
+      "ParachainHost_candidates_pending_availability",
+      &para.encode(),
+    )[..],
+  )
+  .unwrap();
+  println!("after block {height}: child session={index} groups={groups:?} cores={cores:?} claims={claims:?} pending={}",pending.len());
+  assert_eq!(index, session);
+  assert_eq!(rotation.now, height + 1);
+  assert!(pending.is_empty());
+  assert_eq!(validators.len(), 2);
+  assert_ne!(validators[0], validators[1]);
+  if session == 0 {
+    assert!(groups.is_empty() && cores.is_empty() && claims.is_empty());
+  } else {
+    assert_eq!(rotation.session_start_block, height + 1);
+    assert_eq!(groups, [vec![ValidatorIndex(0), ValidatorIndex(1)]]);
+    assert_eq!(rotation.group_for_core(CoreIndex(0), cores.len()).0, 0);
+    assert!(
+      matches!(cores.as_slice(),[CoreState::Scheduled(c)] if c.para_id == para && c.collator.is_none())
+    );
+    assert_eq!(
+      claims,
+      BTreeMap::from([(CoreIndex(0), VecDeque::from([para; 5]))])
+    );
+  }
+}
 
 pub(super) fn check(
   s: &mut TestExternalities,
   replay: &mut TestExternalities,
   call: impl Fn(&mut TestExternalities, &str, &[u8]) -> Vec<u8>,
 ) {
-  let parent = super::scheduling::genesis_header(s);
+  let mut parent = super::scheduling::genesis_header(s);
   let cfg = BabeConfiguration::decode_all(&mut &call(s, "BabeApi_configuration", &[])[..]).unwrap();
   let epoch = Epoch::decode_all(&mut &call(s, "BabeApi_current_epoch", &[])[..]).unwrap();
   assert_eq!(cfg.allowed_slots, AllowedSlots::PrimaryAndSecondaryVRFSlots);
@@ -30,34 +114,6 @@ pub(super) fn check(
   assert_eq!(cfg.epoch_length, epoch.duration);
   assert_eq!(epoch.epoch_index, 0);
   assert_eq!(*epoch.start_slot, 0);
-  let pairs = ["//Alice", "//Bob"].map(|uri| sr25519::Pair::from_string(uri, None).unwrap());
-  assert_eq!(cfg.authorities.len(), pairs.len());
-  for ((id, weight), pair) in cfg.authorities.iter().zip(&pairs) {
-    assert_eq!(id.encode(), pair.public().encode());
-    assert_eq!(*weight, 1);
-  }
-  let slot = Slot::from(1u64);
-  // SDK secondary_slot_author hashes SCALE(randomness, slot) and takes the big-endian residue.
-  let draw = U256::from_big_endian(&(epoch.randomness, slot).using_encoded(blake2_256));
-  let index = (draw % U256::from(pairs.len())).as_usize();
-  let input = make_vrf_sign_data(&epoch.randomness, slot, epoch.epoch_index);
-  let proof = pairs[index].vrf_sign(&input);
-  let author = pairs[index].public();
-  assert!(author.vrf_verify(&input, &proof));
-  assert!(!pairs[1 - index].public().vrf_verify(&input, &proof));
-  assert!(!author.vrf_verify(&make_vrf_sign_data(&epoch.randomness, slot + 1, 0), &proof));
-  assert!(!author.vrf_verify(&make_vrf_sign_data(&epoch.randomness, slot, 1), &proof));
-  let pre = DigestItem::babe_pre_digest(PreDigest::SecondaryVRF(SecondaryVRFPreDigest {
-    slot,
-    authority_index: index as u32,
-    vrf_signature: proof,
-  }));
-  let mut header = Header {
-    number: 1,
-    parent_hash: parent.hash(),
-    ..parent.clone()
-  };
-  header.digest.push(pre.clone());
   let queue = |s: &mut TestExternalities| {
     let id = Id::from(2000);
     let raw = call(s, "ParachainHost_dmq_contents", &id.encode());
@@ -68,29 +124,72 @@ pub(super) fn check(
   };
   let before = queue(s);
   assert_eq!(super::scheduling::genesis_header(s), parent);
-  let result = call(s, "Core_initialize_block", &header.encode());
-  assert_eq!(
-    ExtrinsicInclusionMode::decode_all(&mut &result[..]).unwrap(),
-    ExtrinsicInclusionMode::AllExtrinsics
-  );
-  let timestamp = u64::from(slot).checked_mul(cfg.slot_duration).unwrap();
-  let done = super::scheduling::replay_inherent_block(s, replay, &parent, timestamp, &call);
-  assert_eq!(done.digest.logs.first(), Some(&pre));
-  for state in [s, replay] {
-    let active = Epoch::decode_all(&mut &call(state, "BabeApi_current_epoch", &[])[..]).unwrap();
-    assert_eq!(active.start_slot, slot);
-    assert_eq!(active.epoch_index, 0);
-    for (pallet, field, value) in [
-      ("Timestamp", "Now", timestamp),
-      ("Babe", "CurrentSlot", u64::from(slot)),
-    ] {
-      let key = [twox_128(pallet.as_bytes()), twox_128(field.as_bytes())].concat();
+  assert_eq!(epoch.duration, 600);
+  // One block before and one at the boundary. Empty slots are not fabricated blocks.
+  for (height, slot_number, session) in [(1, 1u64, 0u32), (2, 600, 0), (3, 601, 1)] {
+    let slot = Slot::from(slot_number);
+    let epoch_method = if session == 1 {
+      "BabeApi_next_epoch"
+    } else {
+      "BabeApi_current_epoch"
+    };
+    let selected = Epoch::decode_all(&mut &call(s, epoch_method, &[])[..]).unwrap();
+    assert_eq!(selected.epoch_index, u64::from(session));
+    assert_eq!(
+      *selected.start_slot,
+      match height {
+        1 => 0,
+        2 => 1,
+        _ => 601,
+      }
+    );
+    assert_eq!(selected.duration, epoch.duration);
+    let (index, pre) = pre_digest(&selected, slot);
+    let mut header = Header {
+      number: height,
+      parent_hash: parent.hash(),
+      state_root: Default::default(),
+      extrinsics_root: Default::default(),
+      digest: Default::default(),
+    };
+    header.digest.push(pre.clone());
+    let result = call(s, "Core_initialize_block", &header.encode());
+    assert_eq!(
+      ExtrinsicInclusionMode::decode_all(&mut &result[..]).unwrap(),
+      ExtrinsicInclusionMode::AllExtrinsics
+    );
+    let timestamp = u64::from(slot).checked_mul(cfg.slot_duration).unwrap();
+    let done = super::scheduling::replay_inherent_block(s, replay, &parent, timestamp, &call);
+    assert_eq!(done.digest.logs.first(), Some(&pre));
+    for state in [&mut *s, &mut *replay] {
+      let active = Epoch::decode_all(&mut &call(state, "BabeApi_current_epoch", &[])[..]).unwrap();
+      let mut expected = selected.clone();
+      if height == 1 {
+        expected.start_slot = slot;
+      }
+      assert_eq!(active, expected);
+      let session_key = [twox_128(b"Session"), twox_128(b"CurrentIndex")].concat();
+      let raw = state.execute_with(|| sp_io::storage::get(&session_key));
       assert_eq!(
-        state.execute_with(|| sp_io::storage::get(&key).unwrap().to_vec()),
-        value.encode()
+        raw
+          .map(|v| u32::decode_all(&mut &v[..]).unwrap())
+          .unwrap_or_default(),
+        session
       );
+      check_schedule(session, height, |method, args| call(state, method, args));
+      for (pallet, field, value) in [
+        ("Timestamp", "Now", timestamp),
+        ("Babe", "CurrentSlot", u64::from(slot)),
+      ] {
+        let key = [twox_128(pallet.as_bytes()), twox_128(field.as_bytes())].concat();
+        assert_eq!(
+          state.execute_with(|| sp_io::storage::get(&key).unwrap().to_vec()),
+          value.encode()
+        );
+      }
+      assert_eq!(queue(state), before);
     }
-    assert_eq!(queue(state), before);
+    println!("secondary VRF: height={height} slot={slot_number} author={index} timestamp={timestamp} epoch={session} replay root={:?}; 33 pages and MQC unchanged",done.state_root);
+    parent = done;
   }
-  println!("secondary VRF: first slot=1 author={index} timestamp={timestamp} epoch length={} replay root={:?}; 33 pages and MQC unchanged",epoch.duration,done.state_root);
 }
