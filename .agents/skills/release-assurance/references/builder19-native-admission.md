@@ -1,6 +1,14 @@
 # Builder19 Linux diagnostic producer: independent review packet
 
-**Disposition: ready for design review; not admissible for compilation.** Decision requested: can a separate, non-promoting producer candidate implement the obligations below, and what must change before its source-only capture? Do not sign off on the existing Script 02, fixture shims or a future ELF by accepting this packet. P29-03 remains NO-GO.
+**Disposition: separate source preparation recommended; no execution admitted.** P29-03 remains NO-GO.
+
+## Independent decision
+
+All three reviewers of the packet at `4f0bd694` recommended preparing a separate, non-promoting candidate. Run `p29-producer-packet-independent-decision` completed; its delivered report SHA-256 is `bc1cb9462c49f3222716170fa406a36a4d75ffdc69e277f9cee0e24e20d02c2c`. Three usable reviews do not imply that each independently verified every hash or journal record. This is a design recommendation, not authorization or evidence of an implementation.
+
+On separate instruction, deliver **source files and their digest for static review, then stop**. Include the offline launcher and allowed mounts, record writers and sealing authority, observer and independent verifier, and an inventory mapping each obligation to its source, branch condition, unit/parent, output and consumer. A missing entire host-link subtree must be detectable without a dangling start record. If expectations cannot be derived independently, narrow the stated coverage or refuse a complete receipt.
+
+Two specific checks remain for that review. The host inspection record is outside the job's writable area; it does not by itself protect mutable child journals. Specify who may create, change and seal those records; no tampering was observed. Also distinguish successful compiler-family probing, a cached decision, and an error fallback: cc-rs 1.2.58 `src/tool.rs:255–300` checks a path/argument cache and can select GNU by filename/default after detection fails. A GNU result alone does not establish a successful probe; keep this separate from the flag-support cache.
 
 ## What the two existing journals actually show
 
@@ -64,4 +72,4 @@ The public command **inside an independently admitted, isolated future candidate
 
 Its required inner invocation is the pinned Cargo executable with `build --frozen --release --bin chain-spec-builder --message-format=json` after `source-review` and `build-admission`. No `cargo install`, `chain-spec-builder --version`, `Create` or Script 04 call is part of it. Prior to submission for construction approval, use the candidate's mutually exclusive `--builder-source-only` path twice in fresh containers. Neither command was run to prepare this packet.
 
-**Do not run the provenance command on current sources.** At `ec1724a0`, Script 02 supplies no capture routes in `env -i`; the basis schema does not bind the diagnostic launcher/observer/verifier or actual immutable mounts. Its `finish` computes `complete` separately from `subject` and does not seal a diagnostic manifest. A fully pinned outer launch command cannot be given until those producer-owned files, image/mount contract and reviewed candidate digest exist. Independent review may accept the design for candidate preparation, request corrections, or defer. **It cannot grant a build on `1eef1dbd…`.** This gap is in the producer, not in the C/.S fixture. Stop here.
+**Do not run the provenance command on current sources.** At `ec1724a0`, Script 02 supplies no capture routes in `env -i`; the basis schema does not bind the diagnostic launcher/observer/verifier or actual immutable mounts. Its `finish` computes `complete` separately from `subject` and does not seal a diagnostic manifest. A fully pinned outer launch command cannot be given until those producer-owned files, image/mount contract and reviewed candidate digest exist. The design recommendation above cannot grant a build on `1eef1dbd…`. This gap is in the producer, not in the C/.S fixture. Stop here.
