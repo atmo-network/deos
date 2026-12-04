@@ -89,6 +89,18 @@ At basis `949af0e8…`, the locked Linux normal/build reverse tree selects regis
 
 Script 04's fixed `create --raw-storage --verify named-preset` route reads the selected runtime, attaches the preset and calls `chain_spec.as_json(true)`; it does not explicitly start a DNS resolver in the inspected Builder branch. That fact alone does not bound downstream execution of the selected guest and host functions. Keep the two binary-wire rows open pending a supported caller exclusion for this route or an applicable correction; a successful preset export alone would not prove either.
 
+## Registry source check: keccak, rand and crypto-bigint
+
+The final four exact registry rows in the historical join have three absent prerequisites and one open cryptographic caller question. The checks use the same locked Linux normal/build feature tree, the prepared target cfg and source files compared directly with their archive members. An in-range version remains in range; these observations are neither exceptions installed in a policy nor evidence of a repaired upstream release.
+
+| Package and advisory | Source check | Boundary |
+| --- | --- | --- |
+| keccak 0.1.4 / 2026-0012 | `src/lib.rs` guards the affected ARMv8 assembly module with both `target_arch = "aarch64"` and feature `asm`. The Builder **host** target is x86_64 Linux and keccak selects no features. | The backend is not selected. This is not a claim about a different host architecture or the runtime guest. |
+| rand 0.8.5 and 0.9.0 / 2026-0097 (two rows) | In both versions the thread-RNG reseed diagnostics call crate-local macros whose logger callbacks are compiled only with feature `log`. The selected feature set of **each** rand omits it. Sources: `src/lib.rs` and `src/rngs/{adapter/reseeding,reseeding}.rs` in 0.8.5 and 0.9.0 respectively. | The logger callback prerequisite is absent, not the thread RNG. Other crates using logging do not enable this per-package feature. |
+| crypto-bigint 0.5.2 / 2026-0387 | The version is below the patched range (≥0.7.6). The inverse tree reaches it only through elliptic-curve 0.13.8; both the direct route and the one via ecdsa 0.16.8 converge at k256 0.13.4, whose only direct parent is sp-core 43.0.0. In `sp-core/src/ecdsa.rs` the inspected k256 signing/recovery branch requires **no std**; the selected native `std,full_crypto` branch uses secp256k1. | Narrow backend exclusion only. Selection of k256 arithmetic does not establish a secret operand; the inspected branch does not prove complete absence either. Require an independent account of the selected native caller/operand scope or an applicable correction. Neither another binary's timing evidence nor the single saved Wasm supplies this. |
+
+Of the 28 selected registry alerts, 21 have a feature/target prerequisite absent in this source selection (5 zstd, 13 Hickory, 3 here). Seven still need a caller, correction or native-build disposition: the two Hickory wire cases, four zstd cases and crypto-bigint 0387. These totals describe the historical DB and do not replace fresh advisory coverage or independent source and artifact decisions.
+
 ## Reproduction
 
 In the read-only staged Builder19 crate, Cargo 1.94.1 `tree --locked --offline --target x86_64-unknown-linux-gnu -e normal,build --prefix none --format '{p}'` produced 585 distinct package identities. Repeating Script 02's `tree --locked --offline --edges features,normal,build --target x86_64-unknown-linux-gnu` matched the prepared feature tree byte for byte. Plain and feature tree SHA-256: `e269175313fae3ca1c214212d2792221bbfae5bc1c42a5c0e710fbb21c5de8e4` and `c2270700f593fcfd69de67fee543b7c4bd0d22951eb8c409c25eb2f3c301f044`.
