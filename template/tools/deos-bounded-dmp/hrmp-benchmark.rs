@@ -204,12 +204,17 @@ impl Fixture {
     Self::prepare_inner::<T>(accept, full, setup, None)
   }
 
-  pub(super) fn prepare_deposit<T: Config>(accept: bool, full: bool, paid: bool) -> Self
+  pub(super) fn prepare_deposit<T: Config>(
+    accept: bool,
+    full: bool,
+    paid: bool,
+    setup: DemandSetup,
+  ) -> Self
   where
     <T as frame_system::Config>::RuntimeOrigin: From<crate::Origin>,
   {
     let amounts = if paid { DEPOSITS } else { [0, 0] };
-    Self::prepare_inner::<T>(accept, full, DemandSetup::Original, Some(amounts))
+    Self::prepare_inner::<T>(accept, full, setup, Some(amounts))
   }
 
   pub(super) fn keep_account_witness<T: Config>() {

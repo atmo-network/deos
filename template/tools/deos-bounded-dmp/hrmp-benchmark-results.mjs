@@ -21,32 +21,40 @@ function metric(sample, key) {
 }
 const metrics = sample => metricKeys.map(key => metric(sample, key));
 const lookup = checkedRows(file);
+const limitSetups = ['limit_empty', 'limit_update', 'limit_append', 'limit_miss'];
+function byIndex(samples, start, count) {
+  const map = new Map();
+  for (const sample of samples) {
+    const s = sample.components[0]?.[1];
+    assert.deepEqual(sample.components, [['s', s]]);
+    assert(!map.has(s), 'duplicate categorical result');
+    map.set(s, sample);
+  }
+  assert.deepEqual([...map.keys()].sort((a, b) => a - b), Array.from({length: count}, (_, i) => start + i));
+  return map;
+}
 
-if (mode === 'deposit') {
+if (mode === 'deposit' || mode === 'deposit-limit') {
   const name = 'controlled_notification_deposit';
   assert.deepEqual(expected, [name]);
   const endpoints = ['open_last_slot', 'open_full', 'accept_last_slot', 'accept_full'];
-  const emit = (label, row, start) => {
-    const groups = samples => {
-      const byIndex = new Map();
-      for (const sample of samples) {
-        const s = sample.components[0]?.[1];
-        assert.deepEqual(sample.components, [['s', s]]);
-        assert(!byIndex.has(s), 'duplicate deposit endpoint');
-        byIndex.set(s, sample);
+  const combined = mode === 'deposit-limit';
+  const setups = combined ? limitSetups : ['original'];
+  const count = endpoints.length * setups.length;
+  const start = combined ? 8 : 0;
+  const emit = (label, row, first) => {
+    const db = byIndex(row.db_results, first, count);
+    const time = byIndex(row.time_results, first, count);
+    for (const [j, setup] of setups.entries()) {
+      for (const [i, endpoint] of endpoints.entries()) {
+        const index = first + j * endpoints.length + i;
+        console.log([label, ...(combined ? [setup] : []), endpoint, ...metrics(db.get(index)), metric(time.get(index), 'extrinsic_time')].join(','));
       }
-      assert.deepEqual([...byIndex.keys()].sort((a, b) => a - b), [start, start + 1, start + 2, start + 3]);
-      return byIndex;
-    };
-    const db = groups(row.db_results);
-    const time = groups(row.time_results);
-    for (const [i, endpoint] of endpoints.entries()) {
-      console.log([label, endpoint, ...metrics(db.get(start + i)), metric(time.get(start + i), 'extrinsic_time')].join(','));
     }
   };
-  console.log('deposit,endpoint,proof_bytes,reads,repeat_reads,writes,repeat_writes,uncalibrated_time_ns');
-  emit('zero', lookup.get(name), 0);
-  emit('paid', checkedRows(paidFile).get(name), 4);
+  console.log(`deposit,${combined ? 'setup,' : ''}endpoint,proof_bytes,reads,repeat_reads,writes,repeat_writes,uncalibrated_time_ns`);
+  emit('zero', lookup.get(name), start);
+  emit('paid', checkedRows(paidFile).get(name), start + count);
   process.exit(0);
 }
 const endpoints = expected.slice(0, 4);
@@ -62,22 +70,11 @@ for (const name of endpoints) {
 if (['whitelist', 'discovery-occupancy', 'discovery-limit'].includes(mode)) {
   const setups = ['original'];
   if (mode !== 'whitelist') setups.push('matched_empty', 'update', 'append');
-  if (mode === 'discovery-limit') setups.push('limit_empty', 'limit_update', 'limit_append', 'limit_miss');
+  if (mode === 'discovery-limit') setups.push(...limitSetups);
   const matrix = lookup.get('controlled_notification_whitelist');
-  const indices = Array.from({length: setups.length * 16}, (_, i) => i);
-  const byIndex = samples => {
-    const map = new Map();
-    for (const sample of samples) {
-      const s = sample.components[0]?.[1];
-      assert.deepEqual(sample.components, [['s', s]]);
-      assert(!map.has(s), 'duplicate categorical result');
-      map.set(s, sample);
-    }
-    assert.deepEqual([...map.keys()].sort((a, b) => a - b), indices);
-    return map;
-  };
-  byIndex(matrix.time_results); // Timing is not an attribution metric.
-  const samples = byIndex(matrix.db_results);
+  const count = setups.length * 16;
+  byIndex(matrix.time_results, 0, count); // Timing is not an attribution metric.
+  const samples = byIndex(matrix.db_results, 0, count);
   const labels = ['neither', 'discovery', 'fallback', 'both'];
   const prefix = setups.length === 1 ? [] : ['setup'];
   console.log([...prefix, 'endpoint', 'removed', 'proof_bytes', 'reads', 'repeat_reads', 'writes', 'repeat_writes'].join(','));

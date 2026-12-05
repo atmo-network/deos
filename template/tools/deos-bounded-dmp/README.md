@@ -364,6 +364,12 @@ The checker prints one compact proof increment and DB tuple per case, plus an un
 
 DMP refusal must preserve the original discovery bytes in every arm; the setup and verifier do not edit the queue directly. Compare the four whitelist masks separately at each matching HRMP endpoint and use the limit-empty arm as the width control. The saturated miss concerns only the best-effort discovery request, not the mandatory HRMP notice. These cases cover the configured **entry count** with child locations and a system peer, not the largest encodable locations, every state trie or the combined paid-deposit corner.
 
+## Deposits with discovery at capacity
+
+`check-hrmp-benchmarks.sh --deposit-limit BENCHMARK_WASM EXPECTED_SHA256` crosses the four discovery-limit setups with the paid and zero non-system deposits, at both DMP depths and both direct HRMP endpoints. Each arm uses the same auxiliary para IDs and page bodies. Native comparison checks the preimages outside discovery within each deposit setting and endpoint. The original `--deposit` mode still reproduces the no-auxiliary controls.
+
+The measured call excludes setup, including the sender reserve already present in the paid acceptance preimage. Both XCM keys are removed from the pre-read list, and both sovereign account keys remain eligible for recording. Compare paid and zero within each matched setup, then compare occupancy against its same-deposit empty control. Do not combine deltas from the separate system-peer and small-trie measurements. Samples in this diagnostic are not target-host RefTime or an upper bound on reachable location encodings.
+
 ## Remaining boundary
 
 Bind a state with the intended para and its actual head/code, and replay formation and notification checks through the exact Wasm. Caller/weight coverage and the same backing-to-pruning path on the registered candidate with actual parachain handoff remain open. No stock or Atmo relay compatibility, sustained service or calibrated Weight follows.

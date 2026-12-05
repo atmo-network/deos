@@ -73,8 +73,24 @@ fn non_system_reservation_and_rollback() {
     for accept in [false, true] {
       for full in [false, true] {
         with_profile(2002, paid, || {
-          Hrmp::verify_deposit_setup(accept, full, paid)
+          Hrmp::verify_deposit_setup(accept, full, paid, 0, || ())
         });
+        let mut matched = None;
+        for setup in 4..8 {
+          with_profile(2002, paid, || {
+            Hrmp::verify_deposit_setup(accept, full, paid, setup, || {
+              let current = without_discovery();
+              if let Some(expected) = &matched {
+                assert_eq!(
+                  expected, &current,
+                  "unmatched deposit setup {setup} outside discovery"
+                );
+              } else {
+                matched = Some(current);
+              }
+            });
+          });
+        }
       }
     }
   }
