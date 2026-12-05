@@ -44,22 +44,26 @@ fn with_profile(peer: u32, paid: bool, test: impl FnOnce()) {
 }
 
 fn verify(accept: bool, full: bool) {
-  let mut matched = None;
-  for setup in 0..4 {
-    with_profile(1033, false, || {
-      if setup == 0 {
-        Hrmp::verify_controlled_notification(accept, full).unwrap();
-      } else {
+  with_profile(1033, false, || {
+    Hrmp::verify_controlled_notification(accept, full).unwrap()
+  });
+  for shapes in [1..4, 4..8] {
+    let mut matched = None;
+    for setup in shapes {
+      with_profile(1033, false, || {
         Hrmp::verify_discovery_setup(accept, full, setup, || {
           let current = without_discovery();
           if let Some(expected) = &matched {
-            assert_eq!(expected, &current, "unmatched setup outside discovery");
+            assert_eq!(
+              expected, &current,
+              "unmatched setup {setup} outside discovery"
+            );
           } else {
             matched = Some(current);
           }
         });
-      }
-    });
+      });
+    }
   }
 }
 

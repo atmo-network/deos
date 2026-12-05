@@ -72,7 +72,7 @@
 +	}
 +	// Categorical diagnostic matrix, never a regression dimension for generated weights.
 +	#[benchmark(extra)]
-+	fn controlled_notification_whitelist(s: Linear<0, 63>) {
++	fn controlled_notification_whitelist(s: Linear<0, 127>) {
 +		let fixture = super::direct_notification::Fixture::prepare_with::<T>(s & 8 != 0, s & 4 != 0, super::direct_notification::DemandSetup::from_index(s / 16));
 +		super::direct_notification::select_whitelist(s & 3);
 +		let result;

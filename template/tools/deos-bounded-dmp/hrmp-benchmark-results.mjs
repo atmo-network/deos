@@ -59,8 +59,10 @@ for (const name of endpoints) {
   console.log(`verified ${row.pallet}::${name} (separate DB and time passes; not calibrated)`);
 }
 
-if (mode === 'whitelist' || mode === 'discovery-occupancy') {
-  const setups = mode === 'whitelist' ? ['original'] : ['original', 'matched_empty', 'update', 'append'];
+if (['whitelist', 'discovery-occupancy', 'discovery-limit'].includes(mode)) {
+  const setups = ['original'];
+  if (mode !== 'whitelist') setups.push('matched_empty', 'update', 'append');
+  if (mode === 'discovery-limit') setups.push('limit_empty', 'limit_update', 'limit_append', 'limit_miss');
   const matrix = lookup.get('controlled_notification_whitelist');
   const indices = Array.from({length: setups.length * 16}, (_, i) => i);
   const byIndex = samples => {

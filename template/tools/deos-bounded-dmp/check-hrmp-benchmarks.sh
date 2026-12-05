@@ -2,18 +2,19 @@
 set -euo pipefail
 
 usage() {
-  printf '%s\n' 'Usage: check-hrmp-benchmarks.sh [--whitelist|--discovery-occupancy|--deposit] BENCHMARK_WASM EXPECTED_SHA256' \
+  printf '%s\n' 'Usage: check-hrmp-benchmarks.sh [--whitelist|--discovery-occupancy|--discovery-limit|--deposit] BENCHMARK_WASM EXPECTED_SHA256' \
     'Verify the four extra HRMP cases in the separately built non-fast diagnostic relay Wasm.' \
     'Use the digest of the non-fast output from check-wasm-build.sh --hrmp-benchmarks.' \
     'Requires the verified frame-omni-bencher and Node. Builds temporary synthetic genesis from local_testnet.' \
     'Use --whitelist to compare discovery/version pre-reads in the same guest and genesis at each endpoint.' \
     'Use --discovery-occupancy for the original controls plus matched absent, update and append discovery states.' \
+    'Use --discovery-limit to include the 99/100-entry controls with a matched empty queue.' \
     'Use --deposit to compare paid and zero non-system deposits, with one uncalibrated timing sample per case.' \
     'Runs verification plus separate DB and timing passes. No production weights, node or network.'
 }
 case ${1:-} in -h|--help) usage; exit 0;; esac
 mode=endpoints
-case ${1:-} in --whitelist|--discovery-occupancy|--deposit) mode=${1#--}; shift;; esac
+case ${1:-} in --whitelist|--discovery-occupancy|--discovery-limit|--deposit) mode=${1#--}; shift;; esac
 [[ $# == 2 && -f $1 && $2 =~ ^[0-9a-f]{64}$ ]] || { usage >&2; exit 2; }
 profile=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 repo=$(cd "$profile/../../.." && pwd)
@@ -62,7 +63,12 @@ steps=2
 range=()
 if [[ $mode != endpoints ]]; then
   cases+=,controlled_notification_whitelist
-  if [[ $mode == whitelist ]]; then steps=16; range=(--high 15); else steps=64; fi
+  case "$mode" in
+    whitelist) steps=16;;
+    discovery-occupancy) steps=64;;
+    discovery-limit) steps=128;;
+  esac
+  range=(--high "$((steps - 1))")
 fi
 benchmark genesis-patch.json results.json --extrinsic "$cases" --steps "$steps" "${range[@]}" --repeat 1
 node "$profile/hrmp-benchmark-results.mjs" results.json "$pallet" "$cases" "$mode"

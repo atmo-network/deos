@@ -21,6 +21,8 @@ const ENDOWMENT: Balance = 10_000_000_000_000;
 pub(super) const DEPOSITS: [Balance; 2] = [700_000_000_000, 900_000_000_000];
 
 const OTHER: u32 = 2001;
+const AUX_START: u32 = 3000;
+const DISCOVERY_LIMIT: usize = 100;
 
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum DemandSetup {
@@ -28,6 +30,10 @@ pub(super) enum DemandSetup {
   MatchedEmpty,
   Update,
   Append,
+  LimitEmpty,
+  LimitUpdate,
+  LimitAppend,
+  LimitMiss,
 }
 
 impl DemandSetup {
@@ -37,15 +43,31 @@ impl DemandSetup {
       1 => Self::MatchedEmpty,
       2 => Self::Update,
       3 => Self::Append,
+      4 => Self::LimitEmpty,
+      5 => Self::LimitUpdate,
+      6 => Self::LimitAppend,
+      7 => Self::LimitMiss,
       _ => unreachable!("invalid benchmark category"),
     }
   }
 
-  fn first(self) -> Option<u32> {
+  fn auxiliary(self) -> core::ops::Range<u32> {
     match self {
-      Self::Original | Self::MatchedEmpty => None,
-      Self::Update => Some(DEST),
-      Self::Append => Some(OTHER),
+      Self::Original => 0..0,
+      Self::MatchedEmpty | Self::Update | Self::Append => OTHER..OTHER + 1,
+      _ => AUX_START..AUX_START + DISCOVERY_LIMIT as u32,
+    }
+  }
+
+  fn prior(self) -> Vec<u32> {
+    let first = AUX_START..AUX_START + DISCOVERY_LIMIT as u32 - 1;
+    match self {
+      Self::Original | Self::MatchedEmpty | Self::LimitEmpty => vec![],
+      Self::Update => vec![DEST],
+      Self::Append => vec![OTHER],
+      Self::LimitUpdate => first.chain([DEST]).collect(),
+      Self::LimitAppend => first.collect(),
+      Self::LimitMiss => self.auxiliary().collect(),
     }
   }
 
@@ -56,11 +78,12 @@ impl DemandSetup {
         count,
       )
     };
-    let mut expected = Vec::new();
-    if let Some(first) = self.first() {
-      expected.push(entry(first, if committed && first == DEST { 2 } else { 1 }));
-    }
-    if committed && self.first() != Some(DEST) {
+    let prior = self.prior();
+    let mut expected: Vec<_> = prior
+      .iter()
+      .map(|&id| entry(id, if committed && id == DEST { 2 } else { 1 }))
+      .collect();
+    if committed && expected.len() < DISCOVERY_LIMIT && !prior.contains(&DEST) {
       expected.push(entry(DEST, 1));
     }
     let raw = unhashed::get_raw(&storage_prefix(b"XcmPallet", b"VersionDiscoveryQueue"));
@@ -216,13 +239,13 @@ impl Fixture {
     } else {
       PEER
     };
-    let other = (setup != DemandSetup::Original).then_some(OTHER);
+    let auxiliary = setup.auxiliary();
     let funding = if amounts.is_some() {
       ENDOWMENT.unique_saturated_into()
     } else {
       T::Currency::minimum_balance()
     };
-    for id in [DEST, peer].into_iter().chain(other) {
+    for id in [DEST, peer].into_iter().chain(auxiliary.clone()) {
       register_parachain_with_balance::<T>(id.into(), funding);
       assert_eq!(dmp::Pallet::<T>::dmq_length(id.into()), 0);
     }
@@ -235,7 +258,7 @@ impl Fixture {
     );
     for (para, expected) in [(DEST, None), (peer, Some(version))]
       .into_iter()
-      .chain(other.map(|id| (id, None)))
+      .chain(auxiliary.clone().map(|id| (id, None)))
     {
       let location = VersionedLocation::from(Location::new(0, [Parachain(para)]));
       let key = [
@@ -277,25 +300,26 @@ impl Fixture {
       assert_eq!(bytes, &Vec::<HrmpChannelId>::new().encode());
     }
     DemandSetup::Original.check(false);
-    // Keep the same tags, pages and MQCs in all three matched arms. Only wrapping a
-    // topic for one unknown destination through the actual HRMP sender creates demand.
-    if other.is_some() {
-      for id in [DEST, OTHER] {
-        if setup.first() == Some(id) {
-          Hrmp::<T>::send_to_para(
-            "discovery fixture",
-            &config,
-            id.into(),
-            Hrmp::<T>::wrap_notification(|| Xcm(vec![SetTopic([0; 32])])),
-          )
-          .unwrap();
-        } else {
-          dmp::Pallet::<T>::queue_downward_message(&config, id.into(), topic(0)).unwrap();
-        }
+    // All matched arms enqueue the same topic at every destination. Only the messages
+    // taking the real version-wrap path create demand. Sending to DEST last allows the
+    // 100-entry update arm to locate its existing entry at the final position.
+    let matched = !auxiliary.is_empty();
+    let prior = setup.prior();
+    for id in auxiliary.chain(matched.then_some(DEST)) {
+      if prior.contains(&id) {
+        Hrmp::<T>::send_to_para(
+          "discovery fixture",
+          &config,
+          id.into(),
+          Hrmp::<T>::wrap_notification(|| Xcm(vec![SetTopic([0; 32])])),
+        )
+        .unwrap();
+      } else {
+        dmp::Pallet::<T>::queue_downward_message(&config, id.into(), topic(0)).unwrap();
       }
     }
     setup.check(false);
-    for i in u8::from(other.is_some())..if full { 33 } else { 32 } {
+    for i in u8::from(matched)..if full { 33 } else { 32 } {
       dmp::Pallet::<T>::queue_downward_message(&config, DEST.into(), topic(i)).unwrap();
     }
     Self {
@@ -407,7 +431,7 @@ impl Fixture {
     } else {
       vec![]
     };
-    let other = (self.setup != DemandSetup::Original).then(|| (OTHER.into(), vec![topic(0)]));
+    let other = self.setup.auxiliary().map(|id| (id.into(), vec![topic(0)]));
     for (para, bodies) in [(ParaId::from(DEST), controlled), (self.peer().into(), peer)]
       .into_iter()
       .chain(other)

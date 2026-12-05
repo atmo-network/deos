@@ -351,6 +351,19 @@ The recording boundary includes the decoded pallet call and its transaction, not
 
 The checker prints one compact proof increment and DB tuple per case, plus an uncalibrated timing observation. Use one internal repeat: FRAME initializes the whitelist once per benchmark API call and does not restore it after each iteration. Use separate invocations to repeat the comparison, so each starts with the original list and verifies both removals. Compare paid to zero only at the same endpoint. The acceptance contrast includes the sender reserve already present in the paid prestate; rollback's zero committed writes do not remove execution and witness work. This comparison does not account for populated discovery, other account conditions, or target-host calibration.
 
+## Discovery at the 100-entry bound
+
+`check-hrmp-benchmarks.sh --discovery-limit BENCHMARK_WASM EXPECTED_SHA256` preserves the first 64 categories and adds 64. Each new group uses the same 100 unknown-version auxiliary paras (3000 through 3099) and the same tag-zero pages, with the original 32/33 DMP depths at para 2000. It varies only whether those pages pass through the version wrapper or enter DMP as already encoded bytes. The native test checks that all enumerable main-trie entries other than discovery match within the group before dispatch.
+
+| Setup | Discovery before dispatch | After successful open or acceptance |
+| --- | --- | --- |
+| Limit empty | Key absent | One entry for 2000. |
+| Update at limit | 99 auxiliary entries, then 2000 | The final counter becomes two; no change in width. |
+| Append at last slot | 99 auxiliary entries, no 2000 | One entry for 2000 becomes the 100th. |
+| Miss at limit | 100 auxiliary entries, no 2000 | Identical discovery bytes. HRMP still queues its mandatory notice when DMP has room. |
+
+DMP refusal must preserve the original discovery bytes in every arm; the setup and verifier do not edit the queue directly. Compare the four whitelist masks separately at each matching HRMP endpoint and use the limit-empty arm as the width control. The saturated miss concerns only the best-effort discovery request, not the mandatory HRMP notice. These cases cover the configured **entry count** with child locations and a system peer, not the largest encodable locations, every state trie or the combined paid-deposit corner.
+
 ## Remaining boundary
 
 Bind a state with the intended para and its actual head/code, and replay formation and notification checks through the exact Wasm. Caller/weight coverage and the same backing-to-pruning path on the registered candidate with actual parachain handoff remain open. No stock or Atmo relay compatibility, sustained service or calibrated Weight follows.
