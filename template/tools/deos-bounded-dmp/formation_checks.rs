@@ -957,40 +957,90 @@ fn bidirectional_system_open_needs_two_slots_at_the_controlled_para() {
 #[test]
 fn forced_replacement_restores_the_original_request_on_notification_refusal() {
   use frame_support::assert_noop;
-  use polkadot_runtime_parachains::hrmp::{Error, HrmpChannels};
+  use polkadot_primitives::AccountId;
+  use polkadot_runtime_parachains::hrmp::{Error, HrmpChannels, HrmpOpenChannelRequests};
+  use rococo_runtime::Balances;
+  use sp_runtime::traits::AccountIdConversion;
 
-  run(|| {
-    assert_ok!(Hrmp::init_open_channel(DEST.into(), PEER.into(), 2, 64));
-    let force =
-      || Hrmp::force_open_hrmp_channel(RuntimeOrigin::root(), DEST.into(), PEER.into(), 8, 1024);
-    fill_to(DEPTH);
-    let controlled = snapshot();
-    let peer = destination_snapshot(PEER);
-    // Cancellation and the replacement notification to PEER precede the full DEST refusal.
-    assert_noop!(force(), Error::<Runtime>::NotificationNotQueued);
-    assert_eq!(snapshot(), controlled);
-    assert_eq!(destination_snapshot(PEER), peer);
+  const SENDER_DEPOSIT: u128 = 700_000_000_000;
+  const RECIPIENT_DEPOSIT: u128 = 900_000_000_000;
+  let account = |id| -> AccountId { Id::from(id).into_account_truncating() };
+  for (recipient, paid) in [(PEER, false), (2002u32, true)] {
+    sp_io::TestExternalities::default().execute_with(|| {
+      let ids = [DEST, recipient];
+      prepare_relay(&ids, &ids);
+      if paid {
+        configuration::ActiveConfig::<Runtime>::mutate(|cfg| {
+          cfg.hrmp_sender_deposit = SENDER_DEPOSIT;
+          cfg.hrmp_recipient_deposit = RECIPIENT_DEPOSIT;
+        });
+        for id in ids {
+          assert_ok!(Balances::force_set_balance(
+            RuntimeOrigin::root(),
+            account(id).into(),
+            10_000_000_000_000,
+          ));
+        }
+      }
+      let id = HrmpChannelId {
+        sender: DEST.into(),
+        recipient: recipient.into(),
+      };
+      let reserves = || ids.map(|id| Balances::reserved_balance(account(id)));
+      assert_ok!(Hrmp::init_open_channel(id.sender, id.recipient, 2, 64));
+      let request = HrmpOpenChannelRequests::<Runtime>::get(&id)
+        .unwrap()
+        .encode();
+      let before_reserves = if paid { [SENDER_DEPOSIT, 0] } else { [0, 0] };
+      assert_eq!(reserves(), before_reserves);
+      let force =
+        || Hrmp::force_open_hrmp_channel(RuntimeOrigin::root(), id.sender, id.recipient, 8, 1024);
 
-    free_one();
-    assert_append(&Notification::Accept.body(), || force().is_ok());
-    assert_notices(
-      PEER,
-      peer,
-      &[HrmpNewChannelOpenRequest {
-        sender: DEST,
-        max_capacity: 8,
-        max_message_size: 1024,
-      }],
-    );
-    assert_ok!(Hrmp::force_process_hrmp_open(RuntimeOrigin::root(), 1));
-    let channel = HrmpChannels::<Runtime>::get(HrmpChannelId {
-      sender: DEST.into(),
-      recipient: PEER.into(),
-    })
-    .unwrap();
-    assert_eq!((channel.max_message_size, channel.max_capacity), (1024, 8));
-    assert_noop!(force(), Error::<Runtime>::OpenHrmpChannelAlreadyExists);
-  });
+      fill_to(DEPTH);
+      let controlled = snapshot();
+      let peer = destination_snapshot(recipient);
+      // The cancellation and new open notice precede the late refusal at DEST.
+      assert_noop!(force(), Error::<Runtime>::NotificationNotQueued);
+      assert_eq!(
+        HrmpOpenChannelRequests::<Runtime>::get(&id)
+          .unwrap()
+          .encode(),
+        request
+      );
+      assert_eq!(reserves(), before_reserves);
+      assert_eq!(snapshot(), controlled);
+      assert_eq!(destination_snapshot(recipient), peer);
+
+      free_one();
+      let controlled = snapshot();
+      assert_ok!(force());
+      assert_notices(DEST, controlled, &[HrmpChannelAccepted { recipient }]);
+      assert_notices(
+        recipient,
+        peer,
+        &[HrmpNewChannelOpenRequest {
+          sender: DEST,
+          max_capacity: 8,
+          max_message_size: 1024,
+        }],
+      );
+      let after_reserves = if paid {
+        [SENDER_DEPOSIT, RECIPIENT_DEPOSIT]
+      } else {
+        [0, 0]
+      };
+      assert_eq!(reserves(), after_reserves);
+      assert_ok!(Hrmp::force_process_hrmp_open(RuntimeOrigin::root(), 1));
+      let channel = HrmpChannels::<Runtime>::get(&id).unwrap();
+      assert_eq!((channel.max_message_size, channel.max_capacity), (1024, 8));
+      assert_eq!(
+        [channel.sender_deposit, channel.recipient_deposit],
+        after_reserves
+      );
+      assert_eq!(reserves(), after_reserves);
+      assert_noop!(force(), Error::<Runtime>::OpenHrmpChannelAlreadyExists);
+    });
+  }
 }
 
 #[test]
