@@ -112,6 +112,10 @@ fn main() {
       | "compound"
       | "direct-open"
       | "direct-accept"
+      | "deposit-open"
+      | "deposit-accept"
+      | "zero-open"
+      | "zero-accept"
       | "signed-size"
   );
   let depth = match arm {

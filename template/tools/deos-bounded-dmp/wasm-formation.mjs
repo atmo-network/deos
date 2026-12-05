@@ -8,7 +8,8 @@ const guest = '0x' + fs.readFileSync(wasm).toString('hex');
 const arms = [['last-slot', 2000, 33], ['full', 2000, 34], ['other-destination', 2001, 34]];
 const peers = Array.from({length: 34}, (_, i) => 1000 + i);
 const replacement = action === 'prepare-replacement';
-const direct = action === 'prepare-direct';
+const deposit = action === 'prepare-deposit';
+const direct = action === 'prepare-direct' || deposit;
 const discovery = action === 'prepare-discovery' || replacement || direct;
 if (action === 'prepare' || action === 'prepare-body' || discovery) {
   const base = load('origin');
@@ -26,6 +27,17 @@ if (action === 'prepare' || action === 'prepare-body' || discovery) {
   assert.equal(g.patch.paras, undefined);
   assert.equal(g.patch.hrmp, undefined);
   const ids = [2000, 2001, ...peers];
+  if (deposit) {
+    // Diagnostic genesis only. These are not new reference network deposit settings.
+    assert.equal(cfg.hrmp_sender_deposit, 0);
+    assert.equal(cfg.hrmp_recipient_deposit, 0);
+    ids.push(2002);
+    // SS58 encodings of the SCALE sovereign accounts ("para" + LE id, zero-padded).
+    g.patch.balances.balances.push(
+      ['5Ec4AhPUwPeyTFyuhGuBbD224mY85LKLMSqSSo33JYWCazU4', 10_000_000_000_000],
+      ['5Ec4AhPVLdmLVVqXLXrdyaJAG2rxN4BaYsH5i1NAV8a93XWr', 10_000_000_000_000],
+    );
+  }
   if (action !== 'prepare') {
     // For discovery, preopen notices generate demand at both ends; use safe V5 at initialization.
     assert.equal(g.patch.xcmPallet, undefined);
@@ -51,7 +63,31 @@ if (action === 'prepare' || action === 'prepare-body' || discovery) {
     g.patch.paras.paras[0][1].parachain = name === 'scheduled-33';
     g.patch.hrmp = {preopenHrmpChannels: channels};
     fs.writeFileSync(`${work}/${name}.json`, JSON.stringify(base), {flag: 'wx'});
+    if (deposit) {
+      // The paid arm differs from the non-system zero control only in these two settings.
+      cfg.hrmp_sender_deposit = 700_000_000_000;
+      cfg.hrmp_recipient_deposit = 900_000_000_000;
+      fs.writeFileSync(`${work}/paid.json`, JSON.stringify(base), {flag: 'wx'});
+    }
   }
+} else if (action === 'verify-deposit') {
+  const keys = ['hrmp_sender_deposit', 'hrmp_recipient_deposit'];
+  const zeroInput = load('scheduled-33'), paidInput = load('paid');
+  const config = spec => spec.genesis.runtimeGenesis.patch.configuration.config;
+  keys.forEach((key, i) => {
+    assert.equal(config(paidInput)[key], [700_000_000_000, 900_000_000_000][i]);
+    assert.equal(config(zeroInput)[key], 0);
+    config(paidInput)[key] = 0;
+  });
+  assert.deepEqual(paidInput, zeroInput);
+  const a = load('scheduled-33.raw').genesis.raw, b = load('paid.raw').genesis.raw;
+  assert.deepEqual(b.childrenDefault, a.childrenDefault);
+  assert.deepEqual(Object.keys(b.top).sort(), Object.keys(a.top).sort());
+  assert.equal(a.top['0x3a636f6465'], guest);
+  // Configuration::ActiveConfig is the only changed raw storage row.
+  const changed = Object.keys(a.top).filter(k => a.top[k] !== b.top[k]);
+  assert.deepEqual(changed, ['0x06de3d8a54d27e44a9d5ce189618f22db4b49d95320d9021994c850f25b8e385']);
+  console.log('paid and zero non-system genesis differ only in Configuration::ActiveConfig');
 } else if (action === 'verify') {
   // SCALE layouts from polkadot-runtime-parachains 30.0.0: one page per message, u64 page index.
   const dmp = '0x63f78c98723ddc9073523ef3beefda0c';

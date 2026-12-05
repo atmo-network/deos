@@ -120,8 +120,17 @@ pub(super) fn check(
     "compound" => Some(replacement::Case::Compound),
     "direct-open" => Some(replacement::Case::DirectOpen),
     "direct-accept" => Some(replacement::Case::DirectAccept),
+    "deposit-open" => Some(replacement::Case::DepositOpen(true)),
+    "deposit-accept" => Some(replacement::Case::DepositAccept(true)),
+    "zero-open" => Some(replacement::Case::DepositOpen(false)),
+    "zero-accept" => Some(replacement::Case::DepositAccept(false)),
     _ => None,
   };
+  let accounts = manager.filter(|case| case.deposit()).map(|case| {
+    let expected = replacement::deposit_genesis(case, s);
+    assert_eq!(replacement::deposit_genesis(case, replay), expected);
+    expected
+  });
   let mut recovered = None;
   let cfg = BabeConfiguration::decode_all(&mut &call(s, "BabeApi_configuration", &[])[..]).unwrap();
   let epoch = Epoch::decode_all(&mut &call(s, "BabeApi_current_epoch", &[])[..]).unwrap();
@@ -316,6 +325,9 @@ pub(super) fn check(
           &mqc,
           &call,
         );
+        if let Some(baseline) = &accounts {
+          replacement::check_deposits(case, state, height, baseline);
+        }
         if case.direct() && height >= 8 {
           if recovered.is_none() {
             recovered = Some((pages.clone(), mqc.clone()));

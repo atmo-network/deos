@@ -276,6 +276,17 @@ After inclusion frees two slots in block 6, the identical inner call must succee
 
 In each sequence the block 7 notification creates one discovery entry but no subscription yet. The preopens leave discovery demand for other destinations even though their versions are known after genesis. The checker retains their ordered entries and query rows. Block 8 initialization consumes the new entry for 2000 and appends `SubscribeVersion` for ID 8; the duplicate HRMP call must not create another notice or discovery entry. Block 9 retains the exact 33 messages and MQC from block 8. This checks local registration and the inactive query row, not a received version response or delivery to an executing parachain.
 
+## Exact guest: non-system notification deposits
+
+`check-wasm-body.sh --deposit CANDIDATE_WASM` runs the same nine-block open/accept sequences with para 2002 instead of system para 1033. Both test parachains are non-system and both sovereign accounts are endowed at genesis. The two raw genesis exports differ only in `Configuration::ActiveConfig`: the paid arm sets sender/recipient deposits to 700,000,000,000 and 900,000,000,000 base units, respectively; the comparison arm leaves both zero. The test verifies both complete SCALE account rows after each authored and replayed block, in addition to the request, notices and discovery state.
+
+| Paid case | Before release | Successful retry and later behavior |
+| --- | --- | --- |
+| Open 2002 → 2000 | Full-queue refusals leave both accounts at their genesis state. | The sender's free balance decreases by its deposit and the reserve increases by the same amount. A duplicate does not reserve again. Block 9 cancellation releases the full reserve and restores the original account row. |
+| Accept 2000 → 2002 | Setup reserves the sender deposit at 2000. Full-queue acceptance refusal keeps it and leaves 2002 unchanged. | The recipient at 2002 reserves its own deposit. Duplicate acceptance and refused cancellation leave both reserves intact. |
+
+Both zero-deposit paths leave the two account rows unchanged. All deposits are diagnostic inputs, not launch parameters. The Rococo-local preset sets both to zero; the pinned runtime also has Root setters that schedule configuration updates, rather than immediately mutating active values. This run exercises genesis configuration only, not a scheduled update or an unfunded sovereign. There is no channel installation or Weight measurement in this test.
+
 ## Declared Weight of direct HRMP calls
 
 In each `--direct` sequence the host queries `TransactionPaymentApi_query_info` before the block 5 refusal and block 7 success. The query takes a bare extrinsic containing the inner HRMP call, not the signed manager wrapper. It must leave the initialized state root unchanged and return the same Normal-class declaration in both states. The bare extrinsic is never applied; its zero partial fee says nothing about authorization or cost.
