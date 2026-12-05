@@ -34,14 +34,15 @@ function byIndex(samples, start, count) {
   return map;
 }
 
-const depositStarts = new Map([['deposit', 0], ['deposit-limit', 8], ['deposit-width', 40]]);
+const timingCanary = mode === 'deposit-timing-canary';
+const depositStarts = new Map([['deposit', 0], ['deposit-limit', 8], ['deposit-width', 40], ['deposit-timing-canary', 40]]);
 if (depositStarts.has(mode)) {
   const name = 'controlled_notification_deposit';
   assert.deepEqual(expected, [name]);
   const endpoints = ['open_last_slot', 'open_full', 'accept_last_slot', 'accept_full'];
   const start = depositStarts.get(mode);
   const combined = start !== 0;
-  const setups = mode === 'deposit-width'
+  const setups = start === 40
     ? limitSetups.map(name => name.replace(/^limit_/, 'wide_'))
     : combined ? limitSetups : ['original'];
   const count = endpoints.length * setups.length;
@@ -51,11 +52,21 @@ if (depositStarts.has(mode)) {
     for (const [j, setup] of setups.entries()) {
       for (const [i, endpoint] of endpoints.entries()) {
         const index = first + j * endpoints.length + i;
-        console.log([label, ...(combined ? [setup] : []), endpoint, ...metrics(db.get(index)), metric(time.get(index), 'extrinsic_time')].join(','));
+        const dbMetrics = metrics(db.get(index));
+        const elapsed = metric(time.get(index), 'extrinsic_time');
+        const detail = [];
+        if (timingCanary) {
+          const timeProof = metric(time.get(index), 'proof_size');
+          assert(dbMetrics[0] > 0, 'DB proof recording must remain active');
+          assert.equal(timeProof, 0, 'timing pass contains recorded proof');
+          assert(elapsed > 0, 'nonpositive extrinsic time');
+          detail.push(timeProof);
+        }
+        console.log([label, ...(combined ? [setup] : []), endpoint, ...dbMetrics, elapsed, ...detail].join(','));
       }
     }
   };
-  console.log(`deposit,${combined ? 'setup,' : ''}endpoint,proof_bytes,reads,repeat_reads,writes,repeat_writes,uncalibrated_time_ns`);
+  console.log(`deposit,${combined ? 'setup,' : ''}endpoint,proof_bytes,reads,repeat_reads,writes,repeat_writes,uncalibrated_time_ns${timingCanary ? ',timing_proof_bytes' : ''}`);
   emit('zero', lookup.get(name), start);
   emit('paid', checkedRows(paidFile).get(name), start + count);
   process.exit(0);

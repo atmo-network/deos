@@ -378,6 +378,12 @@ On the pinned fresh relay, the normal discovery writers record only child locati
 
 The measured call excludes setup, including the sender reserve already present in the paid acceptance preimage. Both XCM keys are removed from the pre-read list, and both sovereign account keys remain eligible for recording. Compare paid and zero within each matched setup, then compare occupancy against its same-deposit empty control. Do not combine deltas from the separate system-peer and small-trie measurements. Samples in this diagnostic are not target-host RefTime or an upper bound on reachable location encodings.
 
+## Timing collector canary
+
+`check-hrmp-benchmarks.sh --deposit-timing-canary BENCHMARK_WASM EXPECTED_SHA256` runs the same 32 wide-ID cases with compiled, pooled copy-on-write Wasm and switches off proof recording **only** on the timing pass. The checker requires positive proof increments from the independent tracked DB pass, zero proof bytes from the timing pass and positive elapsed times. Compare its proof and DB columns against `--deposit-width` on the same guest. Timing is still a diagnostic: the printed nanoseconds are neither a release Weight nor a measurement of full extrinsic or block execution.
+
+Each invocation uses `--repeat 1 --min-duration 0` so strict whitelist setup applies once per call. Repeat with fresh invocations; the pinned CLI's deprecated `--external-repeat` is not a repetition strategy. Target-host, clock, run-health, repeat/holdout and measurement/transfer policies belong to [reference-host Weight calibration](../../../docs/deos/actors-performance-assurance.specification.en.md#18-reference-host-weight-calibration).
+
 ## Remaining boundary
 
 Bind a state with the intended para and its actual head/code, and replay formation and notification checks through the exact Wasm. Caller/weight coverage and the same backing-to-pruning path on the registered candidate with actual parachain handoff remain open. No stock or Atmo relay compatibility, sustained service or calibrated Weight follows.

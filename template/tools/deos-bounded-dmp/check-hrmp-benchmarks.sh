@@ -2,7 +2,7 @@
 set -euo pipefail
 
 usage() {
-  printf '%s\n' 'Usage: check-hrmp-benchmarks.sh [--whitelist|--discovery-occupancy|--discovery-limit|--deposit|--deposit-limit|--deposit-width] BENCHMARK_WASM EXPECTED_SHA256' \
+  printf '%s\n' 'Usage: check-hrmp-benchmarks.sh [--whitelist|--discovery-occupancy|--discovery-limit|--deposit|--deposit-limit|--deposit-width|--deposit-timing-canary] BENCHMARK_WASM EXPECTED_SHA256' \
     'Verify the four extra HRMP cases in the separately built non-fast diagnostic relay Wasm.' \
     'Use the digest of the non-fast output from check-wasm-build.sh --hrmp-benchmarks.' \
     'Requires the verified frame-omni-bencher and Node. Builds temporary synthetic genesis from local_testnet.' \
@@ -12,11 +12,12 @@ usage() {
     'Use --deposit to compare paid and zero non-system deposits, with one uncalibrated timing sample per case.' \
     'Use --deposit-limit to cross both deposit settings with the four discovery-limit setups.' \
     'Use --deposit-width for the matched maximum-width child-ID setups.' \
+    'Use --deposit-timing-canary to check recorder-free timing and separate proof/DB capture for those cases.' \
     'Runs verification plus separate DB and timing passes. No production weights, node or network.'
 }
 case ${1:-} in -h|--help) usage; exit 0;; esac
 mode=endpoints
-case ${1:-} in --whitelist|--discovery-occupancy|--discovery-limit|--deposit|--deposit-limit|--deposit-width) mode=${1#--}; shift;; esac
+case ${1:-} in --whitelist|--discovery-occupancy|--discovery-limit|--deposit|--deposit-limit|--deposit-width|--deposit-timing-canary) mode=${1#--}; shift;; esac
 [[ $# == 2 && -f $1 && $2 =~ ^[0-9a-f]{64}$ ]] || { usage >&2; exit 2; }
 profile=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 repo=$(cd "$profile/../../.." && pwd)
@@ -58,10 +59,14 @@ JS
   case "$mode" in
     deposit) start=0 steps=4;;
     deposit-limit) start=8 steps=16;;
-    deposit-width) start=40 steps=16;;
+    deposit-width|deposit-timing-canary) start=40 steps=16;;
   esac
-  benchmark zero.json zero-results.json --extrinsic "$cases" --steps "$steps" --low "$start" --high "$((start + steps - 1))" --repeat 1
-  benchmark paid.json paid-results.json --extrinsic "$cases" --steps "$steps" --low "$((start + steps))" --high "$((start + 2 * steps - 1))" --repeat 1
+  flags=()
+  if [[ $mode == deposit-timing-canary ]]; then
+    flags=(--disable-proof-recording --wasm-execution compiled --wasm-instantiation-strategy pooling-copy-on-write)
+  fi
+  benchmark zero.json zero-results.json --extrinsic "$cases" --steps "$steps" --low "$start" --high "$((start + steps - 1))" --repeat 1 "${flags[@]}"
+  benchmark paid.json paid-results.json --extrinsic "$cases" --steps "$steps" --low "$((start + steps))" --high "$((start + 2 * steps - 1))" --repeat 1 "${flags[@]}"
   node "$profile/hrmp-benchmark-results.mjs" zero-results.json "$pallet" "$cases" "$mode" paid-results.json
   exit
 fi
