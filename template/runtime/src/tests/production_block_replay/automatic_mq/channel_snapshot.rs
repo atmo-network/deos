@@ -130,6 +130,115 @@ fn funded_genesis(
 }
 
 #[test]
+fn rolling_context_handoff_services_previous_parent_and_sibling_once() {
+  use polkadot_sdk::pallet_message_queue::Event;
+
+  let signer = polkadot_sdk::sp_keyring::Sr25519Keyring::Alice.pair();
+  let bob = polkadot_sdk::sp_keyring::Sr25519Keyring::Bob.to_account_id();
+  let para = ParaId::from(1000u32);
+  let sibling_origin = AggregateMessageOrigin::Sibling(para);
+  let amount = 10_000 * crate::EXISTENTIAL_DEPOSIT;
+  let outbound = |number: u8| {
+    let (mut topic, mut program) = paid_transfer(amount, &bob);
+    topic[4] = number;
+    let Some(SetTopic(tag)) = program.0.last_mut() else {
+      panic!("expected a sibling message topic");
+    };
+    *tag = topic;
+    (topic, VersionedXcm::from(program).encode())
+  };
+  let (_, sample) = outbound(1);
+  // Use only the diagnostic cold-ingress allowance. MQ service remains unmodified.
+  let (mut state, _) = funded_genesis(&signer, para, 2 * amount, &sample);
+  let mut header = parent_header_for(state.clone(), &[], 0);
+  let mut queues = RelayQueues::default();
+  let mut previous = None;
+  let mut balance =
+    TestExternalities::new(state.clone()).execute_with(|| Balances::free_balance(&bob));
+
+  for number in 1..=3u32 {
+    let new = (number < 3).then(|| (dmp(number), outbound(number.try_into().unwrap())));
+    let data = context_with_messages(
+      &header,
+      number,
+      new.iter().map(|(message, _)| message.clone()).collect(),
+      new.as_ref().map(|(_, (_, body))| body.as_slice()),
+      &mut queues,
+      &[],
+    );
+    let authored = author_complete_block_after_with_context(
+      state,
+      &[],
+      &header,
+      number,
+      UserDemand::ActorOnly,
+      &signer,
+      0,
+      &BTreeMap::new(),
+      &[],
+      data,
+    );
+    assert_complete_block_replays_with_aura(&authored);
+    balance = TestExternalities::new(authored.post_state.clone()).execute_with(|| {
+      let mut processed = Vec::new();
+      for record in System::events() {
+        match record.event {
+          RuntimeEvent::MessageQueue(Event::Processed {
+            id,
+            origin,
+            success,
+            ..
+          }) => {
+            assert!(success);
+            processed.push((origin, id.0));
+          }
+          RuntimeEvent::MessageQueue(
+            Event::OverweightEnqueued { .. } | Event::ProcessingFailed { .. },
+          ) => {
+            panic!("authenticated small message failed automatic service");
+          }
+          _ => (),
+        }
+      }
+      let after = Balances::free_balance(&bob);
+      if let Some((parent, sibling)) = previous {
+        assert_eq!(processed.len(), 2);
+        assert!(processed.contains(&(AggregateMessageOrigin::Parent, parent)));
+        assert!(processed.contains(&(sibling_origin.clone(), sibling)));
+        assert!(after > balance && after - balance <= amount);
+      } else {
+        assert!(processed.is_empty());
+        assert_eq!(after, balance);
+      }
+      let (dmp_len, xcmp_len) = new.as_ref().map_or((0, 0), |(message, (_, body))| {
+        (message.msg.len() as u64, body.len() as u64)
+      });
+      for (origin, bytes) in [
+        (AggregateMessageOrigin::Parent, dmp_len),
+        (sibling_origin.clone(), xcmp_len),
+      ] {
+        let pending = crate::MessageQueue::footprint(origin);
+        assert_eq!(pending.ready_pages, u32::from(new.is_some()));
+        assert_eq!(pending.storage.count, u64::from(new.is_some()));
+        assert_eq!(pending.storage.size, bytes);
+      }
+      assert_eq!(
+        parachain_system::LastDmqMqcHead::<Runtime>::get().head(),
+        queues.downward.head()
+      );
+      assert_eq!(
+        parachain_system::LastHrmpMqcHeads::<Runtime>::get()[&para].head(),
+        queues.horizontal.head()
+      );
+      after
+    });
+    previous = new.map(|(parent, (topic, _))| (id(&parent), topic));
+    header = authored.block.header;
+    state = authored.post_state;
+  }
+}
+
+#[test]
 fn relay_channel_snapshot_varies_independently_of_inbound_messages() {
   let signer = polkadot_sdk::sp_keyring::Sr25519Keyring::Alice.pair();
   let bob = polkadot_sdk::sp_keyring::Sr25519Keyring::Bob.to_account_id();

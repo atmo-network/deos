@@ -511,8 +511,10 @@ fn runtime_typed_storage_key_widths_cover_empty_actor_prefix_proofs() {
       "typed_key_catalogue all_owners={} actor_owners={actor_key_owners} actor_key_maximum={actor_key_maximum} domain=compiled_schema_not_raw_state",
       owners.len(),
     );
-    // The selected SDK adds the per-pool fee key; denied administration does not remove its schema.
-    assert_eq!(owners.len(), 240);
+    assert_eq!(owners.len(), 242);
+    assert_eq!(owners["Governance::ExpiryArrivalReservations"], 32);
+    assert_eq!(owners["Governance::ProposalMaturityReservedAt"], 32 + 2 * (16 + 4));
+    // Denied administration does not remove the SDK per-pool fee key from the schema.
     assert_eq!(
       owners["AssetConversion::PoolFees"],
       32 + 16 + <crate::Runtime as polkadot_sdk::pallet_asset_conversion::Config>::PoolId::max_encoded_len()
