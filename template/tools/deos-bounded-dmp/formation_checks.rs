@@ -578,6 +578,97 @@ fn version_discovery_hook_does_not_register_an_undelivered_subscription() {
 }
 
 #[test]
+fn request_processing_keeps_unconfirmed_requests_from_other_senders() {
+  use frame_support::assert_noop;
+  use polkadot_runtime_parachains::hrmp::{
+    Error, HrmpChannels, HrmpOpenChannelRequestCount, HrmpOpenChannelRequests,
+    HrmpOpenChannelRequestsList,
+  };
+
+  const OTHER: u32 = 2001;
+  let ids = [DEST, PEER, OTHER];
+  sp_io::TestExternalities::default().execute_with(|| {
+    prepare_relay(&ids, &ids);
+    configuration::ActiveConfig::<Runtime>::mutate(|cfg| {
+      cfg.hrmp_max_parachain_inbound_channels = 1;
+      cfg.hrmp_max_parachain_outbound_channels = 1;
+    });
+    let requests = [PEER, OTHER].map(|id| HrmpChannelId {
+      sender: id.into(),
+      recipient: DEST.into(),
+    });
+    for channel in &requests {
+      assert_ok!(Hrmp::init_open_channel(
+        channel.sender,
+        channel.recipient,
+        8,
+        1024
+      ));
+      assert_eq!(
+        HrmpOpenChannelRequestCount::<Runtime>::get(channel.sender),
+        1
+      );
+    }
+    assert_eq!(HrmpOpenChannelRequestsList::<Runtime>::get(), requests);
+    assert_ok!(Hrmp::accept_open_channel(DEST.into(), PEER.into()));
+    let pending = HrmpOpenChannelRequests::<Runtime>::get(&requests[1]).unwrap();
+    assert!(!pending.confirmed);
+
+    let histories = ids.map(destination_snapshot);
+    assert_noop!(
+      Hrmp::force_process_hrmp_open(RuntimeOrigin::root(), 1),
+      Error::<Runtime>::WrongWitness
+    );
+    assert_ok!(Hrmp::force_process_hrmp_open(RuntimeOrigin::root(), 2));
+    assert!(HrmpChannels::<Runtime>::contains_key(&requests[0]));
+    assert!(!HrmpOpenChannelRequests::<Runtime>::contains_key(
+      &requests[0]
+    ));
+    assert_eq!(
+      HrmpOpenChannelRequestCount::<Runtime>::get(requests[0].sender),
+      0
+    );
+
+    // Reuse the handler called by session rotation at the manager entrypoint,
+    // where the count is checked explicitly. A scan is not an expiry policy.
+    assert_ok!(Hrmp::force_process_hrmp_open(RuntimeOrigin::root(), 1));
+    assert_eq!(
+      HrmpOpenChannelRequestsList::<Runtime>::get(),
+      vec![requests[1].clone()]
+    );
+    assert_eq!(
+      HrmpOpenChannelRequests::<Runtime>::get(&requests[1])
+        .unwrap()
+        .encode(),
+      pending.encode()
+    );
+    assert_eq!(
+      HrmpOpenChannelRequestCount::<Runtime>::get(requests[1].sender),
+      1
+    );
+    assert_noop!(
+      Hrmp::hrmp_cancel_open_request(
+        RuntimeOrigin::from(origin::Origin::Parachain(DEST.into())),
+        requests[1].clone(),
+        0,
+      ),
+      Error::<Runtime>::WrongWitness
+    );
+    assert_ok!(Hrmp::hrmp_cancel_open_request(
+      RuntimeOrigin::from(origin::Origin::Parachain(DEST.into())),
+      requests[1].clone(),
+      1,
+    ));
+    assert!(HrmpOpenChannelRequestsList::<Runtime>::get().is_empty());
+    assert_eq!(
+      HrmpOpenChannelRequestCount::<Runtime>::get(requests[1].sender),
+      0
+    );
+    assert_eq!(ids.map(destination_snapshot), histories);
+  });
+}
+
+#[test]
 fn original_request_list_is_recorded_on_open_even_when_not_queued() {
   use polkadot_primitives::AccountId;
   use polkadot_runtime_parachains::hrmp::{
