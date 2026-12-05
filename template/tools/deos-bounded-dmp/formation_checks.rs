@@ -24,43 +24,48 @@ fn run(test: impl FnOnce()) {
 
 fn run_with_known_versions(known: &[u32], test: impl FnOnce()) {
   sp_io::TestExternalities::default().execute_with(|| {
-    System::set_block_number(1);
-    let mut cfg = configuration::ActiveConfig::<Runtime>::get();
-    // Looser host cap: the positive and negative endpoints must use the profile check.
-    cfg.max_downward_message_size = 1 << 20;
-    cfg.hrmp_max_parachain_inbound_channels = 4;
-    cfg.hrmp_max_parachain_outbound_channels = 4;
-    cfg.hrmp_channel_max_capacity = 8;
-    cfg.hrmp_channel_max_message_size = 65536;
-    cfg.hrmp_channel_max_total_size = 8192;
-    configuration::ActiveConfig::<Runtime>::put(cfg);
-    paras::GenesisConfig::<Runtime> {
-      paras: [DEST, PEER]
-        .into_iter()
-        .map(|n| {
-          (
-            n.into(),
-            paras::ParaGenesisArgs {
-              genesis_head: HeadData(vec![1]),
-              validation_code: ValidationCode(vec![1]),
-              para_kind: paras::ParaKind::Parathread,
-            },
-          )
-        })
-        .collect(),
-      ..Default::default()
-    }
-    .build();
-    for &n in known {
-      assert_ok!(XcmPallet::force_xcm_version(
-        RuntimeOrigin::root(),
-        Box::new(Location::new(0, [Parachain(n)])),
-        xcm::latest::VERSION
-      ));
-    }
-    assert_eq!(snapshot(), (vec![], Hash::default()));
+    prepare_relay(&[DEST, PEER], known);
     test();
   });
+}
+
+fn prepare_relay(ids: &[u32], known: &[u32]) {
+  System::set_block_number(1);
+  let mut cfg = configuration::ActiveConfig::<Runtime>::get();
+  // Looser host cap: the positive and negative endpoints must use the profile check.
+  cfg.max_downward_message_size = 1 << 20;
+  cfg.hrmp_max_parachain_inbound_channels = 4;
+  cfg.hrmp_max_parachain_outbound_channels = 4;
+  cfg.hrmp_channel_max_capacity = 8;
+  cfg.hrmp_channel_max_message_size = 65536;
+  cfg.hrmp_channel_max_total_size = 8192;
+  configuration::ActiveConfig::<Runtime>::put(cfg);
+  paras::GenesisConfig::<Runtime> {
+    paras: ids
+      .iter()
+      .copied()
+      .map(|n| {
+        (
+          n.into(),
+          paras::ParaGenesisArgs {
+            genesis_head: HeadData(vec![1]),
+            validation_code: ValidationCode(vec![1]),
+            para_kind: paras::ParaKind::Parathread,
+          },
+        )
+      })
+      .collect(),
+    ..Default::default()
+  }
+  .build();
+  for &n in known {
+    assert_ok!(XcmPallet::force_xcm_version(
+      RuntimeOrigin::root(),
+      Box::new(Location::new(0, [Parachain(n)])),
+      xcm::latest::VERSION
+    ));
+  }
+  assert_eq!(snapshot(), (vec![], Hash::default()));
 }
 
 type QueueSnapshot = (Vec<(u32, Vec<u8>)>, Hash);
@@ -572,6 +577,132 @@ fn version_discovery_hook_does_not_register_an_undelivered_subscription() {
   });
 }
 
+#[test]
+fn original_request_list_is_recorded_on_open_even_when_not_queued() {
+  use polkadot_primitives::AccountId;
+  use polkadot_runtime_parachains::hrmp::{
+    Error, HrmpOpenChannelRequests, HrmpOpenChannelRequestsList,
+  };
+  use rococo_runtime::Balances;
+  use sp_runtime::traits::AccountIdConversion;
+
+  const NON_SYSTEM_PEER: u32 = 2002;
+  const BACKGROUND: usize = 63;
+  const DEPOSIT: u128 = 700_000_000_000;
+  let account = |id: Id| -> AccountId { id.into_account_truncating() };
+  let key = HrmpOpenChannelRequestsList::<Runtime>::hashed_key();
+  let aux: Vec<_> = (3_000..3_000 + BACKGROUND as u32 + 1).collect();
+  let ids: Vec<_> = [DEST, NON_SYSTEM_PEER]
+    .into_iter()
+    .chain(aux.iter().copied())
+    .collect();
+
+  for accept in [false, true] {
+    for full in [false, true] {
+      let mut state =
+        sp_io::TestExternalities::new_with_state_version(Default::default(), StateVersion::V1);
+      let (prior, channel) = state.execute_with(|| {
+        prepare_relay(&ids, &ids);
+        configuration::ActiveConfig::<Runtime>::mutate(|cfg| {
+          cfg.hrmp_sender_deposit = DEPOSIT;
+          cfg.hrmp_recipient_deposit = DEPOSIT;
+        });
+        for &id in &ids {
+          assert_ok!(Balances::force_set_balance(
+            RuntimeOrigin::root(),
+            account(id.into()).into(),
+            10_000_000_000_000
+          ));
+        }
+        let background = BACKGROUND - usize::from(accept);
+        let mut prior = Vec::new();
+        for pair in aux.windows(2).take(background) {
+          let pair = HrmpChannelId {
+            sender: pair[0].into(),
+            recipient: pair[1].into(),
+          };
+          assert_ok!(Hrmp::init_open_channel(
+            pair.sender,
+            pair.recipient,
+            8,
+            1024
+          ));
+          prior.push(pair);
+        }
+        let mut channel = HrmpChannelId {
+          sender: NON_SYSTEM_PEER.into(),
+          recipient: DEST.into(),
+        };
+        if accept {
+          std::mem::swap(&mut channel.sender, &mut channel.recipient);
+          assert_ok!(Hrmp::init_open_channel(
+            channel.sender,
+            channel.recipient,
+            8,
+            1024
+          ));
+          prior.push(channel.clone());
+        }
+        assert_eq!(prior.len(), BACKGROUND);
+        let encoded = prior.encode();
+        assert_eq!(encoded.len(), 505);
+        assert_eq!(&sp_io::storage::get(&key).unwrap()[..], encoded);
+        fill_to(DEPTH - usize::from(!full));
+        (prior, channel)
+      });
+      state.commit_all().unwrap();
+
+      let encoded = prior.encode();
+      let actor = account(NON_SYSTEM_PEER.into());
+      let (root, reserved) = state.execute_with(|| {
+        (
+          sp_io::storage::root(StateVersion::V1),
+          Balances::reserved_balance(&actor),
+        )
+      });
+      // Nothing in the measured span explicitly reads the list or computes the new root.
+      // A fresh raw proof over committed V1 state retains the original external value.
+      let (result, proof) = state.execute_and_prove(|| {
+        if accept {
+          Hrmp::accept_open_channel(channel.recipient, channel.sender)
+        } else {
+          Hrmp::init_open_channel(channel.sender, channel.recipient, 8, 1024)
+        }
+      });
+      assert_eq!(
+        proof
+          .iter_nodes()
+          .filter(|node| node.as_slice() == encoded)
+          .count(),
+        usize::from(!accept),
+        "original request-list value: accept={accept}, full={full}"
+      );
+
+      state.execute_with(|| {
+        let mut expected = prior;
+        if full {
+          assert_eq!(result, Err(Error::<Runtime>::NotificationNotQueued.into()));
+          assert_eq!(sp_io::storage::root(StateVersion::V1), root);
+          assert_eq!(Balances::reserved_balance(&actor), reserved);
+        } else {
+          assert_ok!(result);
+          if !accept {
+            expected.push(channel.clone());
+            assert_eq!(expected.encoded_size(), 514);
+          }
+          assert_eq!(Balances::reserved_balance(&actor), reserved + DEPOSIT);
+        }
+        assert_eq!(&sp_io::storage::get(&key).unwrap()[..], expected.encode());
+        let request = HrmpOpenChannelRequests::<Runtime>::get(&channel);
+        assert_eq!(request.is_some(), accept || !full);
+        if let Some(request) = request {
+          assert_eq!(request.confirmed, accept && !full);
+        }
+      });
+    }
+  }
+}
+
 // Unlike a dispatched call, these cross-pallet entrypoints have no outer dispatch rollback.
 // With the destination version unknown, wrapping itself writes to XCM version discovery.
 #[test]
@@ -587,12 +718,16 @@ fn direct_hrmp_helpers_rollback_unknown_version_discovery_and_retry() {
         Notification::Accept => Hrmp::accept_open_channel(PEER.into(), DEST.into()),
         Notification::Close => unreachable!(),
       };
-      let discovery = frame_support::storage::storage_prefix(b"XcmPallet", b"VersionDiscoveryQueue");
+      let discovery =
+        frame_support::storage::storage_prefix(b"XcmPallet", b"VersionDiscoveryQueue");
       assert!(sp_io::storage::get(&discovery).is_none());
       fill_to(DEPTH);
       assert_refusal(|| {
         let result = send();
-        assert_eq!(result, Err(HrmpError::<Runtime>::NotificationNotQueued.into()));
+        assert_eq!(
+          result,
+          Err(HrmpError::<Runtime>::NotificationNotQueued.into())
+        );
         result.is_ok()
       });
       assert!(sp_io::storage::get(&discovery).is_none());

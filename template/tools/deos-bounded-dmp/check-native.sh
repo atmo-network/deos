@@ -26,7 +26,7 @@ if ((bench)); then
   count=5
 else
   flags=()
-  count=10
+  count=11
 fi
 log="$work/tests.log"
 cargo +1.94.1 test --locked --offline "${flags[@]}" --test bounded_dmp -- --test-threads=1 >"$log" 2>&1 || { tail -80 "$log" >&2; exit 1; }
