@@ -3,7 +3,7 @@
 @@ -152,0 +153,2 @@
 +#[path = "direct_notification.rs"]
 +mod direct_notification;
-@@ -155,0 +158,78 @@
+@@ -155,0 +158,99 @@
 +	// Use the generated setup/record/verify implementation, without measuring the native host.
 +	#[cfg(feature = "std")]
 +	impl<T: Config> Pallet<T> where <T as frame_system::Config>::RuntimeOrigin: From<crate::Origin> {
@@ -75,6 +75,27 @@
 +	fn controlled_notification_whitelist(s: Linear<0, 63>) {
 +		let fixture = super::direct_notification::Fixture::prepare_with::<T>(s & 8 != 0, s & 4 != 0, super::direct_notification::DemandSetup::from_index(s / 16));
 +		super::direct_notification::select_whitelist(s & 3);
++		let result;
++		#[block]
++		{
++			result = fixture.dispatch::<T>();
++		}
++		fixture.verify::<T>(result);
++	}
++
++	#[cfg(feature = "std")]
++	impl<T: Config> Pallet<T> where <T as frame_system::Config>::RuntimeOrigin: From<crate::Origin> {
++		pub fn verify_deposit_setup(accept: bool, full: bool, paid: bool) {
++			let f = super::direct_notification::Fixture::prepare_deposit::<T>(accept, full, paid);
++			f.verify::<T>(f.dispatch::<T>());
++		}
++	}
++
++	// Match component 0..3 to the zero genesis, and 4..7 to the nonzero genesis.
++	#[benchmark(extra)]
++	fn controlled_notification_deposit(s: Linear<0, 7>) {
++		let fixture = super::direct_notification::Fixture::prepare_deposit::<T>(s & 2 != 0, s & 1 != 0, s & 4 != 0);
++		super::direct_notification::Fixture::keep_account_witness::<T>();
 +		let result;
 +		#[block]
 +		{

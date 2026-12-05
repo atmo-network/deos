@@ -2,14 +2,52 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 
-const [file, pallet, cases, mode] = process.argv.slice(2);
-const rows = JSON.parse(fs.readFileSync(file));
+const [file, pallet, cases, mode, paidFile] = process.argv.slice(2);
 const expected = cases.split(',');
-assert.deepEqual(rows.map(r => r.benchmark).sort(), [...expected].sort());
-const lookup = new Map(rows.map(r => [r.benchmark, r]));
-for (const row of rows) {
-  assert.equal(row.pallet, pallet);
-  assert.equal(row.instance, 'Hrmp');
+function checkedRows(input) {
+  const rows = JSON.parse(fs.readFileSync(input));
+  assert.deepEqual(rows.map(r => r.benchmark).sort(), [...expected].sort());
+  for (const row of rows) {
+    assert.equal(row.pallet, pallet);
+    assert.equal(row.instance, 'Hrmp');
+  }
+  return new Map(rows.map(r => [r.benchmark, r]));
+}
+const metricKeys = ['proof_size', 'reads', 'repeat_reads', 'writes', 'repeat_writes'];
+function metric(sample, key) {
+  const x = sample[key];
+  assert(Number.isSafeInteger(x) && x >= 0, key);
+  return x;
+}
+const metrics = sample => metricKeys.map(key => metric(sample, key));
+const lookup = checkedRows(file);
+
+if (mode === 'deposit') {
+  const name = 'controlled_notification_deposit';
+  assert.deepEqual(expected, [name]);
+  const endpoints = ['open_last_slot', 'open_full', 'accept_last_slot', 'accept_full'];
+  const emit = (label, row, start) => {
+    const groups = samples => {
+      const byIndex = new Map();
+      for (const sample of samples) {
+        const s = sample.components[0]?.[1];
+        assert.deepEqual(sample.components, [['s', s]]);
+        assert(!byIndex.has(s), 'duplicate deposit endpoint');
+        byIndex.set(s, sample);
+      }
+      assert.deepEqual([...byIndex.keys()].sort((a, b) => a - b), [start, start + 1, start + 2, start + 3]);
+      return byIndex;
+    };
+    const db = groups(row.db_results);
+    const time = groups(row.time_results);
+    for (const [i, endpoint] of endpoints.entries()) {
+      console.log([label, endpoint, ...metrics(db.get(start + i)), metric(time.get(start + i), 'extrinsic_time')].join(','));
+    }
+  };
+  console.log('deposit,endpoint,proof_bytes,reads,repeat_reads,writes,repeat_writes,uncalibrated_time_ns');
+  emit('zero', lookup.get(name), 0);
+  emit('paid', checkedRows(paidFile).get(name), 4);
+  process.exit(0);
 }
 const endpoints = expected.slice(0, 4);
 for (const name of endpoints) {
@@ -38,11 +76,6 @@ if (mode === 'whitelist' || mode === 'discovery-occupancy') {
   };
   byIndex(matrix.time_results); // Timing is not an attribution metric.
   const samples = byIndex(matrix.db_results);
-  const metrics = sample => ['proof_size', 'reads', 'repeat_reads', 'writes', 'repeat_writes'].map(key => {
-    const x = sample[key];
-    assert(Number.isSafeInteger(x) && x >= 0, key);
-    return x;
-  });
   const labels = ['neither', 'discovery', 'fallback', 'both'];
   const prefix = setups.length === 1 ? [] : ['setup'];
   console.log([...prefix, 'endpoint', 'removed', 'proof_bytes', 'reads', 'repeat_reads', 'writes', 'repeat_writes'].join(','));

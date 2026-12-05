@@ -17,26 +17,36 @@ fn without_discovery() -> Vec<(Vec<u8>, Vec<u8>)> {
   entries
 }
 
+fn with_profile(peer: u32, paid: bool, test: impl FnOnce()) {
+  sp_io::TestExternalities::default().execute_with(|| {
+    let mut cfg = configuration::ActiveConfig::<Runtime>::get();
+    // Leave the stock depth threshold (64) strictly above both controlled states.
+    cfg.max_downward_message_size = 512 * 1024;
+    cfg.hrmp_max_parachain_inbound_channels = 4;
+    cfg.hrmp_max_parachain_outbound_channels = 4;
+    cfg.hrmp_channel_max_capacity = 8;
+    cfg.hrmp_channel_max_message_size = 65536;
+    cfg.hrmp_channel_max_total_size = 8192;
+    if paid {
+      cfg.hrmp_sender_deposit = 700_000_000_000;
+      cfg.hrmp_recipient_deposit = 900_000_000_000;
+    }
+    configuration::ActiveConfig::<Runtime>::put(cfg);
+    XcmPallet::force_default_xcm_version(RuntimeOrigin::root(), Some(VERSION)).unwrap();
+    XcmPallet::force_xcm_version(
+      RuntimeOrigin::root(),
+      Box::new(Location::new(0, [Parachain(peer)])),
+      VERSION,
+    )
+    .unwrap();
+    test();
+  });
+}
+
 fn verify(accept: bool, full: bool) {
   let mut matched = None;
   for setup in 0..4 {
-    sp_io::TestExternalities::default().execute_with(|| {
-      let mut cfg = configuration::ActiveConfig::<Runtime>::get();
-      // Leave the stock depth threshold (64) strictly above both controlled states.
-      cfg.max_downward_message_size = 512 * 1024;
-      cfg.hrmp_max_parachain_inbound_channels = 4;
-      cfg.hrmp_max_parachain_outbound_channels = 4;
-      cfg.hrmp_channel_max_capacity = 8;
-      cfg.hrmp_channel_max_message_size = 65536;
-      cfg.hrmp_channel_max_total_size = 8192;
-      configuration::ActiveConfig::<Runtime>::put(cfg);
-      XcmPallet::force_default_xcm_version(RuntimeOrigin::root(), Some(VERSION)).unwrap();
-      XcmPallet::force_xcm_version(
-        RuntimeOrigin::root(),
-        Box::new(Location::new(0, [Parachain(1033)])),
-        VERSION,
-      )
-      .unwrap();
+    with_profile(1033, false, || {
       if setup == 0 {
         Hrmp::verify_controlled_notification(accept, full).unwrap();
       } else {
@@ -50,6 +60,19 @@ fn verify(accept: bool, full: bool) {
         });
       }
     });
+  }
+}
+
+#[test]
+fn non_system_reservation_and_rollback() {
+  for paid in [false, true] {
+    for accept in [false, true] {
+      for full in [false, true] {
+        with_profile(2002, paid, || {
+          Hrmp::verify_deposit_setup(accept, full, paid)
+        });
+      }
+    }
   }
 }
 

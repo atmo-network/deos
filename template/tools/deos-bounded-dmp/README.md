@@ -343,6 +343,14 @@ The printed proof bytes are the recorder's increment during dispatch, not the si
 
 Setup sends the first topic to both destinations. For the selected unknown destination it uses the pallet's actual HRMP version wrapper and notification sender; the other topic enters DMP already encoded. The matched empty arm enqueues both encoded topics without requesting a version. No setup writes a discovery row directly. Verification compares exact SCALE bytes (including presence) against the expected entries after success or refusal, and checks all three queues and MQCs. The native control compares all enumerable main-trie key/value pairs except the discovery key across the three matched setups before dispatch. One prior entry is not the configured maximum; these samples do not price a production path.
 
+## Measuring the non-system deposit contrast
+
+`check-hrmp-benchmarks.sh --deposit BENCHMARK_WASM EXPECTED_SHA256` uses one benchmark guest for two inputs differing only in the two HRMP deposit settings. In both, para 2000 has an unknown XCM version, para 2002 has known V5, and both sovereign accounts are funded by benchmark setup. Each four-case group covers open and accept at one free slot and at full depth. Acceptance starts with a real request and the corresponding sender reserve, if nonzero.
+
+The recording boundary includes the decoded pallet call and its transaction, not funding, request preparation or postcondition reads. The fixture keeps both sovereign account keys out of the whitelist and excludes discovery and fallback from the pre-read list in both arms. After refusal it requires exact original account rows; after success it verifies the free/reserved split on the actor's account and the unchanged counterpart. Queue, MQC and request checks remain in force.
+
+The checker prints one compact proof increment and DB tuple per case, plus an uncalibrated timing observation. Use one internal repeat: FRAME initializes the whitelist once per benchmark API call and does not restore it after each iteration. Use separate invocations to repeat the comparison, so each starts with the original list and verifies both removals. Compare paid to zero only at the same endpoint. The acceptance contrast includes the sender reserve already present in the paid prestate; rollback's zero committed writes do not remove execution and witness work. This comparison does not account for populated discovery, other account conditions, or target-host calibration.
+
 ## Remaining boundary
 
 Bind a state with the intended para and its actual head/code, and replay formation and notification checks through the exact Wasm. Caller/weight coverage and the same backing-to-pruning path on the registered candidate with actual parachain handoff remain open. No stock or Atmo relay compatibility, sustained service or calibrated Weight follows.
