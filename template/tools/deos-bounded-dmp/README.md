@@ -364,6 +364,12 @@ The checker prints one compact proof increment and DB tuple per case, plus an un
 
 DMP refusal must preserve the original discovery bytes in every arm; the setup and verifier do not edit the queue directly. Compare the four whitelist masks separately at each matching HRMP endpoint and use the limit-empty arm as the width control. The saturated miss concerns only the best-effort discovery request, not the mandatory HRMP notice. These cases cover the configured **entry count** with child locations and a system peer, not the largest encodable locations, every state trie or the combined paid-deposit corner.
 
+## Maximum encoded discovery width
+
+`check-wasm-formation.sh --discovery-width ORDINARY_WASM` runs the pinned ordinary guest's genesis builder on two synthetic states. Both contain the same 102 maximum-width child IDs and para 2000 with one-byte fixture heads/code. Fifty disjoint preopens produce exactly 100 ordered V5 discovery entries. A 51st preopen leaves the discovery bytes unchanged and still produces its two DMP notices. The verifier checks exact discovery bytes at the storage key, every page and range, and absence of DMP for para 2000.
+
+On the pinned fresh relay, the normal discovery writers record only child locations. The full queue above is **1,302 raw SCALE bytes**, not a trie proof size, production weight or registration receipt. This control uses the ordinary guest, not the benchmark artifact; it does not measure HRMP with those wider preimages.
+
 ## Deposits with discovery at capacity
 
 `check-hrmp-benchmarks.sh --deposit-limit BENCHMARK_WASM EXPECTED_SHA256` crosses the four discovery-limit setups with the paid and zero non-system deposits, at both DMP depths and both direct HRMP endpoints. Each arm uses the same auxiliary para IDs and page bodies. Native comparison checks the preimages outside discovery within each deposit setting and endpoint. The original `--deposit` mode still reproduces the no-auxiliary controls.

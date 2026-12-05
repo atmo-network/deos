@@ -11,7 +11,38 @@ const replacement = action === 'prepare-replacement';
 const deposit = action === 'prepare-deposit';
 const direct = action === 'prepare-direct' || deposit;
 const discovery = action === 'prepare-discovery' || replacement || direct;
-if (action === 'prepare' || action === 'prepare-body' || discovery) {
+const widthArms = [['discovery-limit', 50], ['discovery-over-limit', 51]];
+const wideId = i => 0xffff_ffff - 101 + i;
+const wideIds = Array.from({length: 102}, (_, i) => wideId(i));
+const width = action === 'prepare-discovery-width';
+
+// SCALE layouts from polkadot-runtime-parachains 30.0.0: one page per message, u64 page index.
+function verifyPages(top, expected, lengths, name) {
+  const dmp = '0x63f78c98723ddc9073523ef3beefda0c';
+  const page = dmp + '34d894ec6fadffc214525dde845b9027';
+  const meta = dmp + '7f844f1b092b14ba86a0f98c46129443';
+  for (const [key, value] of Object.entries(top)) {
+    if (key.startsWith(page)) {
+      const suffix = Buffer.from(key.slice(page.length), 'hex');
+      assert.equal(suffix.length, 36); // Blake2_128Concat(u32), Twox64Concat(u64)
+      const slot = suffix.readUInt32LE(16) + '/' + suffix.readBigUInt64LE(28);
+      assert.equal(value, expected.get(slot), name + ' page ' + slot);
+      expected.delete(slot);
+    } else if (key.startsWith(meta)) {
+      const suffix = Buffer.from(key.slice(meta.length), 'hex');
+      assert.equal(suffix.length, 12);
+      const id = suffix.readUInt32LE(8), bounds = Buffer.from(value.slice(2), 'hex');
+      assert.equal(bounds.length, 16);
+      assert.equal(bounds.readBigUInt64LE(), 0n);
+      assert.equal(Number(bounds.readBigUInt64LE(8)), lengths.get(id));
+      lengths.delete(id);
+    }
+  }
+  assert.equal(expected.size, 0);
+  assert.equal(lengths.size, 0);
+}
+
+if (action === 'prepare' || action === 'prepare-body' || discovery || width) {
   const base = load('origin');
   assert.equal(base.id, 'rococo_local_testnet');
   const g = base.genesis.runtimeGenesis;
@@ -26,7 +57,7 @@ if (action === 'prepare' || action === 'prepare-body' || discovery) {
   cfg.hrmp_max_parachain_outbound_channels = 34;
   assert.equal(g.patch.paras, undefined);
   assert.equal(g.patch.hrmp, undefined);
-  const ids = [2000, 2001, ...peers];
+  const ids = width ? [2000, ...wideIds] : [2000, 2001, ...peers];
   if (deposit) {
     // Diagnostic genesis only. These are not new reference network deposit settings.
     assert.equal(cfg.hrmp_sender_deposit, 0);
@@ -41,8 +72,8 @@ if (action === 'prepare' || action === 'prepare-body' || discovery) {
   if (action !== 'prepare') {
     // For discovery, preopen notices generate demand at both ends; use safe V5 at initialization.
     assert.equal(g.patch.xcmPallet, undefined);
-    g.patch.xcmPallet = {safeXcmVersion: discovery ? 5 : null, supportedVersion:
-      (direct ? ids.filter(id => id !== 2000) : replacement ? [2000, 1033] : discovery ? [] : ids).map(id => [{parents: 0, interior: {X1: [{Parachain: id}]}}, 5])};
+    g.patch.xcmPallet = {safeXcmVersion: discovery || width ? 5 : null, supportedVersion:
+      (direct ? ids.filter(id => id !== 2000) : replacement ? [2000, 1033] : discovery || width ? [] : ids).map(id => [{parents: 0, interior: {X1: [{Parachain: id}]}}, 5])};
   }
   g.patch.paras = {paras: ids.map(id => [id, {
     genesis_head: '0x01', validation_code: '0x01', parachain: false,
@@ -58,6 +89,9 @@ if (action === 'prepare' || action === 'prepare-body' || discovery) {
     else cases.unshift(['empty', []]);
   }
   if (replacement || direct) cases = cases.filter(([name]) => name === 'scheduled-33');
+  if (width) cases = widthArms.map(([name, count]) => [
+    name, Array.from({length: count}, (_, i) => [wideId(2*i), wideId(2*i+1), 8, 65536]),
+  ]);
   for (const [name, channels] of cases) {
     // The full-queue inclusion control differs from discovery-33 only by para 2000's genesis kind.
     g.patch.paras.paras[0][1].parachain = name === 'scheduled-33';
@@ -88,11 +122,35 @@ if (action === 'prepare' || action === 'prepare-body' || discovery) {
   const changed = Object.keys(a.top).filter(k => a.top[k] !== b.top[k]);
   assert.deepEqual(changed, ['0x06de3d8a54d27e44a9d5ce189618f22db4b49d95320d9021994c850f25b8e385']);
   console.log('paid and zero non-system genesis differ only in Configuration::ActiveConfig');
+} else if (action === 'verify-discovery-width') {
+  const discoveryKey = '0x1405f2411d0af5a7ff397e7c9dc68d194a222ba0333561192e474c59ed8e30e1';
+  const compactId = id => {
+    const b = Buffer.alloc(5);
+    b[0] = 3; // SCALE big-integer mode, four following bytes.
+    b.writeUInt32LE(id, 1);
+    return b.toString('hex');
+  };
+  const entry = id => '05000100' + compactId(id) + '01000000';
+  const entries = Array.from({length: 50}, (_, i) => entry(wideId(2*i+1)) + entry(wideId(2*i)));
+  const expectedDemand = '0x9101' + entries.join(''); // Compact(100)
+  assert.equal((expectedDemand.length - 2) / 2, 1_302);
+  for (const [name, count] of widthArms) {
+    const {top, childrenDefault} = load(name + '.raw').genesis.raw;
+    assert.deepEqual(childrenDefault, {});
+    assert.equal(top['0x3a636f6465'], guest);
+    assert.equal(top[discoveryKey], expectedDemand, name + ' ordered discovery bytes');
+    const pages = new Map(), lengths = new Map();
+    for (let i = 0; i < count; i++) {
+      const sender = wideId(2*i), peer = wideId(2*i+1);
+      pages.set(sender + '/0', '0x0000000020050408' + compactId(peer));
+      pages.set(peer + '/0', '0x0000000034050407' + compactId(sender) + '0200040020');
+      lengths.set(sender, 1);
+      lengths.set(peer, 1);
+    }
+    verifyPages(top, pages, lengths, name);
+    console.log(`${name}: 100 ordered V5 child entries, 1302 raw bytes; ${2*count} exact notice pages, no DMP at para 2000`);
+  }
 } else if (action === 'verify') {
-  // SCALE layouts from polkadot-runtime-parachains 30.0.0: one page per message, u64 page index.
-  const dmp = '0x63f78c98723ddc9073523ef3beefda0c';
-  const page = dmp + '34d894ec6fadffc214525dde845b9027';
-  const meta = dmp + '7f844f1b092b14ba86a0f98c46129443';
   const compactId = id => {
     const b = Buffer.alloc(2);
     b.writeUInt16LE(id * 4 + 1);
@@ -109,25 +167,7 @@ if (action === 'prepare' || action === 'prepare-body' || discovery) {
       expected.set(peer + '/0', '0x0000000028050407' + compactId(sender) + '0200040020');
       expectedLengths.set(peer, 1);
     });
-    for (const [key, value] of Object.entries(top)) {
-      if (key.startsWith(page)) {
-        const suffix = Buffer.from(key.slice(page.length), 'hex');
-        assert.equal(suffix.length, 36); // Blake2_128Concat(u32), Twox64Concat(u64)
-        const slot = suffix.readUInt32LE(16) + '/' + suffix.readBigUInt64LE(28);
-        assert.equal(value, expected.get(slot), name + ' page ' + slot);
-        expected.delete(slot);
-      } else if (key.startsWith(meta)) {
-        const suffix = Buffer.from(key.slice(meta.length), 'hex');
-        assert.equal(suffix.length, 12);
-        const id = suffix.readUInt32LE(8), bounds = Buffer.from(value.slice(2), 'hex');
-        assert.equal(bounds.length, 16);
-        assert.equal(bounds.readBigUInt64LE(), 0n);
-        assert.equal(Number(bounds.readBigUInt64LE(8)), expectedLengths.get(id));
-        expectedLengths.delete(id);
-      }
-    }
-    assert.equal(expected.size, 0);
-    assert.equal(expectedLengths.size, 0);
+    verifyPages(top, expected, expectedLengths, name);
     console.log(`${name}: verified :code, ${2*n} ordered notification pages and ${n+1} queue ranges`);
   }
 } else {
