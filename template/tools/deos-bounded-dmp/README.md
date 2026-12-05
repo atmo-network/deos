@@ -374,6 +374,8 @@ On the pinned fresh relay, the normal discovery writers record only child locati
 
 `check-hrmp-benchmarks.sh --deposit-limit BENCHMARK_WASM EXPECTED_SHA256` crosses the four discovery-limit setups with the paid and zero non-system deposits, at both DMP depths and both direct HRMP endpoints. Each arm uses the same auxiliary para IDs and page bodies. Native comparison checks the preimages outside discovery within each deposit setting and endpoint. The original `--deposit` mode still reproduces the no-auxiliary controls.
 
+`--deposit-width` repeats the same comparisons with 100 distinct auxiliary IDs in the five-byte compact range verified by the ordinary guest. The update case ends with para 2000, so its original queue has 99 wide IDs and a shorter final ID (1,299 bytes). Append starts with 99 wide IDs (1,289 bytes); the saturated miss starts with 100 wide IDs (1,302 bytes). Each width group has its own empty-queue control with the same auxiliary DMP pages. Do not compare absolute proof increments as if changing auxiliary IDs left the rest of the trie unchanged.
+
 The measured call excludes setup, including the sender reserve already present in the paid acceptance preimage. Both XCM keys are removed from the pre-read list, and both sovereign account keys remain eligible for recording. Compare paid and zero within each matched setup, then compare occupancy against its same-deposit empty control. Do not combine deltas from the separate system-peer and small-trie measurements. Samples in this diagnostic are not target-host RefTime or an upper bound on reachable location encodings.
 
 ## Remaining boundary

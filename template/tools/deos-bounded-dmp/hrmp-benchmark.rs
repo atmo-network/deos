@@ -22,6 +22,7 @@ pub(super) const DEPOSITS: [Balance; 2] = [700_000_000_000, 900_000_000_000];
 
 const OTHER: u32 = 2001;
 const AUX_START: u32 = 3000;
+const WIDE_AUX_START: u32 = u32::MAX - 101;
 const DISCOVERY_LIMIT: usize = 100;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -30,10 +31,15 @@ pub(super) enum DemandSetup {
   MatchedEmpty,
   Update,
   Append,
-  LimitEmpty,
-  LimitUpdate,
-  LimitAppend,
-  LimitMiss,
+  Limit { wide: bool, fill: DiscoveryFill },
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum DiscoveryFill {
+  Empty,
+  Update,
+  Append,
+  Miss,
 }
 
 impl DemandSetup {
@@ -43,10 +49,15 @@ impl DemandSetup {
       1 => Self::MatchedEmpty,
       2 => Self::Update,
       3 => Self::Append,
-      4 => Self::LimitEmpty,
-      5 => Self::LimitUpdate,
-      6 => Self::LimitAppend,
-      7 => Self::LimitMiss,
+      4..=11 => Self::Limit {
+        wide: index >= 8,
+        fill: match index % 4 {
+          0 => DiscoveryFill::Empty,
+          1 => DiscoveryFill::Update,
+          2 => DiscoveryFill::Append,
+          _ => DiscoveryFill::Miss,
+        },
+      },
       _ => unreachable!("invalid benchmark category"),
     }
   }
@@ -55,19 +66,25 @@ impl DemandSetup {
     match self {
       Self::Original => 0..0,
       Self::MatchedEmpty | Self::Update | Self::Append => OTHER..OTHER + 1,
-      _ => AUX_START..AUX_START + DISCOVERY_LIMIT as u32,
+      Self::Limit { wide, .. } => {
+        let start = if wide { WIDE_AUX_START } else { AUX_START };
+        start..start + DISCOVERY_LIMIT as u32
+      }
     }
   }
 
   fn prior(self) -> Vec<u32> {
-    let first = AUX_START..AUX_START + DISCOVERY_LIMIT as u32 - 1;
+    let first = self.auxiliary().take(DISCOVERY_LIMIT - 1);
     match self {
-      Self::Original | Self::MatchedEmpty | Self::LimitEmpty => vec![],
+      Self::Original | Self::MatchedEmpty => vec![],
       Self::Update => vec![DEST],
       Self::Append => vec![OTHER],
-      Self::LimitUpdate => first.chain([DEST]).collect(),
-      Self::LimitAppend => first.collect(),
-      Self::LimitMiss => self.auxiliary().collect(),
+      Self::Limit { fill, .. } => match fill {
+        DiscoveryFill::Empty => vec![],
+        DiscoveryFill::Update => first.chain([DEST]).collect(),
+        DiscoveryFill::Append => first.collect(),
+        DiscoveryFill::Miss => self.auxiliary().collect(),
+      },
     }
   }
 
@@ -88,6 +105,16 @@ impl DemandSetup {
     }
     let raw = unhashed::get_raw(&storage_prefix(b"XcmPallet", b"VersionDiscoveryQueue"));
     assert_eq!(raw, (!expected.is_empty()).then(|| expected.encode()));
+    if let Self::Limit { wide: true, fill } = self {
+      let size = match (fill, committed) {
+        (DiscoveryFill::Empty, false) => None,
+        (DiscoveryFill::Empty, true) => Some(11),
+        (DiscoveryFill::Append, false) => Some(1_289),
+        (DiscoveryFill::Update, _) | (DiscoveryFill::Append, true) => Some(1_299),
+        (DiscoveryFill::Miss, _) => Some(1_302),
+      };
+      assert_eq!(raw.as_ref().map(Vec::len), size);
+    }
   }
 }
 

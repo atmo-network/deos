@@ -2,7 +2,7 @@
 set -euo pipefail
 
 usage() {
-  printf '%s\n' 'Usage: check-hrmp-benchmarks.sh [--whitelist|--discovery-occupancy|--discovery-limit|--deposit|--deposit-limit] BENCHMARK_WASM EXPECTED_SHA256' \
+  printf '%s\n' 'Usage: check-hrmp-benchmarks.sh [--whitelist|--discovery-occupancy|--discovery-limit|--deposit|--deposit-limit|--deposit-width] BENCHMARK_WASM EXPECTED_SHA256' \
     'Verify the four extra HRMP cases in the separately built non-fast diagnostic relay Wasm.' \
     'Use the digest of the non-fast output from check-wasm-build.sh --hrmp-benchmarks.' \
     'Requires the verified frame-omni-bencher and Node. Builds temporary synthetic genesis from local_testnet.' \
@@ -11,11 +11,12 @@ usage() {
     'Use --discovery-limit to include the 99/100-entry controls with a matched empty queue.' \
     'Use --deposit to compare paid and zero non-system deposits, with one uncalibrated timing sample per case.' \
     'Use --deposit-limit to cross both deposit settings with the four discovery-limit setups.' \
+    'Use --deposit-width for the matched maximum-width child-ID setups.' \
     'Runs verification plus separate DB and timing passes. No production weights, node or network.'
 }
 case ${1:-} in -h|--help) usage; exit 0;; esac
 mode=endpoints
-case ${1:-} in --whitelist|--discovery-occupancy|--discovery-limit|--deposit|--deposit-limit) mode=${1#--}; shift;; esac
+case ${1:-} in --whitelist|--discovery-occupancy|--discovery-limit|--deposit|--deposit-limit|--deposit-width) mode=${1#--}; shift;; esac
 [[ $# == 2 && -f $1 && $2 =~ ^[0-9a-f]{64}$ ]] || { usage >&2; exit 2; }
 profile=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 repo=$(cd "$profile/../../.." && pwd)
@@ -39,7 +40,7 @@ benchmark() {
     --genesis-patch "$patch" --pallet "$pallet" --extra --min-duration 0 --json-file "$results" \
     "$@" > bencher.log 2>&1 || { tail -60 bencher.log >&2; return 1; }
 }
-if [[ $mode == deposit || $mode == deposit-limit ]]; then
+if [[ $mode == deposit* ]]; then
   node --input-type=module <<'JS'
 import fs from 'node:fs';
 const patch = JSON.parse(fs.readFileSync('genesis-patch.json'));
@@ -54,11 +55,11 @@ JS
   cases=controlled_notification_deposit
   # FRAME installs its whitelist once per API call, not per internal repeat. Keep
   # the fixture's strict preflight for both keys; repeat with a fresh invocation.
-  if [[ $mode == deposit ]]; then
-    start=0 steps=4
-  else
-    start=8 steps=16
-  fi
+  case "$mode" in
+    deposit) start=0 steps=4;;
+    deposit-limit) start=8 steps=16;;
+    deposit-width) start=40 steps=16;;
+  esac
   benchmark zero.json zero-results.json --extrinsic "$cases" --steps "$steps" --low "$start" --high "$((start + steps - 1))" --repeat 1
   benchmark paid.json paid-results.json --extrinsic "$cases" --steps "$steps" --low "$((start + steps))" --high "$((start + 2 * steps - 1))" --repeat 1
   node "$profile/hrmp-benchmark-results.mjs" zero-results.json "$pallet" "$cases" "$mode" paid-results.json

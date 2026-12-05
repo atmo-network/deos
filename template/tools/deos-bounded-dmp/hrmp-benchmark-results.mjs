@@ -34,14 +34,17 @@ function byIndex(samples, start, count) {
   return map;
 }
 
-if (mode === 'deposit' || mode === 'deposit-limit') {
+const depositStarts = new Map([['deposit', 0], ['deposit-limit', 8], ['deposit-width', 40]]);
+if (depositStarts.has(mode)) {
   const name = 'controlled_notification_deposit';
   assert.deepEqual(expected, [name]);
   const endpoints = ['open_last_slot', 'open_full', 'accept_last_slot', 'accept_full'];
-  const combined = mode === 'deposit-limit';
-  const setups = combined ? limitSetups : ['original'];
+  const start = depositStarts.get(mode);
+  const combined = start !== 0;
+  const setups = mode === 'deposit-width'
+    ? limitSetups.map(name => name.replace(/^limit_/, 'wide_'))
+    : combined ? limitSetups : ['original'];
   const count = endpoints.length * setups.length;
-  const start = combined ? 8 : 0;
   const emit = (label, row, first) => {
     const db = byIndex(row.db_results, first, count);
     const time = byIndex(row.time_results, first, count);

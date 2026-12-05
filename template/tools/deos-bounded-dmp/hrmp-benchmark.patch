@@ -92,15 +92,15 @@
 +		}
 +	}
 +
-+	// 0..7 preserve the original arms. 8..23 and 24..39 are the matched
-+	// discovery setups under the zero and nonzero deposit genesis, respectively.
++	// Keep 0..7 as before; then two 32-case grids (short and wide IDs).
++	// Within a grid the first 16 cases use zero deposits, the next 16 nonzero.
 +	#[benchmark(extra)]
-+	fn controlled_notification_deposit(s: Linear<0, 39>) {
++	fn controlled_notification_deposit(s: Linear<0, 71>) {
 +		use super::direct_notification::{DemandSetup, Fixture};
-+		let (paid, setup) = if s < 8 {
-+			(s >= 4, DemandSetup::Original)
-+		} else {
-+			(s >= 24, DemandSetup::from_index(4 + ((s - 8) % 16) / 4))
++		let (paid, setup) = match s {
++			0..=7 => (s >= 4, DemandSetup::Original),
++			8..=39 => (s >= 24, DemandSetup::from_index(4 + ((s - 8) % 16) / 4)),
++			_ => (s >= 56, DemandSetup::from_index(8 + ((s - 40) % 16) / 4)),
 +		};
 +		let fixture = Fixture::prepare_deposit::<T>(s & 2 != 0, s & 1 != 0, paid, setup);
 +		super::direct_notification::Fixture::keep_account_witness::<T>();
