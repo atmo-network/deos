@@ -130,13 +130,17 @@ fn record_expiry(
   });
 
   let classes = originals.iter().collect::<BTreeSet<_>>();
-  let mut external_classes = 0;
-  for value in classes
+  let external: Vec<_> = classes
     .iter()
     .filter(|value| value.len() >= TRIE_VALUE_NODE_THRESHOLD as usize)
-  {
-    external_classes += 1;
-    assert_eq!(body.iter_nodes().filter(|node| *node == *value).count(), 1);
+    .collect();
+  let external_classes = external.len();
+  for (index, &value) in external.iter().enumerate() {
+    assert!(body_nodes.contains(value));
+    // Prove all value membership above; use the two edge classes for removal controls.
+    if index != 0 && index + 1 != external_classes {
+      continue;
+    }
     // Removing one detached original must affect precisely the keys sharing it.
     let missing = polkadot_sdk::sp_trie::StorageProof::new(
       body.iter_nodes().filter(|node| node != value).cloned(),
@@ -233,6 +237,27 @@ fn reward_expiry_original_windows_and_root_repair_replay_independently() {
   }
 }
 
+fn seed_unique_windows(domain: u32, epoch: u32, accounts: &[AccountId]) {
+  // Four base-4 digits distinguish all 256 accounts. Each item takes one quarter of a cohort.
+  assert_eq!(accounts.len(), COHORT as usize);
+  for digit in 0..4 {
+    for value in 0..4 {
+      let winners = accounts
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| ((*index >> (2 * digit)) & 3) == value as usize)
+        .map(|(_, account)| account.clone())
+        .collect::<Vec<_>>();
+      assert_eq!(winners.len(), COHORT as usize / 4);
+      seed(
+        domain,
+        domain * 1000 + epoch * 100 + 4 * digit + value,
+        winners,
+      );
+    }
+  }
+}
+
 #[test]
 fn full_reward_windows_replay_each_retention_transition() {
   use crate::configs::governance_config::{
@@ -244,7 +269,11 @@ fn full_reward_windows_replay_each_retention_transition() {
   assert_eq!(MaxWinningVotesPerEpoch::get(), 4);
   let inputs = cohorts();
   let keys = keys_for(&inputs);
-  for distinct in [false, true] {
+  for (label, classes) in [
+    ("wide-shared", 1),
+    ("wide-distinct", 2),
+    ("wide-unique", keys.len()),
+  ] {
     let mut source = new_test_ext();
     source.state_version = StateVersion::V1;
     source.execute_with(|| {
@@ -252,9 +281,13 @@ fn full_reward_windows_replay_each_retention_transition() {
         initialize(epoch);
         for (domain, accounts) in &inputs {
           // Repeated winners fill the slot but reserve only one touch per account and epoch.
-          let class = if distinct { *domain * 1000 } else { 0 };
-          for slot in 0..4 {
-            seed(*domain, class + epoch * 100 + slot, accounts.clone());
+          if classes == keys.len() {
+            seed_unique_windows(*domain, epoch, accounts);
+          } else {
+            let class = if classes == 2 { *domain * 1000 } else { 0 };
+            for slot in 0..4 {
+              seed(*domain, class + epoch * 100 + slot, accounts.clone());
+            }
           }
         }
         assert_eq!(
@@ -264,11 +297,6 @@ fn full_reward_windows_replay_each_retention_transition() {
         assert_eq!(Governance::expiry_bucket(epoch + 3).len(), keys.len());
       }
     });
-    let label = if distinct {
-      "wide-distinct"
-    } else {
-      "wide-shared"
-    };
     for (due, width, retained) in [(4, 60, 8), (5, 44, 4), (6, 28, 0)] {
       let originals = source.execute_with(|| {
         enter_block(due);
@@ -282,10 +310,7 @@ fn full_reward_windows_replay_each_retention_transition() {
           .collect::<Vec<_>>()
       });
       assert!(originals.iter().all(|value| value.len() == width));
-      assert_eq!(
-        originals.iter().collect::<BTreeSet<_>>().len(),
-        1 + usize::from(distinct)
-      );
+      assert_eq!(originals.iter().collect::<BTreeSet<_>>().len(), classes);
       source = record_expiry(source, due, &keys, &originals, label);
       source.execute_with(|| {
         assert_eq!(Governance::last_processed_epoch(), due);

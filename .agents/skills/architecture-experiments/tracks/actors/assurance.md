@@ -8877,6 +8877,16 @@ The body snapshot precedes root work and verification. Two extra nodes entered t
 
 For 60 and 44 B, each distinct detached original is present once. Removing it breaks original reads of its referencing keys and leaves the other class readable. At 28 B the values are inline. All six full-width rows return the same declared Weight as the narrow deletion control; this does not price the observed proof differences. `p29-reward-expiry-wide-native` passes two tests with `try-runtime`; stdout SHA-256 `36bfd24beaa065fbb8486df555dbfd23e3001f4adde555c22672f69d064dd28d`. Bounds on co-reachable value diversity, mixed batches, common repair and RefTime remain open. No signed ancestry, production price, cap change, or complete block is supplied.
 
+**Distinct-value endpoint at the same width and key count.** The added `wide-unique` arm (fixture SHA-256 `6464b109e2fbf6808eac31e5c7180dc24e9ead6b39128b691cec16bb74426637`) assigns each account four base-4 digit choices. Each domain seeds 16 distinct items per epoch with 64 winners per call, reserving 512 touches total across the two domains, one per window. There are 512 distinct original values in each width before service. All six earlier full-width and both inline controls reproduce their counters; the new three rows also verify every original and replay the same independently committed root from serialized proof.
+
+| Original window bytes | Detached originals | Hook body compact B | Additional root nodes | Through-root compact B |
+| --- | ---: | ---: | ---: | ---: |
+| 60 | 512 | 78,365 | 0 | 78,365 |
+| 44 | 512 | 70,159 | 1 | 70,182 |
+| 28 | 0 | 61,438 | 0 | 61,438 |
+
+Compared with one value class, the 60 B arm adds 511 body nodes and 15,330 B of compact witness; the 28 B inline arm shows no size change. Removing either tested edge detached value breaks precisely its referencing original read, not the others. Both tests pass in `p29-reward-expiry-unique-native` with `try-runtime`; stdout SHA-256 `ef25847dbcfee9d73d96ca394e391348df987fbb30963eb98f6410084ebb1f30`. Same declared Weight, no optimized tariff: different retained prefix/sibling geometry, mixed mutations, other owners, RefTime and ordinary producer ancestry remain unqualified. The 32 Root batch calls per epoch are preparation, not admitted block history.
+
 ## Governance Reward Window Monotonicity
 
 The delayed-visit correction that was carried as detached evidence is now in selected source. In both `rotate_window_to` and `rotate_resolution_window_to`, a visit whose epoch is not newer than the window used to rewrite `last_epoch` backwards and return. The window's modulo slots are indexed against the advanced epoch, so the next real advance computed a larger delta and cleared slots that were still inside the lookback, dropping contributions the coefficient should still include.
