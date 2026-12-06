@@ -15,7 +15,7 @@ mod hashed_tail;
 #[derive(Clone, Default)]
 struct RelayQueues {
   downward: MessageQueueChain,
-  horizontal: MessageQueueChain,
+  horizontal: BTreeMap<ParaId, MessageQueueChain>,
 }
 
 fn dmp(number: u32) -> InboundDownwardMessage {
@@ -38,6 +38,22 @@ fn context_with_messages(
   queues: &mut RelayQueues,
   idle_peers: &[u32],
 ) -> InherentData {
+  let peers: Vec<_> = std::iter::once(1000)
+    .chain(idle_peers.iter().copied())
+    .collect();
+  let packets: Vec<_> = sibling_body.into_iter().map(|body| (1000, body)).collect();
+  queues.horizontal.entry(1000u32.into()).or_default();
+  context_with_sibling_packets(parent, number, downward, &packets, queues, &peers)
+}
+
+fn context_with_sibling_packets(
+  parent: &Header,
+  number: u32,
+  downward: Vec<InboundDownwardMessage>,
+  packets: &[(u32, &[u8])],
+  queues: &mut RelayQueues,
+  peers: &[u32],
+) -> InherentData {
   let mut data = inherent_data_for(parent, number);
   let mut context = data
     .get_data::<ParachainInherentData>(&INHERENT_IDENTIFIER)
@@ -47,16 +63,26 @@ fn context_with_messages(
     queues.downward.extend_downward(message);
   }
   context.downward_messages = downward;
-  let sender = ParaId::from(1000u32);
-  if let Some(body) = sibling_body {
+  for &(sender, body) in packets {
+    assert!(peers.contains(&sender));
+    let sender = ParaId::from(sender);
     let mut wire = XcmpMessageFormat::ConcatenatedOpaqueVersionedXcm.encode();
     wire.extend(body.encode());
     let message = InboundHrmpMessage {
       sent_at: number,
       data: wire,
     };
-    queues.horizontal.extend_hrmp(&message);
-    context.horizontal_messages.insert(sender, vec![message]);
+    queues
+      .horizontal
+      .entry(sender)
+      .or_default()
+      .extend_hrmp(&message);
+    assert!(
+      context
+        .horizontal_messages
+        .insert(sender, vec![message])
+        .is_none()
+    );
   }
   let mut builder = RelayStateSproofBuilder {
     para_id: crate::PARACHAIN_ID.into(),
@@ -65,7 +91,7 @@ fn context_with_messages(
     dmq_mqc_head: Some(queues.downward.head()),
     ..Default::default()
   };
-  for peer in std::iter::once(sender).chain(idle_peers.iter().copied().map(ParaId::from)) {
+  for peer in peers.iter().copied().map(ParaId::from) {
     // Same ordinary channel capacity for the sender and idle peers, in both directions.
     for inbound in [true, false] {
       let channel = if inbound {
@@ -77,18 +103,18 @@ fn context_with_messages(
       channel.max_total_size = 8192;
       channel.max_message_size = 65_536;
     }
-  }
-  let channel = builder.upsert_inbound_channel(sender);
-  channel.mqc_head = Some(queues.horizontal.head());
-  if let Some(packets) = context.horizontal_messages.get(&sender) {
-    channel.msg_count = packets.len().try_into().unwrap();
-    channel.total_size = packets
-      .iter()
-      .map(|packet| u32::try_from(packet.data.len()).unwrap())
-      .sum();
-    assert!(
-      channel.msg_count <= channel.max_capacity && channel.total_size <= channel.max_total_size
-    );
+    let channel = builder.upsert_inbound_channel(peer);
+    channel.mqc_head = queues.horizontal.get(&peer).map(MessageQueueChain::head);
+    if let Some(packets) = context.horizontal_messages.get(&peer) {
+      channel.msg_count = packets.len().try_into().unwrap();
+      channel.total_size = packets
+        .iter()
+        .map(|packet| u32::try_from(packet.data.len()).unwrap())
+        .sum();
+      assert!(
+        channel.msg_count <= channel.max_capacity && channel.total_size <= channel.max_total_size
+      );
+    }
   }
   let (root, proof) = builder.into_state_root_and_proof();
   context.validation_data.relay_parent_storage_root = root;
@@ -100,6 +126,15 @@ fn context_with_messages(
 fn funded_genesis(
   signer: &sr25519::Pair,
   para: ParaId,
+  amount: crate::Balance,
+  body: &[u8],
+) -> (Storage, Weight) {
+  funded_genesis_for_peers(signer, &[para], amount, body)
+}
+
+fn funded_genesis_for_peers(
+  signer: &sr25519::Pair,
+  peers: &[ParaId],
   amount: crate::Balance,
   body: &[u8],
 ) -> (Storage, Weight) {
@@ -117,13 +152,16 @@ fn funded_genesis(
       },
       false,
     );
+  let ingress = ingress * u64::try_from(peers.len()).unwrap();
   TestExternalities::new(reference_genesis_storage(&[])).execute_with(|| {
-    let sovereign: crate::AccountId = Sibling::from(para).into_account_truncating();
-    assert_ok!(Balances::transfer_keep_alive(
-      RuntimeOrigin::signed(alice),
-      MultiAddress::Id(sovereign),
-      2 * amount
-    ));
+    for &para in peers {
+      let sovereign: crate::AccountId = Sibling::from(para).into_account_truncating();
+      assert_ok!(Balances::transfer_keep_alive(
+        RuntimeOrigin::signed(alice.clone()),
+        MultiAddress::Id(sovereign),
+        2 * amount
+      ));
+    }
     parachain_system::ReservedXcmpWeightOverride::<Runtime>::put(ingress);
     (current_top_storage(), ingress)
   })
@@ -131,15 +169,22 @@ fn funded_genesis(
 
 #[test]
 fn rolling_context_handoff_services_previous_parent_and_sibling_once() {
+  const CHANNELS: &[u32] = &[1000, 1001, 1002, 1003];
+  for senders in [&CHANNELS[..1], CHANNELS] {
+    assert_rolling_context_handoff(CHANNELS, senders);
+  }
+}
+
+fn assert_rolling_context_handoff(channels: &[u32], peers: &[u32]) {
   use polkadot_sdk::pallet_message_queue::Event;
 
   let signer = polkadot_sdk::sp_keyring::Sr25519Keyring::Alice.pair();
   let bob = polkadot_sdk::sp_keyring::Sr25519Keyring::Bob.to_account_id();
-  let para = ParaId::from(1000u32);
-  let sibling_origin = AggregateMessageOrigin::Sibling(para);
+  let paras: Vec<_> = peers.iter().copied().map(ParaId::from).collect();
   let amount = 10_000 * crate::EXISTENTIAL_DEPOSIT;
-  let outbound = |number: u8| {
+  let outbound = |peer: u32, number: u8| {
     let (mut topic, mut program) = paid_transfer(amount, &bob);
+    topic[..4].copy_from_slice(&peer.to_le_bytes());
     topic[4] = number;
     let Some(SetTopic(tag)) = program.0.last_mut() else {
       panic!("expected a sibling message topic");
@@ -147,24 +192,33 @@ fn rolling_context_handoff_services_previous_parent_and_sibling_once() {
     *tag = topic;
     (topic, VersionedXcm::from(program).encode())
   };
-  let (_, sample) = outbound(1);
-  // Use only the diagnostic cold-ingress allowance. MQ service remains unmodified.
-  let (mut state, _) = funded_genesis(&signer, para, 2 * amount, &sample);
+  let (_, sample) = outbound(peers[0], 1);
+  // Test real context custody for one or four cold senders; MQ service stays stock.
+  let (mut state, _) = funded_genesis_for_peers(&signer, &paras, 2 * amount, &sample);
   let mut header = parent_header_for(state.clone(), &[], 0);
   let mut queues = RelayQueues::default();
-  let mut previous = None;
+  let mut previous = Vec::new();
   let mut balance =
     TestExternalities::new(state.clone()).execute_with(|| Balances::free_balance(&bob));
 
   for number in 1..=3u32 {
-    let new = (number < 3).then(|| (dmp(number), outbound(number.try_into().unwrap())));
-    let data = context_with_messages(
+    let down = (number < 3).then(|| dmp(number));
+    let new: Vec<_> = down
+      .iter()
+      .flat_map(|_| peers)
+      .map(|&peer| (peer, outbound(peer, number.try_into().unwrap())))
+      .collect();
+    let packets: Vec<_> = new
+      .iter()
+      .map(|(peer, (_, body))| (*peer, body.as_slice()))
+      .collect();
+    let data = context_with_sibling_packets(
       &header,
       number,
-      new.iter().map(|(message, _)| message.clone()).collect(),
-      new.as_ref().map(|(_, (_, body))| body.as_slice()),
+      down.iter().cloned().collect(),
+      &packets,
       &mut queues,
-      &[],
+      channels,
     );
     let authored = author_complete_block_after_with_context(
       state,
@@ -201,38 +255,73 @@ fn rolling_context_handoff_services_previous_parent_and_sibling_once() {
         }
       }
       let after = Balances::free_balance(&bob);
-      if let Some((parent, sibling)) = previous {
-        assert_eq!(processed.len(), 2);
-        assert!(processed.contains(&(AggregateMessageOrigin::Parent, parent)));
-        assert!(processed.contains(&(sibling_origin.clone(), sibling)));
-        assert!(after > balance && after - balance <= amount);
-      } else {
-        assert!(processed.is_empty());
+      assert_eq!(processed.len(), previous.len());
+      assert!(previous.iter().all(|item| processed.contains(item)));
+      if previous.is_empty() {
         assert_eq!(after, balance);
+      } else {
+        assert!(after > balance && after - balance <= amount * peers.len() as u128);
       }
-      let (dmp_len, xcmp_len) = new.as_ref().map_or((0, 0), |(message, (_, body))| {
-        (message.msg.len() as u64, body.len() as u64)
-      });
-      for (origin, bytes) in [
-        (AggregateMessageOrigin::Parent, dmp_len),
-        (sibling_origin.clone(), xcmp_len),
-      ] {
+      let assert_custody = |origin, bytes: Option<usize>| {
         let pending = crate::MessageQueue::footprint(origin);
-        assert_eq!(pending.ready_pages, u32::from(new.is_some()));
-        assert_eq!(pending.storage.count, u64::from(new.is_some()));
-        assert_eq!(pending.storage.size, bytes);
+        assert_eq!(pending.ready_pages, u32::from(bytes.is_some()));
+        assert_eq!(pending.storage.count, u64::from(bytes.is_some()));
+        assert_eq!(pending.storage.size, bytes.unwrap_or_default() as u64);
+      };
+      assert_custody(
+        AggregateMessageOrigin::Parent,
+        down.as_ref().map(|msg| msg.msg.len()),
+      );
+      let snapshot = parachain_system::RelevantMessagingState::<Runtime>::get().unwrap();
+      for direction in [&snapshot.ingress_channels, &snapshot.egress_channels] {
+        assert_eq!(
+          direction
+            .iter()
+            .map(|(peer, _)| u32::from(*peer))
+            .collect::<Vec<_>>(),
+          channels
+        );
+      }
+      let heads = parachain_system::LastHrmpMqcHeads::<Runtime>::get();
+      // Cumulus persists default heads for idle channels on the empty-context branch.
+      assert_eq!(
+        heads.len(),
+        if down.is_none() {
+          channels.len()
+        } else {
+          paras.len()
+        }
+      );
+      for (index, &para) in paras.iter().enumerate() {
+        assert_custody(
+          AggregateMessageOrigin::Sibling(para),
+          new.get(index).map(|(_, (_, body))| body.len()),
+        );
+        assert_eq!(heads[&para].head(), queues.horizontal[&para].head());
+      }
+      for &idle in &channels[peers.len()..] {
+        let idle = ParaId::from(idle);
+        assert_custody(AggregateMessageOrigin::Sibling(idle), None);
+        assert_eq!(
+          heads.get(&idle).map(MessageQueueChain::head),
+          down.is_none().then(|| MessageQueueChain::default().head())
+        );
       }
       assert_eq!(
         parachain_system::LastDmqMqcHead::<Runtime>::get().head(),
         queues.downward.head()
       );
-      assert_eq!(
-        parachain_system::LastHrmpMqcHeads::<Runtime>::get()[&para].head(),
-        queues.horizontal.head()
-      );
       after
     });
-    previous = new.map(|(parent, (topic, _))| (id(&parent), topic));
+    previous = down
+      .iter()
+      .map(|parent| (AggregateMessageOrigin::Parent, id(parent)))
+      .chain(
+        new
+          .into_iter()
+          .map(|(peer, (topic, _))| (AggregateMessageOrigin::Sibling(peer.into()), topic)),
+      )
+      .collect();
     header = authored.block.header;
     state = authored.post_state;
   }
@@ -419,7 +508,7 @@ fn relay_channel_snapshot_varies_independently_of_inbound_messages() {
         }
         assert_eq!(
           parachain_system::LastHrmpMqcHeads::<Runtime>::get()[&para].head(),
-          queues.horizontal.head()
+          queues.horizontal[&para].head()
         );
         for origin in [
           AggregateMessageOrigin::Parent,
