@@ -5,31 +5,6 @@ use cumulus_primitives_parachain_inherent::HashedMessage;
 #[path = "dmp_frontier.rs"]
 mod dmp_frontier;
 
-fn sized_message(index: u8, bytes: usize) -> InboundDownwardMessage {
-  // Ordinary typed XCM. The uninvoked error handler carries inert bytes; no runtime call or padding after SCALE.
-  let encode = |n| {
-    VersionedXcm::from(Xcm::<RuntimeCall>(vec![
-      UnpaidExecution {
-        weight_limit: Unlimited,
-        check_origin: None,
-      },
-      SetErrorHandler(Xcm(vec![ExpectPallet {
-        index: 0,
-        name: vec![b'x'; n],
-        module_name: vec![],
-        crate_major: 0,
-        min_crate_minor: 0,
-      }])),
-      SetTopic([index; 32]),
-    ]))
-    .encode()
-  };
-  let overhead = encode(bytes - 128).len() - (bytes - 128);
-  let msg = encode(bytes - overhead);
-  assert_eq!(msg.len(), bytes);
-  InboundDownwardMessage { sent_at: 2, msg }
-}
-
 #[test]
 fn deferred_dmp_links_do_not_change_delivered_messages() {
   let signer = polkadot_sdk::sp_keyring::Sr25519Keyring::Alice.pair();

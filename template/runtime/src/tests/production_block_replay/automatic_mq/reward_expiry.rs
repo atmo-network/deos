@@ -85,7 +85,8 @@ fn assert_import_from_serialized_witness(
   set_and_run_with_externalities(&mut ext, execute);
   assert_eq!(overlay.transaction_depth(), 0);
   println!(
-    "REWARD_EXPIRY_NATIVE_IMPORT case={label} originals={} nodes={} raw={} compact={} block={} proofOnlyReplay=true",
+    "REWARD_EXPIRY_NATIVE_IMPORT case={label} number={} originals={} nodes={} raw={} compact={} block={} proofOnlyReplay=true",
+    sealed.header.number(),
     keys.len(),
     proof.len(),
     proof.encoded_size(),
@@ -124,15 +125,12 @@ fn parent_context(
 fn assert_dmp_fifo_drains(
   mut block: AuthoredBlock,
   head: &MessageQueueChain,
-  arrivals: &[InboundDownwardMessage],
+  pending: impl IntoIterator<Item = ([u8; 32], u64)>,
   signer: &sr25519::Pair,
   bob: &crate::AccountId,
+  label: &str,
 ) {
-  let mut pending = std::collections::VecDeque::from_iter(
-    arrivals
-      .iter()
-      .map(|message| (blake2_256(&message.msg), message.msg.len() as u64)),
-  );
+  let mut pending = std::collections::VecDeque::from_iter(pending);
   let balance =
     TestExternalities::new(block.post_state.clone()).execute_with(|| Balances::free_balance(bob));
   let first = *block.block.header.number() + 1;
@@ -171,7 +169,7 @@ fn assert_dmp_fifo_drains(
           }
           RuntimeEvent::MessageQueue(
             MqEvent::OverweightEnqueued { .. } | MqEvent::ProcessingFailed { .. },
-          ) => panic!("short DMP must remain normally serviceable"),
+          ) => panic!("admitted DMP must remain normally serviceable"),
           _ => (),
         }
       }
@@ -201,9 +199,9 @@ fn assert_dmp_fifo_drains(
         "the admitted DMP suffix must progress"
       );
     }
-    assert_import_from_serialized_witness(&next, parent, &[], "dmp-drain");
+    assert_import_from_serialized_witness(&next, parent, &[], label);
     println!(
-      "REWARD_EXPIRY_DMP_DRAIN block={number} completed={} pending={}",
+      "REWARD_EXPIRY_DMP_DRAIN case={label} block={number} completed={} pending={}",
       before - pending.len(),
       pending.len()
     );
@@ -289,17 +287,29 @@ fn mixed_reward_expiry_and_ready_mq_replay_from_one_block_witness() {
     crate::configs::MessageQueueServiceWeight::get(),
     Weight::from_parts(350_000_000_000, 875_000)
   );
-  for (label, ready, dmp_count) in [
-    ("empty", false, 0u32),
-    ("ready", true, 0),
-    ("ready-dmp", true, 33),
+  let max_body = polkadot_sdk::pallet_message_queue::MaxMessageLenOf::<Runtime>::get() as usize;
+  assert_eq!(max_body, 105_467);
+  let mut ready_parent_root = None;
+  for (label, ready, burst, width) in [
+    ("empty", false, 0u32, None),
+    ("ready", true, 0, None),
+    ("ready-dmp", true, 33, None),
+    ("dmp-width-small", true, 0, Some(256)),
+    ("dmp-width-max", true, 0, Some(max_body)),
   ] {
-    let arrivals: Vec<_> = (0..dmp_count)
-      .map(|index| InboundDownwardMessage {
-        sent_at: due,
-        msg: VersionedXcm::from(subscription(100 + u64::from(index))).encode(),
-      })
-      .collect();
+    let arrivals: Vec<_> = if let Some(width) = width {
+      let mut message = sized_message(100, width);
+      message.sent_at = due;
+      vec![message]
+    } else {
+      (0..burst)
+        .map(|index| InboundDownwardMessage {
+          sent_at: due,
+          msg: VersionedXcm::from(subscription(100 + u64::from(index))).encode(),
+        })
+        .collect()
+    };
+    let dmp_count = u32::try_from(arrivals.len()).unwrap();
     let mut head = MessageQueueChain::default();
     for message in &arrivals {
       head.extend_downward(message);
@@ -324,7 +334,11 @@ fn mixed_reward_expiry_and_ready_mq_replay_from_one_block_witness() {
       current_top_storage()
     });
     let mut parent = warm_parent.clone();
-    parent.set_state_root(*parent_header_for(pre_state.clone(), &[], due - 1).state_root());
+    let parent_root = *parent_header_for(pre_state.clone(), &[], due - 1).state_root();
+    if ready {
+      assert_eq!(*ready_parent_root.get_or_insert(parent_root), parent_root);
+    }
+    parent.set_state_root(parent_root);
     let data = if arrivals.is_empty() {
       inherent_data_for(&parent, due)
     } else {
@@ -435,7 +449,16 @@ fn mixed_reward_expiry_and_ready_mq_replay_from_one_block_witness() {
     });
     assert_import_from_serialized_witness(&authored, &parent, &keys, label);
     if !arrivals.is_empty() {
-      assert_dmp_fifo_drains(authored, &head, &arrivals, &signer, &bob);
+      // Sized bodies share a trailing topic; subscriptions leave the MQ body hash as the ID.
+      let expected = arrivals.iter().map(|message| {
+        let id = if width.is_some() {
+          [100; 32]
+        } else {
+          blake2_256(&message.msg)
+        };
+        (id, message.msg.len() as u64)
+      });
+      assert_dmp_fifo_drains(authored, &head, expected, &signer, &bob, label);
     }
   }
 }

@@ -30,6 +30,31 @@ fn subscription(query_id: u64) -> Xcm<RuntimeCall> {
   ])
 }
 
+fn sized_message(index: u8, bytes: usize) -> InboundDownwardMessage {
+  // Ordinary typed XCM. The uninvoked error handler carries inert bytes; no runtime call or padding after SCALE.
+  let encode = |n| {
+    VersionedXcm::from(Xcm::<RuntimeCall>(vec![
+      UnpaidExecution {
+        weight_limit: Unlimited,
+        check_origin: None,
+      },
+      SetErrorHandler(Xcm(vec![ExpectPallet {
+        index: 0,
+        name: vec![b'x'; n],
+        module_name: vec![],
+        crate_major: 0,
+        min_crate_minor: 0,
+      }])),
+      SetTopic([index; 32]),
+    ]))
+    .encode()
+  };
+  let overhead = encode(bytes - 128).len() - (bytes - 128);
+  let msg = encode(bytes - overhead);
+  assert_eq!(msg.len(), bytes);
+  InboundDownwardMessage { sent_at: 2, msg }
+}
+
 fn paid_transfer(amount: crate::Balance, bob: &crate::AccountId) -> ([u8; 32], Xcm<RuntimeCall>) {
   let mut topic = [0; 32];
   topic[..4].copy_from_slice(&1000u32.to_le_bytes());
