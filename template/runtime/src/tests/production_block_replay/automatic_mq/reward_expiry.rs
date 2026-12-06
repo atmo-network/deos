@@ -7,6 +7,7 @@ use crate::{
 use pallet_governance::WinningVoteWindows;
 use polkadot_sdk::{
   cumulus_pallet_aura_ext::BlockExecutor,
+  cumulus_pallet_parachain_system as parachain_system,
   frame_support::traits::ExecuteBlock,
   pallet_message_queue::Event as MqEvent,
   sp_core::Blake2Hasher,
@@ -21,7 +22,7 @@ fn assert_import_from_serialized_witness(
   authored: &AuthoredBlock,
   parent: &Header,
   keys: &[Vec<u8>],
-  ready: bool,
+  label: &str,
 ) {
   let parent_root = *parent.state_root();
   let version = crate::VERSION.state_version();
@@ -84,13 +85,131 @@ fn assert_import_from_serialized_witness(
   set_and_run_with_externalities(&mut ext, execute);
   assert_eq!(overlay.transaction_depth(), 0);
   println!(
-    "REWARD_EXPIRY_NATIVE_IMPORT ready={ready} originals={} nodes={} raw={} compact={} block={} proofOnlyReplay=true",
+    "REWARD_EXPIRY_NATIVE_IMPORT case={label} originals={} nodes={} raw={} compact={} block={} proofOnlyReplay=true",
     keys.len(),
     proof.len(),
     proof.encoded_size(),
     compact.encoded_size(),
     sealed.encoded_size(),
   );
+}
+
+fn parent_context(
+  parent: &Header,
+  number: u32,
+  arrivals: &[InboundDownwardMessage],
+  head: &MessageQueueChain,
+) -> InherentData {
+  let mut data = inherent_data_for(parent, number);
+  let mut context = data
+    .get_data::<ParachainInherentData>(&INHERENT_IDENTIFIER)
+    .unwrap()
+    .unwrap();
+  context.downward_messages = arrivals.to_vec();
+  let builder = RelayStateSproofBuilder {
+    para_id: crate::PARACHAIN_ID.into(),
+    current_slot: u64::from(number).into(),
+    included_para_head: Some(context.validation_data.parent_head.clone()),
+    dmq_mqc_head: Some(head.head()),
+    ..Default::default()
+  };
+  (
+    context.validation_data.relay_parent_storage_root,
+    context.relay_chain_state,
+  ) = builder.into_state_root_and_proof();
+  data.replace_data(INHERENT_IDENTIFIER, &context);
+  data
+}
+
+fn assert_dmp_fifo_drains(
+  mut block: AuthoredBlock,
+  head: &MessageQueueChain,
+  arrivals: &[InboundDownwardMessage],
+  signer: &sr25519::Pair,
+  bob: &crate::AccountId,
+) {
+  let mut pending = std::collections::VecDeque::from_iter(
+    arrivals
+      .iter()
+      .map(|message| (blake2_256(&message.msg), message.msg.len() as u64)),
+  );
+  let balance =
+    TestExternalities::new(block.post_state.clone()).execute_with(|| Balances::free_balance(bob));
+  let first = *block.block.header.number() + 1;
+  // Three successor turns are a finite test criterion, not a sustained-ingress guarantee.
+  for number in first..first + 3 {
+    let parent = &block.block.header;
+    let data = parent_context(parent, number, &[], head);
+    let next = author_complete_block_after_with_context(
+      block.post_state,
+      &[],
+      parent,
+      number,
+      UserDemand::ActorOnly,
+      signer,
+      0,
+      &BTreeMap::new(),
+      &[],
+      data,
+    );
+    let before = pending.len();
+    TestExternalities::new(next.post_state.clone()).execute_with(|| {
+      for record in System::events() {
+        match record.event {
+          RuntimeEvent::MessageQueue(MqEvent::Processed {
+            id,
+            origin,
+            success,
+            ..
+          }) => {
+            assert!(success);
+            assert_eq!(origin, AggregateMessageOrigin::Parent);
+            assert_eq!(
+              id.0,
+              pending.pop_front().expect("unexpected or repeated DMP").0
+            );
+          }
+          RuntimeEvent::MessageQueue(
+            MqEvent::OverweightEnqueued { .. } | MqEvent::ProcessingFailed { .. },
+          ) => panic!("short DMP must remain normally serviceable"),
+          _ => (),
+        }
+      }
+      let footprint = crate::MessageQueue::footprint(AggregateMessageOrigin::Parent);
+      assert_eq!(footprint.storage.count, pending.len() as u64);
+      assert_eq!(
+        footprint.storage.size,
+        pending.iter().map(|(_, size)| *size).sum::<u64>()
+      );
+      assert_eq!(
+        parachain_system::LastDmqMqcHead::<Runtime>::get().head(),
+        head.head()
+      );
+      assert_eq!(
+        parachain_system::ProcessedDownwardMessages::<Runtime>::get(),
+        0
+      );
+      assert_eq!(
+        Balances::free_balance(bob),
+        balance,
+        "old sibling did not execute again"
+      );
+    });
+    if before > 0 {
+      assert!(
+        pending.len() < before,
+        "the admitted DMP suffix must progress"
+      );
+    }
+    assert_import_from_serialized_witness(&next, parent, &[], "dmp-drain");
+    println!(
+      "REWARD_EXPIRY_DMP_DRAIN block={number} completed={} pending={}",
+      before - pending.len(),
+      pending.len()
+    );
+    block = next;
+  }
+  assert!(pending.is_empty());
 }
 
 #[test]
@@ -170,7 +289,21 @@ fn mixed_reward_expiry_and_ready_mq_replay_from_one_block_witness() {
     crate::configs::MessageQueueServiceWeight::get(),
     Weight::from_parts(350_000_000_000, 875_000)
   );
-  for ready in [false, true] {
+  for (label, ready, dmp_count) in [
+    ("empty", false, 0u32),
+    ("ready", true, 0),
+    ("ready-dmp", true, 33),
+  ] {
+    let arrivals: Vec<_> = (0..dmp_count)
+      .map(|index| InboundDownwardMessage {
+        sent_at: due,
+        msg: VersionedXcm::from(subscription(100 + u64::from(index))).encode(),
+      })
+      .collect();
+    let mut head = MessageQueueChain::default();
+    for message in &arrivals {
+      head.extend_downward(message);
+    }
     let pre_state = TestExternalities::new(base.clone()).execute_with(|| {
       if ready {
         crate::MessageQueue::enqueue_message(
@@ -192,7 +325,12 @@ fn mixed_reward_expiry_and_ready_mq_replay_from_one_block_witness() {
     });
     let mut parent = warm_parent.clone();
     parent.set_state_root(*parent_header_for(pre_state.clone(), &[], due - 1).state_root());
-    let authored = author_complete_block_after(
+    let data = if arrivals.is_empty() {
+      inherent_data_for(&parent, due)
+    } else {
+      parent_context(&parent, due, &arrivals, &head)
+    };
+    let authored = author_complete_block_after_with_context(
       pre_state,
       &[],
       &parent,
@@ -201,14 +339,27 @@ fn mixed_reward_expiry_and_ready_mq_replay_from_one_block_witness() {
       &signer,
       0,
       &BTreeMap::new(),
+      &[],
+      data,
     );
     let context = authored
       .inherent_data
       .get_data::<ParachainInherentData>(&INHERENT_IDENTIFIER)
       .unwrap()
       .unwrap();
-    assert!(context.downward_messages.is_empty() && context.horizontal_messages.is_empty());
+    assert_eq!(context.downward_messages, arrivals);
+    assert!(context.horizontal_messages.is_empty());
     assert_eq!(authored.block.extrinsics.len(), 3, "inherents only");
+    let RuntimeCall::ParachainSystem(parachain_system::Call::set_validation_data {
+      inbound_messages_data,
+      ..
+    }) = &authored.block.extrinsics[0].function
+    else {
+      panic!("expected context first");
+    };
+    let (bodies, hashes) = inbound_messages_data.downward_messages.messages();
+    assert_eq!(bodies, arrivals.as_slice());
+    assert!(hashes.is_empty());
     TestExternalities::new(authored.post_state.clone()).execute_with(|| {
       assert_eq!(Governance::last_processed_epoch(), due);
       assert!(Governance::expiry_bucket(due).is_empty());
@@ -253,12 +404,28 @@ fn mixed_reward_expiry_and_ready_mq_replay_from_one_block_witness() {
       ];
       assert_eq!(done.len(), if ready { expected.len() } else { 0 });
       for (id, origin) in expected {
-        assert_eq!(
-          crate::MessageQueue::footprint(origin.clone()).storage.count,
-          0
-        );
         assert_eq!(done.contains(&(id, origin)), ready);
       }
+      assert_eq!(
+        crate::MessageQueue::footprint(sibling.clone())
+          .storage
+          .count,
+        0
+      );
+      let parent = crate::MessageQueue::footprint(AggregateMessageOrigin::Parent);
+      assert_eq!(parent.storage.count, u64::from(dmp_count));
+      assert_eq!(
+        parent.storage.size,
+        arrivals.iter().map(|m| m.msg.len() as u64).sum::<u64>()
+      );
+      assert_eq!(
+        parachain_system::ProcessedDownwardMessages::<Runtime>::get(),
+        dmp_count
+      );
+      assert_eq!(
+        parachain_system::LastDmqMqcHead::<Runtime>::get().head(),
+        head.head()
+      );
       let after = Balances::free_balance(&bob);
       if ready {
         assert!(after > before);
@@ -266,6 +433,9 @@ fn mixed_reward_expiry_and_ready_mq_replay_from_one_block_witness() {
         assert_eq!(after, before);
       }
     });
-    assert_import_from_serialized_witness(&authored, &parent, &keys, ready);
+    assert_import_from_serialized_witness(&authored, &parent, &keys, label);
+    if !arrivals.is_empty() {
+      assert_dmp_fifo_drains(authored, &head, &arrivals, &signer, &bob);
+    }
   }
 }
