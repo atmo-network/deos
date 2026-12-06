@@ -629,6 +629,23 @@ The [ready-head control](../../template/runtime/src/tests/production_block_repla
 
 The required relationship remains `OtherFixed + JointMQContext <= [500000000000,2621440]`, independently by axis. JointMQContext must count closed MQ service and a complete context owner once, plus only genuinely outstanding work. Shared authoring full/hashed-byte selection does not make enqueue and old-backlog service exclusive; packet counts do not bound concatenated decoded XCMs one-for-one. No source-proved reachability exclusion or smaller complete price is supplied here. [The existing assurance owner](../../.agents/skills/architecture-experiments/tracks/actors/assurance.md#mq-context-optimized-return-boundary) retains profile identities, exact defects and the next engineering falsifiers.
 
+### XCMP Ingress Quarter Decision
+
+**The installed declarations cannot fit an ingress-only replacement.** The [runtime envelope check](../../template/runtime/src/configs/resource_meter.rs) removes both the declared DMP component and the registered XCMP component while retaining old MQ service. Even with both components priced at zero, the remainder exceeds the system quarter on both axes. This is an optimistic declaration screen and does not remove any work or prove physical impossibility.
+
+| Installed declaration or screen | RefTime ps | ProofSize B |
+| --- | ---: | ---: |
+| System quarter | 500,000,000,000 | 2,621,440 |
+| Old MQ service, retained | 350,000,000,000 | 875,000 |
+| Governance fixed envelope | 522,404,310,836 | 1,430,020 |
+| Remaining declarations excluding DMP and XCMP | 14,388,534,000 | 675,099 |
+| Fixed envelope less both declared inbound components | 886,792,844,836 | 2,980,119 |
+| Excess before any replacement inbound/context work | 386,792,844,836 | 358,679 |
+
+For a replacement context owner `C`, the retained owners must fit `quarter - C` on both axes before execution. With the existing accounting boundary, the required reduction or proven non-overlap is at least the excess above **plus** the corresponding limb of `C`; no MQ credit is allowed. Existing registrations and measured proof deltas cannot substitute for a complete upper bound. The [matched context diagnostic](../../template/runtime/src/tests/actors_integration_tests.rs) checks cold and ready-tail registrations under test-only allowances; neither is a replacement reserve.
+
+Qualification needs bounded legal co-reachability of old service, channel indices, full/hashed packets and DMP, decoded programs, batches, tail/page writes, callbacks and refusal. It also must account once for the relay-proof/MQC and preparation/import/repair work at its actual caller, with both axes bound to the selected artifacts. If this composition fits, author and validator must use the same pre-work reserve, then prove lossless custody and bounded service on the registered pair under continuing traffic. If not, changing the domain or resource rules requires a separate decision.
+
 ### Consensus Context Admission and Witness Boundaries
 
 `configs/unsigned.rs::RuntimeUnsignedValidator::pre_dispatch` validates the actual immutable validation-call operand before bare extension preparation and ParachainSystem dispatch. Core, BlockBuilder application and the configured Aura/PVF executor converge on this boundary. The existing count validator has one implementation in `configs/unsigned.rs`, reexported by `apis.rs`; BlockBuilder checking retains provider-data validation and checks actual-call geometry in its bounded context prefix. It rejects excessive actual geometry even when reconstructed supplied data fits. No complete call/data equality or new limit is imposed.

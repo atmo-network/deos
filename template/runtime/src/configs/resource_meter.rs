@@ -272,6 +272,23 @@ mod tests {
       fixed.any_gt(quarter),
       "the configured envelope still exceeds the normative quarter; P28-19 owns the correction"
     );
+    // Grant the entire currently declared DMP and XCMP components for free, just to
+    // find an optimistic bound on a replacement. Keep old MQ service reserved.
+    let without_inbound = fixed
+      .checked_sub(&crate::configs::DmpFixedWeight::get())
+      .and_then(|fixed| fixed.checked_sub(&crate::configs::XcmpRegisteredFixedWeight::get()))
+      .unwrap();
+    assert_eq!(
+      without_inbound,
+      Weight::from_parts(886_792_844_836, 2_980_119)
+    );
+    assert!(without_inbound.ref_time() > quarter.ref_time());
+    assert!(without_inbound.proof_size() > quarter.proof_size());
+    eprintln!(
+      "quarter={quarter:?} fixed={fixed:?} without_inbound={without_inbound:?} mq={:?} governance={:?}",
+      crate::configs::MessageQueueServiceWeight::get(),
+      crate::configs::GovernanceFixedWeight::get(),
+    );
   }
 
   #[test]
