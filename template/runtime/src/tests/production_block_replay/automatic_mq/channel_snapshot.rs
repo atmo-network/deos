@@ -11,6 +11,8 @@ use polkadot_sdk::{
 
 #[path = "hashed_tail.rs"]
 mod hashed_tail;
+#[path = "packet_occupancy.rs"]
+mod packet_occupancy;
 
 #[derive(Clone, Default)]
 struct RelayQueues {
@@ -54,35 +56,57 @@ fn context_with_sibling_packets(
   queues: &mut RelayQueues,
   peers: &[u32],
 ) -> InherentData {
+  let packets = packets
+    .iter()
+    .map(|&(sender, body)| (sender, opaque_hrmp_packet(number, std::iter::once(body))))
+    .collect();
+  context_with_hrmp_packets(parent, (number, number), downward, packets, queues, peers)
+}
+
+fn opaque_hrmp_packet<'a>(
+  sent_at: u32,
+  bodies: impl IntoIterator<Item = &'a [u8]>,
+) -> InboundHrmpMessage {
+  let mut data = XcmpMessageFormat::ConcatenatedOpaqueVersionedXcm.encode();
+  for body in bodies {
+    body.encode_to(&mut data);
+  }
+  InboundHrmpMessage { sent_at, data }
+}
+
+fn context_with_hrmp_packets(
+  parent: &Header,
+  (number, relay_number): (u32, u32),
+  downward: Vec<InboundDownwardMessage>,
+  packets: Vec<(u32, InboundHrmpMessage)>,
+  queues: &mut RelayQueues,
+  peers: &[u32],
+) -> InherentData {
   let mut data = inherent_data_for(parent, number);
   let mut context = data
     .get_data::<ParachainInherentData>(&INHERENT_IDENTIFIER)
     .unwrap()
     .unwrap();
+  context.validation_data.relay_parent_number = relay_number;
   for message in &downward {
     queues.downward.extend_downward(message);
   }
   context.downward_messages = downward;
-  for &(sender, body) in packets {
-    assert!(peers.contains(&sender));
+  for (sender, message) in packets {
+    assert!(peers.contains(&sender) && message.sent_at <= relay_number);
     let sender = ParaId::from(sender);
-    let mut wire = XcmpMessageFormat::ConcatenatedOpaqueVersionedXcm.encode();
-    wire.extend(body.encode());
-    let message = InboundHrmpMessage {
-      sent_at: number,
-      data: wire,
-    };
+    let messages = context.horizontal_messages.entry(sender).or_default();
+    assert!(
+      messages
+        .last()
+        .is_none_or(|last| last.sent_at < message.sent_at)
+    );
     queues
       .horizontal
       .entry(sender)
       .or_default()
       .extend_hrmp(&message);
-    assert!(
-      context
-        .horizontal_messages
-        .insert(sender, vec![message])
-        .is_none()
-    );
+    messages.push(message);
   }
   let mut builder = RelayStateSproofBuilder {
     para_id: crate::PARACHAIN_ID.into(),
