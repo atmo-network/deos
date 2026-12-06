@@ -328,6 +328,147 @@ fn assert_rolling_context_handoff(channels: &[u32], peers: &[u32]) {
 }
 
 #[test]
+fn parent_burst_clears_with_paid_sibling_while_parent_ingress_continues() {
+  use polkadot_sdk::pallet_message_queue::Event;
+  use std::collections::VecDeque;
+  type Weigher = <Runtime as polkadot_sdk::pallet_xcm::Config>::Weigher;
+
+  let signer = polkadot_sdk::sp_keyring::Sr25519Keyring::Alice.pair();
+  let bob = polkadot_sdk::sp_keyring::Sr25519Keyring::Bob.to_account_id();
+  let para = ParaId::from(1000u32);
+  let sibling_origin = AggregateMessageOrigin::Sibling(para);
+  let amount = 10_000 * crate::EXISTENTIAL_DEPOSIT;
+  let (topic, mut paid) = paid_transfer(amount, &bob);
+  pad_paid_head(&mut paid);
+  let paid_required = Weigher::weight(&mut paid, Weight::MAX).unwrap();
+  let parent_required = Weigher::weight(&mut subscription(0), Weight::MAX).unwrap();
+  let service = crate::configs::MessageQueueServiceWeight::get();
+  let control = single_head_control();
+  assert!((paid_required + control).all_lte(service));
+  let paid = VersionedXcm::from(paid).encode();
+  let (genesis, _) = funded_genesis(&signer, para, amount, &paid);
+  let ancestor = parent_header_for(genesis.clone(), &[], 0);
+
+  for burst in [1u32, 16] {
+    let declaration = paid_required + parent_required * u64::from(burst);
+    assert!((declaration + control * u64::from(burst + 1)).ref_time() < service.ref_time());
+    assert_eq!(declaration.proof_size() > service.proof_size(), burst > 1);
+
+    let mut state = genesis.clone();
+    let mut header = ancestor.clone();
+    let mut queues = RelayQueues::default();
+    let mut pending = VecDeque::new();
+    let mut paid_pending = false;
+    let mut balance =
+      TestExternalities::new(state.clone()).execute_with(|| Balances::free_balance(&bob));
+    for number in 1..=4u32 {
+      let count = if number == 1 { burst } else { 1 };
+      let down: Vec<_> = (0..count)
+        .map(|offset| InboundDownwardMessage {
+          sent_at: number,
+          msg: VersionedXcm::from(subscription(u64::from(16 * number + offset))).encode(),
+        })
+        .collect();
+      let paid_body = (number == 1).then_some(paid.as_slice());
+      let data = context_with_messages(&header, number, down.clone(), paid_body, &mut queues, &[]);
+      let authored = author_complete_block_after_with_context(
+        state,
+        &[],
+        &header,
+        number,
+        UserDemand::ActorOnly,
+        &signer,
+        0,
+        &BTreeMap::new(),
+        &[],
+        data,
+      );
+      assert_complete_block_replays_with_aura(&authored);
+      balance = TestExternalities::new(authored.post_state.clone()).execute_with(|| {
+        let mut sibling_processed = false;
+        for record in System::events() {
+          match record.event {
+            RuntimeEvent::MessageQueue(Event::Processed {
+              id,
+              origin: AggregateMessageOrigin::Parent,
+              success,
+              ..
+            }) => {
+              assert!(success);
+              let (head, _) = pending.pop_front().expect("unexpected Parent message");
+              assert_eq!(id.0, head, "Parent FIFO order changed");
+            }
+            RuntimeEvent::MessageQueue(Event::Processed {
+              id,
+              origin,
+              success,
+              ..
+            }) => {
+              assert_eq!(origin, sibling_origin);
+              assert!(success && paid_pending);
+              assert_eq!(id.0, topic);
+              paid_pending = false;
+              sibling_processed = true;
+            }
+            RuntimeEvent::MessageQueue(
+              Event::OverweightEnqueued { .. } | Event::ProcessingFailed { .. },
+            ) => {
+              panic!("supported ingress did not remain automatically serviceable");
+            }
+            _ => (),
+          }
+        }
+        let after = Balances::free_balance(&bob);
+        if sibling_processed {
+          assert!(after > balance && after - balance <= amount);
+        } else {
+          assert_eq!(after, balance);
+        }
+
+        // The current arrivals enter the ledger below, so they cannot mask lost or repeated work.
+        if burst > 1 && number == 2 {
+          assert!(!pending.is_empty() || paid_pending);
+          assert!(pending.len() + usize::from(paid_pending) < burst as usize + 1);
+        } else {
+          assert!(pending.is_empty() && !paid_pending);
+        }
+        pending.extend(
+          down
+            .iter()
+            .map(|message| (id(message), message.msg.len() as u64)),
+        );
+        paid_pending |= paid_body.is_some();
+        let parent_footprint = crate::MessageQueue::footprint(AggregateMessageOrigin::Parent);
+        assert!(parent_footprint.ready_pages > 0);
+        assert_eq!(parent_footprint.storage.count, pending.len() as u64);
+        assert_eq!(
+          parent_footprint.storage.size,
+          pending.iter().map(|(_, size)| *size).sum::<u64>()
+        );
+        let sibling_footprint = crate::MessageQueue::footprint(sibling_origin.clone());
+        assert_eq!(sibling_footprint.ready_pages, u32::from(paid_pending));
+        assert_eq!(sibling_footprint.storage.count, u64::from(paid_pending));
+        assert_eq!(
+          sibling_footprint.storage.size,
+          if paid_pending { paid.len() as u64 } else { 0 }
+        );
+        assert_eq!(
+          parachain_system::LastDmqMqcHead::<Runtime>::get().head(),
+          queues.downward.head()
+        );
+        assert_eq!(
+          parachain_system::LastHrmpMqcHeads::<Runtime>::get()[&para].head(),
+          queues.horizontal[&para].head()
+        );
+        after
+      });
+      header = authored.block.header;
+      state = authored.post_state;
+    }
+  }
+}
+
+#[test]
 fn relay_channel_snapshot_varies_independently_of_inbound_messages() {
   let signer = polkadot_sdk::sp_keyring::Sr25519Keyring::Alice.pair();
   let bob = polkadot_sdk::sp_keyring::Sr25519Keyring::Bob.to_account_id();

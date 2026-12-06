@@ -54,6 +54,17 @@ fn paid_transfer(amount: crate::Balance, bob: &crate::AccountId) -> ([u8; 32], X
   (topic, paid)
 }
 
+fn pad_paid_head(program: &mut Xcm<RuntimeCall>) {
+  // Straight-line, paid execution: vary the declared head cost without dispatching a call.
+  const HEAD_INSTRUCTIONS: usize = 100;
+  let padding = HEAD_INSTRUCTIONS - program.0.len();
+  drop(
+    program
+      .0
+      .splice(2..2, std::iter::repeat_n(ClearError, padding)),
+  );
+}
+
 fn single_head_control() -> Weight {
   type W = <Runtime as Config>::WeightInfo;
   // MQ53 deducts these charges before classifying a head as permanently overweight.
@@ -207,14 +218,7 @@ fn ready_paid_heads_defer_on_shared_proof_budget_without_becoming_permanently_ov
           topic[..4].copy_from_slice(&peer.to_le_bytes());
           *program.0.last_mut().unwrap() = SetTopic(topic);
           if heavy {
-            // Straight-line, paid execution: vary the declared head cost without dispatching a call.
-            const HEAD_INSTRUCTIONS: usize = 100;
-            let padding = HEAD_INSTRUCTIONS - program.0.len();
-            drop(
-              program
-                .0
-                .splice(2..2, std::iter::repeat_n(ClearError, padding)),
-            );
+            pad_paid_head(&mut program);
             let mut outside_weigher = program.clone();
             outside_weigher.0.insert(2, ClearError);
             assert!(Weigher::weight(&mut outside_weigher, Weight::MAX).is_err());
