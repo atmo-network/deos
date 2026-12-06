@@ -54,9 +54,18 @@ fn paid_transfer(amount: crate::Balance, bob: &crate::AccountId) -> ([u8; 32], X
   (topic, paid)
 }
 
+fn single_head_control() -> Weight {
+  type W = <Runtime as Config>::WeightInfo;
+  // MQ53 deducts these charges before classifying a head as permanently overweight.
+  W::bump_service_head()
+    + W::service_queue_base()
+    + W::ready_ring_unknit()
+    + W::service_page_base_completion().max(W::service_page_base_no_completion())
+    + W::service_page_item()
+}
+
 #[test]
 fn ready_parent_and_paid_sibling_execute_at_stock_mq_budget() {
-  type W = <Runtime as Config>::WeightInfo;
   type Weigher = <Runtime as polkadot_sdk::pallet_xcm::Config>::Weigher;
   let signer = polkadot_sdk::sp_keyring::Sr25519Keyring::Alice.pair();
   let bob = polkadot_sdk::sp_keyring::Sr25519Keyring::Bob.to_account_id();
@@ -65,14 +74,8 @@ fn ready_parent_and_paid_sibling_execute_at_stock_mq_budget() {
   let amount = 10_000 * crate::EXISTENTIAL_DEPOSIT;
   let mut parent_program = subscription(1);
   let (topic, mut paid) = paid_transfer(amount, &bob);
-  // MQ53 deducts this control before classifying an individual message as automatic.
-  let control = W::bump_service_head()
-    + W::service_queue_base()
-    + W::ready_ring_unknit()
-    + W::service_page_base_completion().max(W::service_page_base_no_completion())
-    + W::service_page_item();
   let cap = crate::configs::MessageQueueServiceWeight::get()
-    .checked_sub(&control)
+    .checked_sub(&single_head_control())
     .unwrap();
   let parent_required = Weigher::weight(&mut parent_program, Weight::MAX).unwrap();
   let paid_required = Weigher::weight(&mut paid, Weight::MAX).unwrap();
@@ -175,4 +178,150 @@ fn ready_parent_and_paid_sibling_execute_at_stock_mq_budget() {
     }
     assert!(Balances::free_balance(&bob) > before);
   });
+}
+
+#[test]
+fn ready_paid_heads_defer_on_shared_proof_budget_without_becoming_permanently_overweight() {
+  use polkadot_sdk::pallet_message_queue::Event;
+  type Weigher = <Runtime as polkadot_sdk::pallet_xcm::Config>::Weigher;
+  let signer = polkadot_sdk::sp_keyring::Sr25519Keyring::Alice.pair();
+  let bob = polkadot_sdk::sp_keyring::Sr25519Keyring::Bob.to_account_id();
+  let amount = 10_000 * crate::EXISTENTIAL_DEPOSIT;
+  let service = crate::configs::MessageQueueServiceWeight::get();
+  let control = single_head_control();
+  let single_cap = service.checked_sub(&control).unwrap();
+
+  for heavy in [false, true] {
+    let (topics, queues) =
+      TestExternalities::new(reference_genesis_storage(&[])).execute_with(|| {
+        let mut topics = BTreeMap::new();
+        for peer in [1000u32, 1001] {
+          let para = ParaId::from(peer);
+          let sovereign: crate::AccountId = Sibling::from(para).into_account_truncating();
+          assert_ok!(Balances::transfer_keep_alive(
+            RuntimeOrigin::signed(crate::AccountId::from(signer.public())),
+            sovereign.into(),
+            2 * amount
+          ));
+          let (mut topic, mut program) = paid_transfer(amount, &bob);
+          topic[..4].copy_from_slice(&peer.to_le_bytes());
+          *program.0.last_mut().unwrap() = SetTopic(topic);
+          if heavy {
+            // Straight-line, paid execution: vary the declared head cost without dispatching a call.
+            const HEAD_INSTRUCTIONS: usize = 100;
+            let padding = HEAD_INSTRUCTIONS - program.0.len();
+            drop(
+              program
+                .0
+                .splice(2..2, std::iter::repeat_n(ClearError, padding)),
+            );
+            let mut outside_weigher = program.clone();
+            outside_weigher.0.insert(2, ClearError);
+            assert!(Weigher::weight(&mut outside_weigher, Weight::MAX).is_err());
+          }
+          let required = Weigher::weight(&mut program, Weight::MAX).unwrap();
+          assert!(required.all_lte(single_cap));
+          let pair = (required + control) * 2u64;
+          assert!(pair.ref_time() < service.ref_time());
+          assert_eq!(pair.proof_size() > service.proof_size(), heavy);
+          if heavy {
+            assert!(required.proof_size() * 2 > service.proof_size());
+          }
+          let encoded = VersionedXcm::from(program).encode();
+          let origin = AggregateMessageOrigin::Sibling(para);
+          crate::MessageQueue::enqueue_message(encoded.as_slice().try_into().unwrap(), origin);
+          assert!(
+            topics
+              .insert(para, (topic, encoded.len() as u64, required))
+              .is_none()
+          );
+        }
+        (topics, current_top_storage())
+      });
+    let mut state = queues;
+    let mut header = parent_header_for(state.clone(), &[], 0);
+    let mut pending = topics;
+    let mut balance =
+      TestExternalities::new(state.clone()).execute_with(|| Balances::free_balance(&bob));
+    // The second block is a recovery check for heavy heads and a duplicate check for light heads.
+    for number in 1..=2 {
+      let authored = author_complete_block_after(
+        state,
+        &[],
+        &header,
+        number,
+        UserDemand::ActorOnly,
+        &signer,
+        0,
+        &BTreeMap::new(),
+      );
+      assert_complete_block_replays_with_aura(&authored);
+      let expected = if heavy {
+        1
+      } else if number == 1 {
+        2
+      } else {
+        0
+      };
+      balance = TestExternalities::new(authored.post_state.clone()).execute_with(|| {
+        let mut processed = 0;
+        for record in System::events() {
+          match record.event {
+            RuntimeEvent::MessageQueue(Event::Processed {
+              id,
+              origin: AggregateMessageOrigin::Sibling(para),
+              weight_used,
+              success,
+            }) => {
+              let (topic, _, required) = pending
+                .remove(&para)
+                .expect("unexpected or repeated message");
+              assert!(success);
+              assert_eq!(id.0, topic);
+              assert!(weight_used.all_lte(required));
+              if heavy {
+                assert!(weight_used.proof_size() + required.proof_size() > service.proof_size());
+              }
+              processed += 1;
+            }
+            RuntimeEvent::MessageQueue(
+              Event::Processed { .. }
+              | Event::OverweightEnqueued { .. }
+              | Event::ProcessingFailed { .. },
+            ) => {
+              panic!("a supported ready head was not serviced normally");
+            }
+            _ => (),
+          }
+        }
+        assert_eq!(processed, expected);
+        for peer in [1000u32, 1001] {
+          let para = ParaId::from(peer);
+          let footprint = crate::MessageQueue::footprint(AggregateMessageOrigin::Sibling(para));
+          assert_eq!(
+            footprint.ready_pages,
+            u32::from(pending.contains_key(&para))
+          );
+          assert_eq!(
+            footprint.storage.count,
+            u64::from(pending.contains_key(&para))
+          );
+          assert_eq!(
+            footprint.storage.size,
+            pending.get(&para).map_or(0, |(_, bytes, _)| *bytes)
+          );
+        }
+        let next = Balances::free_balance(&bob);
+        if expected == 0 {
+          assert_eq!(next, balance);
+        } else {
+          assert!(next > balance);
+        }
+        next
+      });
+      header = authored.block.header;
+      state = authored.post_state;
+    }
+    assert!(pending.is_empty());
+  }
 }
