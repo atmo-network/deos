@@ -8865,6 +8865,18 @@ Green `d1d88a1665529a278c169a8496c5cc21ab3d43a1`, `grouped::admin_forced_resolut
 
 The body snapshot precedes root work and verification. Two extra nodes entered the recorder during root construction in each arm; the serialized through-root proof replays the native hook without full-state fallback and yields the independently committed root. Both charge [72,013,178,328 ps, 1,419,484 B], a distinct registered Weight quantity. `p29-reward-expiry-original-root-native-r2` passes with `try-runtime`; stdout SHA-256 `bb604ad953cc855c9edc996d08e88d89e585a831b1adcd4ccb94beb57fba8aba`. No physical RefTime, worst-width window, signed ancestry, common block repair, PVF or price follows.
 
+**Full-width retention and value classes.** `full_reward_windows_replay_each_retention_transition` (fixture SHA-256 `beb6f69ca4825daffe91f8823af8a50bd0ba9d3e31b145ccf029796907b34b95`) prepares 512 windows through the Root batch API with four wins in each of three epochs. Duplicated scheduling of the same (domain, account, epoch) still reserves exactly 512 touches per epoch. Three subsequent hooks leave eight, then four, then no wins per key: 60 → 44 → 28 B → absent. All eight combined fixture rows preserve native replay from serialized proof, and the original two inline controls reproduce their sizes and root-node counts.
+
+| Original window bytes | Value classes | Hook body compact B | Additional root nodes | Through-root compact B |
+| --- | ---: | ---: | ---: | ---: |
+| 60 | 1 | 63,035 | 0 | 63,035 |
+| 60 | 2 | 63,065 | 0 | 63,065 |
+| 44 | 1 | 63,005 | 1 | 63,028 |
+| 44 | 2 | 63,019 | 1 | 63,042 |
+| 28 | 1 or 2 | 61,438 | 0 | 61,438 |
+
+For 60 and 44 B, each distinct detached original is present once. Removing it breaks original reads of its referencing keys and leaves the other class readable. At 28 B the values are inline. All six full-width rows return the same declared Weight as the narrow deletion control; this does not price the observed proof differences. `p29-reward-expiry-wide-native` passes two tests with `try-runtime`; stdout SHA-256 `36bfd24beaa065fbb8486df555dbfd23e3001f4adde555c22672f69d064dd28d`. Bounds on co-reachable value diversity, mixed batches, common repair and RefTime remain open. No signed ancestry, production price, cap change, or complete block is supplied.
+
 ## Governance Reward Window Monotonicity
 
 The delayed-visit correction that was carried as detached evidence is now in selected source. In both `rotate_window_to` and `rotate_resolution_window_to`, a visit whose epoch is not newer than the window used to rewrite `last_epoch` backwards and return. The window's modulo slots are indexed against the advanced epoch, so the next real advance computed a larger delta and cleared slots that were still inside the lookback, dropping contributions the coefficient should still include.
