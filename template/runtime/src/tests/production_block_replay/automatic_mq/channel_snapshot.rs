@@ -15,9 +15,9 @@ mod hashed_tail;
 mod packet_occupancy;
 
 #[derive(Clone, Default)]
-struct RelayQueues {
+pub(super) struct RelayQueues {
   downward: MessageQueueChain,
-  horizontal: BTreeMap<ParaId, MessageQueueChain>,
+  pub(super) horizontal: BTreeMap<ParaId, MessageQueueChain>,
 }
 
 fn dmp(number: u32) -> InboundDownwardMessage {
@@ -48,7 +48,7 @@ fn context_with_messages(
   context_with_sibling_packets(parent, number, downward, &packets, queues, &peers)
 }
 
-fn context_with_sibling_packets(
+pub(super) fn context_with_sibling_packets(
   parent: &Header,
   number: u32,
   downward: Vec<InboundDownwardMessage>,

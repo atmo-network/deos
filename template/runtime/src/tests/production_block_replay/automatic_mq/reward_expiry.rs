@@ -18,6 +18,9 @@ use polkadot_sdk::{
   sp_trie::{LayoutV1, Trie, TrieDBBuilder},
 };
 
+#[path = "reward_expiry_xcmp.rs"]
+mod xcmp;
+
 fn assert_import_from_serialized_witness(
   authored: &AuthoredBlock,
   parent: &Header,
@@ -210,6 +213,33 @@ fn assert_dmp_fifo_drains(
   assert!(pending.is_empty());
 }
 
+fn warm_mixed_calendar(
+  signer: &sr25519::Pair,
+  cohorts: &[(u32, Vec<crate::AccountId>); 2],
+) -> (Storage, Header) {
+  let mut base = reference_genesis_storage(&[]);
+  let mut warm_parent = parent_header_for(base.clone(), &[], 0);
+  for epoch in 1..MIXED_EXPIRY_DUE {
+    let warm = author_complete_block_after(
+      base,
+      &[],
+      &warm_parent,
+      epoch,
+      UserDemand::ActorOnly,
+      signer,
+      0,
+      &BTreeMap::new(),
+    );
+    warm_parent = warm.block.header;
+    base = TestExternalities::new(warm.post_state).execute_with(|| {
+      seed_mixed_expiry_epoch(cohorts, epoch);
+      current_top_storage()
+    });
+    warm_parent.set_state_root(*parent_header_for(base.clone(), &[], epoch).state_root());
+  }
+  (base, warm_parent)
+}
+
 #[test]
 fn mixed_reward_expiry_and_ready_mq_replay_from_one_block_witness() {
   let signer = polkadot_sdk::sp_keyring::Sr25519Keyring::Alice.pair();
@@ -222,26 +252,7 @@ fn mixed_reward_expiry_and_ready_mq_replay_from_one_block_witness() {
   let (topic, paid) = paid_transfer(amount, &bob);
   let paid_message = VersionedXcm::from(paid).encode();
   let cohorts = cohorts();
-  let mut base = reference_genesis_storage(&[]);
-  let mut warm_parent = parent_header_for(base.clone(), &[], 0);
-  for epoch in 1..due {
-    let warm = author_complete_block_after(
-      base,
-      &[],
-      &warm_parent,
-      epoch,
-      UserDemand::ActorOnly,
-      &signer,
-      0,
-      &BTreeMap::new(),
-    );
-    warm_parent = warm.block.header;
-    base = TestExternalities::new(warm.post_state).execute_with(|| {
-      seed_mixed_expiry_epoch(&cohorts, epoch);
-      current_top_storage()
-    });
-    warm_parent.set_state_root(*parent_header_for(base.clone(), &[], epoch).state_root());
-  }
+  let (base, warm_parent) = warm_mixed_calendar(&signer, &cohorts);
   let (base, keys, eviction_order, future, before) =
     TestExternalities::new(base).execute_with(|| {
       // Parent version subscription may send UMP during initialization, before the next context.
