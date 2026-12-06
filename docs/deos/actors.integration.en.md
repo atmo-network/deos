@@ -644,7 +644,35 @@ The required relationship remains `OtherFixed + JointMQContext <= [500000000000,
 
 For a replacement context owner `C`, the retained owners must fit `quarter - C` on both axes before execution. With the existing accounting boundary, the required reduction or proven non-overlap is at least the excess above **plus** the corresponding limb of `C`; no MQ credit is allowed. Existing registrations and measured proof deltas cannot substitute for a complete upper bound. The [matched context diagnostic](../../template/runtime/src/tests/actors_integration_tests.rs) checks cold and ready-tail registrations under test-only allowances; neither is a replacement reserve.
 
-Qualification needs bounded legal co-reachability of old service, channel indices, full/hashed packets and DMP, decoded programs, batches, tail/page writes, callbacks and refusal. It also must account once for the relay-proof/MQC and preparation/import/repair work at its actual caller, with both axes bound to the selected artifacts. If this composition fits, author and validator must use the same pre-work reserve, then prove lossless custody and bounded service on the registered pair under continuing traffic. If not, changing the domain or resource rules requires a separate decision.
+### XCMP One-Block Budget
+
+With old MQ and the other currently declared owners held fixed, Governance plus the full replacement context share **135,611,466,000 ps and 1,071,341 B**. This subtraction is optimistic: any unowned mandatory work reduces the remainder. Each row uses [the installed Governance formulas](../../template/runtime/src/configs/governance_config.rs) and their generated weights, including DB terms. All rows retain the independent pending-enactment pass and catch-up declaration; the productive epoch workers are alternatives, not additive.
+
+| Governance arm | Declared RefTime ps | Declared ProofSize B | RefTime left for context ps | ProofSize left for context B |
+| --- | ---: | ---: | ---: | ---: |
+| Pending and catch-up only | 873,252,564 | 56,933 | 134,738,213,436 | 1,014,408 |
+| Maturity | 141,241,345,724 | 1,430,020 | −5,629,879,724 | −358,679 |
+| Finalized-outcome expiry | 522,404,310,836 | 68,612 | −386,792,844,836 | 1,002,729 |
+| Reward expiry | 72,365,238,916 | 1,430,020 | 63,246,227,084 | −358,679 |
+
+A negative limb rejects the declared arm even with a free context. Positive limbs are arithmetic headroom, not qualified capacity. The configured phase maximum takes RefTime from finalized-outcome expiry and ProofSize from maturity/reward expiry; those maxima are not one observed block. Separating the phase alternatives does not make the busy declaration rows fit. Even a counterfactual 16-touch terminal branch fits only in its own declared row before context, while maturity and reward expiry already fail with terminal work absent. Sixteen is an existing fresh-source admission screen, not an installed service limit or a sound tariff for the original finalized index.
+
+| Work in one block | Relation | Boundary |
+| --- | --- | --- |
+| Old MQ service and new context | Coexist; complete native rolling replays witness both | Service occurs at initialization; new ingress cannot consume that same service turn. Keep old MQ reserved. |
+| Governance pending pass and epoch service | Coexist; no exclusion from old MQ or new context | [The hook](../../template/pallets/governance/src/lib.rs) runs pending before epoch work. [Epoch service](../../template/pallets/governance/src/epoch_service.rs) may inspect several empty phases but runs at most one productive worker. |
+| Session rotation and other initialization | Rotation/non-rotation are exclusive; neither proves quiet MQ, Governance or context | Charge the predicate; count rotation only on its branch once a complete prefix charge is authoritative. |
+| Full and hashed transport entries | Exclusive per message in one context; both can occur in that context | Separate body and link work, but retain shared input geometry and both relay channel indices. |
+| XCMP first page access and later batches | Empty/ready branches are exclusive per sender's first funded access; a block can mix both | Keep cold bootstrap, original tail access and subsequent rewrite time distinct. A funded sender cache does not make subsequent batch work free. |
+| Completed prefix and outstanding fixed work | Both contribute to the one freeze | Do not reserve prepaid finalization twice. Retain unclosed finalization, egress, maintenance and root/caller work; no credit merely because work runs later. |
+
+Retain both [matched XCMP positions](../../.agents/skills/architecture-experiments/tracks/actors/assurance.md#context-producer-and-checker-invocation-units). In that direct native context diagnostic, the ready-page arm charged 27,856,348 ps less but 105,472 B more than the empty-queue arm. The extra bytes are declared page access, not an observed increment in a block witness. Neither row may stand in for all supported ingress.
+
+The historical expiry curve used FRAME’s registered Mandatory Weight, not a proof recorder. It supplies neither an original-witness upper nor a physical comparison against the expiry tariff.
+
+The missing upper bounds are: complete Governance pending, scan and each reachable phase over actual due work and original index width; complete ingress across channel indices, packet/decoded-message geometry, page placement, refusal and callbacks; and original proof, repair and finalization work attributed once at the real authoring, import and execution boundaries. Reuse shared proofs only where lineage is proved, and qualify RefTime under the reference profile. Neither ordering nor the old native samples prove simultaneous maxima or grant credits.
+
+Only after both axes fit a single pre-work reserve on the selected artifacts may author and validator use that reserve on the registered pair and verify lossless custody and bounded service under continuing traffic. If the qualified composition still does not fit, a change to the domain or resource rules is a separate decision.
 
 ### Consensus Context Admission and Witness Boundaries
 

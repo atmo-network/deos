@@ -292,6 +292,49 @@ mod tests {
   }
 
   #[test]
+  fn narrowing_terminal_work_alone_does_not_close_the_quarter() {
+    use crate::configs::{
+      DmpFixedWeight, GovernanceFixedWeight, XcmpRegisteredFixedWeight,
+      governance_config::{
+        MaxGovernanceExpiringAccountsPerBlock, MaxGovernanceMaturingProposalsPerBlock,
+        MaxGovernancePendingEnactmentsPerBlock,
+      },
+    };
+    use pallet_governance::WeightInfo;
+    type W = crate::weights::pallet_governance::SubstrateWeight<Runtime>;
+
+    let budget = BlockResourceBudgetValue::get();
+    let maximum = budget.maximum_block();
+    let quarter = Weight::from_parts(maximum.ref_time() / 4, maximum.proof_size() / 4);
+    // Remove all Governance and inbound declarations only for the comparison. Old MQ stays in.
+    let retained = budget
+      .fixed_envelope()
+      .checked_sub(&DmpFixedWeight::get())
+      .and_then(|fixed| fixed.checked_sub(&XcmpRegisteredFixedWeight::get()))
+      .and_then(|fixed| fixed.checked_sub(&GovernanceFixedWeight::get()))
+      .unwrap();
+    let room = quarter.checked_sub(&retained).unwrap();
+    assert_eq!(room, Weight::from_parts(135_611_466_000, 1_071_341));
+
+    let common = W::service_pending_enactments(MaxGovernancePendingEnactmentsPerBlock::get())
+      + W::service_epoch_catch_up();
+    let maturity =
+      common + W::service_maturing_proposals(MaxGovernanceMaturingProposalsPerBlock::get());
+    let expiry =
+      common + W::service_expiring_accounts(MaxGovernanceExpiringAccountsPerBlock::get());
+    assert!(maturity.ref_time() > room.ref_time() && maturity.proof_size() > room.proof_size());
+    assert!(expiry.ref_time() <= room.ref_time() && expiry.proof_size() > room.proof_size());
+
+    // Use the documented fresh-state 16-touch screen as a counterfactual, not an installed
+    // service limit or a sound proof tariff for the original finalized index.
+    let screened_terminal = common + W::service_finalized_proposal_outcomes(16);
+    assert!(screened_terminal.all_lte(room));
+    eprintln!(
+      "governanceContextRoom={room:?} maturity={maturity:?} expiry={expiry:?} terminal16={screened_terminal:?}"
+    );
+  }
+
+  #[test]
   fn governance_vote_proof_charge_limits_frozen_shared_usage()
   -> Result<(), TransactionValidityError> {
     use polkadot_sdk::sp_runtime::traits::ExtensionPostDispatchWeightHandler;
