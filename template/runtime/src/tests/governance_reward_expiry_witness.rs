@@ -18,7 +18,7 @@ use std::collections::BTreeSet;
 
 const COHORT: u32 = 256;
 
-fn cohorts() -> [(u32, Vec<AccountId>); 2] {
+pub(super) fn cohorts() -> [(u32, Vec<AccountId>); 2] {
   [0, 1].map(|group| {
     let accounts = (0..COHORT)
       .map(|index| {
@@ -258,39 +258,51 @@ fn seed_unique_windows(domain: u32, epoch: u32, accounts: &[AccountId]) {
   }
 }
 
+pub(super) const MIXED_EXPIRY_DUE: u32 = 4;
+const EVICT: usize = COHORT as usize / 4;
+const RETAIN_WIDE: usize = COHORT as usize / 2;
+
+/// Prepare mixed widths through the Root batch API; this is not admitted block history.
+pub(super) fn seed_mixed_expiry_epoch(inputs: &[(u32, Vec<AccountId>); 2], epoch: u32) {
+  use pallet_governance::ExpiryArrivalReservations;
+  assert_eq!(System::block_number(), epoch);
+  let start = [0, EVICT, RETAIN_WIDE][(epoch - 1) as usize];
+  for (domain, accounts) in inputs {
+    if epoch == 1 {
+      seed_unique_windows(*domain, epoch, accounts);
+    } else {
+      for slot in 0..4 {
+        seed(
+          *domain,
+          domain * 1000 + epoch * 100 + slot,
+          accounts[start..].to_vec(),
+        );
+      }
+    }
+  }
+  let touches = 2 * (COHORT as usize - start);
+  assert_eq!(
+    ExpiryArrivalReservations::<Runtime>::get(),
+    (epoch, touches as u32)
+  );
+  assert_eq!(
+    Governance::expiry_bucket(epoch + (MIXED_EXPIRY_DUE - 1)).len(),
+    touches
+  );
+}
+
 #[test]
 fn mixed_retention_and_deletion_share_one_expiry_witness() {
   use crate::RuntimeEvent;
-  use pallet_governance::ExpiryArrivalReservations;
-  const DUE: u32 = 4;
-  const EVICT: usize = COHORT as usize / 4;
-  const RETAIN_WIDE: usize = COHORT as usize / 2;
-  let inputs = cohorts();
-  let keys = keys_for(&inputs);
+  const DUE: u32 = MIXED_EXPIRY_DUE;
   let mut source = new_test_ext();
   source.state_version = StateVersion::V1;
+  let inputs = cohorts();
+  let keys = keys_for(&inputs);
   let (originals, future, expected_evictions) = source.execute_with(|| {
-    for (epoch, start) in [(1, 0), (2, EVICT), (3, RETAIN_WIDE)] {
+    for epoch in 1..DUE {
       initialize(epoch);
-      for (domain, accounts) in &inputs {
-        if epoch == 1 {
-          seed_unique_windows(*domain, epoch, accounts);
-        } else {
-          for slot in 0..4 {
-            seed(
-              *domain,
-              domain * 1000 + epoch * 100 + slot,
-              accounts[start..].to_vec(),
-            );
-          }
-        }
-      }
-      let touches = 2 * (COHORT as usize - start);
-      assert_eq!(
-        ExpiryArrivalReservations::<Runtime>::get(),
-        (epoch, touches as u32)
-      );
-      assert_eq!(Governance::expiry_bucket(epoch + 3).len(), touches);
+      seed_mixed_expiry_epoch(&inputs, epoch);
     }
     enter_block(DUE);
     assert_eq!(Governance::last_processed_epoch(), DUE - 1);

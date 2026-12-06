@@ -13,6 +13,8 @@ use polkadot_sdk::{
 
 #[path = "automatic_mq/channel_snapshot.rs"]
 mod channel_snapshot;
+#[path = "automatic_mq/reward_expiry.rs"]
+mod reward_expiry;
 
 fn subscription(query_id: u64) -> Xcm<RuntimeCall> {
   Xcm::<RuntimeCall>(vec![
