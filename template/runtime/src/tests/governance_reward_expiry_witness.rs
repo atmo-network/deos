@@ -155,10 +155,10 @@ fn record_expiry(
       }
     }
   }
+  let widths: BTreeSet<_> = originals.iter().map(Vec::len).collect();
   println!(
-    "REWARD_EXPIRY_WITNESS case={label} epoch={due} originalKeys={} valueWidth={} valueClasses={} externalValueClasses={external_classes} bodyRaw={} bodyCompact={} bodyNodes={} addedRootNodes={new_root_inputs} inclusiveRaw={} inclusiveCompact={} charge={charged:?} proofOnlyReplay=true",
+    "REWARD_EXPIRY_WITNESS case={label} epoch={due} originalKeys={} valueWidths={widths:?} valueClasses={} externalValueClasses={external_classes} bodyRaw={} bodyCompact={} bodyNodes={} addedRootNodes={new_root_inputs} inclusiveRaw={} inclusiveCompact={} charge={charged:?} proofOnlyReplay=true",
     keys.len(),
-    originals[0].len(),
     classes.len(),
     body.encoded_size(),
     body_compact.encoded_size(),
@@ -256,6 +256,122 @@ fn seed_unique_windows(domain: u32, epoch: u32, accounts: &[AccountId]) {
       );
     }
   }
+}
+
+#[test]
+fn mixed_retention_and_deletion_share_one_expiry_witness() {
+  use crate::RuntimeEvent;
+  use pallet_governance::ExpiryArrivalReservations;
+  const DUE: u32 = 4;
+  const EVICT: usize = COHORT as usize / 4;
+  const RETAIN_WIDE: usize = COHORT as usize / 2;
+  let inputs = cohorts();
+  let keys = keys_for(&inputs);
+  let mut source = new_test_ext();
+  source.state_version = StateVersion::V1;
+  let (originals, future, expected_evictions) = source.execute_with(|| {
+    for (epoch, start) in [(1, 0), (2, EVICT), (3, RETAIN_WIDE)] {
+      initialize(epoch);
+      for (domain, accounts) in &inputs {
+        if epoch == 1 {
+          seed_unique_windows(*domain, epoch, accounts);
+        } else {
+          for slot in 0..4 {
+            seed(
+              *domain,
+              domain * 1000 + epoch * 100 + slot,
+              accounts[start..].to_vec(),
+            );
+          }
+        }
+      }
+      let touches = 2 * (COHORT as usize - start);
+      assert_eq!(
+        ExpiryArrivalReservations::<Runtime>::get(),
+        (epoch, touches as u32)
+      );
+      assert_eq!(Governance::expiry_bucket(epoch + 3).len(), touches);
+    }
+    enter_block(DUE);
+    assert_eq!(Governance::last_processed_epoch(), DUE - 1);
+    let due = Governance::expiry_bucket(DUE);
+    assert_eq!(due.len(), keys.len());
+    let evict: BTreeSet<_> = inputs
+      .iter()
+      .flat_map(|(domain, accounts)| {
+        accounts[..EVICT]
+          .iter()
+          .map(move |account| (*domain, account.clone()))
+      })
+      .collect();
+    let expected_evictions = due
+      .iter()
+      .filter_map(|touch| {
+        let key = (touch.domain, touch.account.clone());
+        evict.contains(&key).then_some((key, DUE))
+      })
+      .collect::<Vec<_>>();
+    assert_eq!(expected_evictions.len(), evict.len());
+    #[cfg(feature = "try-runtime")]
+    assert_ok!(<Governance as Hooks<crate::BlockNumber>>::try_state(DUE));
+    (
+      keys
+        .iter()
+        .map(|key| storage::get(key).unwrap().to_vec())
+        .collect::<Vec<_>>(),
+      [DUE + 1, DUE + 2].map(Governance::expiry_bucket),
+      expected_evictions,
+    )
+  });
+  assert_eq!(originals.iter().collect::<BTreeSet<_>>().len(), keys.len());
+  for (index, original) in originals.iter().enumerate() {
+    let offset = index % COHORT as usize;
+    let width = if offset < EVICT {
+      28
+    } else if offset < RETAIN_WIDE {
+      44
+    } else {
+      60
+    };
+    assert_eq!(original.len(), width);
+  }
+  let mut observed = record_expiry(source, DUE, &keys, &originals, "mixed-retention");
+  observed.execute_with(|| {
+    assert_eq!(Governance::last_processed_epoch(), DUE);
+    assert!(Governance::expiry_bucket(DUE).is_empty());
+    assert_eq!([DUE + 1, DUE + 2].map(Governance::expiry_bucket), future);
+    let evictions = System::events()
+      .into_iter()
+      .filter_map(|record| match record.event {
+        RuntimeEvent::Governance(pallet_governance::Event::WinningVoteWindowEvicted {
+          domain,
+          account,
+          epoch,
+        }) => Some(((domain, account), epoch)),
+        _ => None,
+      })
+      .collect::<Vec<_>>();
+    assert_eq!(evictions, expected_evictions);
+    for ((domain, accounts), cohort_keys) in inputs.iter().zip(keys.chunks_exact(COHORT as usize)) {
+      for (offset, (account, key)) in accounts.iter().zip(cohort_keys).enumerate() {
+        let retained = WinningVoteWindows::<Runtime>::get(domain, account);
+        if offset < EVICT {
+          assert!(retained.is_none());
+          assert!(!storage::exists(key));
+        } else {
+          let (wins, width) = if offset < RETAIN_WIDE {
+            (4, 28)
+          } else {
+            (8, 44)
+          };
+          assert_eq!(retained.unwrap().rolling_sum, wins);
+          assert_eq!(storage::get(key).unwrap().len(), width);
+        }
+      }
+    }
+    #[cfg(feature = "try-runtime")]
+    assert_ok!(<Governance as Hooks<crate::BlockNumber>>::try_state(DUE));
+  });
 }
 
 #[test]
