@@ -8856,6 +8856,15 @@ This is a configuration and authority observation, not a defect claim: whoever h
 
 Green `d1d88a1665529a278c169a8496c5cc21ab3d43a1`, `grouped::admin_forced_resolution_is_the_unbudgeted_arrival_source` **1/1**; log `calibration-forced-arrival.log` `1ae1b32aa5b488a768dce678b8985fb1f85636e9a0f36bdd3b7d31ea2d7ff990`.
 
+**Current reward-expiry original and repair witnesses.** The native `governance_reward_expiry_witness` fixture (SHA-256 `b49dbc243f6a03b0bdc888c9e0e5f131ee60cc4df1873bf3a68f671905d9c1dd`) prepares 512 windows through the actual Root batch API in two domains, with one later untouched window. A preceding cohort in one arm is visited normally and supplies a second original value class; both arms delete the same keys at the owning hook, preserve the future window, and pass `try_state`. Each original is a 16-byte inline value, not one shared external preimage. All 512 original reads verify against the body proof.
+
+| Original inline value classes | Body raw B | Body compact B | Body nodes | Extra root nodes | Through-root raw B | Through-root compact B |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 77,796 | 55,349 | 697 | 2 | 77,919 | 55,408 |
+| 2 | 77,816 | 55,369 | 697 | 2 | 77,939 | 55,428 |
+
+The body snapshot precedes root work and verification. Two extra nodes entered the recorder during root construction in each arm; the serialized through-root proof replays the native hook without full-state fallback and yields the independently committed root. Both charge [72,013,178,328 ps, 1,419,484 B], a distinct registered Weight quantity. `p29-reward-expiry-original-root-native-r2` passes with `try-runtime`; stdout SHA-256 `bb604ad953cc855c9edc996d08e88d89e585a831b1adcd4ccb94beb57fba8aba`. No physical RefTime, worst-width window, signed ancestry, common block repair, PVF or price follows.
+
 ## Governance Reward Window Monotonicity
 
 The delayed-visit correction that was carried as detached evidence is now in selected source. In both `rotate_window_to` and `rotate_resolution_window_to`, a visit whose epoch is not newer than the window used to rewrite `last_epoch` backwards and return. The window's modulo slots are indexed against the advanced epoch, so the next real advance computed a larger delta and cleared slots that were still inside the lookback, dropping contributions the coefficient should still include.
