@@ -32,7 +32,7 @@ use polkadot_sdk::sp_runtime::{
 };
 
 #[cfg(not(feature = "runtime-benchmarks"))]
-mod ordinary_expiry;
+pub(super) mod ordinary_expiry;
 
 struct RejectRuntimeVersionRead;
 impl ReadRuntimeVersion for RejectRuntimeVersionRead {

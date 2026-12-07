@@ -125,6 +125,10 @@ mod native_parked_history;
 mod automatic_mq;
 
 #[cfg(not(feature = "runtime-benchmarks"))]
+#[path = "production_block_replay/ordinary_reward_blocks.rs"]
+mod ordinary_reward_blocks;
+
+#[cfg(not(feature = "runtime-benchmarks"))]
 #[path = "production_block_replay/meter_attribution.rs"]
 pub(crate) mod meter_attribution;
 

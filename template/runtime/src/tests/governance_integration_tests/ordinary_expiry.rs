@@ -10,29 +10,29 @@ use pallet_governance::{
 };
 use polkadot_sdk::sp_core::storage::StateVersion;
 
-const DOMAIN: u32 = PROTOCOL_GOVERNANCE_DOMAIN;
-const COHORT: usize = 256;
-const FIRST: u32 = 0;
-const SECOND: u32 = 1;
-const REFRESH: u32 = 2;
+pub(in crate::tests) const DOMAIN: u32 = PROTOCOL_GOVERNANCE_DOMAIN;
+pub(in crate::tests) const COHORT: usize = 256;
+pub(in crate::tests) const FIRST: u32 = 0;
+pub(in crate::tests) const SECOND: u32 = 1;
+pub(in crate::tests) const REFRESH: u32 = 2;
 
-fn advance(through: BlockNumber) {
+pub(in crate::tests) fn advance(through: BlockNumber) {
   for block in System::block_number() + 1..=through {
     initialize(block);
   }
 }
 
-fn initialize(block: BlockNumber) {
+pub(in crate::tests) fn initialize(block: BlockNumber) {
   System::set_block_number(block);
   System::reset_events();
   Governance::on_initialize(block);
 }
 
-fn submit(item: u32) {
-  let hash = note_advisory_preimage(ALICE, &item.to_le_bytes());
-  prepare_payload_witness(ALICE, DOMAIN, ProposalPayloadKind::Intent, hash);
+pub(in crate::tests) fn submit(author: &AccountId, item: u32) {
+  let hash = note_advisory_preimage(author.clone(), &item.to_le_bytes());
+  prepare_payload_witness(author.clone(), DOMAIN, ProposalPayloadKind::Intent, hash);
   assert_ok!(Governance::submit_signed_proposal(
-    RuntimeOrigin::signed(ALICE),
+    RuntimeOrigin::signed(author.clone()),
     DOMAIN,
     item,
     ProposalCadenceMode::Ordinary,
@@ -41,7 +41,7 @@ fn submit(item: u32) {
   ));
 }
 
-fn cast(item: u32, accounts: &[AccountId]) {
+pub(in crate::tests) fn cast(item: u32, accounts: &[AccountId]) {
   let open = Governance::proposal_timing(DOMAIN, item)
     .unwrap()
     .effective_primary_open_epoch;
@@ -58,11 +58,11 @@ fn cast(item: u32, accounts: &[AccountId]) {
   }
   assert_eq!(
     Governance::proposal_votes(DOMAIN, item).unwrap().ayes.len(),
-    COHORT
+    accounts.len()
   );
 }
 
-fn assert_approved(item: u32, epoch: BlockNumber) {
+pub(in crate::tests) fn assert_approved(item: u32, epoch: BlockNumber) {
   assert_eq!(
     Governance::finalized_proposal_outcome(DOMAIN, item),
     Some(approved_outcome(
@@ -74,7 +74,7 @@ fn assert_approved(item: u32, epoch: BlockNumber) {
   assert!(Governance::proposal_scheduled_maturity_epoch(DOMAIN, item).is_none());
 }
 
-fn expiry_accounts(at: BlockNumber) -> Vec<AccountId> {
+pub(in crate::tests) fn expiry_accounts(at: BlockNumber) -> Vec<AccountId> {
   Governance::expiry_bucket(at)
     .into_iter()
     .map(|touch| {
@@ -84,7 +84,7 @@ fn expiry_accounts(at: BlockNumber) -> Vec<AccountId> {
     .collect()
 }
 
-fn evictions(epoch: BlockNumber) -> Vec<AccountId> {
+pub(in crate::tests) fn evictions(epoch: BlockNumber) -> Vec<AccountId> {
   System::events()
     .into_iter()
     .filter_map(|record| match record.event {
@@ -138,10 +138,10 @@ fn signed_origin_maturity_creates_a_full_mixed_reward_expiry_bucket() {
       })
       .collect();
     let (refreshed, expiring) = voters.split_at(COHORT);
-    submit(FIRST);
-    submit(SECOND);
+    submit(&ALICE, FIRST);
+    submit(&ALICE, SECOND);
     advance(System::block_number() + 1);
-    submit(REFRESH);
+    submit(&ALICE, REFRESH);
     let source = Governance::proposal_scheduled_maturity_epoch(DOMAIN, FIRST).unwrap();
     let refresh_maturity = source + 1;
     // One productive phase per block: finishing the first maturity epoch before

@@ -1,0 +1,244 @@
+//! Complete signed closing ballots and expiry suffix from a prepared native parent.
+use super::*;
+use crate::{
+  AccountId, Assets, EXISTENTIAL_DEPOSIT, Governance, Staking,
+  configs::governance_config::governance_vote_power_custody_account,
+  tests::governance_integration_tests::ordinary_expiry::{
+    COHORT, DOMAIN, FIRST, REFRESH, SECOND, advance, assert_approved, cast, evictions,
+    expiry_accounts, initialize, submit,
+  },
+};
+use pallet_governance::{ExpiryArrivalReservations, LastProcessedEpoch, ProposalVoteKind};
+use polkadot_sdk::sp_keyring::Sr25519Keyring;
+
+#[test]
+fn signed_closing_ballots_and_mixed_expiry_share_a_contiguous_aura_suffix() {
+  let signer = Sr25519Keyring::Alice.pair();
+  let author = AccountId::from(signer.public());
+  let closing = [Sr25519Keyring::Bob.pair(), Sr25519Keyring::Charlie.pair()];
+  let closing_accounts = closing
+    .each_ref()
+    .map(|pair| AccountId::from(pair.public()));
+  let mut ext = TestExternalities::new(reference_genesis_storage(&[]));
+  let (source, voters, receipt) = ext.execute_with(|| {
+    initialize(1);
+    // The reference preset already registers this asset for staking and endows Alice.
+    assert!(Assets::balance(DOMAIN, &author) > 2 * COHORT as u128 * 1100 + 1000);
+    assert!(Staking::staked_asset_id(DOMAIN).is_some());
+    assert_ok!(Staking::stake(
+      RuntimeOrigin::signed(author.clone()),
+      DOMAIN,
+      1000
+    ));
+    let voters = [0u32, 1].map(|group| {
+      (0..COHORT)
+        .map(|index| {
+          let mut bytes = [0x59; 32];
+          bytes[..16].copy_from_slice(b"deos/signed/vote");
+          bytes[24..28].copy_from_slice(&group.to_le_bytes());
+          bytes[28..].copy_from_slice(&(index as u32).to_le_bytes());
+          let account = if index == COHORT - 1 {
+            closing_accounts[group as usize].clone()
+          } else {
+            AccountId::new(bytes)
+          };
+          advance(System::block_number() + 1);
+          assert_ok!(Balances::transfer_keep_alive(
+            RuntimeOrigin::signed(author.clone()),
+            account.clone().into(),
+            5 * EXISTENTIAL_DEPOSIT,
+          ));
+          assert_ok!(Assets::transfer(
+            RuntimeOrigin::signed(author.clone()),
+            DOMAIN,
+            account.clone().into(),
+            1100,
+          ));
+          assert_ok!(Staking::stake(
+            RuntimeOrigin::signed(account.clone()),
+            DOMAIN,
+            1000
+          ));
+          account
+        })
+        .collect::<Vec<_>>()
+    });
+    submit(&author, FIRST);
+    submit(&author, SECOND);
+    advance(System::block_number() + 1);
+    submit(&author, REFRESH);
+    let source = Governance::proposal_scheduled_maturity_epoch(DOMAIN, FIRST).unwrap();
+    assert_eq!(
+      Governance::proposal_scheduled_maturity_epoch(DOMAIN, SECOND),
+      Some(source)
+    );
+    assert_eq!(
+      Governance::proposal_scheduled_maturity_epoch(DOMAIN, REFRESH),
+      Some(source + 1)
+    );
+    // These 765 ballots and the earlier clock are explicitly conditional preparation.
+    for (item, group) in [(FIRST, 0), (SECOND, 1), (REFRESH, 0)] {
+      cast(item, &voters[group][..COHORT - 1]);
+    }
+    assert!(System::block_number() < source - 4);
+    advance(source - 4);
+    assert_eq!(LastProcessedEpoch::<Runtime>::get(), source - 4);
+    assert!(
+      voters
+        .iter()
+        .flatten()
+        .all(|who| Governance::winning_vote_window(DOMAIN, who).is_none())
+    );
+    (source, voters, Staking::staked_asset_id(DOMAIN).unwrap())
+  });
+  let mut storage = ext.execute_with(current_top_storage);
+  let mut parent = parent_header_for(storage.clone(), &[], source - 4);
+  let custody = governance_vote_power_custody_account();
+  let refresh = source + 2;
+  let due = source + 3;
+  let refresh_due = refresh + 3;
+  let service = due + 2;
+  let refresh_service = refresh_due + 2;
+  let mut first_fifo = Vec::new();
+  let mut second_fifo = Vec::new();
+  for number in source - 3..=refresh_service {
+    let last_vote = match number + 3 - source {
+      0 => Some((FIRST, 0, 0)),
+      1 => Some((SECOND, 1, 0)),
+      2 => Some((REFRESH, 0, 1)),
+      _ => None,
+    };
+    let vote = last_vote.map(|(item_id, _, _)| {
+      RuntimeCall::Governance(pallet_governance::Call::cast_vote {
+        domain: DOMAIN,
+        item_id,
+        vote: ProposalVoteKind::Aye,
+      })
+    });
+    let script = last_vote
+      .zip(vote.as_ref())
+      .map(|((_, group, nonce), call)| (&closing[group], nonce, call));
+    let fee_before = last_vote.map(|(_, group, _)| {
+      TestExternalities::new(storage.clone())
+        .execute_with(|| Balances::free_balance(&closing_accounts[group]))
+    });
+    let authored = author_complete_block_after_with_context(
+      storage,
+      &[],
+      &parent,
+      number,
+      UserDemand::ActorOnly,
+      &signer,
+      0,
+      &BTreeMap::new(),
+      script.as_slice(),
+      inherent_data_for(&parent, number),
+    );
+    assert_eq!(authored.metrics.user_calls, u32::from(script.is_some()));
+    let sealed = assert_complete_block_replays_with_aura(&authored);
+    assert_eq!(*sealed.parent_hash(), parent.hash());
+    parent = sealed;
+    storage = authored.post_state;
+
+    TestExternalities::new(storage.clone()).execute_with(|| {
+      if let Some((item, group, nonce)) = last_vote {
+        let who = &closing_accounts[group];
+        let votes = Governance::proposal_votes(DOMAIN, item).unwrap();
+        assert_eq!(votes.ayes.len(), COHORT);
+        assert_eq!(
+          votes
+            .ayes
+            .iter()
+            .filter(|ballot| &ballot.account == who)
+            .count(),
+          1
+        );
+        assert_eq!(System::account_nonce(who), nonce + 1);
+        assert!(Balances::free_balance(who) < fee_before.unwrap());
+        assert_eq!(
+          Governance::vote_power_custody(who, receipt).unwrap().amount,
+          1000
+        );
+      }
+      match number {
+        n if n == source => {
+          assert_approved(FIRST, source);
+          assert_approved(SECOND, source);
+          assert_eq!(ExpiryArrivalReservations::<Runtime>::get(), (source, 512));
+          first_fifo = expiry_accounts(due);
+          assert_eq!(first_fifo.len(), 512);
+          assert_eq!(
+            first_fifo.iter().collect::<BTreeSet<_>>(),
+            voters.iter().flatten().collect::<BTreeSet<_>>()
+          );
+        }
+        n if n == refresh => {
+          assert_approved(REFRESH, refresh);
+          assert_eq!(ExpiryArrivalReservations::<Runtime>::get(), (refresh, 256));
+          second_fifo = expiry_accounts(refresh_due);
+          assert_eq!(second_fifo.len(), 256);
+          assert_eq!(
+            second_fifo.iter().collect::<BTreeSet<_>>(),
+            voters[0].iter().collect::<BTreeSet<_>>()
+          );
+        }
+        n if n == service - 1 => {
+          assert_eq!(LastProcessedEpoch::<Runtime>::get(), due - 1);
+          assert_eq!(expiry_accounts(due), first_fifo);
+          for (group, width) in [20, 16].into_iter().enumerate() {
+            for who in &voters[group] {
+              assert_eq!(
+                Governance::winning_vote_window(DOMAIN, who)
+                  .unwrap()
+                  .encoded_size(),
+                width
+              );
+            }
+          }
+        }
+        n if n == service => {
+          assert_eq!(LastProcessedEpoch::<Runtime>::get(), due);
+          assert!(expiry_accounts(due).is_empty());
+          assert_eq!(expiry_accounts(refresh_due), second_fifo);
+          assert_eq!(
+            evictions(due),
+            first_fifo
+              .iter()
+              .filter(|who| voters[1].contains(who))
+              .cloned()
+              .collect::<Vec<_>>()
+          );
+          for who in &voters[0] {
+            let live = Governance::winning_vote_window(DOMAIN, who).unwrap();
+            assert_eq!(
+              (live.last_epoch, live.rolling_sum, live.encoded_size()),
+              (due, 1, 16)
+            );
+          }
+        }
+        n if n == refresh_service => {
+          assert_eq!(LastProcessedEpoch::<Runtime>::get(), refresh_due);
+          assert!(expiry_accounts(refresh_due).is_empty());
+          assert_eq!(evictions(refresh_due), second_fifo);
+          assert!(
+            voters
+              .iter()
+              .flatten()
+              .all(|who| Governance::winning_vote_window(DOMAIN, who).is_none())
+          );
+          assert_eq!(
+            Assets::balance(receipt, &custody),
+            (2 * COHORT) as u128 * 1000
+          );
+        }
+        _ => {}
+      }
+    });
+  }
+  println!(
+    "ORDINARY_REWARD_AURA_SUFFIX start={} end={refresh_service} signedVotes=3 preparedVotes=765 service={service} head={:?} root={:?}",
+    source - 3,
+    parent.hash(),
+    parent.state_root(),
+  );
+}
