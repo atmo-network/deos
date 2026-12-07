@@ -31,6 +31,9 @@ use polkadot_sdk::sp_runtime::{
   MultiAddress, generic, traits::Hash as _, transaction_validity::TransactionSource,
 };
 
+#[cfg(not(feature = "runtime-benchmarks"))]
+mod ordinary_expiry;
+
 struct RejectRuntimeVersionRead;
 impl ReadRuntimeVersion for RejectRuntimeVersionRead {
   fn read_runtime_version(
