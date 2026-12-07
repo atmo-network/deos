@@ -145,6 +145,7 @@ fn replay_quiet_interval(
   mut parent: Header,
   checkpoint_at: u32,
   checkpoint_path: Option<&Path>,
+  expected_first_root: Option<H256>,
 ) -> (Storage, Header) {
   let start = *parent.number();
   assert!(checkpoint_at >= start + 8);
@@ -204,6 +205,20 @@ fn replay_quiet_interval(
       }
     });
     assert!(recorder.estimate_encoded_size() > 0);
+    if number == start + 1 {
+      if let Some(root) = expected_first_root {
+        assert_eq!(
+          *block.header.state_root(),
+          root,
+          "first successor must reproduce the root verified by the exporting run"
+        );
+      }
+      println!(
+        "ORDINARY_QUIET_FIRST_SUCCESSOR block={number} parent={:?} root={:?}",
+        parent.hash(),
+        block.header.state_root()
+      );
+    }
     if let Some(reference) = &reference {
       assert_eq!(block, reference.block);
     }
@@ -256,7 +271,7 @@ fn actual_quiet_blocks_match_complete_block_reference() {
   let (storage, funded) = funding::signed_prefix(&owner, [&pair].into_iter());
   let (storage, head) = signed_admission_prefix(storage, funded, &owner);
   let checkpoint_at = *head.number() + 32;
-  let (_, last) = replay_quiet_interval(storage, head, checkpoint_at, None);
+  let (_, last) = replay_quiet_interval(storage, head, checkpoint_at, None, None);
   assert_eq!(*last.number(), checkpoint_at + 1);
 }
 
@@ -272,7 +287,7 @@ fn full_ordinary_electorate_quiet_blocks_cross_rotation_and_pruning() {
   let period = crate::configs::Period::get();
   let checkpoint_at = (count + 2).max(period + 1);
   let path = std::env::var_os("DEOS_QUIET_CHECKPOINT_OUT").map(std::path::PathBuf::from);
-  let (storage, tip) = replay_quiet_interval(storage, head, checkpoint_at, path.as_deref());
+  let (storage, tip) = replay_quiet_interval(storage, head, checkpoint_at, path.as_deref(), None);
   let end = checkpoint_at + 1;
   assert_eq!(*tip.number(), end);
   TestExternalities::new(storage).execute_with(|| {
@@ -282,5 +297,65 @@ fn full_ordinary_electorate_quiet_blocks_cross_rotation_and_pruning() {
     assert!(!System::block_hash(end - count).is_zero());
     assert_eq!(Governance::active_proposal_ids(DOMAIN).len(), 3);
     assert!(Governance::proposal_scheduled_maturity_epoch(DOMAIN, FIRST).unwrap() > end);
+  });
+}
+
+#[test]
+#[ignore = "requires a verified full-electorate checkpoint and explicit native continuation arguments"]
+fn resume_full_ordinary_electorate_from_verified_checkpoint() {
+  // The caller verifies the artifact checksum and supplies the expected seal
+  // and first successor root from the exporting run, not from the file itself.
+  let input = std::env::var_os("DEOS_QUIET_CHECKPOINT_IN").expect("checkpoint input path");
+  let out = std::env::var_os("DEOS_QUIET_CHECKPOINT_OUT").expect("new checkpoint output path");
+  let expected_head = std::env::var("DEOS_QUIET_EXPECTED_HEAD")
+    .unwrap()
+    .parse::<H256>()
+    .unwrap();
+  let first_root = std::env::var("DEOS_QUIET_FIRST_SUCCESSOR_ROOT")
+    .unwrap()
+    .parse::<H256>()
+    .unwrap();
+  let checkpoint_at = std::env::var("DEOS_QUIET_CHECKPOINT_AT")
+    .unwrap()
+    .parse::<u32>()
+    .unwrap();
+  assert!(
+    !Path::new(&out).exists(),
+    "checkpoint output path must be new"
+  );
+  let bytes = std::fs::read(input).unwrap();
+  let (mut original, head) = load_checkpoint(&bytes, expected_head).unwrap();
+  let storage = original.execute_with(|| {
+    assert_eq!(LastProcessedEpoch::<Runtime>::get(), *head.number());
+    assert_eq!(Governance::active_proposal_ids(DOMAIN).len(), 3);
+    for id in [FIRST, SECOND, REFRESH] {
+      assert!(Governance::proposal_votes(DOMAIN, id).is_none());
+      let due = Governance::proposal_scheduled_maturity_epoch(DOMAIN, id).unwrap();
+      assert!(checkpoint_at.checked_add(1).unwrap() < due);
+    }
+    current_top_storage()
+  });
+  assert!(*head.number() >= 515);
+  drop(original);
+  println!(
+    "ORDINARY_QUIET_RESUME block={} head={:?} root={:?} bytes={}",
+    head.number(),
+    head.hash(),
+    head.state_root(),
+    bytes.len()
+  );
+  let (storage, tip) = replay_quiet_interval(
+    storage,
+    head,
+    checkpoint_at,
+    Some(Path::new(&out)),
+    Some(first_root),
+  );
+  let end = checkpoint_at + 1;
+  assert_eq!(*tip.number(), end);
+  TestExternalities::new(storage).execute_with(|| {
+    let period = crate::configs::Period::get();
+    assert_eq!(crate::Session::current_index(), end / period);
+    assert_eq!(LastProcessedEpoch::<Runtime>::get(), end);
   });
 }
