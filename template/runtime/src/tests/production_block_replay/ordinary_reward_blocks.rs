@@ -13,12 +13,30 @@ use polkadot_sdk::sp_keyring::Sr25519Keyring;
 
 #[test]
 fn signed_closing_ballots_and_mixed_expiry_share_a_contiguous_aura_suffix() {
+  replay_ballots(COHORT - 1, 1);
+}
+
+#[test]
+#[ignore = "384 ballot blocks plus independent Aura imports; run the exact qualification test"]
+fn all_ordinary_ballots_and_mixed_expiry_share_a_contiguous_aura_suffix() {
+  replay_ballots(0, 2);
+}
+
+fn replay_ballots(prepared: usize, calls_per_block: usize) {
   let signer = Sr25519Keyring::Alice.pair();
   let author = AccountId::from(signer.public());
-  let closing = [Sr25519Keyring::Bob.pair(), Sr25519Keyring::Charlie.pair()];
-  let closing_accounts = closing
-    .each_ref()
-    .map(|pair| AccountId::from(pair.public()));
+  let pending = COHORT - prepared;
+  assert!(pending > 0 && calls_per_block > 0);
+  let blocks_per_item = pending.div_ceil(calls_per_block);
+  let ballot_blocks = (3 * blocks_per_item) as u32;
+  let pairs = [0, 1].map(|group| {
+    // Match indices in the electorate. Keys are local development fixtures.
+    let closing = [Sr25519Keyring::Bob, Sr25519Keyring::Charlie][group];
+    (0..pending - 1)
+      .map(|index| Sr25519Keyring::numeric(group * COHORT + index))
+      .chain([closing.pair()])
+      .collect::<Vec<_>>()
+  });
   let mut ext = TestExternalities::new(reference_genesis_storage(&[]));
   let (source, voters, receipt) = ext.execute_with(|| {
     initialize(1);
@@ -37,8 +55,8 @@ fn signed_closing_ballots_and_mixed_expiry_share_a_contiguous_aura_suffix() {
           bytes[..16].copy_from_slice(b"deos/signed/vote");
           bytes[24..28].copy_from_slice(&group.to_le_bytes());
           bytes[28..].copy_from_slice(&(index as u32).to_le_bytes());
-          let account = if index == COHORT - 1 {
-            closing_accounts[group as usize].clone()
+          let account = if index >= prepared {
+            AccountId::from(pairs[group as usize][index - prepared].public())
           } else {
             AccountId::new(bytes)
           };
@@ -76,13 +94,24 @@ fn signed_closing_ballots_and_mixed_expiry_share_a_contiguous_aura_suffix() {
       Governance::proposal_scheduled_maturity_epoch(DOMAIN, REFRESH),
       Some(source + 1)
     );
-    // These 765 ballots and the earlier clock are explicitly conditional preparation.
+    let parent_number = source - ballot_blocks - 1;
+    // The earlier clock and proposal admission are conditional in both profiles.
     for (item, group) in [(FIRST, 0), (SECOND, 1), (REFRESH, 0)] {
-      cast(item, &voters[group][..COHORT - 1]);
+      if prepared != 0 {
+        cast(item, &voters[group][..prepared]);
+      } else {
+        assert!(Governance::proposal_votes(DOMAIN, item).is_none());
+        assert!(
+          Governance::proposal_timing(DOMAIN, item)
+            .unwrap()
+            .effective_primary_open_epoch
+            <= parent_number
+        );
+      }
     }
-    assert!(System::block_number() < source - 4);
-    advance(source - 4);
-    assert_eq!(LastProcessedEpoch::<Runtime>::get(), source - 4);
+    assert!(System::block_number() < parent_number);
+    advance(parent_number);
+    assert_eq!(LastProcessedEpoch::<Runtime>::get(), parent_number);
     assert!(
       voters
         .iter()
@@ -91,8 +120,9 @@ fn signed_closing_ballots_and_mixed_expiry_share_a_contiguous_aura_suffix() {
     );
     (source, voters, Staking::staked_asset_id(DOMAIN).unwrap())
   });
+  let start = source - ballot_blocks;
   let mut storage = ext.execute_with(current_top_storage);
-  let mut parent = parent_header_for(storage.clone(), &[], source - 4);
+  let mut parent = parent_header_for(storage.clone(), &[], start - 1);
   let custody = governance_vote_power_custody_account();
   let refresh = source + 2;
   let due = source + 3;
@@ -101,26 +131,41 @@ fn signed_closing_ballots_and_mixed_expiry_share_a_contiguous_aura_suffix() {
   let refresh_service = refresh_due + 2;
   let mut first_fifo = Vec::new();
   let mut second_fifo = Vec::new();
-  for number in source - 3..=refresh_service {
-    let last_vote = match number + 3 - source {
-      0 => Some((FIRST, 0, 0)),
-      1 => Some((SECOND, 1, 0)),
-      2 => Some((REFRESH, 0, 1)),
-      _ => None,
-    };
-    let vote = last_vote.map(|(item_id, _, _)| {
+  let mut total_signed = 0;
+  let stages = [(FIRST, 0, 0), (SECOND, 1, 0), (REFRESH, 0, 1)];
+  for number in start..=refresh_service {
+    let offset = (number - start) as usize;
+    let batch = stages
+      .get(offset / blocks_per_item)
+      .map(|&(item, group, nonce)| {
+        let begin = offset % blocks_per_item * calls_per_block;
+        let end = (begin + calls_per_block).min(pending);
+        (item, group, nonce, begin..end)
+      });
+    let vote = batch.as_ref().map(|(item_id, _, _, _)| {
       RuntimeCall::Governance(pallet_governance::Call::cast_vote {
         domain: DOMAIN,
-        item_id,
+        item_id: *item_id,
         vote: ProposalVoteKind::Aye,
       })
     });
-    let script = last_vote
+    let script = batch
+      .as_ref()
       .zip(vote.as_ref())
-      .map(|((_, group, nonce), call)| (&closing[group], nonce, call));
-    let fee_before = last_vote.map(|(_, group, _)| {
-      TestExternalities::new(storage.clone())
-        .execute_with(|| Balances::free_balance(&closing_accounts[group]))
+      .map(|((_, group, nonce, range), call)| {
+        pairs[*group][range.clone()]
+          .iter()
+          .map(|pair| (pair, *nonce, call))
+          .collect::<Vec<_>>()
+      })
+      .unwrap_or_default();
+    let fee_before = batch.as_ref().map(|(_, group, _, range)| {
+      TestExternalities::new(storage.clone()).execute_with(|| {
+        voters[*group][prepared + range.start..prepared + range.end]
+          .iter()
+          .map(Balances::free_balance)
+          .collect::<Vec<_>>()
+      })
     });
     let authored = author_complete_block_after_with_context(
       storage,
@@ -131,34 +176,37 @@ fn signed_closing_ballots_and_mixed_expiry_share_a_contiguous_aura_suffix() {
       &signer,
       0,
       &BTreeMap::new(),
-      script.as_slice(),
+      &script,
       inherent_data_for(&parent, number),
     );
-    assert_eq!(authored.metrics.user_calls, u32::from(script.is_some()));
+    assert_eq!(authored.metrics.user_calls, script.len() as u32);
+    total_signed += script.len();
     let sealed = assert_complete_block_replays_with_aura(&authored);
     assert_eq!(*sealed.parent_hash(), parent.hash());
     parent = sealed;
     storage = authored.post_state;
 
     TestExternalities::new(storage.clone()).execute_with(|| {
-      if let Some((item, group, nonce)) = last_vote {
-        let who = &closing_accounts[group];
+      if let Some((item, group, nonce, range)) = batch {
         let votes = Governance::proposal_votes(DOMAIN, item).unwrap();
-        assert_eq!(votes.ayes.len(), COHORT);
-        assert_eq!(
-          votes
-            .ayes
-            .iter()
-            .filter(|ballot| &ballot.account == who)
-            .count(),
-          1
-        );
-        assert_eq!(System::account_nonce(who), nonce + 1);
-        assert!(Balances::free_balance(who) < fee_before.unwrap());
-        assert_eq!(
-          Governance::vote_power_custody(who, receipt).unwrap().amount,
-          1000
-        );
+        assert_eq!(votes.ayes.len(), prepared + range.end);
+        for (index, before) in range.zip(fee_before.unwrap()) {
+          let who = &voters[group][prepared + index];
+          assert_eq!(
+            votes
+              .ayes
+              .iter()
+              .filter(|ballot| &ballot.account == who)
+              .count(),
+            1
+          );
+          assert_eq!(System::account_nonce(who), nonce + 1);
+          assert!(Balances::free_balance(who) < before);
+          assert_eq!(
+            Governance::vote_power_custody(who, receipt).unwrap().amount,
+            1000
+          );
+        }
       }
       match number {
         n if n == source => {
@@ -235,9 +283,10 @@ fn signed_closing_ballots_and_mixed_expiry_share_a_contiguous_aura_suffix() {
       }
     });
   }
+  assert_eq!(total_signed, 3 * pending);
   println!(
-    "ORDINARY_REWARD_AURA_SUFFIX start={} end={refresh_service} signedVotes=3 preparedVotes=765 service={service} head={:?} root={:?}",
-    source - 3,
+    "ORDINARY_REWARD_AURA_SUFFIX start={start} end={refresh_service} signedVotes={total_signed} preparedVotes={} service={service} head={:?} root={:?}",
+    3 * prepared,
     parent.hash(),
     parent.state_root(),
   );
