@@ -1,5 +1,62 @@
 //! Cumulative native authoring cuts. No intermediate storage-root calculation or observer reads.
 use super::*;
+use crate::tests::wasm_replay::reconstruct_committed_root_proof;
+use polkadot_sdk::sp_state_machine::StorageChanges;
+
+fn check_root_reconstruction(
+  parent: H256,
+  changes: &StorageChanges<Blake2Hasher>,
+  before_finalize: &StorageProof,
+  finalized: &StorageProof,
+  label: &str,
+) {
+  let version = StateVersion::V1;
+  let compact = finalized.to_compact_proof::<Blake2Hasher>(parent).unwrap();
+  let (decoded, root) = compact.to_storage_proof::<Blake2Hasher>(&parent).unwrap();
+  assert_eq!(root, parent);
+  let required = reconstruct_committed_root_proof(parent, changes, &decoded, version).unwrap();
+  // Verify that the root reconstruction subset suffices without the rest of the block proof.
+  let required_compact = required.to_compact_proof::<Blake2Hasher>(parent).unwrap();
+  let (required_decoded, root) = required_compact
+    .to_storage_proof::<Blake2Hasher>(&parent)
+    .unwrap();
+  assert_eq!(root, parent);
+  assert_eq!(
+    reconstruct_committed_root_proof(parent, changes, &required_decoded, version).unwrap(),
+    required
+  );
+
+  let before = before_finalize.iter_nodes().collect::<BTreeSet<_>>();
+  let final_nodes = finalized.iter_nodes().collect::<BTreeSet<_>>();
+  let root_nodes = required.iter_nodes().collect::<BTreeSet<_>>();
+  assert!(root_nodes.is_subset(&final_nodes));
+  assert!(before.is_subset(&final_nodes));
+  let root_after_cut: BTreeSet<_> = root_nodes.difference(&before).copied().collect();
+  if !root_after_cut.is_empty() {
+    // Drop just the group required for reconstruction and absent before finalization.
+    // Keep every other finalization node as well as the entire earlier proof.
+    let reduced = StorageProof::new(
+      final_nodes
+        .difference(&root_after_cut)
+        .map(|node| (*node).clone()),
+    );
+    let failure = reconstruct_committed_root_proof(parent, changes, &reduced, version).unwrap_err();
+    assert_eq!(
+      failure,
+      "Committed delta proof did not reproduce the post-state root"
+    );
+  }
+  println!(
+    "REWARD_EXPIRY_REPAIR case={label} parent={parent:?} deltaKeys={} rootNodes={} rootCompact={} rootSeenBeforeFinalize={} rootNewAfterCut={} finalizeAdded={} negativeRemovalChecked={}",
+    changes.main_storage_changes.len(),
+    root_nodes.len(),
+    required_compact.encoded_size(),
+    root_nodes.intersection(&before).count(),
+    root_after_cut.len(),
+    final_nodes.difference(&before).count(),
+    !root_after_cut.is_empty(),
+  );
+}
 
 pub(super) fn capture(
   authored: &AuthoredBlock,
@@ -70,6 +127,16 @@ pub(super) fn capture(
   let finalized = recorder.to_storage_proof();
   assert_eq!(header, authored.block.header);
   assert_no_auxiliary_block_overlay(&ext);
+  // Drain a detached copy after observing the finalization proof. It keeps exact SDK
+  // mutations (including same-value puts); no TOP diff or partial delta stands in for it.
+  let changes = ext
+    .overlayed_changes()
+    .clone()
+    .drain_storage_changes(&ext.backend, version)
+    .unwrap();
+  assert!(changes.child_storage_changes.is_empty());
+  assert_eq!(&changes.transaction_storage_root, header.state_root());
+  check_root_reconstruction(original_root, &changes, &pre_finalize, &finalized, label);
   ext.commit_all().unwrap();
   assert_eq!(ext.backend.root(), header.state_root());
   ext.execute_with(|| assert_eq!(current_top_storage().top, authored.post_state.top));
