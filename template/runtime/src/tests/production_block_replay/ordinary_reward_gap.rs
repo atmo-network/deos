@@ -1,11 +1,13 @@
 //! Execute an actual quiet interval with committed author/import tries and no clock projection.
 use super::*;
+use codec::{Decode, DecodeAll};
 use polkadot_sdk::{
   cumulus_pallet_aura_ext::BlockExecutor,
   cumulus_pallet_parachain_system::ValidationData,
   frame_support::{dispatch::DispatchClass, storage::storage_prefix, traits::ExecuteBlock},
   sp_core::Blake2Hasher,
 };
+use std::{io::Write, path::Path};
 
 fn assert_quiet_tip(parent: &Header, seal: &Header) {
   let number = *seal.number();
@@ -35,9 +37,118 @@ fn compare_governance_calendar(storage: &Storage) -> BTreeMap<Vec<u8>, Vec<u8>> 
     .collect()
 }
 
-fn replay_quiet_interval(storage: Storage, mut parent: Header, end: u32) -> (Storage, Header) {
+// Local native fixture only. The caller must retain the verified sealed hash
+// independently; byte decoding and the root check do not prove prior ancestry.
+#[derive(Encode, Decode)]
+struct QuietCheckpoint {
+  parent: Header,
+  top: BTreeMap<Vec<u8>, Vec<u8>>,
+}
+
+fn load_checkpoint(
+  mut bytes: &[u8],
+  expected_head: H256,
+) -> Result<(TestExternalities, Header), &'static str> {
+  let QuietCheckpoint { parent, top } =
+    QuietCheckpoint::decode_all(&mut bytes).map_err(|_| "invalid checkpoint encoding")?;
+  if parent.hash() != expected_head {
+    return Err("checkpoint head differs from verified sealed head");
+  }
+  let mut ext = TestExternalities::new(Storage {
+    top,
+    children_default: Default::default(),
+  });
+  if *ext.backend.root() != *parent.state_root() {
+    return Err("checkpoint TOP does not reproduce the sealed state root");
+  }
+  if ext.execute_with(System::block_number) != *parent.number() {
+    return Err("checkpoint System number differs from sealed head");
+  }
+  Ok((ext, parent))
+}
+
+fn restart_importer(
+  mut importer: TestExternalities,
+  parent: &Header,
+  path: Option<&Path>,
+) -> (TestExternalities, CanonicalHashWindow) {
+  assert!(importer.overlayed_changes().is_empty());
+  assert_eq!(*importer.backend.root(), *parent.state_root());
+  let top = importer.execute_with(current_top_storage).top;
+  let snapshot = QuietCheckpoint {
+    parent: parent.clone(),
+    top,
+  };
+  let bytes = snapshot.encode();
+  // Fail closed on format, wrong-head and wrong-state controls. Use the small
+  // no-output profile to avoid extra large-state reconstruction on export.
+  if path.is_none() {
+    let mut trailing = bytes.clone();
+    trailing.push(0);
+    assert_eq!(
+      load_checkpoint(&trailing, parent.hash()).err(),
+      Some("invalid checkpoint encoding")
+    );
+    assert_eq!(
+      load_checkpoint(&bytes, *parent.parent_hash()).err(),
+      Some("checkpoint head differs from verified sealed head")
+    );
+    let mut altered = QuietCheckpoint::decode_all(&mut bytes.as_slice()).unwrap();
+    altered
+      .top
+      .insert(b"quiet-checkpoint-negative-control".to_vec(), vec![1]);
+    assert_eq!(
+      load_checkpoint(&altered.encode(), parent.hash()).err(),
+      Some("checkpoint TOP does not reproduce the sealed state root")
+    );
+  }
+
+  drop(importer);
+  let (mut restored, restored_parent) = match path {
+    Some(path) => {
+      let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+        .unwrap();
+      file.write_all(&bytes).unwrap();
+      file.sync_all().unwrap();
+      drop(file);
+      let on_disk = std::fs::read(path).unwrap();
+      assert!(
+        on_disk == bytes,
+        "checkpoint file differs from exported bytes"
+      );
+      load_checkpoint(&on_disk, parent.hash()).unwrap()
+    }
+    None => load_checkpoint(&bytes, parent.hash()).unwrap(),
+  };
+  assert_eq!(&restored_parent, parent);
+  assert!(
+    restored.execute_with(current_top_storage).top == snapshot.top,
+    "restored TOP differs from committed importer TOP"
+  );
+  let window = CanonicalHashWindow::from_committed(&mut restored, &restored_parent);
+  println!(
+    "ORDINARY_QUIET_CHECKPOINT block={} head={:?} root={:?} bytes={} persisted={}",
+    parent.number(),
+    parent.hash(),
+    parent.state_root(),
+    bytes.len(),
+    path.is_some(),
+  );
+  (restored, window)
+}
+
+fn replay_quiet_interval(
+  storage: Storage,
+  mut parent: Header,
+  checkpoint_at: u32,
+  checkpoint_path: Option<&Path>,
+) -> (Storage, Header) {
   let start = *parent.number();
-  assert!(end >= start + 8);
+  assert!(checkpoint_at >= start + 8);
+  let end = checkpoint_at.checked_add(1).unwrap();
   let schedule = compare_governance_calendar(&storage);
   let signer = Sr25519Keyring::Alice.pair();
   let mut author = TestExternalities::new(storage.clone());
@@ -117,6 +228,11 @@ fn replay_quiet_interval(storage: Storage, mut parent: Header, end: u32) -> (Sto
       importer.execute_with(|| assert_eq!(current_top_storage().top, reference.post_state.top));
     }
     parent = sealed.header;
+    if number == checkpoint_at {
+      // Keep the author running, but replace the importer and its hash window
+      // before importing the successor of this exact sealed head.
+      (importer, import_window) = restart_importer(importer, &parent, checkpoint_path);
+    }
   }
   let elapsed = started.elapsed();
   let storage = importer.execute_with(current_top_storage);
@@ -139,9 +255,9 @@ fn actual_quiet_blocks_match_complete_block_reference() {
   let pair = Sr25519Keyring::numeric(0);
   let (storage, funded) = funding::signed_prefix(&owner, [&pair].into_iter());
   let (storage, head) = signed_admission_prefix(storage, funded, &owner);
-  let end = *head.number() + 32;
-  let (_, last) = replay_quiet_interval(storage, head, end);
-  assert_eq!(*last.number(), end);
+  let checkpoint_at = *head.number() + 32;
+  let (_, last) = replay_quiet_interval(storage, head, checkpoint_at, None);
+  assert_eq!(*last.number(), checkpoint_at + 1);
 }
 
 #[test]
@@ -154,8 +270,11 @@ fn full_ordinary_electorate_quiet_blocks_cross_rotation_and_pruning() {
   assert_eq!(*head.number(), 515);
   let count = <Runtime as polkadot_sdk::frame_system::Config>::BlockHashCount::get();
   let period = crate::configs::Period::get();
-  let end = (count + 2).max(period + 1);
-  let (storage, _) = replay_quiet_interval(storage, head, end);
+  let checkpoint_at = (count + 2).max(period + 1);
+  let path = std::env::var_os("DEOS_QUIET_CHECKPOINT_OUT").map(std::path::PathBuf::from);
+  let (storage, tip) = replay_quiet_interval(storage, head, checkpoint_at, path.as_deref());
+  let end = checkpoint_at + 1;
+  assert_eq!(*tip.number(), end);
   TestExternalities::new(storage).execute_with(|| {
     assert_eq!(crate::Session::current_index(), end / period);
     assert!(crate::Session::current_index() > 0);
