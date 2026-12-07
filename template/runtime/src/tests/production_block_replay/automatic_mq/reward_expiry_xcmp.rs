@@ -9,6 +9,9 @@ use polkadot_sdk::{
 
 use std::collections::VecDeque;
 
+#[path = "reward_expiry_xcmp_phase.rs"]
+mod phase;
+
 const COLD: u32 = 1001;
 const WARM: u32 = 1000;
 
@@ -160,6 +163,7 @@ fn mixed_reward_expiry_with_cold_and_ready_tail_xcmp_in_one_context() {
   let peers = &[WARM, COLD];
   let max_body = polkadot_sdk::pallet_message_queue::MaxMessageLenOf::<Runtime>::get() as usize;
   assert_eq!(max_body, 105_467);
+  let mut matched_prefix = None;
   for (label, with_parent) in [("xcmp-cold-tail", false), ("xcmp-dmp-mixed", true)] {
     let (arrivals, mut pending) = if with_parent {
       // One full page-sized body and 32 short bodies, at the same relay height.
@@ -265,6 +269,11 @@ fn mixed_reward_expiry_with_cold_and_ready_tail_xcmp_in_one_context() {
       assert!(balance > before && balance - before <= amount);
       balance
     });
+    let prefix = phase::capture(&authored, &parent, sibling(WARM), label);
+    assert_eq!(
+      matched_prefix.get_or_insert_with(|| prefix.clone()),
+      &prefix
+    );
     assert_import_from_serialized_witness(&authored, &parent, &keys, label);
     let mut drain_parent = authored.block.header;
     let mut state = authored.post_state;

@@ -8909,6 +8909,17 @@ The diagnostic allowance is [800,035,444 ps, 116,446 B], including two [310,000,
 
 The expiry block grows from 2,311 to 108,300 sealed B under the same 76,781 B compact original-state witness size. The joint successors take 157,797 / 36,391 / 5,720 compact B and each independently replays the Aura import and root. `p29-reward-expiry-joint-ingress-native-r2`: 13/13 with `try-runtime` (stdout SHA-256 `5d41b7064e3a473bfd082af5744f59cf0ba4bc5977c25982c526db441a216b12`, joint fixture SHA-256 `02f01ce1df38bbf6be0c562bf7ab2f9a3162ddfdc10e8c1eeb4c6ea1c16f28fd`). The first run passed the joint arm but failed the existing DMP control at the Aura signer lookup; the rerun preserves validation and adds failure context, not a proven fix. This finite witness supplies neither a full wire/repair maximum nor admitted history, RefTime, or PVF qualification.
 
+**Joint authoring witness cuts on one parent.** A continuous V1 recorder observes the same Executive calls without intermediate storage roots or extra recorder reads. Both ingress arms have byte-identical initialization proofs under root `97a0578e029eebeab3a7f0390c02709eb394c51e0c472ced56029472b52949bf` and the same measured sizes below. The staged author matches the ordinary header, full TOP and committed root; proof-only Aura import separately matches the committed result.
+
+| Cumulative cut | Nodes | New nodes | Compact B | Compact increment B |
+| --- | ---: | ---: | ---: | ---: |
+| Initialization | 1,120 | 1,120 | 75,863 | 75,863 |
+| Context extrinsic | 1,124 | 4 | 75,955 | 92 |
+| Remaining inherents | 1,129 | 5 | 76,175 | 220 |
+| Finalization inclusive | 1,152 | 23 | 76,781 | 606 |
+
+The original 422 B MQ page is authenticated from the initialization proof. Old MQ rewrites it to different bytes at the same width, and XCMP appends to that overlay page (526 B). Neither overlay version occurs in the final original-node set. The context increment is not a standalone or per-owner price, and the final increment includes all finalization work, not only root repair. `p29-reward-expiry-joint-phase-native-r2`: 13/13 with `try-runtime` (stdout SHA-256 `8dfdd4a61f06cbe5d98a116210714a93fd46256a4ff6279f950848d683af5ab6`, observer SHA-256 `2de63799130c54eb67ba46953cb64c72800cb1a6396bfd0412188f22c6431b2e`). This does not select a sharing credit, bound another trie, or change old MQ, ingress or Governance pricing.
+
 ## Governance Reward Window Monotonicity
 
 The delayed-visit correction that was carried as detached evidence is now in selected source. In both `rotate_window_to` and `rotate_resolution_window_to`, a visit whose epoch is not newer than the window used to rewrite `last_epoch` backwards and return. The window's modulo slots are indexed against the advanced epoch, so the next real advance computed a larger delta and cleared slots that were still inside the lookback, dropping contributions the coefficient should still include.
