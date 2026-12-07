@@ -41,6 +41,34 @@ pub(in crate::tests) fn submit(author: &AccountId, item: u32) {
   ));
 }
 
+/// Same Intent payload as the direct dispatch fixture, without touching storage.
+pub(in crate::tests) fn intent_calls(item: u32) -> (crate::Hash, [RuntimeCall; 3]) {
+  use pallet_governance::Call;
+  let bytes = advisory_preimage_bytes(&item.to_le_bytes());
+  let hash = <Runtime as frame_system::Config>::Hashing::hash(&bytes);
+  (
+    hash,
+    [
+      RuntimeCall::Preimage(polkadot_sdk::pallet_preimage::Call::note_preimage {
+        bytes: bytes.clone(),
+      }),
+      RuntimeCall::Governance(Call::prepare_payload_admission_witness {
+        domain: DOMAIN,
+        payload_kind: ProposalPayloadKind::Intent,
+        payload_hash: hash,
+        payload: bytes.try_into().unwrap(),
+      }),
+      RuntimeCall::Governance(Call::submit_signed_proposal {
+        domain: DOMAIN,
+        item_id: item,
+        cadence_mode: ProposalCadenceMode::Ordinary,
+        payload_kind: ProposalPayloadKind::Intent,
+        payload_hash: hash,
+      }),
+    ],
+  )
+}
+
 pub(in crate::tests) fn cast(item: u32, accounts: &[AccountId]) {
   let open = Governance::proposal_timing(DOMAIN, item)
     .unwrap()

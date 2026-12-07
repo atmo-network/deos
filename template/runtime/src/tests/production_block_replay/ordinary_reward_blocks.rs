@@ -1,14 +1,17 @@
-//! Complete signed closing ballots and expiry suffix from a prepared native parent.
+//! Signed proposal admission, ballots and expiry in native block fragments.
 use super::*;
 use crate::{
   AccountId, Assets, EXISTENTIAL_DEPOSIT, Governance, Staking,
   configs::governance_config::governance_vote_power_custody_account,
   tests::governance_integration_tests::ordinary_expiry::{
     COHORT, DOMAIN, FIRST, REFRESH, SECOND, advance, assert_approved, cast, evictions,
-    expiry_accounts, initialize, submit,
+    expiry_accounts, initialize, intent_calls, submit,
   },
 };
-use pallet_governance::{ExpiryArrivalReservations, LastProcessedEpoch, ProposalVoteKind};
+use pallet_governance::{
+  ExpiryArrivalReservations, LastProcessedEpoch, ProposalCadenceMode, ProposalPayloadKind,
+  ProposalVoteKind,
+};
 use polkadot_sdk::sp_keyring::Sr25519Keyring;
 
 #[test]
@@ -20,6 +23,131 @@ fn signed_closing_ballots_and_mixed_expiry_share_a_contiguous_aura_suffix() {
 #[ignore = "384 ballot blocks plus independent Aura imports; run the exact qualification test"]
 fn all_ordinary_ballots_and_mixed_expiry_share_a_contiguous_aura_suffix() {
   replay_ballots(0, 2);
+}
+
+fn signed_admission_prefix(
+  mut storage: Storage,
+  number: u32,
+  signer: &sr25519::Pair,
+) -> (Storage, Header) {
+  let author = AccountId::from(signer.public());
+  let mut parent = parent_header_for(storage.clone(), &[], number);
+  let mut nonce = 0;
+  let mut admitted = Vec::new();
+  for items in [&[FIRST, SECOND][..], &[REFRESH][..]] {
+    let cutoff = *parent.number() + 1;
+    let mut calls = Vec::new();
+    for &item in items {
+      let (hash, packet) = intent_calls(item);
+      admitted.push((item, hash, cutoff));
+      calls.extend(packet);
+    }
+    let script = calls
+      .iter()
+      .enumerate()
+      .map(|(index, call)| (signer, nonce + index as u32, call))
+      .collect::<Vec<_>>();
+    let fee_before = TestExternalities::new(storage.clone()).execute_with(|| {
+      assert_eq!(
+        Governance::active_proposal_ids(DOMAIN).len(),
+        admitted.len() - items.len()
+      );
+      assert_eq!(System::account_nonce(&author), nonce);
+      Balances::free_balance(&author)
+    });
+    let authored = author_complete_block_after_with_context(
+      storage,
+      &[],
+      &parent,
+      cutoff,
+      UserDemand::ActorOnly,
+      signer,
+      nonce,
+      &BTreeMap::new(),
+      &script,
+      inherent_data_for(&parent, cutoff),
+    );
+    assert_eq!(authored.metrics.user_calls, script.len() as u32);
+    let sealed = assert_complete_block_replays_with_aura(&authored);
+    assert_eq!(*sealed.parent_hash(), parent.hash());
+    parent = sealed;
+    storage = authored.post_state;
+    nonce += script.len() as u32;
+    TestExternalities::new(storage.clone()).execute_with(|| {
+      assert_eq!(System::account_nonce(&author), nonce);
+      assert!(Balances::free_balance(&author) < fee_before);
+      assert_eq!(
+        Governance::active_proposal_ids(DOMAIN).len(),
+        admitted.len()
+      );
+      for &(item, hash, submitted) in &admitted {
+        let metadata = Governance::proposal_metadata(DOMAIN, item).unwrap();
+        assert_eq!(metadata.payload_hash, hash);
+        assert_eq!(metadata.payload_kind, ProposalPayloadKind::Intent);
+        assert_eq!(metadata.cadence_mode, ProposalCadenceMode::Ordinary);
+        assert_eq!(
+          Governance::proposal_author(DOMAIN, item),
+          Some(author.clone())
+        );
+        let due = Governance::proposal_scheduled_maturity_epoch(DOMAIN, item).unwrap();
+        let timing = Governance::proposal_timing(DOMAIN, item).unwrap();
+        assert_eq!(timing.ordinary_primary_close_epoch, due);
+        assert_eq!(
+          timing.ordinary_primary_open_epoch,
+          submitted + crate::configs::governance_config::ProposalLeadInPeriod::get(),
+        );
+        assert!(
+          Governance::payload_admission_witness(hash, (DOMAIN, ProposalPayloadKind::Intent))
+            .is_none()
+        );
+        assert!(Governance::proposal_votes(DOMAIN, item).is_none());
+      }
+    });
+  }
+  assert_eq!(nonce, 9);
+  println!(
+    "ORDINARY_SIGNED_ADMISSION start={} end={} proposals=3 calls=9 head={:?} root={:?}",
+    number + 1,
+    parent.number(),
+    parent.hash(),
+    parent.state_root(),
+  );
+  (storage, parent)
+}
+
+fn project_pre_vote_gap(target: u32) {
+  use polkadot_sdk::frame_support::storage::storage_prefix;
+  let from = System::block_number();
+  assert!(from < target);
+  let allowed = [
+    ("System", "Number"),
+    ("System", "Events"),
+    ("System", "EventCount"),
+    ("System", "EventTopics"),
+    ("Governance", "LastProcessedEpoch"),
+  ]
+  .map(|(pallet, item)| storage_prefix(pallet.as_bytes(), item.as_bytes()));
+  let immutable = || {
+    let mut state = current_top_storage();
+    state
+      .top
+      .retain(|key, _| !allowed.iter().any(|prefix| key.starts_with(prefix)));
+    state.top
+  };
+  let before = immutable();
+  // Only Governance's empty calendar advances here. Do not treat the projection
+  // as execution of full blocks or a literal continuation from the signed prefix.
+  advance(target);
+  assert_eq!(
+    immutable(),
+    before,
+    "the gap must preserve all non-clock state"
+  );
+  // The skipped interval supplies opaque hash values, not historical headers.
+  prepare_canonical_system_hash_window(target);
+  println!(
+    "ORDINARY_PRE_VOTE_GAP from={from} to={target} governance_hook_only=true hash_history_opaque=true literal_history=false"
+  );
 }
 
 fn replay_ballots(prepared: usize, calls_per_block: usize) {
@@ -38,7 +166,7 @@ fn replay_ballots(prepared: usize, calls_per_block: usize) {
       .collect::<Vec<_>>()
   });
   let mut ext = TestExternalities::new(reference_genesis_storage(&[]));
-  let (source, voters, receipt) = ext.execute_with(|| {
+  let (voters, receipt, funded_number) = ext.execute_with(|| {
     initialize(1);
     // The reference preset already registers this asset for staking and endows Alice.
     assert!(Assets::balance(DOMAIN, &author) > 2 * COHORT as u128 * 1100 + 1000);
@@ -81,10 +209,31 @@ fn replay_ballots(prepared: usize, calls_per_block: usize) {
         })
         .collect::<Vec<_>>()
     });
-    submit(&author, FIRST);
-    submit(&author, SECOND);
-    advance(System::block_number() + 1);
-    submit(&author, REFRESH);
+    (
+      voters,
+      Staking::staked_asset_id(DOMAIN).unwrap(),
+      System::block_number(),
+    )
+  });
+  // Keep the cheap closing-ballot control. The long profile does not seed proposals.
+  if prepared == 0 {
+    let funded = ext.execute_with(|| {
+      prepare_canonical_system_hash_window(funded_number);
+      current_top_storage()
+    });
+    let (storage, seal) = signed_admission_prefix(funded, funded_number, &signer);
+    ext = TestExternalities::new(storage);
+    assert_construction_parent_matches_state(&mut ext, &seal);
+    ext.execute_with(|| assert_eq!(System::account_nonce(&author), 9));
+  } else {
+    ext.execute_with(|| {
+      submit(&author, FIRST);
+      submit(&author, SECOND);
+      advance(System::block_number() + 1);
+      submit(&author, REFRESH);
+    });
+  }
+  let source = ext.execute_with(|| {
     let source = Governance::proposal_scheduled_maturity_epoch(DOMAIN, FIRST).unwrap();
     assert_eq!(
       Governance::proposal_scheduled_maturity_epoch(DOMAIN, SECOND),
@@ -95,7 +244,7 @@ fn replay_ballots(prepared: usize, calls_per_block: usize) {
       Some(source + 1)
     );
     let parent_number = source - ballot_blocks - 1;
-    // The earlier clock and proposal admission are conditional in both profiles.
+    // The first complete vote block follows a conditional pre-vote clock gap.
     for (item, group) in [(FIRST, 0), (SECOND, 1), (REFRESH, 0)] {
       if prepared != 0 {
         cast(item, &voters[group][..prepared]);
@@ -110,7 +259,11 @@ fn replay_ballots(prepared: usize, calls_per_block: usize) {
       }
     }
     assert!(System::block_number() < parent_number);
-    advance(parent_number);
+    if prepared == 0 {
+      project_pre_vote_gap(parent_number);
+    } else {
+      advance(parent_number);
+    }
     assert_eq!(LastProcessedEpoch::<Runtime>::get(), parent_number);
     assert!(
       voters
@@ -118,11 +271,14 @@ fn replay_ballots(prepared: usize, calls_per_block: usize) {
         .flatten()
         .all(|who| Governance::winning_vote_window(DOMAIN, who).is_none())
     );
-    (source, voters, Staking::staked_asset_id(DOMAIN).unwrap())
+    source
   });
   let start = source - ballot_blocks;
   let mut storage = ext.execute_with(current_top_storage);
   let mut parent = parent_header_for(storage.clone(), &[], start - 1);
+  if prepared == 0 {
+    assert_construction_parent_matches_state(&mut ext, &parent);
+  }
   let custody = governance_vote_power_custody_account();
   let refresh = source + 2;
   let due = source + 3;
