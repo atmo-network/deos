@@ -14,6 +14,9 @@ use pallet_governance::{
 };
 use polkadot_sdk::sp_keyring::Sr25519Keyring;
 
+#[path = "ordinary_reward_funding.rs"]
+mod funding;
+
 #[test]
 fn signed_closing_ballots_and_mixed_expiry_share_a_contiguous_aura_suffix() {
   replay_ballots(COHORT - 1, 1);
@@ -27,12 +30,14 @@ fn all_ordinary_ballots_and_mixed_expiry_share_a_contiguous_aura_suffix() {
 
 fn signed_admission_prefix(
   mut storage: Storage,
-  number: u32,
+  mut parent: Header,
   signer: &sr25519::Pair,
 ) -> (Storage, Header) {
   let author = AccountId::from(signer.public());
-  let mut parent = parent_header_for(storage.clone(), &[], number);
-  let mut nonce = 0;
+  let number = *parent.number();
+  let initial_nonce =
+    TestExternalities::new(storage.clone()).execute_with(|| System::account_nonce(&author));
+  let mut nonce = initial_nonce;
   let mut admitted = Vec::new();
   for items in [&[FIRST, SECOND][..], &[REFRESH][..]] {
     let cutoff = *parent.number() + 1;
@@ -104,7 +109,7 @@ fn signed_admission_prefix(
       }
     });
   }
-  assert_eq!(nonce, 9);
+  assert_eq!(nonce - initial_nonce, 9);
   println!(
     "ORDINARY_SIGNED_ADMISSION start={} end={} proposals=3 calls=9 head={:?} root={:?}",
     number + 1,
@@ -166,73 +171,75 @@ fn replay_ballots(prepared: usize, calls_per_block: usize) {
       .collect::<Vec<_>>()
   });
   let mut ext = TestExternalities::new(reference_genesis_storage(&[]));
-  let (voters, receipt, funded_number) = ext.execute_with(|| {
-    initialize(1);
-    // The reference preset already registers this asset for staking and endows Alice.
-    assert!(Assets::balance(DOMAIN, &author) > 2 * COHORT as u128 * 1100 + 1000);
-    assert!(Staking::staked_asset_id(DOMAIN).is_some());
-    assert_ok!(Staking::stake(
-      RuntimeOrigin::signed(author.clone()),
-      DOMAIN,
-      1000
-    ));
-    let voters = [0u32, 1].map(|group| {
-      (0..COHORT)
-        .map(|index| {
-          let mut bytes = [0x59; 32];
-          bytes[..16].copy_from_slice(b"deos/signed/vote");
-          bytes[24..28].copy_from_slice(&group.to_le_bytes());
-          bytes[28..].copy_from_slice(&(index as u32).to_le_bytes());
-          let account = if index >= prepared {
-            AccountId::from(pairs[group as usize][index - prepared].public())
-          } else {
-            AccountId::new(bytes)
-          };
-          advance(System::block_number() + 1);
-          assert_ok!(Balances::transfer_keep_alive(
-            RuntimeOrigin::signed(author.clone()),
-            account.clone().into(),
-            5 * EXISTENTIAL_DEPOSIT,
-          ));
-          assert_ok!(Assets::transfer(
-            RuntimeOrigin::signed(author.clone()),
-            DOMAIN,
-            account.clone().into(),
-            1100,
-          ));
-          assert_ok!(Staking::stake(
-            RuntimeOrigin::signed(account.clone()),
-            DOMAIN,
-            1000
-          ));
-          account
-        })
-        .collect::<Vec<_>>()
-    });
-    (
-      voters,
-      Staking::staked_asset_id(DOMAIN).unwrap(),
-      System::block_number(),
-    )
-  });
-  // Keep the cheap closing-ballot control. The long profile does not seed proposals.
-  if prepared == 0 {
-    let funded = ext.execute_with(|| {
-      prepare_canonical_system_hash_window(funded_number);
-      current_top_storage()
-    });
-    let (storage, seal) = signed_admission_prefix(funded, funded_number, &signer);
+  let (voters, receipt) = if prepared == 0 {
+    let (funded, head) = funding::signed_prefix(&signer, pairs.iter().flatten());
+    let (storage, seal) = signed_admission_prefix(funded, head, &signer);
     ext = TestExternalities::new(storage);
     assert_construction_parent_matches_state(&mut ext, &seal);
-    ext.execute_with(|| assert_eq!(System::account_nonce(&author), 9));
+    let receipt = ext.execute_with(|| {
+      assert_eq!(System::account_nonce(&author), 1 + (4 * COHORT) as u32 + 9);
+      Staking::staked_asset_id(DOMAIN).unwrap()
+    });
+    (
+      pairs.each_ref().map(|group| {
+        group
+          .iter()
+          .map(|pair| AccountId::from(pair.public()))
+          .collect()
+      }),
+      receipt,
+    )
   } else {
     ext.execute_with(|| {
+      initialize(1);
+      // The reference preset already registers this asset for staking and endows Alice.
+      assert!(Assets::balance(DOMAIN, &author) > 2 * COHORT as u128 * 1100 + 1000);
+      assert!(Staking::staked_asset_id(DOMAIN).is_some());
+      assert_ok!(Staking::stake(
+        RuntimeOrigin::signed(author.clone()),
+        DOMAIN,
+        1000
+      ));
+      let voters = [0u32, 1].map(|group| {
+        (0..COHORT)
+          .map(|index| {
+            let mut bytes = [0x59; 32];
+            bytes[..16].copy_from_slice(b"deos/signed/vote");
+            bytes[24..28].copy_from_slice(&group.to_le_bytes());
+            bytes[28..].copy_from_slice(&(index as u32).to_le_bytes());
+            let account = if index >= prepared {
+              AccountId::from(pairs[group as usize][index - prepared].public())
+            } else {
+              AccountId::new(bytes)
+            };
+            advance(System::block_number() + 1);
+            assert_ok!(Balances::transfer_keep_alive(
+              RuntimeOrigin::signed(author.clone()),
+              account.clone().into(),
+              5 * EXISTENTIAL_DEPOSIT,
+            ));
+            assert_ok!(Assets::transfer(
+              RuntimeOrigin::signed(author.clone()),
+              DOMAIN,
+              account.clone().into(),
+              1100,
+            ));
+            assert_ok!(Staking::stake(
+              RuntimeOrigin::signed(account.clone()),
+              DOMAIN,
+              1000
+            ));
+            account
+          })
+          .collect::<Vec<_>>()
+      });
       submit(&author, FIRST);
       submit(&author, SECOND);
       advance(System::block_number() + 1);
       submit(&author, REFRESH);
-    });
-  }
+      (voters, Staking::staked_asset_id(DOMAIN).unwrap())
+    })
+  };
   let source = ext.execute_with(|| {
     let source = Governance::proposal_scheduled_maturity_epoch(DOMAIN, FIRST).unwrap();
     assert_eq!(
@@ -288,7 +295,13 @@ fn replay_ballots(prepared: usize, calls_per_block: usize) {
   let mut first_fifo = Vec::new();
   let mut second_fifo = Vec::new();
   let mut total_signed = 0;
-  let stages = [(FIRST, 0, 0), (SECOND, 1, 0), (REFRESH, 0, 1)];
+  // Fully signed electors have already submitted their stake at nonce zero.
+  let initial_nonce = u32::from(prepared == 0);
+  let stages = [
+    (FIRST, 0, initial_nonce),
+    (SECOND, 1, initial_nonce),
+    (REFRESH, 0, initial_nonce + 1),
+  ];
   for number in start..=refresh_service {
     let offset = (number - start) as usize;
     let batch = stages
