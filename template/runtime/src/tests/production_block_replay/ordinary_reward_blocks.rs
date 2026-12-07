@@ -16,6 +16,8 @@ use polkadot_sdk::sp_keyring::Sr25519Keyring;
 
 #[path = "ordinary_reward_funding.rs"]
 mod funding;
+#[path = "ordinary_reward_gap.rs"]
+mod gap;
 
 #[test]
 fn signed_closing_ballots_and_mixed_expiry_share_a_contiguous_aura_suffix() {
@@ -155,6 +157,17 @@ fn project_pre_vote_gap(target: u32) {
   );
 }
 
+fn vote_signers(pending: usize) -> [Vec<sr25519::Pair>; 2] {
+  [0, 1].map(|group| {
+    // Match indices in the electorate. Keys are local development fixtures.
+    let closing = [Sr25519Keyring::Bob, Sr25519Keyring::Charlie][group];
+    (0..pending - 1)
+      .map(|index| Sr25519Keyring::numeric(group * COHORT + index))
+      .chain([closing.pair()])
+      .collect::<Vec<_>>()
+  })
+}
+
 fn replay_ballots(prepared: usize, calls_per_block: usize) {
   let signer = Sr25519Keyring::Alice.pair();
   let author = AccountId::from(signer.public());
@@ -162,14 +175,7 @@ fn replay_ballots(prepared: usize, calls_per_block: usize) {
   assert!(pending > 0 && calls_per_block > 0);
   let blocks_per_item = pending.div_ceil(calls_per_block);
   let ballot_blocks = (3 * blocks_per_item) as u32;
-  let pairs = [0, 1].map(|group| {
-    // Match indices in the electorate. Keys are local development fixtures.
-    let closing = [Sr25519Keyring::Bob, Sr25519Keyring::Charlie][group];
-    (0..pending - 1)
-      .map(|index| Sr25519Keyring::numeric(group * COHORT + index))
-      .chain([closing.pair()])
-      .collect::<Vec<_>>()
-  });
+  let pairs = vote_signers(pending);
   let mut ext = TestExternalities::new(reference_genesis_storage(&[]));
   let (voters, receipt) = if prepared == 0 {
     let (funded, head) = funding::signed_prefix(&signer, pairs.iter().flatten());
