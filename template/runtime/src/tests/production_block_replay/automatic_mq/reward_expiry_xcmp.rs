@@ -7,6 +7,8 @@ use polkadot_sdk::{
   cumulus_pallet_xcmp_queue::WeightInfoExt, frame_support::traits::BatchFootprint,
 };
 
+use std::collections::VecDeque;
+
 const COLD: u32 = 1001;
 const WARM: u32 = 1000;
 
@@ -50,7 +52,7 @@ fn assert_custody(peer: u32, bodies: &[&[u8]]) {
   assert_eq!(footprint.ready_pages, u32::from(!bodies.is_empty()));
 }
 
-fn processed(peer: u32) -> Vec<[u8; 32]> {
+fn processed(origin_filter: AggregateMessageOrigin) -> Vec<[u8; 32]> {
   System::events()
     .into_iter()
     .filter_map(|record| match record.event {
@@ -61,7 +63,7 @@ fn processed(peer: u32) -> Vec<[u8; 32]> {
         ..
       }) => {
         assert!(success, "id={id:?} origin={origin:?}");
-        (origin == sibling(peer)).then_some(id.0)
+        (origin == origin_filter).then_some(id.0)
       }
       RuntimeEvent::MessageQueue(
         MqEvent::OverweightEnqueued { .. } | MqEvent::ProcessingFailed { .. },
@@ -71,6 +73,16 @@ fn processed(peer: u32) -> Vec<[u8; 32]> {
       _ => None,
     })
     .collect()
+}
+
+fn assert_parent_custody(pending: &VecDeque<([u8; 32], usize)>) {
+  let footprint = crate::MessageQueue::footprint(AggregateMessageOrigin::Parent);
+  assert_eq!(footprint.storage.count, pending.len() as u64);
+  assert_eq!(
+    footprint.storage.size,
+    pending.iter().map(|(_, size)| *size as u64).sum::<u64>()
+  );
+  assert_eq!(footprint.ready_pages > 0, !pending.is_empty());
 }
 
 #[test]
@@ -146,102 +158,185 @@ fn mixed_reward_expiry_with_cold_and_ready_tail_xcmp_in_one_context() {
     )
   };
   let peers = &[WARM, COLD];
-  let mut queues = RelayQueues::default();
-  let data = context_with_sibling_packets(
-    &parent,
-    due,
-    vec![],
-    &[(WARM, &warm_body), (COLD, &cold_body)],
-    &mut queues,
-    peers,
-  );
-  let authored = author(pre, &parent, due, data);
-  let RuntimeCall::ParachainSystem(parachain_system::Call::set_validation_data {
-    inbound_messages_data,
-    ..
-  }) = &authored.block.extrinsics[0].function
-  else {
-    panic!("expected relay context first");
-  };
-  let (packets, hashes) = inbound_messages_data.horizontal_messages.messages();
-  assert!(hashes.is_empty());
-  assert_eq!(packets.len(), 2);
-  for ((sender, actual), (peer, body)) in
-    packets.iter().zip([(WARM, &warm_body), (COLD, &cold_body)])
-  {
-    let mut expected =
-      polkadot_sdk::cumulus_primitives_core::XcmpMessageFormat::ConcatenatedOpaqueVersionedXcm
-        .encode();
-    body.encode_to(&mut expected);
-    assert_eq!(
-      (*sender, actual.sent_at, &actual.data),
-      (para_id(peer), due, &expected)
-    );
-  }
-  // Check the two branches on a separate prefix, before any packet can change the ready pages.
-  TestExternalities::new(authored.pre_state.clone()).execute_with(|| {
-    Executive::initialize_block(&authored.block.header);
-    assert_eq!(processed(WARM), [old_head]);
-    assert_custody(WARM, &[&second]);
-    assert_custody(COLD, &[]);
-  });
-  let check_heads = |queues: &RelayQueues| {
-    let stored = parachain_system::LastHrmpMqcHeads::<Runtime>::get();
-    for peer in peers {
-      let para = para_id(*peer);
-      assert_eq!(stored[&para].head(), queues.horizontal[&para].head());
-    }
-  };
-  let mut last_balance = TestExternalities::new(authored.post_state.clone()).execute_with(|| {
-    check_heads(&queues);
-    assert_eq!(processed(WARM), [old_head]);
-    assert!(processed(COLD).is_empty());
-    assert_custody(WARM, &[&second, &warm_body]);
-    assert_custody(COLD, &[&cold_body]);
-    assert_eq!(Governance::last_processed_epoch(), due);
-    assert!(Governance::expiry_bucket(due).is_empty());
-    assert_eq!(
-      [due + 1, due + 2].map(|epoch| Governance::expiry_bucket(epoch).len()),
-      [384, 256]
-    );
-    for key in &keys {
-      let width = match authored.pre_state.top[key].len() {
-        60 => Some(44),
-        44 => Some(28),
-        28 => None,
-        unexpected => panic!("unexpected window width {unexpected}"),
-      };
-      assert_eq!(storage::get(key).map(|value| value.len()), width);
-    }
-    let balance = Balances::free_balance(&bob);
-    assert!(balance > before && balance - before <= amount);
-    balance
-  });
-  assert_import_from_serialized_witness(&authored, &parent, &keys, "xcmp-cold-tail");
-  let mut parent = authored.block.header;
-  let mut state = authored.post_state;
-  // Two successor checks: one drains the old tail and both arrivals; one detects duplicates.
-  for number in due + 1..=due + 2 {
-    let data = context_with_sibling_packets(&parent, number, vec![], &[], &mut queues, peers);
-    let next = author(state, &parent, number, data);
-    last_balance = TestExternalities::new(next.post_state.clone()).execute_with(|| {
-      check_heads(&queues);
-      let balance = Balances::free_balance(&bob);
-      if number == due + 1 {
-        assert_eq!(processed(WARM), [old_tail, warm_id]);
-        assert_eq!(processed(COLD), [cold_id]);
-        assert!(balance > last_balance && balance - last_balance <= amount * 3);
-      } else {
-        assert!(processed(WARM).is_empty() && processed(COLD).is_empty());
-        assert_eq!(balance, last_balance);
+  let max_body = polkadot_sdk::pallet_message_queue::MaxMessageLenOf::<Runtime>::get() as usize;
+  assert_eq!(max_body, 105_467);
+  for (label, with_parent) in [("xcmp-cold-tail", false), ("xcmp-dmp-mixed", true)] {
+    let (arrivals, mut pending) = if with_parent {
+      // One full page-sized body and 32 short bodies, at the same relay height.
+      let mut wide = sized_message(99, max_body);
+      wide.sent_at = due;
+      let mut arrivals = vec![wide];
+      let mut pending = VecDeque::from([([99; 32], max_body)]);
+      for query in 100..132 {
+        let msg = VersionedXcm::from(subscription(query)).encode();
+        pending.push_back((blake2_256(&msg), msg.len()));
+        arrivals.push(InboundDownwardMessage { sent_at: due, msg });
       }
-      assert_custody(WARM, &[]);
+      (arrivals, pending)
+    } else {
+      (Vec::new(), VecDeque::new())
+    };
+    let mut head = MessageQueueChain::default();
+    for message in &arrivals {
+      head.extend_downward(message);
+    }
+    let mut queues = RelayQueues::default();
+    let data = context_with_sibling_packets(
+      &parent,
+      due,
+      arrivals.clone(),
+      &[(WARM, &warm_body), (COLD, &cold_body)],
+      &mut queues,
+      peers,
+    );
+    let authored = author(pre.clone(), &parent, due, data);
+    let RuntimeCall::ParachainSystem(parachain_system::Call::set_validation_data {
+      inbound_messages_data,
+      ..
+    }) = &authored.block.extrinsics[0].function
+    else {
+      panic!("expected relay context first");
+    };
+    let (down, down_hashes) = inbound_messages_data.downward_messages.messages();
+    assert_eq!(down, arrivals.as_slice());
+    assert!(down_hashes.is_empty());
+    let (packets, hashes) = inbound_messages_data.horizontal_messages.messages();
+    assert!(hashes.is_empty());
+    assert_eq!(packets.len(), 2);
+    for ((sender, actual), (peer, body)) in
+      packets.iter().zip([(WARM, &warm_body), (COLD, &cold_body)])
+    {
+      let mut expected =
+        polkadot_sdk::cumulus_primitives_core::XcmpMessageFormat::ConcatenatedOpaqueVersionedXcm
+          .encode();
+      body.encode_to(&mut expected);
+      assert_eq!(
+        (*sender, actual.sent_at, &actual.data),
+        (para_id(peer), due, &expected)
+      );
+    }
+    // Check the two branches on a separate prefix, before any packet can change the ready pages.
+    TestExternalities::new(authored.pre_state.clone()).execute_with(|| {
+      Executive::initialize_block(&authored.block.header);
+      assert_eq!(processed(sibling(WARM)), [old_head]);
+      assert_custody(WARM, &[&second]);
       assert_custody(COLD, &[]);
+      assert_parent_custody(&VecDeque::new());
+    });
+    let check_heads = |queues: &RelayQueues| {
+      assert_eq!(
+        parachain_system::LastDmqMqcHead::<Runtime>::get().head(),
+        head.head()
+      );
+      let stored = parachain_system::LastHrmpMqcHeads::<Runtime>::get();
+      for peer in peers {
+        let para = para_id(*peer);
+        assert_eq!(stored[&para].head(), queues.horizontal[&para].head());
+      }
+    };
+    let mut last_balance = TestExternalities::new(authored.post_state.clone()).execute_with(|| {
+      check_heads(&queues);
+      assert_eq!(processed(sibling(WARM)), [old_head]);
+      assert!(processed(sibling(COLD)).is_empty());
+      assert!(processed(AggregateMessageOrigin::Parent).is_empty());
+      assert_parent_custody(&pending);
+      assert_eq!(
+        parachain_system::ProcessedDownwardMessages::<Runtime>::get(),
+        arrivals.len() as u32
+      );
+      assert_custody(WARM, &[&second, &warm_body]);
+      assert_custody(COLD, &[&cold_body]);
+      assert_eq!(Governance::last_processed_epoch(), due);
+      assert!(Governance::expiry_bucket(due).is_empty());
+      assert_eq!(
+        [due + 1, due + 2].map(|epoch| Governance::expiry_bucket(epoch).len()),
+        [384, 256]
+      );
+      for key in &keys {
+        let width = match authored.pre_state.top[key].len() {
+          60 => Some(44),
+          44 => Some(28),
+          28 => None,
+          unexpected => panic!("unexpected window width {unexpected}"),
+        };
+        assert_eq!(storage::get(key).map(|value| value.len()), width);
+      }
+      let balance = Balances::free_balance(&bob);
+      assert!(balance > before && balance - before <= amount);
       balance
     });
-    assert_import_from_serialized_witness(&next, &parent, &[], "xcmp-cold-tail");
-    parent = next.block.header;
-    state = next.post_state;
+    assert_import_from_serialized_witness(&authored, &parent, &keys, label);
+    let mut drain_parent = authored.block.header;
+    let mut state = authored.post_state;
+    let mut warm_pending = VecDeque::from([
+      (old_tail, second.as_slice()),
+      (warm_id, warm_body.as_slice()),
+    ]);
+    let mut cold_pending = VecDeque::from([(cold_id, cold_body.as_slice())]);
+    let mut finish = None;
+    // Keep an extra empty successor to check that no previously delivered ID recurs.
+    for number in due + 1..=due + 4 {
+      let data =
+        context_with_sibling_packets(&drain_parent, number, vec![], &[], &mut queues, peers);
+      let next = author(state, &drain_parent, number, data);
+      let previous = pending.len() + warm_pending.len() + cold_pending.len();
+      last_balance = TestExternalities::new(next.post_state.clone()).execute_with(|| {
+        check_heads(&queues);
+        assert_eq!(
+          parachain_system::ProcessedDownwardMessages::<Runtime>::get(),
+          0
+        );
+        for id in processed(AggregateMessageOrigin::Parent) {
+          assert_eq!(id, pending.pop_front().expect("unexpected Parent ID").0);
+        }
+        let mut paid = 0u128;
+        for (peer, queue) in [(WARM, &mut warm_pending), (COLD, &mut cold_pending)] {
+          for id in processed(sibling(peer)) {
+            assert_eq!(id, queue.pop_front().expect("unexpected sibling ID").0);
+            paid += 1;
+          }
+          assert_custody(
+            peer,
+            &queue.iter().map(|(_, body)| *body).collect::<Vec<_>>(),
+          );
+        }
+        assert_parent_custody(&pending);
+        let balance = Balances::free_balance(&bob);
+        if paid > 0 {
+          assert!(balance > last_balance && balance - last_balance <= amount * paid);
+        } else {
+          assert_eq!(balance, last_balance);
+        }
+        balance
+      });
+      let remaining = pending.len() + warm_pending.len() + cold_pending.len();
+      let serviced = previous - remaining;
+      if !with_parent && number == due + 1 {
+        assert_eq!(
+          remaining, 0,
+          "XCMP-only control drains on the first successor"
+        );
+      }
+      if previous > 0 {
+        assert!(serviced > 0, "custody made no progress");
+      }
+      assert_import_from_serialized_witness(&next, &drain_parent, &[], label);
+      println!(
+        "REWARD_EXPIRY_JOINT_DRAIN case={label} block={number} completed={serviced} pending={remaining}"
+      );
+      if let Some(drained_at) = finish {
+        assert_eq!(serviced, 0);
+        assert_eq!(number, drained_at + 1);
+        break;
+      }
+      if remaining == 0 {
+        assert!(number <= due + 3);
+        finish = Some(number);
+      }
+      drain_parent = next.block.header;
+      state = next.post_state;
+    }
+    assert!(finish.is_some());
   }
   println!(
     "REWARD_EXPIRY_XCMP_MIXED stockMq={stock_mq:?} diagnosticIngress={allowance:?} bootstrap={bootstrap:?} readyTailAccess={tail_access:?}"

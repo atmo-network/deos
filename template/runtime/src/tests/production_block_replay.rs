@@ -5065,11 +5065,17 @@ fn seal_complete_native_block(block: &Block) -> Block {
   )
   .unwrap();
   let authority = &authorities[u64::from(slot) as usize % authorities.len()];
-  let pair = ["//Alice", "//Bob"]
-    .into_iter() // deos-bypass: bounded-iter -- two fixed native test authority seeds
-    .map(|seed| AuthorityPair::from_string(seed, None).unwrap())
+  let pairs = ["//Alice", "//Bob"].map(|seed| AuthorityPair::from_string(seed, None).unwrap());
+  let pair = pairs
+    .iter() // deos-bypass: bounded-iter -- two fixed native test authority seeds
     .find(|pair| &pair.public() == authority)
-    .unwrap();
+    .unwrap_or_else(|| {
+      panic!(
+        "no native Aura signer: block={} slot={slot:?} authorities={authorities:?} expected={authority:?} derived={:?}",
+        block.header.number(),
+        pairs.each_ref().map(Pair::public),
+      )
+    });
   assert_eq!(block.header.digest().logs.len(), 2);
   let mut sealed = block.clone();
   sealed.header.digest_mut().push(DigestItem::aura_seal(
