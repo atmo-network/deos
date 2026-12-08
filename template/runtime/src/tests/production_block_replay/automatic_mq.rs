@@ -13,6 +13,8 @@ use polkadot_sdk::{
 
 #[path = "automatic_mq/channel_snapshot.rs"]
 mod channel_snapshot;
+#[path = "automatic_mq/governance_calendar.rs"]
+mod governance_calendar;
 #[path = "automatic_mq/reward_expiry.rs"]
 mod reward_expiry;
 

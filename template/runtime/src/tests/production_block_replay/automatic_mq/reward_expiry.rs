@@ -98,7 +98,7 @@ fn assert_import_from_serialized_witness(
   );
 }
 
-fn parent_context(
+pub(super) fn parent_context(
   parent: &Header,
   number: u32,
   arrivals: &[InboundDownwardMessage],
