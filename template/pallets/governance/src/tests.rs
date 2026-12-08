@@ -440,6 +440,60 @@ fn epoch_service_bounded_windows_separate_burst_recovery_from_sustained_overload
 }
 
 #[test]
+fn epoch_service_continuing_reward_stream_needs_calendar_margin() {
+  // Reward-only mock: skip hooks during an outage, then serve on every block.
+  // Root records a full 512-touch epoch budget on every `quantum`-th block.
+  const OUTAGE: u64 = 8;
+  const END: u64 = 24;
+  for (quantum, scan, expected_lag, expected_due, recovery_by) in [
+    (1, 1, 8, 4096, None),
+    (1, 3, 6, 3072, None),
+    (2, 1, 8, 2048, None),
+    (2, 2, 0, 0, Some(17)),
+    (3, 3, 0, 0, Some(12)),
+  ] {
+    new_test_ext().execute_with(|| {
+      MaxEpochCatchUpPerBlock::set(scan);
+      for block in 1..=END {
+        System::set_block_number(block);
+        if block % quantum == 0 {
+          for (batch, start) in (0..512u64).step_by(256).enumerate() {
+            let winners = (start..start + 256)
+              .map(|account| block * 1024 + account)
+              .collect::<Vec<_>>();
+            assert_ok!(Governance::record_winning_vote_batch(
+              RuntimeOrigin::root(),
+              7 + batch as u32,
+              block as u32,
+              BoundedVec::try_from(winners).expect("bounded winner batch"),
+            ));
+          }
+        }
+        if block > OUTAGE {
+          Governance::on_initialize(block);
+        }
+        if block == OUTAGE {
+          assert_eq!(LastProcessedEpoch::<Test>::get(), 0);
+        }
+        if recovery_by.is_some_and(|deadline| block >= deadline) {
+          assert_eq!(LastProcessedEpoch::<Test>::get(), block);
+          assert!(ExpiryBuckets::<Test>::get(block).is_empty());
+        }
+      }
+      let lag = END - LastProcessedEpoch::<Test>::get();
+      let due = (1..=END)
+        .map(|epoch| ExpiryBuckets::<Test>::get(epoch).len())
+        .sum::<usize>();
+      assert_eq!(
+        (lag, due),
+        (expected_lag, expected_due),
+        "quantum={quantum} scan={scan}"
+      );
+    });
+  }
+}
+
+#[test]
 #[cfg(feature = "try-runtime")]
 fn try_state_rejects_epoch_phase_advancing_past_an_owned_bucket() {
   new_test_ext().execute_with(|| {

@@ -8974,6 +8974,12 @@ At 5 ED of test funding, the second ballot first refused at 144386: spendable pr
 
 `p29-ordinary-automatic-window-native`: 2/2 with `try-runtime` (51.84 s test); stdout SHA-256 `0908504387550de9f0e36a2b001224bc006e9bed27432e1e5694dd7590b2dcbd`, test SHA-256 `88f393ad51cd767a902e99e4607ff975fc8dc84c3cbbb8d60efc73c3faaf725f`.
 
+### Continuing-stream calendar margin
+
+The pallet mock `epoch_service_continuing_reward_stream_needs_calendar_margin` skips eight hooks, then serves on every block while Root records 512 distinct reward touches every `quantum` blocks. At block 24, `(calendar lag, due touches)` is `(8, 4096)` for quantum 1/scan 1, `(8, 2048)` for 2/1, `(6, 3072)` for 1/3 and `(0, 0)` for both 2/2 and 3/3. The last two stay caught up from blocks 17 and 12, respectively, under continuing arrivals. This isolates empty-epoch traversal from productive work. It does not show ordinary signed runtime reachability, a joint deadline, or cost of a larger scan.
+
+With the installed cursor, `lag = physical block − completed epoch` cannot decrease: the clock advances once per block and the cursor advances by at most one. Under the existing single-productive-phase rule, even a wider scan cannot supply sustained margin if every due epoch needs a productive visit. A stream of four maturity items every two epochs would already consume two visits per two blocks, before calendar closure, terminal expiry or rewards. A lower-admission prototype needs strict slack over the combined service obligations, not just fewer entries in a bucket. Test bounded traversal and all due owners together; a larger scan must account for its reads and complete block cost. No fit or impossibility is established for redesigned schedulers.
+
 ## Governance Reward Window Monotonicity
 
 The delayed-visit correction that was carried as detached evidence is now in selected source. In both `rotate_window_to` and `rotate_resolution_window_to`, a visit whose epoch is not newer than the window used to rewrite `last_epoch` backwards and return. The window's modulo slots are indexed against the advanced epoch, so the next real advance computed a larger delta and cleared slots that were still inside the lookback, dropping contributions the coefficient should still include.
