@@ -200,12 +200,13 @@ fn excess(weight: Weight, quarter: Weight) -> [u64; 2] {
   ]
 }
 
-#[test]
-fn mixed_calendar_with_sparse_maturities_and_live_ingress_preserves_custody() {
-  use pallet_governance::{Event, WeightInfo as _};
-  let signer = Sr25519Keyring::Alice.pair();
-  let author = Sr25519Keyring::Alice.to_account_id();
-  let bob = Sr25519Keyring::Bob.to_account_id();
+#[path = "governance_calendar_prework.rs"]
+mod prework;
+
+type MaturitySchedule = Vec<(u32, u32)>;
+
+fn first_parent(signer: &sr25519::Pair) -> (Storage, Header, MessageQueueChain, MaturitySchedule) {
+  let author = crate::AccountId::from(signer.public());
   let genesis = reference_genesis_storage(&[]);
   let genesis_header = parent_header_for(genesis.clone(), &[], 0);
   let mut mq = MessageQueueChain::default();
@@ -220,14 +221,18 @@ fn mixed_calendar_with_sparse_maturities_and_live_ingress_preserves_custody() {
     &genesis_header,
     1,
     UserDemand::ActorOnly,
-    &signer,
+    signer,
     0,
     &BTreeMap::new(),
     &[],
     reward_expiry::parent_context(&genesis_header, 1, &[warm_message], &mq),
   );
-  let (mut storage, maturities) = prepare(warm.post_state, &author);
-  let mut parent = parent_header_for(storage.clone(), &[], FIRST - 1);
+  let (storage, maturities) = prepare(warm.post_state, &author);
+  let parent = parent_header_for(storage.clone(), &[], FIRST - 1);
+  (storage, parent, mq, maturities)
+}
+
+fn first_fixed_screen() -> (Weight, Weight, Weight) {
   let budget = BlockResourceBudgetValue::get();
   let fixed = budget.fixed_envelope();
   let quarter = budget.maximum_block() / 4;
@@ -238,6 +243,16 @@ fn mixed_calendar_with_sparse_maturities_and_live_ingress_preserves_custody() {
   );
   let zero_ingress = fixed - DmpFixedWeight::get() - XcmpRegisteredFixedWeight::get();
   let retained = zero_ingress - GovernanceFixedWeight::get();
+  (quarter, fixed, retained)
+}
+
+#[test]
+fn mixed_calendar_with_sparse_maturities_and_live_ingress_preserves_custody() {
+  use pallet_governance::{Event, WeightInfo as _};
+  let signer = Sr25519Keyring::Alice.pair();
+  let bob = Sr25519Keyring::Bob.to_account_id();
+  let (mut storage, mut parent, mut mq, maturities) = first_parent(&signer);
+  let (quarter, fixed, retained) = first_fixed_screen();
   let common = W::service_pending_enactments(4) + W::service_epoch_catch_up();
   let mut previous_lag = 2;
   let mut previous_id =
