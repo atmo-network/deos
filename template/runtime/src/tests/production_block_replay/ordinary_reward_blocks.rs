@@ -21,13 +21,19 @@ mod gap;
 
 #[test]
 fn signed_closing_ballots_and_mixed_expiry_share_a_contiguous_aura_suffix() {
-  replay_ballots(COHORT - 1, 1);
+  replay_ballots(COHORT - 1, 1, None);
 }
 
 #[test]
 #[ignore = "384 ballot blocks plus independent Aura imports; run the exact qualification test"]
 fn all_ordinary_ballots_and_mixed_expiry_share_a_contiguous_aura_suffix() {
-  replay_ballots(0, 2);
+  replay_ballots(0, 2, None);
+}
+
+#[test]
+#[ignore = "requires the verified native ballot-parent checkpoint and independent Aura imports"]
+fn all_ordinary_ballots_and_mixed_expiry_extend_the_verified_checkpoint() {
+  replay_ballots(0, 2, Some(gap::verified_checkpoint_input()));
 }
 
 fn signed_admission_prefix(
@@ -168,7 +174,11 @@ fn vote_signers(pending: usize) -> [Vec<sr25519::Pair>; 2] {
   })
 }
 
-fn replay_ballots(prepared: usize, calls_per_block: usize) {
+fn replay_ballots(
+  prepared: usize,
+  calls_per_block: usize,
+  checkpoint: Option<(TestExternalities, Header)>,
+) {
   let signer = Sr25519Keyring::Alice.pair();
   let author = AccountId::from(signer.public());
   let pending = COHORT - prepared;
@@ -176,16 +186,25 @@ fn replay_ballots(prepared: usize, calls_per_block: usize) {
   let blocks_per_item = pending.div_ceil(calls_per_block);
   let ballot_blocks = (3 * blocks_per_item) as u32;
   let pairs = vote_signers(pending);
-  let mut ext = TestExternalities::new(reference_genesis_storage(&[]));
+  let literal = checkpoint.is_some();
+  assert!(!literal || prepared == 0);
+  let mut ext;
+  let mut checkpoint_head = None;
   let (voters, receipt) = if prepared == 0 {
-    let (funded, head) = funding::signed_prefix(&signer, pairs.iter().flatten());
-    let (storage, seal) = signed_admission_prefix(funded, head, &signer);
-    ext = TestExternalities::new(storage);
+    let seal;
+    (ext, seal) = checkpoint.unwrap_or_else(|| {
+      let (funded, head) = funding::signed_prefix(&signer, pairs.iter().flatten());
+      let (storage, seal) = signed_admission_prefix(funded, head, &signer);
+      (TestExternalities::new(storage), seal)
+    });
     assert_construction_parent_matches_state(&mut ext, &seal);
     let receipt = ext.execute_with(|| {
       assert_eq!(System::account_nonce(&author), 1 + (4 * COHORT) as u32 + 9);
       Staking::staked_asset_id(DOMAIN).unwrap()
     });
+    if literal {
+      checkpoint_head = Some(seal);
+    }
     (
       pairs.each_ref().map(|group| {
         group
@@ -196,6 +215,7 @@ fn replay_ballots(prepared: usize, calls_per_block: usize) {
       receipt,
     )
   } else {
+    ext = TestExternalities::new(reference_genesis_storage(&[]));
     ext.execute_with(|| {
       initialize(1);
       // The reference preset already registers this asset for staking and endows Alice.
@@ -257,7 +277,6 @@ fn replay_ballots(prepared: usize, calls_per_block: usize) {
       Some(source + 1)
     );
     let parent_number = source - ballot_blocks - 1;
-    // The first complete vote block follows a conditional pre-vote clock gap.
     for (item, group) in [(FIRST, 0), (SECOND, 1), (REFRESH, 0)] {
       if prepared != 0 {
         cast(item, &voters[group][..prepared]);
@@ -271,11 +290,16 @@ fn replay_ballots(prepared: usize, calls_per_block: usize) {
         );
       }
     }
-    assert!(System::block_number() < parent_number);
-    if prepared == 0 {
-      project_pre_vote_gap(parent_number);
+    if let Some(head) = &checkpoint_head {
+      assert_eq!(System::block_number(), parent_number);
+      assert_eq!(*head.number(), parent_number);
     } else {
-      advance(parent_number);
+      assert!(System::block_number() < parent_number);
+      if prepared == 0 {
+        project_pre_vote_gap(parent_number);
+      } else {
+        advance(parent_number);
+      }
     }
     assert_eq!(LastProcessedEpoch::<Runtime>::get(), parent_number);
     assert!(
@@ -288,8 +312,9 @@ fn replay_ballots(prepared: usize, calls_per_block: usize) {
   });
   let start = source - ballot_blocks;
   let mut storage = ext.execute_with(current_top_storage);
-  let mut parent = parent_header_for(storage.clone(), &[], start - 1);
-  if prepared == 0 {
+  let mut parent =
+    checkpoint_head.unwrap_or_else(|| parent_header_for(storage.clone(), &[], start - 1));
+  if prepared == 0 && !literal {
     assert_construction_parent_matches_state(&mut ext, &parent);
   }
   let custody = governance_vote_power_custody_account();
@@ -358,6 +383,15 @@ fn replay_ballots(prepared: usize, calls_per_block: usize) {
     total_signed += script.len();
     let sealed = assert_complete_block_replays_with_aura(&authored);
     assert_eq!(*sealed.parent_hash(), parent.hash());
+    if literal && number == start {
+      assert_eq!(script.len(), calls_per_block);
+      println!(
+        "ORDINARY_BALLOT_CHECKPOINT_JOIN block={number} parent={:?} signedVotes={} stateRoot={:?}",
+        sealed.parent_hash(),
+        script.len(),
+        sealed.state_root(),
+      );
+    }
     parent = sealed;
     storage = authored.post_state;
 
@@ -460,7 +494,7 @@ fn replay_ballots(prepared: usize, calls_per_block: usize) {
   }
   assert_eq!(total_signed, 3 * pending);
   println!(
-    "ORDINARY_REWARD_AURA_SUFFIX start={start} end={refresh_service} signedVotes={total_signed} preparedVotes={} service={service} head={:?} root={:?}",
+    "ORDINARY_REWARD_AURA_SUFFIX start={start} end={refresh_service} signedVotes={total_signed} preparedVotes={} service={service} fromVerifiedCheckpoint={literal} head={:?} root={:?}",
     3 * prepared,
     parent.hash(),
     parent.state_root(),

@@ -300,17 +300,30 @@ fn full_ordinary_electorate_quiet_blocks_cross_rotation_and_pruning() {
   });
 }
 
-#[test]
-#[ignore = "requires a verified full-electorate checkpoint and explicit native continuation arguments"]
-fn resume_full_ordinary_electorate_from_verified_checkpoint() {
-  // The caller verifies the artifact checksum and supplies the expected seal
-  // and first successor root from the exporting run, not from the file itself.
+// The caller verifies the artifact checksum and supplies the expected seal
+// from the exporting run, not from the file itself.
+pub(super) fn verified_checkpoint_input() -> (TestExternalities, Header) {
   let input = std::env::var_os("DEOS_QUIET_CHECKPOINT_IN").expect("checkpoint input path");
-  let out = std::env::var_os("DEOS_QUIET_CHECKPOINT_OUT").expect("new checkpoint output path");
   let expected_head = std::env::var("DEOS_QUIET_EXPECTED_HEAD")
     .unwrap()
     .parse::<H256>()
     .unwrap();
+  let bytes = std::fs::read(input).unwrap();
+  let (original, head) = load_checkpoint(&bytes, expected_head).unwrap();
+  println!(
+    "ORDINARY_QUIET_RESUME block={} head={:?} root={:?} bytes={}",
+    head.number(),
+    head.hash(),
+    head.state_root(),
+    bytes.len()
+  );
+  (original, head)
+}
+
+#[test]
+#[ignore = "requires a verified full-electorate checkpoint and explicit native continuation arguments"]
+fn resume_full_ordinary_electorate_from_verified_checkpoint() {
+  let out = std::env::var_os("DEOS_QUIET_CHECKPOINT_OUT").expect("new checkpoint output path");
   let first_root = std::env::var("DEOS_QUIET_FIRST_SUCCESSOR_ROOT")
     .unwrap()
     .parse::<H256>()
@@ -323,8 +336,7 @@ fn resume_full_ordinary_electorate_from_verified_checkpoint() {
     !Path::new(&out).exists(),
     "checkpoint output path must be new"
   );
-  let bytes = std::fs::read(input).unwrap();
-  let (mut original, head) = load_checkpoint(&bytes, expected_head).unwrap();
+  let (mut original, head) = verified_checkpoint_input();
   let storage = original.execute_with(|| {
     assert_eq!(LastProcessedEpoch::<Runtime>::get(), *head.number());
     assert_eq!(Governance::active_proposal_ids(DOMAIN).len(), 3);
@@ -337,13 +349,6 @@ fn resume_full_ordinary_electorate_from_verified_checkpoint() {
   });
   assert!(*head.number() >= 515);
   drop(original);
-  println!(
-    "ORDINARY_QUIET_RESUME block={} head={:?} root={:?} bytes={}",
-    head.number(),
-    head.hash(),
-    head.state_root(),
-    bytes.len()
-  );
   let (storage, tip) = replay_quiet_interval(
     storage,
     head,
