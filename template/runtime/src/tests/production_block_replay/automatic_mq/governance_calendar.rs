@@ -33,7 +33,11 @@ const OLD_PENDING: u32 = 1;
 const OLD_TERMINAL: u32 = 2;
 const OLD_REWARD: u32 = 3;
 
-fn prepare(parent: Storage, author: &crate::AccountId) -> (Storage, Vec<(u32, u32)>) {
+fn prepare(
+  parent: Storage,
+  author: &crate::AccountId,
+  extra_head_maturities: u32,
+) -> (Storage, Vec<(u32, u32)>) {
   TestExternalities::new(parent).execute_with(|| {
     let delay = ProposalEnactmentDelay::get();
     let lead = ProposalLeadInPeriod::get();
@@ -51,6 +55,7 @@ fn prepare(parent: Storage, author: &crate::AccountId) -> (Storage, Vec<(u32, u3
       .chain((FIRST..=END).step_by(4))
       .enumerate()
       .map(|(i, due)| (10 + i as u32, due))
+      .chain((0..extra_head_maturities).map(|i| (100 + i, FIRST - 2)))
       .collect();
 
     assert_ok!(Staking::stake(
@@ -206,6 +211,13 @@ mod prework;
 type MaturitySchedule = Vec<(u32, u32)>;
 
 fn first_parent(signer: &sr25519::Pair) -> (Storage, Header, MessageQueueChain, MaturitySchedule) {
+  first_parent_with_extra_head_maturities(signer, 0)
+}
+
+fn first_parent_with_extra_head_maturities(
+  signer: &sr25519::Pair,
+  extra_head_maturities: u32,
+) -> (Storage, Header, MessageQueueChain, MaturitySchedule) {
   let author = crate::AccountId::from(signer.public());
   let genesis = reference_genesis_storage(&[]);
   let genesis_header = parent_header_for(genesis.clone(), &[], 0);
@@ -227,7 +239,7 @@ fn first_parent(signer: &sr25519::Pair) -> (Storage, Header, MessageQueueChain, 
     &[],
     reward_expiry::parent_context(&genesis_header, 1, &[warm_message], &mq),
   );
-  let (storage, maturities) = prepare(warm.post_state, &author);
+  let (storage, maturities) = prepare(warm.post_state, &author, extra_head_maturities);
   let parent = parent_header_for(storage.clone(), &[], FIRST - 1);
   (storage, parent, mq, maturities)
 }

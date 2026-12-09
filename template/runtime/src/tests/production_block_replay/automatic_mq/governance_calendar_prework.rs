@@ -1,31 +1,109 @@
-//! A parent/call parity screen, not an installed or physically qualified reserve.
+//! Common author/validator pre-execution reserve audit on block 200001 and a reachable 2-visit control.
+//! Neither test installs a production reserve or claims calibrated physical pricing for unpriced owners.
 use super::*;
+use crate::configs::MaximumContextMeasuredWeight;
 use codec::DecodeAll;
 use pallet_governance::WeightInfo as _;
-use polkadot_sdk::cumulus_pallet_parachain_system::{Call, RelayChainStateProof};
+use polkadot_sdk::cumulus_pallet_parachain_system::{
+  Call, DidSetValidationCode, HostConfiguration, PendingUpwardMessages, RelayChainStateProof,
+  UnincludedSegment,
+};
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct Opening {
   maturity_due: usize,
+  maturity_visits: u32,
   pending_members: usize,
   pending_due: usize,
+  did_set_validation_code: bool,
+  announced_hrmp_cap: u32,
+  unincluded_len: usize,
+  pending_ump_count: usize,
+  parent_mq_count: u64,
+  parent_mq_bytes: u64,
   dmp_bytes: usize,
   relay_proof_bytes: usize,
-  call_bytes: usize,
+  context_call_bytes: usize,
+  timestamp_call_bytes: usize,
+  prepass_call_bytes: usize,
+  total_inherent_length_bytes: usize,
 }
 
-fn inspect_opening(parent: &Header, inherent: &crate::UncheckedExtrinsic) -> Option<Opening> {
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum PreworkVerdict {
+  /// Even known/declared owners exceed the system quarter on at least one axis.
+  RefusedOverQuarter {
+    governance_only_excess: [u64; 2],
+    known_total_excess: [u64; 2],
+  },
+  /// Known/declared owners leave arithmetic room below the quarter, but required context/check
+  /// owners still lack calibrated RefTime or bounded ProofSize declarations.
+  BlockedUnpricedOwners {
+    remaining_for_unpriced: Weight,
+    max_context_benchmark_excess: [u64; 2],
+  },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct PreworkReserveAudit {
+  opening: Opening,
+  quarter: Weight,
+  retained: Weight,
+  governance_common: Weight,
+  governance_maturity: Weight,
+  inherent_lengths_proof: Weight,
+  parachain_init_registered_db: Weight,
+  context_registered_leaves: Weight,
+  context_uncharged_db_and_bounded_proof: Weight,
+  known_total: Weight,
+  verdict: PreworkVerdict,
+}
+
+fn bounded_storage_proof_addition(
+  pallet: &[u8],
+  storage: &[u8],
+  expected_max_size: u32,
+  expected_single_value: bool,
+) -> u64 {
+  let info = runtime_proof_storage_info()
+    .into_iter()
+    .find(|item| item.pallet_name == pallet && item.storage_name == storage)
+    .expect("configured storage metadata must exist");
+  assert_eq!(info.max_size, Some(expected_max_size));
+  let overhead = if expected_single_value {
+    assert_eq!(info.max_values, Some(1));
+    495u64
+  } else {
+    assert_eq!(info.max_values, None);
+    2_475u64
+  };
+  u64::from(expected_max_size) + overhead
+}
+
+fn inspect_opening(parent: &Header, inherents: &[crate::UncheckedExtrinsic]) -> Option<Opening> {
   use polkadot_sdk::sp_runtime::traits::ExtrinsicLike;
-  if !inherent.is_bare() {
+  let [context_xt, timestamp_xt, prepass_xt] = inherents else {
+    return None;
+  };
+  if !context_xt.is_bare() || !timestamp_xt.is_bare() || !prepass_xt.is_bare() {
     return None;
   }
   let RuntimeCall::ParachainSystem(Call::set_validation_data {
     data,
     inbound_messages_data,
-  }) = &inherent.function
+  }) = &context_xt.function
   else {
     return None;
   };
+  if !matches!(
+    &timestamp_xt.function,
+    RuntimeCall::Timestamp(polkadot_sdk::pallet_timestamp::Call::set { .. })
+  ) || !matches!(
+    &prepass_xt.function,
+    RuntimeCall::Actors(pallet_deos_actors::Call::actor_prepass {})
+  ) {
+    return None;
+  }
   if data.validation_data.parent_head.0 != parent.encode()
     || data.validation_data.relay_parent_number != FIRST
     || !data.relay_parent_descendants.is_empty()
@@ -47,9 +125,12 @@ fn inspect_opening(parent: &Header, inherent: &crate::UncheckedExtrinsic) -> Opt
     data.relay_chain_state.clone(),
   )
   .ok()?;
-  let channels = relay
-    .read_messaging_state_snapshot(&relay.read_abridged_host_configuration().ok()?)
-    .ok()?;
+  if relay.read_upgrade_go_ahead_signal().ok()?.is_some() {
+    return None;
+  }
+  let _ = relay.read_upgrade_restriction_signal().ok()?;
+  let host_config = relay.read_abridged_host_configuration().ok()?;
+  let channels = relay.read_messaging_state_snapshot(&host_config).ok()?;
   if relay.read_included_para_head().ok()? != data.validation_data.parent_head
     || u64::from(relay.read_slot().ok()?) != u64::from(FIRST)
     || !channels.ingress_channels.is_empty()
@@ -67,6 +148,11 @@ fn inspect_opening(parent: &Header, inherent: &crate::UncheckedExtrinsic) -> Opt
   }
   let maturity_due =
     ProposalMaturityBuckets::<Runtime>::decode_len(LastProcessedEpoch::<Runtime>::get() + 1)?;
+  if maturity_due == 0 {
+    return None;
+  }
+  let maturity_cap = <Runtime as pallet_governance::Config>::MaxMaturingProposalsPerBlock::get();
+  let maturity_visits = u32::try_from(maturity_due).ok()?.min(maturity_cap);
   let pending = PendingEnactments::<Runtime>::get();
   let pending_due = pending
     .iter()
@@ -75,14 +161,163 @@ fn inspect_opening(parent: &Header, inherent: &crate::UncheckedExtrinsic) -> Opt
         .is_some_and(|epoch| epoch <= FIRST)
     })
     .count();
+  let did_set_validation_code = DidSetValidationCode::<Runtime>::get();
+  let announced_hrmp_cap = HostConfiguration::<Runtime>::get()
+    .map(|cfg| cfg.hrmp_max_message_num_per_candidate)
+    .unwrap_or(0);
+  let unincluded_len = UnincludedSegment::<Runtime>::decode_len().unwrap_or(0);
+  let pending_ump_count = PendingUpwardMessages::<Runtime>::decode_len().unwrap_or(0);
+  let parent_mq = crate::MessageQueue::footprint(AggregateMessageOrigin::Parent).storage;
+  let relay_proof_bytes = data.relay_chain_state.encoded_size();
+  let context_call_bytes = context_xt.encoded_size();
+  let timestamp_call_bytes = timestamp_xt.encoded_size();
+  let prepass_call_bytes = prepass_xt.encoded_size();
+  // `relay_chain_state` is embedded inside `context_xt`; count `context_call_bytes` once.
+  assert!(relay_proof_bytes < context_call_bytes);
+  let total_inherent_length_bytes = context_call_bytes + timestamp_call_bytes + prepass_call_bytes;
   Some(Opening {
     maturity_due,
+    maturity_visits,
     pending_members: pending.len(),
     pending_due,
+    did_set_validation_code,
+    announced_hrmp_cap,
+    unincluded_len,
+    pending_ump_count,
+    parent_mq_count: parent_mq.count,
+    parent_mq_bytes: parent_mq.size,
     dmp_bytes: body.msg.len(),
-    relay_proof_bytes: data.relay_chain_state.encoded_size(),
-    call_bytes: inherent.encoded_size(),
+    relay_proof_bytes,
+    context_call_bytes,
+    timestamp_call_bytes,
+    prepass_call_bytes,
+    total_inherent_length_bytes,
   })
+}
+
+fn evaluate_prework_reserve(
+  parent: &Header,
+  inherents: &[crate::UncheckedExtrinsic],
+) -> Option<PreworkReserveAudit> {
+  use polkadot_sdk::cumulus_pallet_parachain_system::WeightInfo as _;
+  let opening = inspect_opening(parent, inherents)?;
+  let db = <Runtime as polkadot_sdk::frame_system::Config>::DbWeight::get();
+  let (quarter, _, retained) = first_fixed_screen();
+  let pending_cap = <Runtime as pallet_governance::Config>::MaxPendingEnactmentsPerBlock::get();
+  let governance_common = W::service_pending_enactments(pending_cap) + W::service_epoch_catch_up();
+  // The actual hook adds one explicit scan DB read beyond the generated maturity leaf.
+  let governance_maturity = W::service_maturing_proposals(opening.maturity_visits) + db.reads(1);
+
+  // CheckWeight charges each mandatory inherent's encoded length once into ProofSize.
+  // Relay proof bytes are inside `context_call_bytes` and are not added a second time.
+  let inherent_lengths_proof = Weight::from_parts(
+    0,
+    u64::try_from(opening.total_inherent_length_bytes).unwrap(),
+  );
+
+  // Exact DB formula registered by `ParachainSystem::on_initialize` (which prepays `on_finalize`
+  // DB counts). Upstream registers zero ProofSize and zero non-DB CPU here.
+  let h = u64::from(opening.announced_hrmp_cap);
+  let init_writes = u64::from(!opening.did_set_validation_code) + 17 + h;
+  let parachain_init_registered_db = db.reads_writes(17 + h, init_writes);
+
+  // Exact sub-formulas registered inside `ParachainSystem::set_validation_data` for 1 full DMP
+  // and 0 HRMP messages: ConsensusHook (1r), maybe_drop_included_ancestors (2r/1w + 1r/1w if
+  // dropping), enqueue_inbound_downward_messages(1), empty HRMP (1r/2w).
+  let drop_db = db.reads(1)
+    + db.reads_writes(1, 1)
+    + if opening.unincluded_len > 0 {
+      db.reads_writes(1, 1)
+    } else {
+      Weight::zero()
+    };
+  let dmp_leaf = <Runtime as polkadot_sdk::cumulus_pallet_parachain_system::Config>::WeightInfo::enqueue_inbound_downward_messages(1);
+  let context_registered_leaves = db.reads(1) + drop_db + dmp_leaf + db.reads_writes(1, 2);
+
+  // Known uncharged DB ops and MaxEncodedLen ProofSize in ConsensusHook / set_validation_data /
+  // empty HRMP / MessageQueue::Pages tail read (still excludes relay-proof CPU, MQC byte-hashing
+  // CPU, bare admission/check CPU, and Measured-mode ParachainSystem ProofSize).
+  let bounded_context_proof =
+    bounded_storage_proof_addition(b"AuraExt", b"RelaySlotInfo", 12, true)
+      + bounded_storage_proof_addition(b"Aura", b"CurrentSlot", 8, true)
+      + bounded_storage_proof_addition(b"ParachainInfo", b"ParachainId", 4, true)
+      + bounded_storage_proof_addition(b"MessageQueue", b"Pages", 105_521, false);
+  assert_eq!(bounded_context_proof, 507 + 503 + 499 + 107_996);
+  // ConsensusHook: 1 extra r + 1 w; set_validation_data body: 4 r + 7 w; empty HRMP: 1 extra w.
+  let context_uncharged_db_and_bounded_proof =
+    db.reads_writes(5, 9) + Weight::from_parts(0, bounded_context_proof);
+
+  let governance_only_total = retained + governance_common + governance_maturity;
+  let known_total = governance_only_total
+    + inherent_lengths_proof
+    + parachain_init_registered_db
+    + context_registered_leaves
+    + context_uncharged_db_and_bounded_proof;
+
+  let verdict = if known_total.any_gt(quarter) {
+    PreworkVerdict::RefusedOverQuarter {
+      governance_only_excess: excess(governance_only_total, quarter),
+      known_total_excess: excess(known_total, quarter),
+    }
+  } else {
+    let remaining_for_unpriced = quarter.checked_sub(&known_total).unwrap();
+    // Compare against the runtime's sole complete `set_validation_data` benchmark.
+    let with_max_context = governance_only_total
+      + inherent_lengths_proof
+      + parachain_init_registered_db
+      + MaximumContextMeasuredWeight::get();
+    PreworkVerdict::BlockedUnpricedOwners {
+      remaining_for_unpriced,
+      max_context_benchmark_excess: excess(with_max_context, quarter),
+    }
+  };
+
+  Some(PreworkReserveAudit {
+    opening,
+    quarter,
+    retained,
+    governance_common,
+    governance_maturity,
+    inherent_lengths_proof,
+    parachain_init_registered_db,
+    context_registered_leaves,
+    context_uncharged_db_and_bounded_proof,
+    known_total,
+    verdict,
+  })
+}
+
+fn evaluate_author_and_validator(
+  storage: Storage,
+  parent: &Header,
+  data: &InherentData,
+) -> (Vec<crate::UncheckedExtrinsic>, PreworkReserveAudit) {
+  let mut author = TestExternalities::new(storage.clone());
+  assert_eq!(author.backend.root(), parent.state_root());
+  let (inherents, from_author) = author.execute_with(|| {
+    let built = data.create_extrinsics();
+    assert_eq!(built.len(), 3);
+    let audit = evaluate_prework_reserve(parent, &built).unwrap();
+    (built, audit)
+  });
+  let mut validator = TestExternalities::new(storage);
+  assert_eq!(validator.backend.root(), parent.state_root());
+  let wire: Vec<_> = inherents
+    .iter()
+    .map(|xt| crate::UncheckedExtrinsic::decode_all(&mut xt.encode().as_slice()).unwrap())
+    .collect();
+  validator.execute_with(|| {
+    let from_validator = evaluate_prework_reserve(parent, &wire).unwrap();
+    assert_eq!(from_validator, from_author);
+    let mut wrong_parent = parent.clone();
+    wrong_parent.set_state_root(H256::zero());
+    assert_eq!(evaluate_prework_reserve(&wrong_parent, &wire), None);
+    let mut swapped = wire.clone();
+    swapped.swap(0, 1);
+    assert_eq!(evaluate_prework_reserve(parent, &swapped), None);
+  });
+  assert!(author.overlayed_changes().is_empty() && validator.overlayed_changes().is_empty());
+  (inherents, from_author)
 }
 
 #[test]
@@ -95,72 +330,165 @@ fn first_mixed_calendar_block_binds_the_one_item_prework_screen() {
   };
   mq.extend_downward(&message);
   let data = reward_expiry::parent_context(&parent, FIRST, &[message], &mq);
+  let (inherents, audit) = evaluate_author_and_validator(storage.clone(), &parent, &data);
+
+  // Reject a mutated DMP body against the same MQC head on the validator path.
   let changed_body = InboundDownwardMessage {
     sent_at: FIRST,
     msg: VersionedXcm::from(subscription(u64::from(FIRST + 1))).encode(),
   };
   let wrong_mqc = reward_expiry::parent_context(&parent, FIRST, &[changed_body], &mq);
-  let mut author = TestExternalities::new(storage.clone());
-  assert_eq!(author.backend.root(), parent.state_root());
-  let (xt, changed_xt, from_author) = author.execute_with(|| {
-    let mut built = data.create_extrinsics();
-    assert_eq!(built.len(), 3);
-    let xt = built.remove(0);
-    let facts = inspect_opening(&parent, &xt).unwrap();
-    let changed_xt = wrong_mqc.create_extrinsics().remove(0);
-    (xt, changed_xt, facts)
+  let changed_wire: Vec<_> = TestExternalities::new(storage.clone()).execute_with(|| {
+    wrong_mqc
+      .create_extrinsics()
+      .into_iter()
+      .map(|xt| crate::UncheckedExtrinsic::decode_all(&mut xt.encode().as_slice()).unwrap())
+      .collect()
   });
-  let mut validator = TestExternalities::new(storage);
-  assert_eq!(validator.backend.root(), parent.state_root());
-  let from_wire = crate::UncheckedExtrinsic::decode_all(&mut xt.encode().as_slice()).unwrap();
-  validator.execute_with(|| {
-    assert_eq!(
-      inspect_opening(&parent, &from_wire),
-      Some(Opening { ..from_author })
-    );
-    let mut wrong_parent = parent.clone();
-    wrong_parent.set_state_root(H256::zero());
-    assert_eq!(inspect_opening(&wrong_parent, &from_wire), None);
-    let changed_wire =
-      crate::UncheckedExtrinsic::decode_all(&mut changed_xt.encode().as_slice()).unwrap();
-    assert_eq!(inspect_opening(&parent, &changed_wire), None);
+  TestExternalities::new(storage.clone()).execute_with(|| {
+    assert_eq!(evaluate_prework_reserve(&parent, &changed_wire), None);
   });
-  assert!(author.overlayed_changes().is_empty() && validator.overlayed_changes().is_empty());
+
   assert_eq!(
     (
-      from_author.maturity_due,
-      from_author.pending_members,
-      from_author.pending_due
+      audit.opening.maturity_due,
+      audit.opening.maturity_visits,
+      audit.opening.pending_members,
+      audit.opening.pending_due,
     ),
-    (1, 2, 1)
+    (1, 1, 2, 1)
+  );
+  assert_eq!(
+    audit.quarter - audit.retained - audit.governance_common,
+    Weight::from_parts(134_738_213_436, 1_014_408)
+  );
+  assert_eq!(
+    audit.governance_maturity,
+    Weight::from_parts(72_716_542_580, 706_719)
+  );
+  assert_eq!(
+    audit.quarter - audit.retained - audit.governance_common - audit.governance_maturity,
+    Weight::from_parts(62_021_670_856, 307_689)
+  );
+  let PreworkVerdict::BlockedUnpricedOwners {
+    remaining_for_unpriced,
+    max_context_benchmark_excess,
+  } = audit.verdict
+  else {
+    panic!("1-visit known/declared items fit arithmetically before unpriced owners");
+  };
+  assert_eq!(
+    audit.known_total,
+    Weight::from_parts(442_905_364_252, 2_432_340)
+  );
+  assert_eq!(
+    remaining_for_unpriced,
+    Weight::from_parts(57_094_635_748, 189_100)
+  );
+  // Even on 1 maturity visit, substituting the sole existing complete `set_validation_data`
+  // benchmark (`MaximumContextMeasuredWeight`) exceeds the system quarter on RefTime.
+  assert_eq!(max_context_benchmark_excess, [143_994_637_144, 0]);
+
+  // Separate diagnostic cross-check (NOT a pre-execution credit or calibrated price): confirm our
+  // registered ParachainSystem/context DB formulas match what `ParachainSystem` actually books.
+  let actual_para_init = TestExternalities::new(storage.clone()).execute_with(|| {
+    #[cfg(feature = "try-runtime")]
+    assert_ok!(Governance::try_state(FIRST - 1));
+    <crate::ParachainSystem as Hooks<crate::BlockNumber>>::on_initialize(FIRST)
+  });
+  assert_eq!(actual_para_init, audit.parachain_init_registered_db);
+
+  let actual_context_delta = TestExternalities::new(storage).execute_with(|| {
+    let header = Header::new(
+      FIRST,
+      Default::default(),
+      Default::default(),
+      parent.hash(),
+      Digest {
+        logs: vec![DigestItem::PreRuntime(
+          polkadot_sdk::sp_consensus_aura::AURA_ENGINE_ID,
+          u64::from(FIRST).encode(),
+        )],
+      },
+    );
+    Executive::initialize_block(&header);
+    let before = *System::block_weight().get(DispatchClass::Mandatory);
+    assert_ok!(Executive::apply_extrinsic(inherents[0].clone()));
+    let after = *System::block_weight().get(DispatchClass::Mandatory);
+    after.checked_sub(&before).unwrap()
+  });
+  let mandatory_base = crate::configs::RuntimeBlockWeights::get()
+    .get(DispatchClass::Mandatory)
+    .base_extrinsic;
+  assert_eq!(
+    actual_context_delta,
+    mandatory_base
+      + Weight::from_parts(0, u64::try_from(audit.opening.context_call_bytes).unwrap())
+      + audit.context_registered_leaves
   );
 
-  let (quarter, _, retained) = first_fixed_screen();
-  let pending_cap = <Runtime as pallet_governance::Config>::MaxPendingEnactmentsPerBlock::get();
-  let room = quarter
-    .checked_sub(
-      &(retained + W::service_pending_enactments(pending_cap) + W::service_epoch_catch_up()),
-    )
-    .unwrap();
-  assert_eq!(room, Weight::from_parts(134_738_213_436, 1_014_408));
-  let maturity_cap = <Runtime as pallet_governance::Config>::MaxMaturingProposalsPerBlock::get();
-  let cap_arm = W::service_maturing_proposals(maturity_cap);
-  assert_eq!(cap_arm, Weight::from_parts(140_368_093_160, 1_373_087));
-  assert_eq!(excess(cap_arm, room), [5_629_879_724, 358_679]);
-  // The actual hook adds one explicit scan DB read beyond the generated maturity leaf.
-  let maturity_one =
-    W::service_maturing_proposals(u32::try_from(from_author.maturity_due).unwrap())
-      + <Runtime as polkadot_sdk::frame_system::Config>::DbWeight::get().reads(1);
-  assert_eq!(maturity_one, Weight::from_parts(72_716_542_580, 706_719));
-  let unpriced_room = room.checked_sub(&maturity_one).unwrap();
-  assert_eq!(unpriced_room, Weight::from_parts(62_021_670_856, 307_689));
-
-  // Only the SDK's DMP enqueue declaration, not a quotation for the complete context.
-  use polkadot_sdk::cumulus_pallet_parachain_system::WeightInfo as _;
-  let dmp_leaf = <Runtime as polkadot_sdk::cumulus_pallet_parachain_system::Config>::WeightInfo::enqueue_inbound_downward_messages(1);
   println!(
-    "CALENDAR_PREWORK block={FIRST} parent={:?} contextXtHash={:?} facts={from_author:?} retained={retained:?} phaseRoom={room:?} maturityOne={maturity_one:?} unpricedRoom={unpriced_room:?} sdkDmpLeaf={dmp_leaf:?} commonReserve=unavailable",
+    "CALENDAR_PREWORK_1VISIT block={FIRST} parent={:?} contextXtHash={:?} opening={:?} retained={:?} govCommon={:?} govMaturity={:?} inherentLenProof={:?} paraInitDb={:?} contextRegLeaves={:?} contextUnchargedDbAndBoundedProof={:?} knownTotal={:?} remainingForUnpriced={remaining_for_unpriced:?} maxContextBenchExcess={max_context_benchmark_excess:?} verdict=blocked_unpriced_owners",
     parent.hash(),
-    BlakeTwo256::hash(&xt.encode())
+    BlakeTwo256::hash(&inherents[0].encode()),
+    audit.opening,
+    audit.retained,
+    audit.governance_common,
+    audit.governance_maturity,
+    audit.inherent_lengths_proof,
+    audit.parachain_init_registered_db,
+    audit.context_registered_leaves,
+    audit.context_uncharged_db_and_bounded_proof,
+    audit.known_total,
+  );
+}
+
+#[test]
+fn reachable_two_visit_maturity_block_refuses_the_one_visit_prework_reserve() {
+  let signer = Sr25519Keyring::Alice.pair();
+  let (storage, parent, mut mq, _) = first_parent_with_extra_head_maturities(&signer, 1);
+  let message = InboundDownwardMessage {
+    sent_at: FIRST,
+    msg: VersionedXcm::from(subscription(u64::from(FIRST))).encode(),
+  };
+  mq.extend_downward(&message);
+  let data = reward_expiry::parent_context(&parent, FIRST, &[message], &mq);
+  #[cfg(feature = "try-runtime")]
+  TestExternalities::new(storage.clone()).execute_with(|| {
+    assert_ok!(Governance::try_state(FIRST - 1));
+  });
+  let (inherents, audit) = evaluate_author_and_validator(storage, &parent, &data);
+
+  assert_eq!(
+    (
+      audit.opening.maturity_due,
+      audit.opening.maturity_visits,
+      audit.opening.pending_members,
+      audit.opening.pending_due,
+    ),
+    (2, 2, 2, 1)
+  );
+  assert_eq!(
+    audit.governance_maturity,
+    Weight::from_parts(140_393_093_160, 1_373_087)
+  );
+  let PreworkVerdict::RefusedOverQuarter {
+    governance_only_excess,
+    known_total_excess,
+  } = audit.verdict
+  else {
+    panic!("a reachable 2-visit block must not receive the 1-visit reserve");
+  };
+  // Even with zero context/length/ParachainSystem cost, 2 maturity visits already exceed both axes.
+  assert_eq!(governance_only_excess, [5_654_879_724, 358_679]);
+  assert_eq!(known_total_excess, [10_581_914_832, 477_268]);
+
+  println!(
+    "CALENDAR_PREWORK_2VISIT block={FIRST} parent={:?} contextXtHash={:?} opening={:?} govMaturity={:?} knownTotal={:?} govOnlyExcess={governance_only_excess:?} knownTotalExcess={known_total_excess:?} verdict=refused_over_quarter",
+    parent.hash(),
+    BlakeTwo256::hash(&inherents[0].encode()),
+    audit.opening,
+    audit.governance_maturity,
+    audit.known_total,
   );
 }
