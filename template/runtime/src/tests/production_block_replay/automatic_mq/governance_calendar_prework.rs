@@ -1041,3 +1041,178 @@ fn free_retry_slot_does_not_prevent_pending_full_or_expiry_arrival_late_rollback
     );
   });
 }
+
+#[test]
+fn pending_enactment_cursor_skip_and_terminal_bucket_full_prevent_slot_release_at_due() {
+  use crate::{
+    configs::governance_config::RuntimeProposalPayloadExecutor,
+    tests::governance_integration_tests::ordinary_expiry::initialize,
+  };
+  use pallet_governance::{
+    ActiveProposals, FinalizedProposalOutcome, FinalizedProposalRecord, FinalizedProposalTouch,
+    FinalizedProposals, PendingEnactmentCursor, ProposalApproval, ProposalCadenceMode,
+    ProposalEnactmentOutcome, ProposalMetadata, ProposalMetadataByItem,
+    ProposalPayloadExecutor as _, ProposalPayloadKind, ProposalPendingEnactmentAt,
+    ProposalVoteKind,
+  };
+
+  let mut ext = TestExternalities::new(reference_genesis_storage(&[]));
+  ext.state_version = crate::VERSION.state_version();
+  ext.execute_with(|| {
+    let alice = Sr25519Keyring::Alice.to_account_id();
+    initialize(1);
+    assert_ok!(Staking::stake(
+      RuntimeOrigin::signed(alice.clone()),
+      DOMAIN,
+      1000
+    ));
+    let delay = ProposalEnactmentDelay::get();
+    let duration = ProposalLeadInPeriod::get() + ProposalVotingPeriod::get();
+    let cap = <Runtime as pallet_governance::Config>::MaxPendingEnactments::get();
+    let per_block = <Runtime as pallet_governance::Config>::MaxPendingEnactmentsPerBlock::get();
+    let sweep_bound = cap.div_ceil(per_block) - 1;
+    assert_eq!((cap, per_block, sweep_bound), (128, 4, 31));
+
+    // 1) Cursor-skip boundary: predecessor 5_003 at index 3 of a full 128-member PendingEnactments
+    // first becomes due at p_prev_due while PendingEnactmentCursor = 4 (distance 127).
+    let p_prev_due = 243_205u32;
+    let dummy_hash = crate::Hash::repeat_byte(9);
+    let members: Vec<_> = (0..cap)
+      .map(|i| {
+        let item_id = 5_000 + i;
+        let due = if i == 3 { p_prev_due } else { 250_000 };
+        ProposalPendingEnactmentAt::<Runtime>::insert(DOMAIN, item_id, due);
+        ProposalMetadataByItem::<Runtime>::insert(
+          DOMAIN,
+          item_id,
+          ProposalMetadata {
+            cadence_mode: ProposalCadenceMode::Ordinary,
+            payload_kind: ProposalPayloadKind::Intent,
+            payload_hash: dummy_hash,
+          },
+        );
+        FinalizedProposals::<Runtime>::insert(
+          DOMAIN,
+          item_id,
+          FinalizedProposalRecord {
+            outcome: FinalizedProposalOutcome::Approved {
+              approval: ProposalApproval {
+                approved_epoch: due - delay,
+                winner_count: 1,
+              },
+              enactment: ProposalEnactmentOutcome::NotAttempted,
+            },
+            execution_detail: None,
+          },
+        );
+        FinalizedProposalTouch {
+          domain: DOMAIN,
+          item_id,
+        }
+      })
+      .collect();
+    PendingEnactments::<Runtime>::put(BoundedVec::try_from(members).unwrap());
+    PendingEnactmentCursor::<Runtime>::put(4);
+
+    // Successor 10 maturing at exact p_prev_due is blocked because cursor visits 4..=7 and skips 3!
+    System::set_block_number(p_prev_due - duration);
+    submit(&alice, 10);
+    System::set_block_number(p_prev_due - ProposalVotingPeriod::get() + 1);
+    assert_ok!(Governance::cast_vote(
+      RuntimeOrigin::signed(alice.clone()),
+      DOMAIN,
+      10,
+      ProposalVoteKind::Aye,
+    ));
+
+    // Successor 11 maturing at p_prev_due + 31 (exact round-robin sweep bound):
+    let safe_due = p_prev_due + sweep_bound;
+    System::set_block_number(safe_due - duration);
+    submit(&alice, 11);
+    System::set_block_number(safe_due - ProposalVotingPeriod::get() + 1);
+    assert_ok!(Governance::cast_vote(
+      RuntimeOrigin::signed(alice.clone()),
+      DOMAIN,
+      11,
+      ProposalVoteKind::Aye,
+    ));
+
+    LastProcessedEpoch::<Runtime>::put(p_prev_due - 1);
+    CurrentEpochServicePhase::<Runtime>::put(EpochServicePhase::Maturing);
+    System::set_block_number(p_prev_due);
+    let _ = <Governance as Hooks<crate::BlockNumber>>::on_initialize(p_prev_due);
+    assert_eq!(PendingEnactments::<Runtime>::decode_len(), Some(128));
+    assert!(ProposalPendingEnactmentAt::<Runtime>::contains_key(
+      DOMAIN, 5_003
+    ));
+    assert!(ActiveProposals::<Runtime>::contains_key(DOMAIN, 10));
+    assert_eq!(
+      Governance::proposal_scheduled_maturity_epoch(DOMAIN, 10),
+      Some(p_prev_due + 1)
+    );
+
+    // Clear rolled-back item 10 so we observe exact release of 5_003 on p_prev_due + 31 and clean
+    // resolution of item 11 on that same block (service_pending_enactments runs before maturity).
+    assert_ok!(Governance::reject_proposal(
+      RuntimeOrigin::root(),
+      DOMAIN,
+      10
+    ));
+    let mut freed_at = None;
+    for b in (p_prev_due + 1)..=safe_due {
+      System::set_block_number(b);
+      LastProcessedEpoch::<Runtime>::put(b - 1);
+      CurrentEpochServicePhase::<Runtime>::put(EpochServicePhase::Maturing);
+      let _ = <Governance as Hooks<crate::BlockNumber>>::on_initialize(b);
+      if freed_at.is_none() && !ProposalPendingEnactmentAt::<Runtime>::contains_key(DOMAIN, 5_003) {
+        freed_at = Some(b);
+      }
+    }
+    assert_eq!(freed_at, Some(safe_due));
+    assert!(!ActiveProposals::<Runtime>::contains_key(DOMAIN, 11));
+    assert_eq!(
+      Governance::proposal_pending_enactment_at(DOMAIN, 11),
+      Some(safe_due + delay)
+    );
+
+    // 2) Prepared state: full FinalizedProposalOutcomeExpiryBuckets[due + 16] (1,024) causes
+    // maybe_execute_proposal_payload to roll back on visit, leaving PendingEnactments unreleased.
+    let block_b = 250_000u32;
+    let full_term: BoundedVec<
+      _,
+      <Runtime as pallet_governance::Config>::MaxFinalizedProposalOutcomesPerEpoch,
+    > = BoundedVec::try_from(
+      (0..1_024u32)
+        .map(|j| FinalizedProposalTouch {
+          domain: DOMAIN,
+          item_id: 80_000 + j,
+        })
+        .collect::<Vec<_>>(),
+    )
+    .unwrap();
+    FinalizedProposalOutcomeExpiryBuckets::<Runtime>::insert(block_b + 16, full_term);
+    PendingEnactmentCursor::<Runtime>::put(0);
+    let len_before = PendingEnactments::<Runtime>::decode_len().unwrap();
+    System::set_block_number(block_b);
+    let _ = <Governance as Hooks<crate::BlockNumber>>::on_initialize(block_b);
+    assert_eq!(PendingEnactments::<Runtime>::decode_len(), Some(len_before));
+    assert!(ProposalPendingEnactmentAt::<Runtime>::contains_key(
+      DOMAIN, 5_000
+    ));
+
+    // Fresh-genesis exclusion invariants: service_pending_enactments runs first in on_initialize(B)
+    // adding <= 4 << 1,024 to empty B + 16, and all 3 executable payload kinds return can_execute=true
+    // (the 2 advisory kinds unconditionally finalize and release).
+    for kind in [
+      ProposalPayloadKind::L1RootAction,
+      ProposalPayloadKind::L2TreasurySpend,
+      ProposalPayloadKind::L2ParameterChange,
+    ] {
+      assert!(RuntimeProposalPayloadExecutor::can_execute(kind));
+    }
+    assert_eq!(
+      <Runtime as pallet_governance::Config>::MaxFinalizedProposalOutcomesPerEpoch::get(),
+      1_024
+    );
+  });
+}
