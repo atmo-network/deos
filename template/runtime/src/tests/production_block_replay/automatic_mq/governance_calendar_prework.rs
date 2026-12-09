@@ -1216,3 +1216,85 @@ fn pending_enactment_cursor_skip_and_terminal_bucket_full_prevent_slot_release_a
     );
   });
 }
+
+#[test]
+fn veto_cancellation_writes_terminal_history_without_touching_expiry_buckets_while_stock_reward512_exceeds_quarter_proof()
+ {
+  use crate::tests::governance_integration_tests::ordinary_expiry::initialize;
+  use pallet_governance::{
+    FinalizedProposalIdsByDomain, FinalizedProposals, ParticipationTotalsByAccount,
+    ProposalVoteKind,
+  };
+  const VETO_ID: u32 = primitives::ecosystem::protocol_tokens::VETO_ASSET_ID;
+
+  let mut ext = TestExternalities::new(reference_genesis_storage(&[]));
+  ext.state_version = crate::VERSION.state_version();
+  ext.execute_with(|| {
+    let alice = Sr25519Keyring::Alice.to_account_id();
+    let bob = Sr25519Keyring::Bob.to_account_id();
+    initialize(1);
+    assert_ok!(Staking::stake(
+      RuntimeOrigin::signed(alice.clone()),
+      DOMAIN,
+      1000
+    ));
+    assert_ok!(Balances::transfer_keep_alive(
+      RuntimeOrigin::signed(alice.clone()),
+      bob.clone().into(),
+      50 * crate::EXISTENTIAL_DEPOSIT,
+    ));
+    assert_ok!(
+      <crate::Assets as polkadot_sdk::frame_support::traits::fungibles::Mutate<
+        crate::AccountId,
+      >>::mint_into(VETO_ID, &bob, 100)
+    );
+
+    // Strictly monotonic block order: submit at block 10, Veto-cancel at block 11, verify deletion at 11+16=27.
+    System::set_block_number(10);
+    submit(&alice, 42);
+    System::set_block_number(11);
+    assert_ok!(Governance::cast_vote(
+      RuntimeOrigin::signed(bob.clone()),
+      DOMAIN,
+      42,
+      ProposalVoteKind::Veto,
+    ));
+    // Veto publishes terminal history (+16) and updates ParticipationTotalsByAccount,
+    // WITHOUT writing ExpiryBuckets (+3)!
+    assert!(FinalizedProposals::<Runtime>::contains_key(DOMAIN, 42));
+    assert!(FinalizedProposalIdsByDomain::<Runtime>::get(DOMAIN).contains(&42));
+    assert_eq!(
+      FinalizedProposalOutcomeExpiryBuckets::<Runtime>::get(27).len(),
+      1
+    );
+    assert_eq!(
+      ParticipationTotalsByAccount::<Runtime>::get(DOMAIN, &bob).winning_participations,
+      1
+    );
+    assert!(ExpiryBuckets::<Runtime>::get(14).is_empty());
+
+    // Advance naturally to 11 + 16 = 27 -> stock cleanup deletes ID 42 from both finalized surfaces.
+    LastProcessedEpoch::<Runtime>::put(11);
+    CurrentEpochServicePhase::<Runtime>::put(EpochServicePhase::Maturing);
+    for b in 12..=30u32 {
+      System::set_block_number(b);
+      let _ = <Governance as Hooks<crate::BlockNumber>>::on_initialize(b);
+    }
+    assert!(!FinalizedProposals::<Runtime>::contains_key(DOMAIN, 42));
+    assert!(!FinalizedProposalIdsByDomain::<Runtime>::get(DOMAIN).contains(&42));
+
+    // Under stock old MQ [350B ps, 875_000 B] and unchanged MaxExpiringAccountsPerBlock = 512,
+    // installed service_expiring_accounts(512) alone exceeds phase_room on ProofSize by +358,679 B!
+    let (quarter, _, retained) = first_fixed_screen();
+    let pending_cap = <Runtime as pallet_governance::Config>::MaxPendingEnactmentsPerBlock::get();
+    let phase_room = quarter
+      .checked_sub(
+        &(retained + W::service_pending_enactments(pending_cap) + W::service_epoch_catch_up()),
+      )
+      .unwrap();
+    assert_eq!(phase_room, Weight::from_parts(134_738_213_436, 1_014_408));
+    let reward_512 = W::service_expiring_accounts(512);
+    assert_eq!(reward_512.proof_size(), 1_373_087);
+    assert_eq!(reward_512.proof_size() - phase_room.proof_size(), 358_679);
+  });
+}
