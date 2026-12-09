@@ -5,8 +5,8 @@ use crate::configs::MaximumContextMeasuredWeight;
 use codec::DecodeAll;
 use pallet_governance::WeightInfo as _;
 use polkadot_sdk::cumulus_pallet_parachain_system::{
-  Call, DidSetValidationCode, HostConfiguration, PendingUpwardMessages, RelayChainStateProof,
-  UnincludedSegment,
+  Call, DidSetValidationCode, HostConfiguration, NewValidationCode, PendingUpwardMessages,
+  PendingValidationCode, RelayChainStateProof, UnincludedSegment,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -21,6 +21,10 @@ struct Opening {
   pending_ump_count: usize,
   parent_mq_count: u64,
   parent_mq_bytes: u64,
+  parachain_storage_key_count: usize,
+  parachain_present_parent_bytes: u64,
+  parachain_measured_proof_upper: u64,
+  rpsr_digest_bytes: usize,
   dmp_bytes: usize,
   relay_proof_bytes: usize,
   context_call_bytes: usize,
@@ -55,6 +59,7 @@ struct PreworkReserveAudit {
   parachain_init_registered_db: Weight,
   context_registered_leaves: Weight,
   context_uncharged_db_and_bounded_proof: Weight,
+  parachain_measured_and_digest_proof: Weight,
   known_total: Weight,
   verdict: PreworkVerdict,
 }
@@ -167,6 +172,34 @@ fn inspect_opening(parent: &Header, inherents: &[crate::UncheckedExtrinsic]) -> 
     .unwrap_or(0);
   let unincluded_len = UnincludedSegment::<Runtime>::decode_len().unwrap_or(0);
   let pending_ump_count = PendingUpwardMessages::<Runtime>::decode_len().unwrap_or(0);
+  if pending_ump_count != 0
+    || NewValidationCode::<Runtime>::exists()
+    || PendingValidationCode::<Runtime>::decode_len().unwrap_or(0) != 0
+  {
+    return None;
+  }
+  let mut parachain_storage_key_count = 0usize;
+  let mut parachain_present_parent_bytes = 0u64;
+  for info in runtime_proof_storage_info() {
+    if info.pallet_name != b"ParachainSystem" {
+      continue;
+    }
+    assert_eq!(info.max_values, Some(1));
+    assert_eq!(info.prefix.len(), 32);
+    parachain_storage_key_count += 1;
+    if let Some(len) = polkadot_sdk::sp_io::storage::read(&info.prefix, &mut [], 0) {
+      parachain_present_parent_bytes += u64::from(len);
+    }
+  }
+  // FRAME StorageValue trie-node overhead (495 B per key) plus exact parent value bytes.
+  let parachain_measured_proof_upper =
+    (parachain_storage_key_count as u64) * 495 + parachain_present_parent_bytes;
+  let rpsr_digest_bytes =
+    polkadot_sdk::cumulus_primitives_core::rpsr_digest::relay_parent_storage_root_item(
+      data.validation_data.relay_parent_storage_root,
+      data.validation_data.relay_parent_number,
+    )
+    .encoded_size();
   let parent_mq = crate::MessageQueue::footprint(AggregateMessageOrigin::Parent).storage;
   let relay_proof_bytes = data.relay_chain_state.encoded_size();
   let context_call_bytes = context_xt.encoded_size();
@@ -186,6 +219,10 @@ fn inspect_opening(parent: &Header, inherents: &[crate::UncheckedExtrinsic]) -> 
     pending_ump_count,
     parent_mq_count: parent_mq.count,
     parent_mq_bytes: parent_mq.size,
+    parachain_storage_key_count,
+    parachain_present_parent_bytes,
+    parachain_measured_proof_upper,
+    rpsr_digest_bytes,
     dmp_bytes: body.msg.len(),
     relay_proof_bytes,
     context_call_bytes,
@@ -247,12 +284,20 @@ fn evaluate_prework_reserve(
   let context_uncharged_db_and_bounded_proof =
     db.reads_writes(5, 9) + Weight::from_parts(0, bounded_context_proof);
 
+  // Parent-bound upper estimate for all Measured-mode `ParachainSystem` StorageValues plus the
+  // `rpsr_digest` BlockSize growth (`delta_z`) emitted by `set_validation_data`.
+  let parachain_measured_and_digest_proof = Weight::from_parts(
+    0,
+    opening.parachain_measured_proof_upper + u64::try_from(opening.rpsr_digest_bytes).unwrap(),
+  );
+
   let governance_only_total = retained + governance_common + governance_maturity;
   let known_total = governance_only_total
     + inherent_lengths_proof
     + parachain_init_registered_db
     + context_registered_leaves
-    + context_uncharged_db_and_bounded_proof;
+    + context_uncharged_db_and_bounded_proof
+    + parachain_measured_and_digest_proof;
 
   let verdict = if known_total.any_gt(quarter) {
     PreworkVerdict::RefusedOverQuarter {
@@ -282,6 +327,7 @@ fn evaluate_prework_reserve(
     parachain_init_registered_db,
     context_registered_leaves,
     context_uncharged_db_and_bounded_proof,
+    parachain_measured_and_digest_proof,
     known_total,
     verdict,
   })
@@ -347,6 +393,8 @@ fn first_mixed_calendar_block_binds_the_one_item_prework_screen() {
   });
   TestExternalities::new(storage.clone()).execute_with(|| {
     assert_eq!(evaluate_prework_reserve(&parent, &changed_wire), None);
+    PendingUpwardMessages::<Runtime>::put(vec![vec![1u8; 8]]);
+    assert_eq!(evaluate_prework_reserve(&parent, &inherents), None);
   });
 
   assert_eq!(
@@ -378,27 +426,68 @@ fn first_mixed_calendar_block_binds_the_one_item_prework_screen() {
     panic!("1-visit known/declared items fit arithmetically before unpriced owners");
   };
   assert_eq!(
+    (
+      audit.opening.parachain_storage_key_count,
+      audit.opening.parachain_present_parent_bytes,
+      audit.opening.parachain_measured_proof_upper,
+      audit.opening.rpsr_digest_bytes,
+    ),
+    (31, 1_260, 16_605, 42)
+  );
+  assert_eq!(
+    audit.parachain_measured_and_digest_proof,
+    Weight::from_parts(0, 16_647)
+  );
+  assert_eq!(
     audit.known_total,
-    Weight::from_parts(442_905_364_252, 2_432_340)
+    Weight::from_parts(442_905_364_252, 2_448_987)
   );
   assert_eq!(
     remaining_for_unpriced,
-    Weight::from_parts(57_094_635_748, 189_100)
+    Weight::from_parts(57_094_635_748, 172_453)
   );
   // Even on 1 maturity visit, substituting the sole existing complete `set_validation_data`
   // benchmark (`MaximumContextMeasuredWeight`) exceeds the system quarter on RefTime.
   assert_eq!(max_context_benchmark_excess, [143_994_637_144, 0]);
 
   // Separate diagnostic cross-check (NOT a pre-execution credit or calibrated price): confirm our
-  // registered ParachainSystem/context DB formulas match what `ParachainSystem` actually books.
-  let actual_para_init = TestExternalities::new(storage.clone()).execute_with(|| {
-    #[cfg(feature = "try-runtime")]
+  // registered ParachainSystem/context DB formulas, `rpsr_digest` BlockSize delta and parent-bound
+  // Measured ProofSize upper estimate against actual hook/dispatch execution on block 200001.
+  #[cfg(feature = "try-runtime")]
+  TestExternalities::new(storage.clone()).execute_with(|| {
     assert_ok!(Governance::try_state(FIRST - 1));
-    <crate::ParachainSystem as Hooks<crate::BlockNumber>>::on_initialize(FIRST)
   });
+  let (actual_para_init, para_init_raw_proof, para_init_compact_proof) = {
+    let mut ext = TestExternalities::new_with_code_and_state(
+      &[],
+      storage.clone(),
+      crate::VERSION.state_version(),
+    );
+    assert_eq!(ext.backend.root(), parent.state_root());
+    let recorder = Recorder::<polkadot_sdk::sp_core::Blake2Hasher>::default();
+    ext.register_extension(ProofSizeExt::new(RecordingProofSizeProvider::new(
+      recorder.clone(),
+    )));
+    let weight = ext.execute_with_recorder(recorder.clone(), || {
+      <crate::ParachainSystem as Hooks<crate::BlockNumber>>::on_initialize(FIRST)
+    });
+    let proof = recorder.to_storage_proof();
+    let compact = proof
+      .to_compact_proof::<polkadot_sdk::sp_core::Blake2Hasher>(*parent.state_root())
+      .unwrap()
+      .encoded_size();
+    (weight, proof.encoded_size(), compact)
+  };
   assert_eq!(actual_para_init, audit.parachain_init_registered_db);
 
-  let actual_context_delta = TestExternalities::new(storage).execute_with(|| {
+  let (actual_context_delta, actual_block_size_delta, context_added_nodes_bytes) = {
+    let mut ext =
+      TestExternalities::new_with_code_and_state(&[], storage, crate::VERSION.state_version());
+    assert_eq!(ext.backend.root(), parent.state_root());
+    let recorder = Recorder::<polkadot_sdk::sp_core::Blake2Hasher>::default();
+    ext.register_extension(ProofSizeExt::new(RecordingProofSizeProvider::new(
+      recorder.clone(),
+    )));
     let header = Header::new(
       FIRST,
       Default::default(),
@@ -411,12 +500,28 @@ fn first_mixed_calendar_block_binds_the_one_item_prework_screen() {
         )],
       },
     );
-    Executive::initialize_block(&header);
-    let before = *System::block_weight().get(DispatchClass::Mandatory);
-    assert_ok!(Executive::apply_extrinsic(inherents[0].clone()));
-    let after = *System::block_weight().get(DispatchClass::Mandatory);
-    after.checked_sub(&before).unwrap()
-  });
+    ext.execute_with_recorder(recorder.clone(), || Executive::initialize_block(&header));
+    let nodes_before: BTreeSet<Vec<u8>> =
+      recorder.to_storage_proof().iter_nodes().cloned().collect();
+    let (weight_delta, size_delta) = ext.execute_with_recorder(recorder.clone(), || {
+      let w_before = *System::block_weight().get(DispatchClass::Mandatory);
+      let s_before = System::block_size();
+      assert_ok!(Executive::apply_extrinsic(inherents[0].clone()));
+      let w_after = *System::block_weight().get(DispatchClass::Mandatory);
+      let s_after = System::block_size();
+      (
+        w_after.checked_sub(&w_before).unwrap(),
+        s_after.checked_sub(s_before).unwrap(),
+      )
+    });
+    let added_bytes: usize = recorder
+      .to_storage_proof()
+      .iter_nodes()
+      .filter(|node| !nodes_before.contains(*node))
+      .map(Vec::len)
+      .sum();
+    (weight_delta, size_delta, added_bytes)
+  };
   let mandatory_base = crate::configs::RuntimeBlockWeights::get()
     .get(DispatchClass::Mandatory)
     .base_extrinsic;
@@ -426,9 +531,23 @@ fn first_mixed_calendar_block_binds_the_one_item_prework_screen() {
       + Weight::from_parts(0, u64::try_from(audit.opening.context_call_bytes).unwrap())
       + audit.context_registered_leaves
   );
+  assert_eq!(
+    usize::try_from(actual_block_size_delta).unwrap(),
+    audit.opening.context_call_bytes + audit.opening.rpsr_digest_bytes
+  );
+  assert!(
+    u64::try_from(para_init_raw_proof).unwrap()
+      < audit.parachain_measured_and_digest_proof.proof_size()
+  );
+  assert!(
+    u64::try_from(context_added_nodes_bytes).unwrap()
+      < audit.parachain_measured_and_digest_proof.proof_size()
+        + audit.context_uncharged_db_and_bounded_proof.proof_size()
+        + audit.context_registered_leaves.proof_size()
+  );
 
   println!(
-    "CALENDAR_PREWORK_1VISIT block={FIRST} parent={:?} contextXtHash={:?} opening={:?} retained={:?} govCommon={:?} govMaturity={:?} inherentLenProof={:?} paraInitDb={:?} contextRegLeaves={:?} contextUnchargedDbAndBoundedProof={:?} knownTotal={:?} remainingForUnpriced={remaining_for_unpriced:?} maxContextBenchExcess={max_context_benchmark_excess:?} verdict=blocked_unpriced_owners",
+    "CALENDAR_PREWORK_1VISIT block={FIRST} parent={:?} contextXtHash={:?} opening={:?} retained={:?} govCommon={:?} govMaturity={:?} inherentLenProof={:?} paraInitDb={:?} contextRegLeaves={:?} contextUnchargedDbAndBoundedProof={:?} paraMeasuredAndDigestProof={:?} knownTotal={:?} remainingForUnpriced={remaining_for_unpriced:?} maxContextBenchExcess={max_context_benchmark_excess:?} diagParaInitRawProof={para_init_raw_proof} diagParaInitCompactProof={para_init_compact_proof} diagContextAddedNodeBytes={context_added_nodes_bytes} verdict=blocked_unpriced_owners",
     parent.hash(),
     BlakeTwo256::hash(&inherents[0].encode()),
     audit.opening,
@@ -439,6 +558,7 @@ fn first_mixed_calendar_block_binds_the_one_item_prework_screen() {
     audit.parachain_init_registered_db,
     audit.context_registered_leaves,
     audit.context_uncharged_db_and_bounded_proof,
+    audit.parachain_measured_and_digest_proof,
     audit.known_total,
   );
 }
@@ -481,7 +601,7 @@ fn reachable_two_visit_maturity_block_refuses_the_one_visit_prework_reserve() {
   };
   // Even with zero context/length/ParachainSystem cost, 2 maturity visits already exceed both axes.
   assert_eq!(governance_only_excess, [5_654_879_724, 358_679]);
-  assert_eq!(known_total_excess, [10_581_914_832, 477_268]);
+  assert_eq!(known_total_excess, [10_581_914_832, 493_915]);
 
   println!(
     "CALENDAR_PREWORK_2VISIT block={FIRST} parent={:?} contextXtHash={:?} opening={:?} govMaturity={:?} knownTotal={:?} govOnlyExcess={governance_only_excess:?} knownTotalExcess={known_total_excess:?} verdict=refused_over_quarter",
