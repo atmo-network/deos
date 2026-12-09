@@ -1298,3 +1298,89 @@ fn veto_cancellation_writes_terminal_history_without_touching_expiry_buckets_whi
     assert_eq!(reward_512.proof_size() - phase_room.proof_size(), 358_679);
   });
 }
+
+#[test]
+fn admin_512_expiry_bucket_and_stock_vs_128_service_weight_coupling() {
+  use crate::tests::governance_integration_tests::ordinary_expiry::initialize;
+  use pallet_governance::{Error as GovError, Event as GovEvent, WinningVoteWindows};
+  use polkadot_sdk::frame_support::assert_noop;
+
+  let mut ext = TestExternalities::new(reference_genesis_storage(&[]));
+  ext.state_version = crate::VERSION.state_version();
+  ext.execute_with(|| {
+    initialize(1);
+    let record_block = 200_005u32;
+    let due_epoch = 200_008u32;
+    System::set_block_number(record_block);
+    let accounts: Vec<_> = (0..512usize)
+      .map(|i| {
+        let mut raw = [0u8; 32];
+        raw[..20].copy_from_slice(b"deos/reg/adm512/////");
+        raw[24..].copy_from_slice(&(i as u64).to_le_bytes());
+        crate::AccountId::from(raw)
+      })
+      .collect();
+    // 2 legal administrative record_winning_vote_batch calls (256 + 256 = 512) saturate arrival_cap = 512;
+    // the 513th arrival is refused with ExpiryArrivalBudgetExhausted.
+    for (half, chunk) in accounts.chunks(256).enumerate() {
+      let bounded: BoundedVec<
+        _,
+        <Runtime as pallet_governance::Config>::MaxWinningVoteAccountsPerCall,
+      > = BoundedVec::try_from(chunk.to_vec()).unwrap();
+      assert_ok!(Governance::record_winning_vote_batch(
+        RuntimeOrigin::root(),
+        DOMAIN,
+        75_000 + half as u32,
+        bounded,
+      ));
+    }
+    assert_eq!(ExpiryBuckets::<Runtime>::get(due_epoch).len(), 512);
+    let extra = BoundedVec::try_from(vec![Sr25519Keyring::Alice.to_account_id()]).unwrap();
+    assert_noop!(
+      Governance::record_winning_vote_batch(RuntimeOrigin::root(), DOMAIN, 75_002, extra),
+      GovError::<Runtime>::ExpiryArrivalBudgetExhausted
+    );
+
+    // Stock 0.7.29 couples service_limit to arrival_cap (512), draining all 512 in exact FIFO order in 1 block.
+    LastProcessedEpoch::<Runtime>::put(due_epoch - 1);
+    CurrentEpochServicePhase::<Runtime>::put(EpochServicePhase::Maturing);
+    System::set_block_number(due_epoch);
+    System::reset_events();
+    let _ = <Governance as Hooks<crate::BlockNumber>>::on_initialize(due_epoch);
+    assert!(ExpiryBuckets::<Runtime>::get(due_epoch).is_empty());
+    assert_eq!(LastProcessedEpoch::<Runtime>::get(), due_epoch);
+    let evicted: Vec<_> = System::events()
+      .into_iter()
+      .filter_map(|r| match r.event {
+        RuntimeEvent::Governance(GovEvent::WinningVoteWindowEvicted {
+          domain: DOMAIN,
+          account,
+          epoch,
+        }) => {
+          assert_eq!(epoch, due_epoch);
+          Some(account)
+        }
+        _ => None,
+      })
+      .collect();
+    assert_eq!(evicted, accounts);
+    for acc in &accounts {
+      assert!(WinningVoteWindows::<Runtime>::get(DOMAIN, acc).is_none());
+    }
+
+    // Weight comparison: decoupling service_limit to 128 saves 999,552 B ProofSize and 53.49B ps RefTime
+    // while keeping ExpiryBuckets storage MEL at 39,361 B (1,024 capacity).
+    let stock_512 = W::service_expiring_accounts(512);
+    let slice_128 = W::service_expiring_accounts(128);
+    assert_eq!(
+      (stock_512.proof_size(), slice_128.proof_size()),
+      (1_373_087, 373_535)
+    );
+    assert_eq!(stock_512.proof_size() - slice_128.proof_size(), 999_552);
+    assert_eq!(stock_512.ref_time() - slice_128.ref_time(), 53_492_763_264);
+    assert_eq!(
+      bounded_storage_proof_addition(b"Governance", b"ExpiryBuckets", 36_886, false),
+      39_361
+    );
+  });
+}
