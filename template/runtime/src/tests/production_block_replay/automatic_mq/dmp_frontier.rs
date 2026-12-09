@@ -177,3 +177,108 @@ fn wide_predecessor_and_current_snapshot_replay_the_two_wire_link_corners() {
     );
   }
 }
+
+#[test]
+fn two_max_bounded_dmp_bodies_accepted_by_stock_author_and_validator_exceed_205405_pre_exec_room() {
+  // Reachable on exact deos-bounded-dmp (BOUNDED_DMP_BODY_BYTES = 105_467, BOUNDED_DMP_DEPTH = 33).
+  // Measures exact stock author inclusion & stock validator acceptance on the same parent against the
+  // 205_405 B pre-execution ProofSize headroom of frozen candidate 1f703f2a (stock old MQ untouched),
+  // without double-counting relay_proof (already inside set_validation_data call/xt).
+  let max_body = polkadot_sdk::pallet_message_queue::MaxMessageLenOf::<Runtime>::get() as usize;
+  assert_eq!(max_body, 105_467);
+  let stock_author_limit = crate::MAXIMUM_BLOCK_WEIGHT.proof_size() as usize / 6;
+  assert_eq!(stock_author_limit, 1_747_626);
+  let pre_exec_room = 205_405usize;
+
+  let signer = polkadot_sdk::sp_keyring::Sr25519Keyring::Alice.pair();
+  let para = ParaId::from(1000u32);
+  let amount = 10_000 * crate::EXISTENTIAL_DEPOSIT;
+  let bob = polkadot_sdk::sp_keyring::Sr25519Keyring::Bob.to_account_id();
+  let side = VersionedXcm::from(paid_transfer(amount, &bob).1).encode();
+  let (genesis, _) = funded_genesis(&signer, para, amount, &side);
+  let ancestor = parent_header_for(genesis.clone(), &[], 0);
+  let mut queues = RelayQueues::default();
+
+  let author = |s, p: &Header, n, data| {
+    author_complete_block_after_with_context(
+      s,
+      &[],
+      p,
+      n,
+      UserDemand::ActorOnly,
+      &signer,
+      0,
+      &BTreeMap::new(),
+      &[],
+      data,
+    )
+  };
+  let parent = author(
+    genesis,
+    &ancestor,
+    1,
+    context_with_messages(&ancestor, 1, vec![dmp(1)], None, &mut queues, &[]),
+  );
+
+  let measure = |k: usize| {
+    let msgs: Vec<InboundDownwardMessage> =
+      (0..k).map(|i| sized_message(i as u8, max_body)).collect();
+    let mut q = queues.clone();
+    let data = context_with_messages(&parent.block.header, 2, msgs.clone(), None, &mut q, &[]);
+    let authored = author(parent.post_state.clone(), &parent.block.header, 2, data);
+    assert_complete_block_replays_with_aura(&authored);
+    TestExternalities::new(authored.pre_state.clone()).execute_with(|| {
+      assert!(
+        <Runtime as BlockBuilder<Block>>::check_inherents(
+          authored.block.clone().into(),
+          authored.inherent_data.clone()
+        )
+        .ok()
+      );
+    });
+    let xt = &authored.block.extrinsics[0];
+    let RuntimeCall::ParachainSystem(parachain_system::Call::set_validation_data {
+      data: pvd_data,
+      inbound_messages_data,
+    }) = &xt.function
+    else {
+      panic!("expected ParachainSystem::set_validation_data first");
+    };
+    let down = &inbound_messages_data.downward_messages;
+    let (full, hashed) = down.messages();
+    assert_eq!((full.len(), hashed.len()), (k, 0));
+    let all_inh: usize = authored
+      .block
+      .extrinsics
+      .iter()
+      .map(|e| e.encoded_size())
+      .sum();
+    (
+      down.encoded_size(),
+      pvd_data.relay_chain_state.encoded_size(),
+      xt.function.encoded_size(),
+      xt.encoded_size(),
+      all_inh,
+    )
+  };
+
+  let (wire1, relay1, call1, xt1, inh1) = measure(1);
+  let (wire2, relay2, call2, xt2, inh2) = measure(2);
+  assert_eq!(
+    (wire1, relay1, call1, xt1, inh1),
+    (105_477, 1_429, 107_105, 107_110, 107_120)
+  );
+  assert_eq!(
+    (wire2, relay2, call2, xt2, inh2),
+    (210_952, 1_429, 212_580, 212_585, 212_595)
+  );
+  // 2x 105,467 B exceeds 205,405 B by PURE ENCODED LENGTH ALONE (no relay_proof double-count!):
+  assert_eq!(wire2 - pre_exec_room, 5_547);
+  assert_eq!(call2 - pre_exec_room, 7_175);
+  assert_eq!(xt2 - pre_exec_room, 7_180);
+  assert_eq!(inh2 - pre_exec_room, 7_190);
+  // Adding 136,966 B non-wire ParachainSystem bounded proof exceeds 205,405 B even for 1x 105,467 B:
+  let nonwire_para_proof = 136_966usize;
+  assert_eq!(inh1 + nonwire_para_proof - pre_exec_room, 38_681);
+  assert_eq!(inh2 + nonwire_para_proof - pre_exec_room, 144_156);
+}
