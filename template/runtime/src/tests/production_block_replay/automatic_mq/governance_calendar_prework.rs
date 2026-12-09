@@ -1778,3 +1778,123 @@ fn stock_reverse_root_reward_before_submission_allows_same_id_admission_and_bloc
     );
   });
 }
+
+#[test]
+fn stock_early_root_resolve_proposal_fills_pending_enactments_before_natural_maturity_and_defers_accepted_proposal()
+ {
+  use crate::configs::governance_config::{ProposalLeadInPeriod, ProposalVotingPeriod};
+  use crate::tests::governance_integration_tests::ordinary_expiry::{initialize, intent_calls};
+  use pallet_governance::{
+    ActiveProposals, Error as GovError, Event as GovEvent, FinalizedProposalTouch,
+    PendingEnactments, ProposalCadenceMode, ProposalPayloadKind, ProposalVoteKind,
+  };
+  use polkadot_sdk::{frame_support::assert_noop, sp_runtime::traits::Dispatchable};
+
+  let lead_in = ProposalLeadInPeriod::get();
+  let voting = ProposalVotingPeriod::get();
+  let duration = lead_in + voting;
+
+  let mut ext = TestExternalities::new(reference_genesis_storage(&[]));
+  ext.state_version = crate::VERSION.state_version();
+  ext.execute_with(|| {
+    let alice = Sr25519Keyring::Alice.to_account_id();
+    initialize(1);
+    assert_ok!(crate::Staking::stake(
+      RuntimeOrigin::signed(alice.clone()),
+      DOMAIN,
+      1000
+    ));
+    let (hash, [note, _, _]) = intent_calls(1);
+    assert_ok!(note.dispatch(RuntimeOrigin::signed(alice.clone())));
+    let payload = <crate::Preimage as polkadot_sdk::frame_support::traits::PreimageProvider<
+      crate::Hash,
+    >>::get_preimage(&hash)
+    .unwrap();
+
+    // Proposal 128 matures at 200_640; Proposal 129 matures far later at 344_005.
+    System::set_block_number(200_640 - duration);
+    assert_ok!(Governance::prepare_payload_admission_witness(
+      RuntimeOrigin::signed(alice.clone()),
+      DOMAIN,
+      ProposalPayloadKind::Intent,
+      hash,
+      payload.clone().try_into().unwrap(),
+    ));
+    assert_ok!(Governance::submit_signed_proposal(
+      RuntimeOrigin::signed(alice.clone()),
+      DOMAIN,
+      128,
+      ProposalCadenceMode::Ordinary,
+      ProposalPayloadKind::Intent,
+      hash,
+    ));
+    System::set_block_number(200_640 - voting + 1);
+    assert_ok!(Governance::cast_vote(
+      RuntimeOrigin::signed(alice.clone()),
+      DOMAIN,
+      128,
+      ProposalVoteKind::Aye,
+    ));
+
+    // Seed 127 existing pending enactments (1 slot left for ID 128), then submit ID 129 for 344_005.
+    let pending_127: Vec<_> = (1..=127u32)
+      .map(|item_id| FinalizedProposalTouch {
+        domain: DOMAIN,
+        item_id,
+      })
+      .collect();
+    PendingEnactments::<Runtime>::put(BoundedVec::try_from(pending_127).unwrap());
+    System::set_block_number(200_005);
+    assert_ok!(Governance::prepare_payload_admission_witness(
+      RuntimeOrigin::signed(alice.clone()),
+      DOMAIN,
+      ProposalPayloadKind::Intent,
+      hash,
+      payload.try_into().unwrap(),
+    ));
+    assert_ok!(Governance::submit_signed_proposal(
+      RuntimeOrigin::signed(alice.clone()),
+      DOMAIN,
+      129,
+      ProposalCadenceMode::Ordinary,
+      ProposalPayloadKind::Intent,
+      hash,
+    ));
+
+    // Early Root resolve_proposal(129) at 200_009 takes the 128th PendingEnactments slot!
+    System::set_block_number(200_009);
+    let winners = BoundedVec::<
+      _,
+      <Runtime as pallet_governance::Config>::MaxWinningVoteAccountsPerCall,
+    >::try_from(vec![alice])
+    .unwrap();
+    assert_ok!(Governance::resolve_proposal(
+      RuntimeOrigin::root(),
+      DOMAIN,
+      129,
+      winners,
+    ));
+    assert_eq!(PendingEnactments::<Runtime>::get().len(), 128);
+
+    // At 200_640, already-accepted ID 128 hits PendingEnactmentsFull and is deferred!
+    LastProcessedEpoch::<Runtime>::put(200_639);
+    CurrentEpochServicePhase::<Runtime>::put(EpochServicePhase::Maturing);
+    System::set_block_number(200_640);
+    System::reset_events();
+    let _ = <Governance as Hooks<crate::BlockNumber>>::on_initialize(200_640);
+    assert!(ActiveProposals::<Runtime>::contains_key(DOMAIN, 128));
+    assert!(System::events().iter().any(|r| matches!(
+      r.event,
+      RuntimeEvent::Governance(GovEvent::ProposalAutoFinalizationDeferred {
+        domain: DOMAIN,
+        item_id: 128,
+        epoch: 200_640,
+        ..
+      })
+    )));
+    assert_noop!(
+      Governance::resolve_active_proposal_from_votes(DOMAIN, 128),
+      GovError::<Runtime>::PendingEnactmentsFull
+    );
+  });
+}
