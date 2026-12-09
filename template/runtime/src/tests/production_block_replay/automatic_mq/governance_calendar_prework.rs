@@ -1898,3 +1898,175 @@ fn stock_early_root_resolve_proposal_fills_pending_enactments_before_natural_mat
     );
   });
 }
+
+#[test]
+fn stock_immediate_urgent_pass_bypasses_pending_enactments_while_due_cursor_skip_blocks_root_resolve()
+ {
+  use crate::configs::governance_config::{
+    ProposalLeadInPeriod, ProposalVotingPeriod, StrategicRuntimeUpgradePayload,
+  };
+  use crate::tests::governance_integration_tests::ordinary_expiry::{initialize, intent_calls};
+  use pallet_governance::{
+    Error as GovError, FinalizedProposalOutcome, FinalizedProposalRecord, FinalizedProposalTouch,
+    FinalizedProposals, PendingEnactmentCursor, PendingEnactments, ProposalApproval,
+    ProposalCadenceMode, ProposalEnactmentOutcome, ProposalMetadata, ProposalMetadataByItem,
+    ProposalPayloadKind, ProposalPendingEnactmentAt, ProposalVoteKind,
+  };
+  use polkadot_sdk::{frame_support::assert_noop, sp_runtime::traits::Dispatchable};
+
+  let duration = ProposalLeadInPeriod::get() + ProposalVotingPeriod::get();
+  let veto_id = primitives::ecosystem::protocol_tokens::VETO_ASSET_ID;
+
+  let mut ext = TestExternalities::new(reference_genesis_storage(&[]));
+  ext.state_version = crate::VERSION.state_version();
+  ext.execute_with(|| {
+    let alice = Sr25519Keyring::Alice.to_account_id();
+    let bob = Sr25519Keyring::Bob.to_account_id();
+    initialize(1);
+    assert_ok!(crate::Staking::stake(
+      RuntimeOrigin::signed(alice.clone()),
+      DOMAIN,
+      1000
+    ));
+    assert_ok!(Balances::transfer_keep_alive(
+      RuntimeOrigin::signed(alice.clone()),
+      bob.clone().into(),
+      50 * crate::EXISTENTIAL_DEPOSIT,
+    ));
+    assert_ok!(
+      <crate::Assets as polkadot_sdk::frame_support::traits::fungibles::Mutate<
+        crate::AccountId,
+      >>::mint_into(veto_id, &bob, 100)
+    );
+    let (hash, [note, _, _]) = intent_calls(1);
+    assert_ok!(note.dispatch(RuntimeOrigin::signed(alice.clone())));
+    let payload = <crate::Preimage as polkadot_sdk::frame_support::traits::PreimageProvider<
+      crate::Hash,
+    >>::get_preimage(&hash)
+    .unwrap();
+
+    // Seed 128/128 PendingEnactments with item 1 due at 243_205 (rest due at 300_000).
+    let pending: Vec<_> = (1..=128u32)
+      .map(|item_id| FinalizedProposalTouch {
+        domain: DOMAIN,
+        item_id,
+      })
+      .collect();
+    PendingEnactments::<Runtime>::put(BoundedVec::try_from(pending).unwrap());
+    for i in 1..=128u32 {
+      let due = if i == 1 { 243_205 } else { 300_000 };
+      ProposalPendingEnactmentAt::<Runtime>::insert(DOMAIN, i, due);
+      FinalizedProposals::<Runtime>::insert(
+        DOMAIN,
+        i,
+        FinalizedProposalRecord {
+          outcome: FinalizedProposalOutcome::Approved {
+            approval: ProposalApproval {
+              approved_epoch: 200_005,
+              winner_count: 1,
+            },
+            enactment: ProposalEnactmentOutcome::NotAttempted,
+          },
+          execution_detail: None,
+        },
+      );
+      ProposalMetadataByItem::<Runtime>::insert(
+        DOMAIN,
+        i,
+        ProposalMetadata {
+          cadence_mode: ProposalCadenceMode::Ordinary,
+          payload_kind: ProposalPayloadKind::Intent,
+          payload_hash: hash,
+        },
+      );
+    }
+
+    // 1) Immediate unanimous Pass on Protocol + L1RootAction skips PendingEnactments -> succeeds even at 128/128!
+    System::set_block_number(200_010);
+    let upgrade_bytes = StrategicRuntimeUpgradePayload {
+      code_hash: crate::Hash::repeat_byte(66),
+    }
+    .encode();
+    let upgrade_hash =
+      <crate::Runtime as polkadot_sdk::frame_system::Config>::Hashing::hash(&upgrade_bytes);
+    assert_ok!(crate::Preimage::note_preimage(
+      RuntimeOrigin::signed(alice.clone()),
+      upgrade_bytes.clone(),
+    ));
+    assert_ok!(Governance::prepare_payload_admission_witness(
+      RuntimeOrigin::signed(alice.clone()),
+      DOMAIN,
+      ProposalPayloadKind::L1RootAction,
+      upgrade_hash,
+      upgrade_bytes.try_into().unwrap(),
+    ));
+    assert_ok!(Governance::submit_signed_proposal(
+      RuntimeOrigin::signed(alice.clone()),
+      DOMAIN,
+      130,
+      ProposalCadenceMode::Ordinary,
+      ProposalPayloadKind::L1RootAction,
+      upgrade_hash,
+    ));
+    assert_ok!(Governance::cast_vote(
+      RuntimeOrigin::signed(bob.clone()),
+      DOMAIN,
+      130,
+      ProposalVoteKind::Pass,
+    ));
+    assert!(matches!(
+      FinalizedProposals::<Runtime>::get(DOMAIN, 130).map(|r| r.outcome),
+      Some(FinalizedProposalOutcome::Approved { .. })
+    ));
+    assert_eq!(PendingEnactments::<Runtime>::get().len(), 128);
+
+    // 2) Predecessor item 1 is already due at 243_205, YET skipped by cursor ->
+    //    Root resolve_proposal on item 129 fails with PendingEnactmentsFull until item 1 actually exits!
+    System::set_block_number(200_015);
+    assert_ok!(Governance::prepare_payload_admission_witness(
+      RuntimeOrigin::signed(alice.clone()),
+      DOMAIN,
+      ProposalPayloadKind::Intent,
+      hash,
+      payload.try_into().unwrap(),
+    ));
+    assert_ok!(Governance::submit_signed_proposal(
+      RuntimeOrigin::signed(alice.clone()),
+      DOMAIN,
+      129,
+      ProposalCadenceMode::Ordinary,
+      ProposalPayloadKind::Intent,
+      hash,
+    ));
+    assert_eq!(200_015 + duration, 344_015);
+    PendingEnactmentCursor::<Runtime>::put(1);
+    LastProcessedEpoch::<Runtime>::put(243_204);
+    CurrentEpochServicePhase::<Runtime>::put(EpochServicePhase::Maturing);
+    System::set_block_number(243_205);
+    let _ = <Governance as Hooks<crate::BlockNumber>>::on_initialize(243_205);
+    assert_eq!(PendingEnactments::<Runtime>::get().len(), 128);
+    let winners = BoundedVec::<
+      _,
+      <Runtime as pallet_governance::Config>::MaxWinningVoteAccountsPerCall,
+    >::try_from(vec![alice])
+    .unwrap();
+    assert_noop!(
+      Governance::resolve_proposal(RuntimeOrigin::root(), DOMAIN, 129, winners.clone()),
+      GovError::<Runtime>::PendingEnactmentsFull
+    );
+    // Advance until cursor wraps and item 1 actually exits -> Root resolve_proposal(129) succeeds!
+    let mut b = 243_205u32;
+    while PendingEnactments::<Runtime>::get().len() == 128 {
+      b += 1;
+      System::set_block_number(b);
+      let _ = <Governance as Hooks<crate::BlockNumber>>::on_initialize(b);
+    }
+    assert_eq!(b, 243_236);
+    assert_ok!(Governance::resolve_proposal(
+      RuntimeOrigin::root(),
+      DOMAIN,
+      129,
+      winners,
+    ));
+  });
+}
