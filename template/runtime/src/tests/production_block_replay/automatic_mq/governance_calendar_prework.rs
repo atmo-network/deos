@@ -1436,3 +1436,147 @@ fn stock_admin_record_winning_vote_lacks_target_epoch_guard_and_shifts_rolling_w
     );
   });
 }
+
+#[test]
+fn stock_immediate_urgent_pass_leaks_stale_maturity_touch_and_requeue_collides_with_expiry() {
+  use crate::configs::governance_config::{
+    ProposalLeadInPeriod, ProposalUrgentVotingPeriod, ProposalVotingPeriod,
+    StrategicRuntimeUpgradePayload,
+  };
+  use crate::tests::governance_integration_tests::ordinary_expiry::{initialize, intent_calls};
+  use pallet_governance::{
+    ActiveProposals, FinalizedProposalOutcome, FinalizedProposalOutcomeExpiryBuckets,
+    FinalizedProposals, PendingEnactments, ProposalCadenceMode, ProposalMaturityBuckets,
+    ProposalPayloadKind, ProposalVoteKind,
+  };
+  use polkadot_sdk::sp_runtime::traits::Dispatchable;
+
+  let duration = ProposalLeadInPeriod::get() + ProposalVotingPeriod::get();
+  let urgent_period = ProposalUrgentVotingPeriod::get();
+  let veto_id = primitives::ecosystem::protocol_tokens::VETO_ASSET_ID;
+
+  let mut ext = TestExternalities::new(reference_genesis_storage(&[]));
+  ext.state_version = crate::VERSION.state_version();
+  ext.execute_with(|| {
+    let alice = Sr25519Keyring::Alice.to_account_id();
+    let bob = Sr25519Keyring::Bob.to_account_id();
+    initialize(1);
+    assert_ok!(crate::Staking::stake(
+      RuntimeOrigin::signed(alice.clone()),
+      DOMAIN,
+      1000
+    ));
+    assert_ok!(Balances::transfer_keep_alive(
+      RuntimeOrigin::signed(alice.clone()),
+      bob.clone().into(),
+      50 * crate::EXISTENTIAL_DEPOSIT,
+    ));
+    assert_ok!(
+      <crate::Assets as polkadot_sdk::frame_support::traits::fungibles::Mutate<
+        crate::AccountId,
+      >>::mint_into(veto_id, &bob, 100)
+    );
+
+    // 1) Stock immediate unanimous Pass on Protocol + L1RootAction:
+    //    writes 0 ExpiryBuckets entries and executes immediately without PendingEnactments,
+    //    BUT authorize_urgent_fast_track leaks 1 stale maturity touch into ProposalMaturityBuckets[urgent_close] (%5 == 1)!
+    let due_u = 250_005u32;
+    let submit_u = due_u - duration;
+    System::set_block_number(submit_u);
+    let upgrade_bytes = StrategicRuntimeUpgradePayload {
+      code_hash: crate::Hash::repeat_byte(88),
+    }
+    .encode();
+    let upgrade_hash =
+      <crate::Runtime as polkadot_sdk::frame_system::Config>::Hashing::hash(&upgrade_bytes);
+    assert_ok!(crate::Preimage::note_preimage(
+      RuntimeOrigin::signed(alice.clone()),
+      upgrade_bytes.clone(),
+    ));
+    assert_ok!(Governance::prepare_payload_admission_witness(
+      RuntimeOrigin::signed(alice.clone()),
+      DOMAIN,
+      ProposalPayloadKind::L1RootAction,
+      upgrade_hash,
+      upgrade_bytes.try_into().unwrap(),
+    ));
+    assert_ok!(Governance::submit_signed_proposal(
+      RuntimeOrigin::signed(alice.clone()),
+      DOMAIN,
+      91,
+      ProposalCadenceMode::Ordinary,
+      ProposalPayloadKind::L1RootAction,
+      upgrade_hash,
+    ));
+    let vote_block = submit_u + 1;
+    let urgent_close = vote_block + urgent_period;
+    assert_eq!(urgent_close % 5, 1);
+    System::set_block_number(vote_block);
+    assert_ok!(Governance::cast_vote(
+      RuntimeOrigin::signed(bob.clone()),
+      DOMAIN,
+      91,
+      ProposalVoteKind::Pass,
+    ));
+    assert!(ExpiryBuckets::<Runtime>::get(vote_block + 3).is_empty());
+    assert!(!ActiveProposals::<Runtime>::contains_key(DOMAIN, 91));
+    assert!(PendingEnactments::<Runtime>::get().is_empty());
+    assert!(matches!(
+      FinalizedProposals::<Runtime>::get(DOMAIN, 91).map(|r| r.outcome),
+      Some(FinalizedProposalOutcome::Approved { .. })
+    ));
+    assert_eq!(
+      FinalizedProposalOutcomeExpiryBuckets::<Runtime>::get(vote_block + 16).len(),
+      1
+    );
+    assert_eq!(
+      ProposalMaturityBuckets::<Runtime>::get(urgent_close).len(),
+      1,
+      "stock immediate unanimous Pass leaks 1 stale touch onto urgent_close (%5==1)"
+    );
+
+    // 2) Reverse-order & manual bypass in stock 0.7.29:
+    //    admin record accepted into ExpiryBuckets[200_007], then requeue moves maturity directly onto 200_007!
+    let (hash, [note, _, _]) = intent_calls(1);
+    assert_ok!(note.dispatch(RuntimeOrigin::signed(alice.clone())));
+    let payload = <crate::Preimage as polkadot_sdk::frame_support::traits::PreimageProvider<
+      crate::Hash,
+    >>::get_preimage(&hash)
+    .unwrap();
+    System::set_block_number(200_005 - duration);
+    assert_ok!(Governance::prepare_payload_admission_witness(
+      RuntimeOrigin::signed(alice.clone()),
+      DOMAIN,
+      ProposalPayloadKind::Intent,
+      hash,
+      payload.try_into().unwrap(),
+    ));
+    assert_ok!(Governance::submit_signed_proposal(
+      RuntimeOrigin::signed(alice.clone()),
+      DOMAIN,
+      92,
+      ProposalCadenceMode::Ordinary,
+      ProposalPayloadKind::Intent,
+      hash,
+    ));
+    System::set_block_number(200_004);
+    assert_ok!(Governance::record_winning_vote(
+      RuntimeOrigin::root(),
+      DOMAIN,
+      86_001,
+      alice.clone(),
+    ));
+    assert_eq!(ExpiryBuckets::<Runtime>::get(200_007).len(), 1);
+    System::set_block_number(200_006);
+    assert_ok!(Governance::requeue_proposal_for_auto_finalization(
+      RuntimeOrigin::root(),
+      DOMAIN,
+      92,
+    ));
+    assert_eq!(
+      ProposalMaturityBuckets::<Runtime>::get(200_007).len(),
+      1,
+      "stock requeue moves maturity directly onto an epoch already holding ExpiryBuckets[200_007]"
+    );
+  });
+}
