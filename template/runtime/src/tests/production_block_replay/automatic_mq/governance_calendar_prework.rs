@@ -1580,3 +1580,133 @@ fn stock_immediate_urgent_pass_leaks_stale_maturity_touch_and_requeue_collides_w
     );
   });
 }
+
+#[test]
+fn stock_direct_record_winning_vote_batch_on_active_proposal_id_poisons_maturity_and_blocks_same_id_split()
+ {
+  use crate::configs::governance_config::{ProposalLeadInPeriod, ProposalVotingPeriod};
+  use crate::tests::governance_integration_tests::ordinary_expiry::{initialize, intent_calls};
+  use pallet_governance::{
+    ActiveProposals, Error as GovError, Event as GovEvent, FinalizedProposals, ProposalCadenceMode,
+    ProposalPayloadKind, ProposalVoteKind,
+  };
+  use polkadot_sdk::{frame_support::assert_noop, sp_runtime::traits::Dispatchable};
+
+  let lead_in = ProposalLeadInPeriod::get();
+  let voting = ProposalVotingPeriod::get();
+  let duration = lead_in + voting;
+
+  let mut ext = TestExternalities::new(reference_genesis_storage(&[]));
+  ext.state_version = crate::VERSION.state_version();
+  ext.execute_with(|| {
+    let alice = Sr25519Keyring::Alice.to_account_id();
+    initialize(1);
+    assert_ok!(crate::Staking::stake(
+      RuntimeOrigin::signed(alice.clone()),
+      DOMAIN,
+      1000
+    ));
+    let (hash, [note, _, _]) = intent_calls(1);
+    assert_ok!(note.dispatch(RuntimeOrigin::signed(alice.clone())));
+    let payload =
+      <crate::Preimage as polkadot_sdk::frame_support::traits::PreimageProvider<crate::Hash>>::get_preimage(&hash)
+        .unwrap();
+
+    // Active proposal (DOMAIN, 1) matures at 200_005 with passing Aye vote.
+    System::set_block_number(200_005 - duration);
+    assert_ok!(Governance::prepare_payload_admission_witness(
+      RuntimeOrigin::signed(alice.clone()),
+      DOMAIN,
+      ProposalPayloadKind::Intent,
+      hash,
+      payload.try_into().unwrap(),
+    ));
+    assert_ok!(Governance::submit_signed_proposal(
+      RuntimeOrigin::signed(alice.clone()),
+      DOMAIN,
+      1,
+      ProposalCadenceMode::Ordinary,
+      ProposalPayloadKind::Intent,
+      hash,
+    ));
+    System::set_block_number(200_005 - voting + 1);
+    assert_ok!(Governance::cast_vote(
+      RuntimeOrigin::signed(alice.clone()),
+      DOMAIN,
+      1,
+      ProposalVoteKind::Aye,
+    ));
+
+    let make_batch = |tag: &[u8; 20], n: usize| {
+      let v: Vec<_> = (0..n)
+        .map(|i| {
+          let mut raw = [0u8; 32];
+          raw[..20].copy_from_slice(tag);
+          raw[24..].copy_from_slice(&(i as u64).to_le_bytes());
+          crate::AccountId::from(raw)
+        })
+        .collect();
+      BoundedVec::<_, <Runtime as pallet_governance::Config>::MaxWinningVoteAccountsPerCall>::try_from(
+        v,
+      )
+      .unwrap()
+    };
+
+    // 1) Positive control: foreign ID 77_777 at b = 200_004 succeeds.
+    System::set_block_number(200_004);
+    assert_ok!(Governance::record_winning_vote_batch(
+      RuntimeOrigin::root(),
+      DOMAIN,
+      77_777,
+      make_batch(b"deos/reg/forgn//////", 4),
+    ));
+
+    // 2) Direct record_winning_vote_batch on SAME (DOMAIN, 1) at due - 1 (200_004) with other recipients
+    //    succeeds in stock 0.7.29 and poisons WinningVoteResolutionWindows[DOMAIN] ->
+    //    on_initialize(200_005) fails with DuplicateWinningVoteResolutionItem and defers ID 1!
+    assert_ok!(Governance::record_winning_vote_batch(
+      RuntimeOrigin::root(),
+      DOMAIN,
+      1,
+      make_batch(b"deos/reg/other//////", 4),
+    ));
+    LastProcessedEpoch::<Runtime>::put(200_004);
+    CurrentEpochServicePhase::<Runtime>::put(EpochServicePhase::Maturing);
+    System::set_block_number(200_005);
+    System::reset_events();
+    let _ = <Governance as Hooks<crate::BlockNumber>>::on_initialize(200_005);
+    assert!(ActiveProposals::<Runtime>::contains_key(DOMAIN, 1));
+    assert!(!FinalizedProposals::<Runtime>::contains_key(DOMAIN, 1));
+    assert!(System::events().iter().any(|r| matches!(
+      r.event,
+      RuntimeEvent::Governance(GovEvent::ProposalAutoFinalizationDeferred {
+        domain: DOMAIN,
+        item_id: 1,
+        epoch: 200_005,
+        ..
+      })
+    )));
+    assert_noop!(
+      Governance::resolve_active_proposal_from_votes(DOMAIN, 1),
+      GovError::<Runtime>::DuplicateWinningVoteResolutionItem
+    );
+
+    // 3) Trimmed/split second batch for the SAME item_id (88_888) on the next block is rejected as duplicate!
+    assert_ok!(Governance::record_winning_vote_batch(
+      RuntimeOrigin::root(),
+      DOMAIN,
+      88_888,
+      make_batch(b"deos/reg/split1/////", 4),
+    ));
+    System::set_block_number(200_006);
+    assert_noop!(
+      Governance::record_winning_vote_batch(
+        RuntimeOrigin::root(),
+        DOMAIN,
+        88_888,
+        make_batch(b"deos/reg/split2/////", 4),
+      ),
+      GovError::<Runtime>::DuplicateWinningVoteResolutionItem
+    );
+  });
+}
