@@ -1710,3 +1710,71 @@ fn stock_direct_record_winning_vote_batch_on_active_proposal_id_poisons_maturity
     );
   });
 }
+
+#[test]
+fn stock_reverse_root_reward_before_submission_allows_same_id_admission_and_blocks_in_window_force_resolve()
+ {
+  use crate::tests::governance_integration_tests::ordinary_expiry::{initialize, intent_calls};
+  use pallet_governance::{
+    ActiveProposals, Error as GovError, ProposalCadenceMode, ProposalPayloadKind,
+  };
+  use polkadot_sdk::{frame_support::assert_noop, sp_runtime::traits::Dispatchable};
+
+  let mut ext = TestExternalities::new(reference_genesis_storage(&[]));
+  ext.state_version = crate::VERSION.state_version();
+  ext.execute_with(|| {
+    let alice = Sr25519Keyring::Alice.to_account_id();
+    initialize(1);
+    assert_ok!(crate::Staking::stake(
+      RuntimeOrigin::signed(alice.clone()),
+      DOMAIN,
+      1000
+    ));
+    let (hash, [note, _, _]) = intent_calls(1);
+    assert_ok!(note.dispatch(RuntimeOrigin::signed(alice.clone())));
+    let payload = <crate::Preimage as polkadot_sdk::frame_support::traits::PreimageProvider<
+      crate::Hash,
+    >>::get_preimage(&hash)
+    .unwrap();
+
+    // Reverse order in stock 0.7.29: Root records winning vote on ID 555 at b = 200_004 BEFORE submission.
+    System::set_block_number(200_004);
+    assert_ok!(Governance::record_winning_vote(
+      RuntimeOrigin::root(),
+      DOMAIN,
+      555,
+      alice.clone(),
+    ));
+
+    // Stock 0.7.29 has no admission check against live WinningVoteResolutionWindows ->
+    // submit_signed_proposal(DOMAIN, 555) at b = 200_005 succeeds even while 555 is live in lookback=3,
+    // and an in-window resolve_proposal at b = 200_006 fails with DuplicateWinningVoteResolutionItem!
+    System::set_block_number(200_005);
+    assert_ok!(Governance::prepare_payload_admission_witness(
+      RuntimeOrigin::signed(alice.clone()),
+      DOMAIN,
+      ProposalPayloadKind::Intent,
+      hash,
+      payload.try_into().unwrap(),
+    ));
+    assert_ok!(Governance::submit_signed_proposal(
+      RuntimeOrigin::signed(alice.clone()),
+      DOMAIN,
+      555,
+      ProposalCadenceMode::Ordinary,
+      ProposalPayloadKind::Intent,
+      hash,
+    ));
+    assert!(ActiveProposals::<Runtime>::contains_key(DOMAIN, 555));
+    System::set_block_number(200_006);
+    let winners = BoundedVec::<
+      _,
+      <Runtime as pallet_governance::Config>::MaxWinningVoteAccountsPerCall,
+    >::try_from(vec![alice])
+    .unwrap();
+    assert_noop!(
+      Governance::resolve_proposal(RuntimeOrigin::root(), DOMAIN, 555, winners),
+      GovError::<Runtime>::DuplicateWinningVoteResolutionItem
+    );
+  });
+}
