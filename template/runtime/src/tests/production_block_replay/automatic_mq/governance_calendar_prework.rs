@@ -612,3 +612,170 @@ fn reachable_two_visit_maturity_block_refuses_the_one_visit_prework_reserve() {
     audit.known_total,
   );
 }
+
+#[test]
+fn two_visit_full_electorate_maturity_exceeds_quarter_by_db_and_proof_structure() {
+  use crate::tests::governance_integration_tests::ordinary_expiry::{
+    COHORT, DOMAIN, advance, assert_approved, cast, initialize, submit,
+  };
+  use pallet_governance::{
+    ExpiryArrivalReservations, ParticipationTotalsByAccount, WinningVoteWindows,
+  };
+  use polkadot_sdk::frame_support::StoragePrefixedMap;
+
+  // Build two reachable ordinary proposals in one maturity bucket with 2 x 256 distinct funded
+  // signed-origin Aye voters (zero Passes, zero administrative writes).
+  let mut setup = TestExternalities::new(reference_genesis_storage(&[]));
+  setup.state_version = crate::VERSION.state_version();
+  let (source, parent_storage, parent_root) = setup.execute_with(|| {
+    let alice = Sr25519Keyring::Alice.to_account_id();
+    initialize(1);
+    assert_ok!(Staking::stake(
+      RuntimeOrigin::signed(alice.clone()),
+      DOMAIN,
+      1000
+    ));
+    let voters: Vec<crate::AccountId> = (0..(2 * COHORT))
+      .map(|index| {
+        let mut bytes = [0x61; 32];
+        bytes[..20].copy_from_slice(b"deos/2visit/voter///");
+        bytes[28..].copy_from_slice(&(index as u32).to_le_bytes());
+        let voter = crate::AccountId::new(bytes);
+        advance(System::block_number() + 1);
+        assert_ok!(Balances::transfer_keep_alive(
+          RuntimeOrigin::signed(alice.clone()),
+          voter.clone().into(),
+          2 * crate::EXISTENTIAL_DEPOSIT,
+        ));
+        assert_ok!(crate::Assets::transfer(
+          RuntimeOrigin::signed(alice.clone()),
+          DOMAIN,
+          voter.clone().into(),
+          1100,
+        ));
+        assert_ok!(Staking::stake(
+          RuntimeOrigin::signed(voter.clone()),
+          DOMAIN,
+          1000
+        ));
+        voter
+      })
+      .collect();
+    let (first_cohort, second_cohort) = voters.split_at(COHORT);
+    submit(&alice, 10);
+    submit(&alice, 11);
+    let source = Governance::proposal_scheduled_maturity_epoch(DOMAIN, 10).unwrap();
+    assert_eq!(
+      Governance::proposal_scheduled_maturity_epoch(DOMAIN, 11),
+      Some(source)
+    );
+    cast(10, first_cohort);
+    cast(11, second_cohort);
+    advance(source - 1);
+    assert_eq!(LastProcessedEpoch::<Runtime>::get(), source - 1);
+    assert_eq!(
+      ProposalMaturityBuckets::<Runtime>::decode_len(source),
+      Some(2)
+    );
+    let root = H256::from_slice(
+      polkadot_sdk::sp_io::storage::root(crate::VERSION.state_version()).as_slice(),
+    );
+    (source, current_top_storage(), root)
+  });
+
+  // Fresh backend committed at parent_root with clean Recorder (zero observer contamination).
+  let mut ext =
+    TestExternalities::new_with_code_and_state(&[], parent_storage, crate::VERSION.state_version());
+  assert_eq!(*ext.as_backend().root(), parent_root);
+  let recorder = Recorder::<polkadot_sdk::sp_core::Blake2Hasher>::default();
+  ext.register_extension(ProofSizeExt::new(RecordingProofSizeProvider::new(
+    recorder.clone(),
+  )));
+  let returned_weight = ext.execute_with_recorder(recorder.clone(), || {
+    System::set_block_number(source);
+    <Governance as Hooks<crate::BlockNumber>>::on_initialize(source)
+  });
+  let proof = recorder.to_storage_proof();
+  let raw_proof_bytes = proof.encoded_size();
+  let compact_proof_bytes = proof
+    .to_compact_proof::<polkadot_sdk::sp_core::Blake2Hasher>(parent_root)
+    .unwrap()
+    .encoded_size();
+
+  // Count distinct touched original keys (reads) and surviving mutated keys (writes).
+  let unique_backend_reads = recorder
+    .recorded_keys()
+    .into_values()
+    .map(|keys| keys.len())
+    .sum::<usize>();
+  let unique_overlay_writes = ext.overlayed_changes().changes().count();
+  let part_prefix = ParticipationTotalsByAccount::<Runtime>::final_prefix();
+  let win_prefix = WinningVoteWindows::<Runtime>::final_prefix();
+  let part_writes = ext
+    .overlayed_changes()
+    .changes()
+    .filter(|(k, _)| k.starts_with(&part_prefix))
+    .count();
+  let win_writes = ext
+    .overlayed_changes()
+    .changes()
+    .filter(|(k, _)| k.starts_with(&win_prefix))
+    .count();
+  ext.execute_with(|| {
+    assert_approved(10, source);
+    assert_approved(11, source);
+    assert_eq!(ExpiryArrivalReservations::<Runtime>::get(), (source, 512));
+  });
+  assert_eq!((part_writes, win_writes), (512, 512));
+  assert_eq!(
+    (unique_backend_reads, unique_overlay_writes),
+    (1_053, 1_055)
+  );
+
+  let db = <Runtime as polkadot_sdk::frame_system::Config>::DbWeight::get();
+  let (quarter, _, retained) = first_fixed_screen();
+  let pending_cap = <Runtime as pallet_governance::Config>::MaxPendingEnactmentsPerBlock::get();
+  let phase_room = quarter
+    .checked_sub(
+      &(retained + W::service_pending_enactments(pending_cap) + W::service_epoch_catch_up()),
+    )
+    .unwrap();
+  assert_eq!(phase_room, Weight::from_parts(134_738_213_436, 1_014_408));
+
+  // Two per-voter maps DB alone (512+512 reads and writes) plus observed unique DB ops.
+  let two_maps_db_rt = db.reads_writes(1_024, 1_024).ref_time();
+  assert_eq!(two_maps_db_rt, 128_000_000_000);
+  let observed_unique_db_rt = db
+    .reads_writes(
+      u64::try_from(unique_backend_reads).unwrap(),
+      u64::try_from(unique_overlay_writes).unwrap(),
+    )
+    .ref_time();
+  assert_eq!(observed_unique_db_rt, 131_825_000_000);
+  // Remaining RefTime below phase_room after observed unique DB alone is too small for CPU + context.
+  let remaining_after_db_only = phase_room.ref_time().saturating_sub(observed_unique_db_rt);
+  assert_eq!(remaining_after_db_only, 2_913_213_436);
+  assert!(compact_proof_bytes > 0 && compact_proof_bytes < raw_proof_bytes);
+
+  // MaxEncodedLen ProofSize structural floor for 512 WinningVoteWindows keys alone:
+  // even pure trie-depth overhead (512 * 2,475 = 1,267,200 B) exceeds phase_room (1,014,408 B).
+  let win_added = bounded_storage_proof_addition(b"Governance", b"WinningVoteWindows", 128, false);
+  let part_added =
+    bounded_storage_proof_addition(b"Governance", b"ParticipationTotalsByAccount", 84, false);
+  let votes_added =
+    bounded_storage_proof_addition(b"Governance", b"ProposalVotesByItem", 179_254, false);
+  assert_eq!(
+    (win_added, part_added, votes_added),
+    (2_603, 2_559, 181_729)
+  );
+  assert!(512 * win_added > phase_room.proof_size());
+  assert!(512 * 2_475 > phase_room.proof_size());
+  assert!(512 * (win_added + part_added) + 2 * votes_added > quarter.proof_size());
+
+  println!(
+    "TWO_VISIT_FULL_ELECTORATE source={source} partWrites={part_writes} winWrites={win_writes} uniqueBackendReads={unique_backend_reads} uniqueOverlayWrites={unique_overlay_writes} observedUniqueDbRt={observed_unique_db_rt} phaseRoomRt={} remAfterDbOnly={remaining_after_db_only} returnedWeight={returned_weight:?} melWin512={} melBothMapsPlusVotes={} rawTrieProofB={raw_proof_bytes} compactTrieProofB={compact_proof_bytes}",
+    phase_room.ref_time(),
+    512 * win_added,
+    512 * (win_added + part_added) + 2 * votes_added,
+  );
+}
