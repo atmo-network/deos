@@ -779,3 +779,265 @@ fn two_visit_full_electorate_maturity_exceeds_quarter_by_db_and_proof_structure(
     512 * (win_added + part_added) + 2 * votes_added,
   );
 }
+
+#[test]
+fn free_retry_slot_does_not_prevent_pending_full_or_expiry_arrival_late_rollback() {
+  use crate::tests::governance_integration_tests::ordinary_expiry::{initialize, intent_calls};
+  use pallet_governance::{
+    ActiveProposals, Event as GovEvent, ExpiryArrivalReservations, FinalizedProposalTouch,
+    ProposalCadenceMode, ProposalPayloadKind, ProposalPendingEnactmentAt, ProposalVoteKind,
+  };
+  use polkadot_sdk::sp_runtime::{FixedU128, traits::Dispatchable};
+
+  // 1) Prepared parent pair with identical approved proposal and completely empty forward retry
+  // buckets (source+1..=source+4): PendingEnactments=127 resolves on source, whereas
+  // PendingEnactments=128 (unmatured future entries, matching
+  // approval_rolls_back_when_global_pending_destination_is_full and assurance .87) and exhausted
+  // ExpiryArrivalReservations BOTH roll back late and defer into free source+1.
+  let run_prepared = |pending_fill: u32, exhaust_expiry_arrivals: bool| {
+    let mut ext = TestExternalities::new(reference_genesis_storage(&[]));
+    ext.state_version = crate::VERSION.state_version();
+    ext.execute_with(|| {
+      let alice = Sr25519Keyring::Alice.to_account_id();
+      let bob = Sr25519Keyring::Bob.to_account_id();
+      initialize(1);
+      assert_ok!(Staking::stake(
+        RuntimeOrigin::signed(alice.clone()),
+        DOMAIN,
+        1000
+      ));
+      assert_ok!(Balances::transfer_keep_alive(
+        RuntimeOrigin::signed(alice.clone()),
+        bob.clone().into(),
+        10 * crate::EXISTENTIAL_DEPOSIT,
+      ));
+      assert_ok!(crate::Assets::transfer(
+        RuntimeOrigin::signed(alice.clone()),
+        DOMAIN,
+        bob.clone().into(),
+        1100,
+      ));
+      assert_ok!(Staking::stake(
+        RuntimeOrigin::signed(bob.clone()),
+        DOMAIN,
+        1000
+      ));
+      let duration = ProposalLeadInPeriod::get() + ProposalVotingPeriod::get();
+      let source = 200_005u32;
+      System::set_block_number(source - duration);
+      submit(&alice, 10);
+      assert_eq!(
+        Governance::proposal_scheduled_maturity_epoch(DOMAIN, 10),
+        Some(source)
+      );
+      System::set_block_number(source - ProposalVotingPeriod::get() + 1);
+      assert_ok!(Governance::cast_vote(
+        RuntimeOrigin::signed(bob.clone()),
+        DOMAIN,
+        10,
+        ProposalVoteKind::Aye,
+      ));
+
+      let future_due = source + 10_000;
+      let members: Vec<_> = (0..pending_fill)
+        .map(|i| {
+          ProposalPendingEnactmentAt::<Runtime>::insert(DOMAIN, 9_000 + i, future_due);
+          FinalizedProposalTouch {
+            domain: DOMAIN,
+            item_id: 9_000 + i,
+          }
+        })
+        .collect();
+      PendingEnactments::<Runtime>::put(BoundedVec::try_from(members).unwrap());
+      for offset in 1..=4u32 {
+        assert!(ProposalMaturityBuckets::<Runtime>::get(source + offset).is_empty());
+      }
+      if exhaust_expiry_arrivals {
+        let cap = <Runtime as pallet_governance::Config>::MaxExpiringAccountsPerBlock::get();
+        ExpiryArrivalReservations::<Runtime>::put((source, cap));
+      }
+
+      LastProcessedEpoch::<Runtime>::put(source - 1);
+      CurrentEpochServicePhase::<Runtime>::put(EpochServicePhase::Maturing);
+      System::set_block_number(source);
+      System::reset_events();
+      let _ = <Governance as Hooks<crate::BlockNumber>>::on_initialize(source);
+      (
+        Governance::finalized_proposal_outcome(DOMAIN, 10).is_some(),
+        ActiveProposals::<Runtime>::contains_key(DOMAIN, 10),
+        Governance::proposal_scheduled_maturity_epoch(DOMAIN, 10),
+        Staking::governance_participation_coefficient(DOMAIN, &bob),
+        System::events().iter().any(|r| {
+          matches!(
+            r.event,
+            RuntimeEvent::Governance(GovEvent::ProposalAutoFinalizationDeferred {
+              domain: DOMAIN,
+              item_id: 10,
+              rescheduled: true,
+              ..
+            })
+          )
+        }),
+      )
+    })
+  };
+
+  assert_eq!(
+    run_prepared(127, false),
+    (
+      true,
+      false,
+      None,
+      Some(FixedU128::from_rational(1u128, 12u128)),
+      false
+    )
+  );
+  assert_eq!(
+    run_prepared(128, false),
+    (
+      false,
+      true,
+      Some(200_006),
+      Some(FixedU128::from_inner(0)),
+      true
+    )
+  );
+  assert_eq!(
+    run_prepared(0, true),
+    (
+      false,
+      true,
+      Some(200_006),
+      Some(FixedU128::from_inner(0)),
+      true
+    )
+  );
+
+  // 2) Signed reachability from fresh genesis (separate from prepared parent): 128 ordinary signed
+  // Intent proposals fill PendingEnactments to 128/128 well within ProposalEnactmentDelay (43,200),
+  // causing the 129th signed approved proposal to roll back late despite empty forward retry slots.
+  let mut ext = TestExternalities::new(reference_genesis_storage(&[]));
+  ext.state_version = crate::VERSION.state_version();
+  ext.execute_with(|| {
+    let alice = Sr25519Keyring::Alice.to_account_id();
+    initialize(1);
+    assert_ok!(Staking::stake(
+      RuntimeOrigin::signed(alice.clone()),
+      DOMAIN,
+      1000
+    ));
+    let mut authors = vec![alice.clone()];
+    for i in 0..10usize {
+      let mut raw = [0u8; 32];
+      raw[..20].copy_from_slice(b"deos/reg/pendfull///");
+      raw[24..].copy_from_slice(&(i as u64).to_le_bytes());
+      let peer = crate::AccountId::from(raw);
+      assert_ok!(Balances::transfer_keep_alive(
+        RuntimeOrigin::signed(alice.clone()),
+        peer.clone().into(),
+        250 * crate::EXISTENTIAL_DEPOSIT,
+      ));
+      assert_ok!(crate::Assets::transfer(
+        RuntimeOrigin::signed(alice.clone()),
+        DOMAIN,
+        peer.clone().into(),
+        1100,
+      ));
+      assert_ok!(Staking::stake(
+        RuntimeOrigin::signed(peer.clone()),
+        DOMAIN,
+        1000
+      ));
+      authors.push(peer);
+    }
+    let duration = ProposalLeadInPeriod::get() + ProposalVotingPeriod::get();
+    let (shared_hash, [shared_note, shared_witness, _]) = intent_calls(1);
+    assert_ok!(shared_note.dispatch(RuntimeOrigin::signed(alice.clone())));
+    let base = 200_000u32;
+    LastProcessedEpoch::<Runtime>::put(base);
+    CurrentEpochServicePhase::<Runtime>::put(EpochServicePhase::Maturing);
+
+    let mut clock = base;
+    for wave in 0..2u32 {
+      let wave_base = base + wave * 700;
+      let start_k = wave * 64;
+      for k in start_k..(start_k + 64) {
+        let id = k + 1;
+        let due = wave_base + (k - start_k + 1) * 10;
+        let author = &authors[(k as usize) % authors.len()];
+        System::set_block_number(due - duration);
+        let _ = shared_witness
+          .clone()
+          .dispatch(RuntimeOrigin::signed(author.clone()));
+        assert_ok!(Governance::submit_signed_proposal(
+          RuntimeOrigin::signed(author.clone()),
+          DOMAIN,
+          id,
+          ProposalCadenceMode::Ordinary,
+          ProposalPayloadKind::Intent,
+          shared_hash,
+        ));
+        System::set_block_number(due - ProposalVotingPeriod::get() + 1);
+        assert_ok!(Governance::cast_vote(
+          RuntimeOrigin::signed(alice.clone()),
+          DOMAIN,
+          id,
+          ProposalVoteKind::Aye,
+        ));
+      }
+      let target_pending = ((wave + 1) * 64) as usize;
+      let wave_limit = wave_base + 900;
+      while PendingEnactments::<Runtime>::decode_len().unwrap_or(0) < target_pending
+        && clock < wave_limit
+      {
+        clock += 1;
+        System::set_block_number(clock);
+        let _ = <Governance as Hooks<crate::BlockNumber>>::on_initialize(clock);
+      }
+      assert_eq!(
+        PendingEnactments::<Runtime>::decode_len(),
+        Some(target_pending)
+      );
+    }
+    assert_eq!(PendingEnactments::<Runtime>::decode_len(), Some(128));
+    assert!(ActiveProposals::<Runtime>::iter().next().is_none());
+
+    let due_129 = clock + 10; // strictly ahead of clock and LastProcessedEpoch, << 43,200 delay
+    System::set_block_number(due_129 - duration);
+    let _ = shared_witness
+      .clone()
+      .dispatch(RuntimeOrigin::signed(authors[0].clone()));
+    assert_ok!(Governance::submit_signed_proposal(
+      RuntimeOrigin::signed(authors[0].clone()),
+      DOMAIN,
+      129,
+      ProposalCadenceMode::Ordinary,
+      ProposalPayloadKind::Intent,
+      shared_hash,
+    ));
+    System::set_block_number(due_129 - ProposalVotingPeriod::get() + 1);
+    assert_ok!(Governance::cast_vote(
+      RuntimeOrigin::signed(alice.clone()),
+      DOMAIN,
+      129,
+      ProposalVoteKind::Aye,
+    ));
+    for offset in 1..=4u32 {
+      assert!(ProposalMaturityBuckets::<Runtime>::get(due_129 + offset).is_empty());
+    }
+    let due_limit = due_129 + 300;
+    while Governance::proposal_scheduled_maturity_epoch(DOMAIN, 129) == Some(due_129)
+      && clock < due_limit
+    {
+      clock += 1;
+      System::set_block_number(clock);
+      let _ = <Governance as Hooks<crate::BlockNumber>>::on_initialize(clock);
+    }
+    assert!(ActiveProposals::<Runtime>::contains_key(DOMAIN, 129));
+    assert!(Governance::finalized_proposal_outcome(DOMAIN, 129).is_none());
+    assert_eq!(
+      Governance::proposal_scheduled_maturity_epoch(DOMAIN, 129),
+      Some(due_129 + 1)
+    );
+  });
+}
