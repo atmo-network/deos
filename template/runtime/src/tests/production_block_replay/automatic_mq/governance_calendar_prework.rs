@@ -1384,3 +1384,55 @@ fn admin_512_expiry_bucket_and_stock_vs_128_service_weight_coupling() {
     );
   });
 }
+
+#[test]
+fn stock_admin_record_winning_vote_lacks_target_epoch_guard_and_shifts_rolling_window_on_delay() {
+  use crate::tests::governance_integration_tests::ordinary_expiry::initialize;
+  use pallet_governance::{ParticipationTotalsByAccount, WinningVoteWindows};
+
+  let mut ext = TestExternalities::new(reference_genesis_storage(&[]));
+  ext.state_version = crate::VERSION.state_version();
+  ext.execute_with(|| {
+    initialize(1);
+    let alice = Sr25519Keyring::Alice.to_account_id();
+    let bob = Sr25519Keyring::Bob.to_account_id();
+    let charlie = Sr25519Keyring::Charlie.to_account_id();
+
+    // Stock 0.7.29 has no target-epoch admission guard on record_winning_vote:
+    // in strictly monotonic block order, 1-account Root records write directly into:
+    // - ExpiryBuckets[200_005] (%5==0 maturity lane, called at 200_002),
+    // - ExpiryBuckets[200_006] (%5==1 idle lane, called at 200_003),
+    // - ExpiryBuckets[200_007] (%5==2 admin lane, called at 200_004: +2-block retry vs 200_002),
+    // - ExpiryBuckets[200_009] (%5==4 idle lane, called at 200_006).
+    let dave = Sr25519Keyring::Dave.to_account_id();
+    for (record_block, due_epoch, item_id, who) in [
+      (200_002u32, 200_005u32, 85_001u32, alice.clone()),
+      (200_003u32, 200_006u32, 85_002u32, bob.clone()),
+      (200_004u32, 200_007u32, 85_004u32, dave.clone()),
+      (200_006u32, 200_009u32, 85_003u32, charlie.clone()),
+    ] {
+      System::set_block_number(record_block);
+      assert_ok!(Governance::record_winning_vote(
+        RuntimeOrigin::root(),
+        DOMAIN,
+        item_id,
+        who,
+      ));
+      assert_eq!(ExpiryBuckets::<Runtime>::get(due_epoch).len(), 1);
+    }
+
+    // Retrying a Root record 2 blocks later (200_002 -> 200_004) gives identical lifetime GovXP counters
+    // (ParticipationTotalsByAccount) but shifts the 3-block rolling WinningVoteWindows window
+    // from [200_002..=200_004] to [200_004..=200_006] (expiry 200_005 -> 200_007).
+    let alice_win = WinningVoteWindows::<Runtime>::get(DOMAIN, &alice).unwrap();
+    let dave_win = WinningVoteWindows::<Runtime>::get(DOMAIN, &dave).unwrap();
+    assert_eq!(
+      (alice_win.last_epoch, dave_win.last_epoch),
+      (200_002, 200_004)
+    );
+    assert_eq!(
+      ParticipationTotalsByAccount::<Runtime>::get(DOMAIN, &alice).winning_participations,
+      ParticipationTotalsByAccount::<Runtime>::get(DOMAIN, &dave).winning_participations
+    );
+  });
+}
