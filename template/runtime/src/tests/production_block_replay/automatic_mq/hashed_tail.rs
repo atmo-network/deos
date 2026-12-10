@@ -178,7 +178,40 @@ fn deferred_dmp_links_do_not_change_delivered_messages() {
     let actual = ext.execute_with(|| apply_context(call));
     ext.commit_all().unwrap();
     let ns = start.elapsed().as_nanos();
-    assert_eq!(&actual, end);
+    if &actual != end {
+      let to_hex = |b: &[u8]| {
+        format!(
+          "{}",
+          polkadot_sdk::sp_core::hexdisplay::HexDisplay::from(&b)
+        )
+      };
+      let mut ext_ref = TestExternalities::from_raw_snapshot(s.clone(), *root, StateVersion::V1);
+      let ref_root = ext_ref.execute_with(|| apply_context(xt.clone()));
+      ext_ref.commit_all().unwrap();
+      let top_actual = ext.execute_with(current_top_storage).top;
+      let top_ref = ext_ref.execute_with(current_top_storage).top;
+      let mut diff_keys = Vec::new();
+      for (k, v) in &top_actual {
+        if top_ref.get(k) != Some(v) {
+          let rv = top_ref.get(k);
+          let byte_diffs = rv.map(|r| r.iter().zip(v.iter()).filter(|(a, b)| a != b).count());
+          diff_keys.push((to_hex(k), v.len(), rv.map(|r| r.len()), byte_diffs));
+        }
+      }
+      for k in top_ref.keys() {
+        if !top_actual.contains_key(k) {
+          diff_keys.push((to_hex(k), 0, Some(top_ref[k].len()), None));
+        }
+      }
+      panic!(
+        "hashed_tail replay root mismatch: i={i} arm={arm} actual={} end={} ref_retry={} ref_eq_end={} ref_eq_actual={} diff_keys={diff_keys:?}",
+        to_hex(&actual),
+        to_hex(end),
+        to_hex(&ref_root),
+        &ref_root == end,
+        ref_root == actual,
+      );
+    }
     if i >= 2 {
       println!("DMP_NATIVE hashes={n} apply_root_memory_commit_ns={ns}");
     }
