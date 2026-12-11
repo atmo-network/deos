@@ -195,6 +195,7 @@ thread_local! {
   static USER_CAPACITY_AUTHORITY: RefCell<Option<crate::AdmissionCertificateAuthority>> = const { RefCell::new(None) };
   static FINANCIAL_RETURN_BACKING: RefCell<TestFinancialReturnBacking> =
     RefCell::new(TestFinancialReturnBacking::Unavailable);
+  static DECLARATIVE_LIFECYCLE_GATE: core::cell::Cell<bool> = const { core::cell::Cell::new(true) };
   static TASK_EFFECT_ACTUAL_WEIGHT_OVERRIDE: RefCell<Option<polkadot_sdk::sp_weights::Weight>> =
     RefCell::new(None);
   static MISSING_TASK_EFFECT_ACTUAL_WEIGHT: RefCell<bool> = RefCell::new(false);
@@ -317,6 +318,7 @@ pub fn reset_mock_adapters() {
   });
   USER_CAPACITY_AUTHORITY.with(|v| *v.borrow_mut() = None);
   FINANCIAL_RETURN_BACKING.with(|v| *v.borrow_mut() = TestFinancialReturnBacking::Unavailable);
+  DECLARATIVE_LIFECYCLE_GATE.with(|v| v.set(true));
   TASK_EFFECT_ACTUAL_WEIGHT_OVERRIDE.with(|v| *v.borrow_mut() = None);
   MISSING_TASK_EFFECT_ACTUAL_WEIGHT.with(|v| *v.borrow_mut() = false);
   FEE_COLLECTIONS.with(|v| v.borrow_mut().clear());
@@ -407,6 +409,20 @@ impl FeeCollector<AccountId, TestAsset, Balance> for MockFeeCollector {
 pub struct MockAssetOps;
 
 pub struct MockFinancialWaitBacking;
+
+/// Switchable opt-in declarative lifecycle gate. Enabled for tests so the new surface is reachable;
+/// `set_declarative_lifecycle_gate(false)` reproduces the refusing default host.
+pub struct MockDeclarativeLifecycleGate;
+
+impl crate::DeclarativeLifecycleGate for MockDeclarativeLifecycleGate {
+  fn enabled() -> bool {
+    DECLARATIVE_LIFECYCLE_GATE.with(|v| v.get())
+  }
+}
+
+pub fn set_declarative_lifecycle_gate(enabled: bool) {
+  DECLARATIVE_LIFECYCLE_GATE.with(|v| v.set(enabled));
+}
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum TestFinancialReturnBacking {
@@ -2152,6 +2168,7 @@ impl pallet_deos_actors::Config for Test {
   type FeeSink = TestFeeSink;
   type FeeCollector = MockFeeCollector;
   type FinancialWaitBacking = MockFinancialWaitBacking;
+  type DeclarativeLifecycleGate = MockDeclarativeLifecycleGate;
   type MaxConsecutiveFailures = TestMaxConsecutiveFailures;
   type MaxRetryAttempts = ConstU32<10>;
   type MinUserBalance = TestMinUserBalance;

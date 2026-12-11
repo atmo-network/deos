@@ -736,6 +736,7 @@ impl pallet_deos_actors::Config for Runtime {
   type FeeSink = FeeSink;
   type FeeCollector = NativeFeeCollector;
   type FinancialWaitBacking = ();
+  type DeclarativeLifecycleGate = ();
   type MaxConsecutiveFailures = ConstU32<2>;
   type MaxRetryAttempts = ConstU32<10>;
   type MinUserBalance = ConstU128<10>;

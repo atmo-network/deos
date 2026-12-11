@@ -12769,6 +12769,7 @@ fn actor_storage_schema_is_explicit() {
       ("OwnerSlotBitmaps", false, true),
       ("SovereignIndex", true, true),
       ("ActiveActorLimit", false, false),
+      ("ActorDeclarativeLifecycles", true, true),
       ("UserCreationEnabled", false, false),
       ("GlobalCircuitBreaker", false, false),
       ("IdleStarvationState", false, false),

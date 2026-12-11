@@ -3380,6 +3380,7 @@ impl pallet_deos_actors::Config for Runtime {
   type FeeSink = ActorFeeRecipient;
   type FeeCollector = TmctolFeeCollector;
   type FinancialWaitBacking = ();
+  type DeclarativeLifecycleGate = ();
   type GenesisSystemActors = TmctolGenesisSystemActors;
   type SystemActorContractValidator = DeosSystemActorContractValidator;
   type GlobalBreakerOrigin = EnsureRoot<AccountId>;

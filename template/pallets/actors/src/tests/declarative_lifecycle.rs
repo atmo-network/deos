@@ -459,3 +459,244 @@ fn logical_cycle_counting_and_irreversible_closing_service_invariants() {
   let decoded = DeclarativeLifecycleState::<u128, u32>::decode(&mut &encoded[..]).expect("decodes");
   assert_eq!(decoded, state);
 }
+
+// --- Host gate, sidecar storage and try_state ownership ---
+
+use super::*;
+
+fn declarative_state(
+  policy: DeclarativeLifecyclePolicy<Balance>,
+  close_backing: Balance,
+) -> crate::DeclarativeLifecycleStateOf<Test> {
+  crate::DeclarativeLifecycleState::<Balance, frame::prelude::BlockNumberFor<Test>>::new(
+    policy,
+    close_backing,
+    0,
+  )
+}
+
+fn fixture_storage_root() -> Vec<u8> {
+  polkadot_sdk::sp_io::storage::root(polkadot_sdk::sp_runtime::StateVersion::V1)
+}
+
+#[test]
+fn declarative_gate_refuses_sidecar_before_any_mutation() {
+  new_test_ext().execute_with(|| {
+    let actor_id = create_user_with(
+      ALICE,
+      Mutability::Mutable,
+      manual_schedule(),
+      None,
+      inert_contract_steps(),
+    );
+    let before = fixture_storage_root();
+    set_declarative_lifecycle_gate(false);
+
+    assert_noop!(
+      Actors::put_declarative_lifecycle_state(
+        actor_id,
+        declarative_state(DeclarativeLifecyclePolicy::default(), 0)
+      ),
+      Error::<Test>::DeclarativeLifecycleUnavailable
+    );
+    assert_eq!(
+      fixture_storage_root(),
+      before,
+      "refused declarative write must not mutate any storage"
+    );
+    assert_eq!(Actors::actor_declarative_lifecycle(actor_id), None);
+
+    // Removal refuses symmetrically, so a disabled host cannot silently drop qualified state.
+    set_declarative_lifecycle_gate(true);
+    assert_ok!(Actors::put_declarative_lifecycle_state(
+      actor_id,
+      declarative_state(DeclarativeLifecyclePolicy::default(), 0)
+    ));
+    set_declarative_lifecycle_gate(false);
+    assert_noop!(
+      Actors::remove_declarative_lifecycle_state(actor_id),
+      Error::<Test>::DeclarativeLifecycleUnavailable
+    );
+    assert!(
+      Actors::actor_declarative_lifecycle(actor_id).is_some(),
+      "refused removal must retain the sidecar"
+    );
+  });
+}
+
+#[test]
+fn declarative_sidecar_round_trips_on_admitted_mutable_user_and_removes_cleanly() {
+  new_test_ext().execute_with(|| {
+    let actor_id = create_user_with(
+      ALICE,
+      Mutability::Mutable,
+      manual_schedule(),
+      None,
+      inert_contract_steps(),
+    );
+    // The common path owns no companion key at all.
+    assert_eq!(Actors::actor_declarative_lifecycle(actor_id), None);
+
+    let policy = DeclarativeLifecyclePolicy {
+      funding_threshold: Some(500),
+      max_cycles: Some(3),
+    };
+    let state = declarative_state(policy, 250);
+    assert_ok!(Actors::put_declarative_lifecycle_state(actor_id, state));
+    assert_eq!(Actors::actor_declarative_lifecycle(actor_id), Some(state));
+
+    assert_ok!(Actors::remove_declarative_lifecycle_state(actor_id));
+    assert_eq!(Actors::actor_declarative_lifecycle(actor_id), None);
+  });
+}
+
+#[test]
+fn declarative_sidecar_refuses_system_and_immutable_owners() {
+  new_test_ext().execute_with(|| {
+    let system_id = create_system_with(CHARLIE, manual_schedule(), None, inert_contract_steps());
+    assert_noop!(
+      Actors::put_declarative_lifecycle_state(
+        system_id,
+        declarative_state(DeclarativeLifecyclePolicy::default(), 0)
+      ),
+      Error::<Test>::DeclarativeLifecycleInvariant
+    );
+    assert_eq!(Actors::actor_declarative_lifecycle(system_id), None);
+
+    let immutable_id = create_user_with(
+      BOB,
+      Mutability::Immutable,
+      manual_schedule(),
+      None,
+      inert_contract_steps(),
+    );
+    assert_noop!(
+      Actors::put_declarative_lifecycle_state(
+        immutable_id,
+        declarative_state(DeclarativeLifecyclePolicy::default(), 0)
+      ),
+      Error::<Test>::DeclarativeLifecycleInvariant
+    );
+    assert_eq!(Actors::actor_declarative_lifecycle(immutable_id), None);
+
+    // An unknown Actor owns no declarative authority either.
+    assert_noop!(
+      Actors::put_declarative_lifecycle_state(
+        9_999,
+        declarative_state(DeclarativeLifecyclePolicy::default(), 0)
+      ),
+      Error::<Test>::DeclarativeLifecycleInvariant
+    );
+  });
+}
+
+#[test]
+fn declarative_sidecar_refuses_overlapping_lifecycle_authority() {
+  new_test_ext().execute_with(|| {
+    let actor_id = create_user_with(
+      ALICE,
+      Mutability::Mutable,
+      manual_schedule(),
+      None,
+      inert_contract_steps(),
+    );
+    let before = fixture_storage_root();
+
+    // A committed Closing intent releases the whole Cycle reservation; carrying both is refused.
+    let mut closing_with_reservation = declarative_state(DeclarativeLifecyclePolicy::default(), 0);
+    closing_with_reservation.cycle_fee_reservation = 100;
+    closing_with_reservation.closing_intent = Some(DeclarativeTerminalReason::OwnerInitiated);
+    assert_noop!(
+      Actors::put_declarative_lifecycle_state(actor_id, closing_with_reservation),
+      Error::<Test>::DeclarativeLifecycleInvariant
+    );
+
+    // Pre-Opening park retains no Run and therefore no Cycle reservation.
+    let mut parked_with_reservation = declarative_state(DeclarativeLifecyclePolicy::default(), 0);
+    parked_with_reservation.cycle_fee_reservation = 100;
+    parked_with_reservation.parked_generation = Some(1);
+    assert_noop!(
+      Actors::put_declarative_lifecycle_state(actor_id, parked_with_reservation),
+      Error::<Test>::DeclarativeLifecycleInvariant
+    );
+
+    // Park and Closing are mutually exclusive residencies.
+    let mut parked_and_closing = declarative_state(DeclarativeLifecyclePolicy::default(), 0);
+    parked_and_closing.parked_generation = Some(1);
+    parked_and_closing.closing_intent = Some(DeclarativeTerminalReason::WindowExpired);
+    assert_noop!(
+      Actors::put_declarative_lifecycle_state(actor_id, parked_and_closing),
+      Error::<Test>::DeclarativeLifecycleInvariant
+    );
+
+    assert_eq!(
+      fixture_storage_root(),
+      before,
+      "every refused declarative shape must be storage-neutral"
+    );
+    assert_eq!(Actors::actor_declarative_lifecycle(actor_id), None);
+  });
+}
+
+#[cfg(feature = "try-runtime")]
+mod try_state_ownership {
+  use super::*;
+
+  #[test]
+  fn try_state_rejects_sidecar_while_host_gate_refuses_the_profile() {
+    new_test_ext().execute_with(|| {
+      let actor_id = create_user_with(
+        ALICE,
+        Mutability::Mutable,
+        manual_schedule(),
+        None,
+        inert_contract_steps(),
+      );
+      assert_ok!(Actors::do_try_state());
+      set_declarative_lifecycle_gate(false);
+      crate::ActorDeclarativeLifecycles::<Test>::insert(
+        actor_id,
+        declarative_state(DeclarativeLifecyclePolicy::default(), 0),
+      );
+      assert_eq!(
+        Actors::do_try_state(),
+        Err(polkadot_sdk::sp_runtime::TryRuntimeError::Other(
+          "declarative lifecycle sidecar exists while the host gate refuses the profile"
+        ))
+      );
+    });
+  }
+
+  #[test]
+  fn try_state_rejects_sidecar_without_active_mutable_user_owner() {
+    new_test_ext().execute_with(|| {
+      let system_id = create_system_with(CHARLIE, manual_schedule(), None, inert_contract_steps());
+      let user_id = create_user_with(
+        ALICE,
+        Mutability::Mutable,
+        manual_schedule(),
+        None,
+        inert_contract_steps(),
+      );
+      assert_ok!(Actors::do_try_state());
+
+      // A directly planted sidecar bypasses the gate-checked writer, which is exactly what
+      // `try_state` must refuse.
+      crate::ActorDeclarativeLifecycles::<Test>::insert(
+        system_id,
+        declarative_state(DeclarativeLifecyclePolicy::default(), 0),
+      );
+      assert!(Actors::do_try_state().is_err());
+      crate::ActorDeclarativeLifecycles::<Test>::remove(system_id);
+
+      let mut overlapping = declarative_state(DeclarativeLifecyclePolicy::default(), 0);
+      overlapping.cycle_fee_reservation = 7;
+      overlapping.closing_intent = Some(DeclarativeTerminalReason::OwnerInitiated);
+      crate::ActorDeclarativeLifecycles::<Test>::insert(user_id, overlapping);
+      assert!(Actors::do_try_state().is_err());
+      crate::ActorDeclarativeLifecycles::<Test>::remove(user_id);
+
+      assert_ok!(Actors::do_try_state());
+    });
+  }
+}

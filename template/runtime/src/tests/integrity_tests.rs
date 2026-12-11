@@ -511,7 +511,7 @@ fn runtime_typed_storage_key_widths_cover_empty_actor_prefix_proofs() {
       "typed_key_catalogue all_owners={} actor_owners={actor_key_owners} actor_key_maximum={actor_key_maximum} domain=compiled_schema_not_raw_state",
       owners.len(),
     );
-    assert_eq!(owners.len(), 242);
+    assert_eq!(owners.len(), 243);
     assert_eq!(owners["Governance::ExpiryArrivalReservations"], 32);
     assert_eq!(owners["Governance::ProposalMaturityReservedAt"], 32 + 2 * (16 + 4));
     // Denied administration does not remove the SDK per-pool fee key from the schema.

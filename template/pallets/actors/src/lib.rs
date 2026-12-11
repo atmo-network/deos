@@ -80,12 +80,13 @@ pub mod adapters;
 pub use adapters::{
   AddressEventIngress, AdmissionCertificateAuthority, AdmissionCertificateAuthorityProvider,
   AssetOps, BalanceTransitionIngress, BehaviorControlWeightContext,
-  BehaviorServiceInspectionWeightContext, CanonicalObservationState, DexOps, DexSwapOutcome,
-  ExecutionContext, FinancialWaitBackingProvider, FundingAuthority, IngressFailure, LiquidityOps,
-  ObservationProvider, PipelineControlWeightProvider, RetryClass, ScalarObservationState,
-  SovereignAccountDeriver, StakingOps, StepControlExecution, StepControlOutcome, StepControlPhase,
-  StepControlPlacement, StepControlWeightContext, StepControlWeightProvider,
-  SystemActorContractValidator, TaskEffectExecution, TaskEffectWeightProvider, TaskFailure,
+  BehaviorServiceInspectionWeightContext, CanonicalObservationState, DeclarativeLifecycleGate,
+  DexOps, DexSwapOutcome, ExecutionContext, FinancialWaitBackingProvider, FundingAuthority,
+  IngressFailure, LiquidityOps, ObservationProvider, PipelineControlWeightProvider, RetryClass,
+  ScalarObservationState, SovereignAccountDeriver, StakingOps, StepControlExecution,
+  StepControlOutcome, StepControlPhase, StepControlPlacement, StepControlWeightContext,
+  StepControlWeightProvider, SystemActorContractValidator, TaskEffectExecution,
+  TaskEffectWeightProvider, TaskFailure,
 };
 pub use types::{
   ActorStepResourceReservation, AddressEvent, BlockResourceBudget, BlockResourceDomain,
@@ -642,8 +643,8 @@ pub mod pallet {
     contract_steps_bound_is_valid,
   };
   use crate::adapters::{
-    FinancialWaitBackingProvider as _, RetryClass, SovereignAccountDeriver as _,
-    SovereignAccountPolicy, SystemActorContractValidator as _,
+    DeclarativeLifecycleGate as _, FinancialWaitBackingProvider as _, RetryClass,
+    SovereignAccountDeriver as _, SovereignAccountPolicy, SystemActorContractValidator as _,
   };
   use crate::scheduler::{CyclePass, ServiceCutoff};
   use alloc::vec::Vec;
@@ -816,6 +817,9 @@ pub mod pallet {
     type FeeCollector: FeeCollector<Self::AccountId, Self::AssetId, Self::Balance>;
     /// Installation-paid backing for a User's one potentially unpaid AtTime occurrence.
     type FinancialWaitBacking: crate::FinancialWaitBackingProvider<Self::AccountId, Self::Balance>;
+    /// Host capability gate for the opt-in declarative Actor lifecycle profile. `()` refuses, so the
+    /// profile stays unreachable until a host explicitly qualifies its complete envelope.
+    type DeclarativeLifecycleGate: crate::DeclarativeLifecycleGate;
     #[pallet::constant]
     type MaxConsecutiveFailures: Get<u32>;
     #[pallet::constant]
@@ -1269,6 +1273,9 @@ pub mod pallet {
 
   pub type ActorIdentityOf<T> =
     ActorIdentity<<T as frame_system::Config>::AccountId, BlockNumberFor<T>>;
+
+  pub type DeclarativeLifecycleStateOf<T> =
+    DeclarativeLifecycleState<<T as Config>::Balance, BlockNumberFor<T>>;
 
   pub type ActorStateHoldBreakdownOf<T> = ActorStateHoldBreakdown<<T as Config>::Balance>;
   pub type ActorStateHoldRecordOf<T> =
@@ -12438,6 +12445,16 @@ pub mod pallet {
   #[pallet::getter(fn configured_active_actor_limit)]
   pub type ActiveActorLimit<T: Config> = StorageValue<_, u32, ValueQuery>;
 
+  /// Opt-in declarative lifecycle sidecar for one Mutable User Actor.
+  ///
+  /// Absent for every non-declarative User, every System Actor, and every Immutable Actor, so the
+  /// common no-policy path pays no companion read. A present entry requires the host gate and an
+  /// exact Mutable User owner; `do_try_state` refuses every other shape.
+  #[pallet::storage]
+  #[pallet::getter(fn actor_declarative_lifecycle)]
+  pub type ActorDeclarativeLifecycles<T: Config> =
+    StorageMap<_, Blake2_128Concat, ActorId, DeclarativeLifecycleStateOf<T>, OptionQuery>;
+
   /// New User identities fail closed unless the host explicitly admits them.
   #[pallet::storage]
   #[pallet::getter(fn user_creation_enabled)]
@@ -13370,6 +13387,10 @@ pub mod pallet {
     UserIdentityCapacityExceeded,
     AwaitFundingNotAllowedForSystemActor,
     AwaitFundingUnavailable,
+    /// The host has not admitted the opt-in declarative lifecycle profile.
+    DeclarativeLifecycleUnavailable,
+    /// Declarative lifecycle state disagrees with its owner, generation or fee reservation.
+    DeclarativeLifecycleInvariant,
     InvalidCloseWhen,
     BehaviorPolicyUnavailable,
     ImmutableActor,
@@ -17108,6 +17129,98 @@ pub mod pallet {
       }
     }
 
+    /// Rejects every declarative lifecycle path while the host has not admitted the profile.
+    fn ensure_declarative_lifecycle_gate() -> DispatchResult {
+      ensure!(
+        T::DeclarativeLifecycleGate::enabled(),
+        Error::<T>::DeclarativeLifecycleUnavailable
+      );
+      Ok(())
+    }
+
+    /// Canonical declarative invariants shared by admission, update and `try_state`.
+    ///
+    /// A sidecar is valid only for an admitted Active Mutable User Actor, only while the host gate
+    /// is enabled, and only while its Cycle reservation, pre-Opening park and committed Closing
+    /// intent stay disjoint. Every other shape is refused rather than reinterpreted.
+    fn validate_declarative_lifecycle_state(
+      actor_id: ActorId,
+      state: &DeclarativeLifecycleStateOf<T>,
+    ) -> DispatchResult {
+      Self::ensure_declarative_lifecycle_gate()?;
+      let ActorSemanticState::Active(record) =
+        ActorSemanticStates::<T>::get(actor_id).ok_or(Error::<T>::DeclarativeLifecycleInvariant)?
+      else {
+        return Err(Error::<T>::DeclarativeLifecycleInvariant.into());
+      };
+      ensure!(
+        record.identity.actor_class.actor_type() == ActorType::User,
+        Error::<T>::DeclarativeLifecycleInvariant
+      );
+      ensure!(
+        record.identity.mutability == Mutability::Mutable,
+        Error::<T>::DeclarativeLifecycleInvariant
+      );
+      // A committed terminal intent owns the whole Cycle exit: no reservation may survive it.
+      ensure!(
+        state.closing_intent.is_none() || state.cycle_fee_reservation.is_zero(),
+        Error::<T>::DeclarativeLifecycleInvariant
+      );
+      // Pre-Opening park retains no Run and therefore no Cycle reservation.
+      ensure!(
+        state.parked_generation.is_none() || state.cycle_fee_reservation.is_zero(),
+        Error::<T>::DeclarativeLifecycleInvariant
+      );
+      // Park and Closing are mutually exclusive lifecycle residencies.
+      ensure!(
+        state.parked_generation.is_none() || state.closing_intent.is_none(),
+        Error::<T>::DeclarativeLifecycleInvariant
+      );
+      Ok(())
+    }
+
+    /// Gate-checked declarative sidecar write, owned by the host admission/update owner.
+    ///
+    /// The caller MUST run this inside its own committing transaction so a later refusal in the
+    /// same transition rolls the sidecar back with the rest of the Actor. It re-validates the
+    /// complete declarative ownership shape instead of trusting the caller's intent.
+    pub fn put_declarative_lifecycle_state(
+      actor_id: ActorId,
+      state: DeclarativeLifecycleStateOf<T>,
+    ) -> DispatchResult {
+      Self::validate_declarative_lifecycle_state(actor_id, &state)?;
+      ActorDeclarativeLifecycles::<T>::insert(actor_id, state);
+      Ok(())
+    }
+
+    /// Gate-checked declarative sidecar removal; the common path keeps no companion key.
+    pub fn remove_declarative_lifecycle_state(actor_id: ActorId) -> DispatchResult {
+      Self::ensure_declarative_lifecycle_gate()?;
+      ActorDeclarativeLifecycles::<T>::remove(actor_id);
+      Ok(())
+    }
+
+    #[cfg(any(feature = "try-runtime", all(test, feature = "runtime-benchmarks")))]
+    fn do_try_state_declarative_lifecycle() -> Result<(), polkadot_sdk::sp_runtime::TryRuntimeError>
+    {
+      use polkadot_sdk::sp_runtime::TryRuntimeError;
+      let gate = T::DeclarativeLifecycleGate::enabled();
+      for (actor_id, state) in ActorDeclarativeLifecycles::<T>::iter(/* deos-bypass: bounded-iter -- Test/TryRuntime-only companion audit. */)
+      {
+        if !gate {
+          return Err(TryRuntimeError::Other(
+            "declarative lifecycle sidecar exists while the host gate refuses the profile",
+          ));
+        }
+        Self::validate_declarative_lifecycle_state(actor_id, &state).map_err(|_| {
+          TryRuntimeError::Other(
+            "declarative lifecycle sidecar has no Active Mutable User owner or overlaps lifecycle authority",
+          )
+        })?;
+      }
+      Ok(())
+    }
+
     #[cfg(any(feature = "try-runtime", all(test, feature = "runtime-benchmarks")))]
     fn do_try_state_service_ring() -> Result<(), polkadot_sdk::sp_runtime::TryRuntimeError> {
       use alloc::collections::{BTreeMap, BTreeSet};
@@ -18418,6 +18531,7 @@ pub mod pallet {
           }
         }
       }
+      Self::do_try_state_declarative_lifecycle()?;
       Self::do_try_state_service_ring()?;
       Self::do_try_state_deadline_carrier()?;
       let next_id = NextActorId::<T>::get();

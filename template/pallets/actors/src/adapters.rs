@@ -243,6 +243,20 @@ impl<AccountId> FundingAuthority<AccountId> for () {
   }
 }
 
+/// Host capability gate for the opt-in declarative Actor lifecycle profile.
+///
+/// The profile is a host decision, not a pallet default: `()` refuses, so a runtime that has not
+/// explicitly qualified the complete authority, fee and resource envelope cannot reach any
+/// declarative admission, update or storage path. Absence of the gate is never inferred from an
+/// omitted `OnUnfunded`, `close_when` or `ParkedBalance` field.
+pub trait DeclarativeLifecycleGate {
+  fn enabled() -> bool {
+    false
+  }
+}
+
+impl DeclarativeLifecycleGate for () {}
+
 /// Secures disjoint financial work through host-owned installation/producer fee composition.
 /// This is economic backing, independent of current-block Weight admission or state holds.
 pub trait FinancialWaitBackingProvider<AccountId, Balance> {
