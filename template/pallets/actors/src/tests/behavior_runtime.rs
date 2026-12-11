@@ -3774,6 +3774,7 @@ fn behavior_runtime_zero_step_source_authentication_is_read_only() {
               supplied_kind = match kind {
                 crate::ServiceResidenceKind::Live => crate::ServiceResidenceKind::Pending,
                 crate::ServiceResidenceKind::Pending => crate::ServiceResidenceKind::Live,
+                crate::ServiceResidenceKind::Closing => crate::ServiceResidenceKind::Live,
               }
             }
             Mismatch::Identity => supplied_state.identity.cycle_nonce += 1,

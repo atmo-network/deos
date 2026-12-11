@@ -750,7 +750,8 @@ fn runtime_typed_storage_key_widths_cover_empty_actor_prefix_proofs() {
     let hold_bytes =
       pallet_deos_actors::ActorStateHoldRecordOf::<crate::Runtime>::max_encoded_len();
     assert_eq!(identity_bytes, 86);
-    assert_eq!(hold_bytes, 112);
+    // The declarative sidecar adds one Balance component to the retained hold record.
+    assert_eq!(hold_bytes, 128);
     let tail_count = <<crate::Runtime as pallet_deos_actors::Config>::MaxContractSteps
       as polkadot_sdk::frame_support::traits::Get<u32>>::get()
       .saturating_sub(1)
@@ -805,7 +806,9 @@ fn runtime_typed_storage_key_widths_cover_empty_actor_prefix_proofs() {
         finalizer_payload + optional_payload,
       );
       let expected = if user {
-        (438_132, 454_103, 566_437, 299, 11_736, 630)
+        // The declarative sidecar's extra Balance component widens the retained hold record by 16
+        // bytes, which appears once in each Close point-proof input above.
+        (438_148, 454_119, 566_453, 315, 11_752, 630)
       } else {
         (404_900, 420_871, 495_854, 185, 11_622, 297)
       };
@@ -1352,7 +1355,9 @@ fn runtime_typed_storage_key_widths_cover_empty_actor_prefix_proofs() {
       (
         "OwnerSlotBitmaps",
         true,
-        [592_258, 2_790_124, 4_160_209, 7_121_525, 4_416_548, 1_796_762, 2_864_772],
+        // The declarative hold component widens the retained hold record by 16 bytes on the User
+        // class only, which appears once in every composed Close point-proof input.
+        [592_274, 2_790_140, 4_160_225, 7_121_541, 4_416_564, 1_796_778, 2_864_788],
       ),
       (
         "SystemSovereigns",
@@ -1454,7 +1459,11 @@ fn runtime_typed_storage_key_widths_cover_empty_actor_prefix_proofs() {
       );
       assert_eq!(
         (service_union_queries.len(), service_union_payload, service_union),
-        if user { (62, 18_054, 2_238_017) } else { (62, 17_940, 2_072_055) },
+        if user {
+          (62, 18_070, 2_238_033)
+        } else {
+          (62, 17_940, 2_072_055)
+        },
         "{class}: shared Service Close proof inputs need requalification",
       );
       assert!(service_union < service);
@@ -1504,8 +1513,8 @@ fn runtime_typed_storage_key_widths_cover_empty_actor_prefix_proofs() {
           deadline_union_queries.len(),
         );
         let expected_deadline_union = match (user, *branch) {
-          (true, "last member") => (98, 23_841, 3_516_514),
-          (true, _) => (75, 23_196, 2_745_385),
+          (true, "last member") => (98, 23_857, 3_516_530),
+          (true, _) => (75, 23_212, 2_745_401),
           (false, "last member") => (98, 23_727, 3_350_552),
           (false, _) => (75, 23_082, 2_579_423),
         };
@@ -1560,7 +1569,7 @@ fn runtime_typed_storage_key_widths_cover_empty_actor_prefix_proofs() {
           assert!(financial_capable_deadline_union < optional);
         }
       }
-      assert_eq!(ordinary_deadline_maximum, if user { 3_516_514 } else { 3_350_552 });
+      assert_eq!(ordinary_deadline_maximum, if user { 3_516_530 } else { 3_350_552 });
       assert!(ordinary_deadline_maximum < deadline);
       if !user {
         // System pause retains the independent Trigger, without a Service/primary residence.
@@ -1656,17 +1665,17 @@ fn runtime_typed_storage_key_widths_cover_empty_actor_prefix_proofs() {
           parked_queries.len(),
         );
         let (expected_queries, user_payload, user_ordinary, user_union) = match *branch {
-          "retained page" => (109, 25_479, 4_011_848, 4_147_021),
-          "interior page" => (112, 27_668, 4_178_423, 6_079_679),
-          "last source" => (114, 25_579, 4_160_622, 4_314_000),
-          "mixed-source superset" => (116, 27_733, 4_290_144, 6_191_400),
+          "retained page" => (109, 25_495, 4_011_864, 4_147_037),
+          "interior page" => (112, 27_684, 4_178_439, 6_079_695),
+          "last source" => (114, 25_595, 4_160_638, 4_314_016),
+          "mixed-source superset" => (116, 27_749, 4_290_160, 6_191_416),
           _ => unreachable!(),
         };
         assert_eq!(
           (parked_queries.len(), parked_payload, parked_ordinary, parked_union),
-          (expected_queries, user_payload - if user { 0 } else { 114 },
-            user_ordinary - if user { 0 } else { 165_962 },
-            user_union - if user { 0 } else { 165_962 }),
+          (expected_queries, user_payload - if user { 0 } else { 130 },
+            user_ordinary - if user { 0 } else { 165_978 },
+            user_union - if user { 0 } else { 165_978 }),
           "{class} {branch}: shared Parked proof inputs need requalification",
         );
         assert!(parked_union < parked);
@@ -1693,8 +1702,8 @@ fn runtime_typed_storage_key_widths_cover_empty_actor_prefix_proofs() {
         }
       }
       assert_eq!(parked_suffix_inputs.len(), 4);
-      assert_eq!(parked_union_maximum, if user { 6_191_400 } else { 6_025_438 });
-      assert_eq!(parked_financial_capable_maximum, if user { 6_228_418 } else { 0 });
+      assert_eq!(parked_union_maximum, if user { 6_191_416 } else { 6_025_438 });
+      assert_eq!(parked_financial_capable_maximum, if user { 6_228_434 } else { 0 });
       assert!(parked_union_maximum < parked);
       // Optional companions use the same Actor ID across authentication, cancellation and
       // destruction. Their bytes are counted once; every deletion sibling remains reserved.
@@ -1714,7 +1723,7 @@ fn runtime_typed_storage_key_widths_cover_empty_actor_prefix_proofs() {
       );
       assert_eq!(
         (policy_service_queries.len(), policy_service_payload, policy_service),
-        if user { (64, 18_351, 2_313_000) } else { (64, 18_237, 2_147_038) },
+        if user { (64, 18_367, 2_313_016) } else { (64, 18_237, 2_147_038) },
         "{class}: shared policy Service Close proof inputs need requalification",
       );
       assert!(policy_service < optional);
@@ -1735,7 +1744,7 @@ fn runtime_typed_storage_key_widths_cover_empty_actor_prefix_proofs() {
         );
         assert_eq!(
           (policy_service_queries.len(), policy_service_payload, financial_capable_service),
-          (65, 18_351, 2_350_018),
+          (65, 18_367, 2_350_034),
           "{class}: Serving financial-capable Close proof inputs need requalification",
         );
         assert!(policy_service < financial_capable_service && financial_capable_service < optional);
@@ -1759,7 +1768,7 @@ fn runtime_typed_storage_key_widths_cover_empty_actor_prefix_proofs() {
         );
         assert_eq!(
           (shared_service_queries.len(), waiting_payload, waiting_union),
-          (26, 12_700, 977_471),
+          (26, 12_716, 977_487),
           "{class}: shared waiting Service Close proof inputs need requalification",
         );
         assert!(waiting_union < waiting_service);
@@ -1794,13 +1803,13 @@ fn runtime_typed_storage_key_widths_cover_empty_actor_prefix_proofs() {
           );
           assert_eq!(
             (waiting_deadline_queries.len(), waiting_deadline_payload, waiting_deadline_union),
-            if *branch == "last member" { (62, 18_522, 2_279_403) } else { (39, 17_877, 1_508_274) },
+            if *branch == "last member" { (62, 18_538, 2_279_419) } else { (39, 17_893, 1_508_290) },
             "{branch}: shared waiting Deadline Close proof inputs need requalification",
           );
           waiting_deadline_maximum = waiting_deadline_maximum.max(waiting_deadline_union);
         }
         assert_eq!(primary_deadline_inputs.len(), 2);
-        assert_eq!(waiting_deadline_maximum, 2_279_403);
+        assert_eq!(waiting_deadline_maximum, 2_279_419);
         assert!(waiting_deadline_maximum < waiting_deadline);
       }
     }

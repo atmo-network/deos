@@ -12618,6 +12618,7 @@ fn public_reachability_inventory_is_closed_and_canonical() {
     "BehaviorPolicySatisfied",
     "FundingGraceExpired",
     "SchedulerIndexExhausted",
+    "FundingThresholdCrossed",
   ]);
   assert_variant_names::<StepErrorPolicy>(&["AbortCycle", "ContinueNextStep", "RetryLater"]);
   assert_variant_names::<SuspensionReason>(&["FundingUnavailable", "Temporary"]);

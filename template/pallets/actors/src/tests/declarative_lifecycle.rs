@@ -2,7 +2,8 @@ use crate::{
   ActorType, AttemptDisposition, CloseReason, CycleResult, DeclarativeBoundaryDecision,
   DeclarativeBoundaryInput, DeclarativeFundingMonitor, DeclarativeLifecycleError,
   DeclarativeLifecyclePolicy, DeclarativeLifecycleState, DeclarativeTerminalReason, Mutability,
-  OnUnfunded, attempt_disposition_qualifies_for_cycle_limit, compose_declarative_cycle_fee_upper,
+  OnUnfunded, ParkNegativeReason, ServiceResidenceKind,
+  attempt_disposition_qualifies_for_cycle_limit, compose_declarative_cycle_fee_upper,
   cycle_result_qualifies_for_cycle_limit, declarative_preservable_fee_native,
   reduce_declarative_boundary,
 };
@@ -697,6 +698,486 @@ mod try_state_ownership {
       crate::ActorDeclarativeLifecycles::<Test>::remove(user_id);
 
       assert_ok!(Actors::do_try_state());
+    });
+  }
+}
+
+// --- Cohort 3: variant indices, hold accounting, admission/update/close wiring ---
+
+fn hold_breakdown(actor_id: ActorId) -> crate::ActorStateHoldBreakdownOf<Test> {
+  Actors::actor_state_hold(actor_id)
+    .expect("admitted User Actor owns a state hold")
+    .breakdown
+}
+
+fn hold_total(breakdown: &crate::ActorStateHoldBreakdownOf<Test>) -> Balance {
+  breakdown.identity
+    + breakdown.contract_head
+    + breakdown.contract_body
+    + breakdown.detector
+    + breakdown.run
+    + breakdown.declarative_lifecycle
+}
+
+fn declarative_policy() -> DeclarativeLifecyclePolicy<Balance> {
+  DeclarativeLifecyclePolicy {
+    funding_threshold: None,
+    max_cycles: None,
+  }
+}
+
+/// Installs one canonical Live Service membership so a cleanup-only rewrite has a real owner.
+/// This publishes the exact process residence and ring node the scheduler itself would create.
+fn publish_live_service(actor_id: ActorId) {
+  let mut process = Actors::actor_processes(actor_id).expect("fixture Actor owns a process");
+  process.status = crate::ProcessStatus::Serving;
+  process.residence = Some(crate::ProcessResidence::Service(ServiceResidenceKind::Live));
+  let generation = process.generation;
+  crate::ActorProcesses::<Test>::insert(actor_id, process);
+  let now = frame_system::Pallet::<Test>::block_number();
+  let outcome: Result<(), crate::ServiceRingMutationError> =
+    polkadot_sdk::frame_support::storage::with_transaction_unchecked(|| {
+      let result = Actors::insert_service_member(
+        crate::ActorRef {
+          actor_id,
+          generation,
+        },
+        ServiceResidenceKind::Live,
+        now,
+      );
+      match result {
+        Ok(()) => polkadot_sdk::frame_support::storage::TransactionOutcome::Commit(Ok(())),
+        Err(error) => {
+          polkadot_sdk::frame_support::storage::TransactionOutcome::Rollback(Err(error))
+        }
+      }
+    });
+  outcome.expect("fixture installs one Live Service membership");
+}
+
+#[test]
+fn appended_variants_preserve_every_preexisting_scale_index() {
+  use codec::Encode;
+  // Service residence: Live/Pending keep 0/1; Closing is appended.
+  assert_eq!(ServiceResidenceKind::Live.encode(), vec![0]);
+  assert_eq!(ServiceResidenceKind::Pending.encode(), vec![1]);
+  assert_eq!(ServiceResidenceKind::Closing.encode(), vec![2]);
+  assert!(!ServiceResidenceKind::Live.is_cleanup_only());
+  assert!(!ServiceResidenceKind::Pending.is_cleanup_only());
+  assert!(ServiceResidenceKind::Closing.is_cleanup_only());
+
+  // Park reason: the stock negative check keeps 0; the declarative reason is appended.
+  assert_eq!(
+    ParkNegativeReason::ParkedBalanceBelowThreshold.encode(),
+    vec![0]
+  );
+  assert_eq!(
+    ParkNegativeReason::OpeningFundingInsufficient.encode(),
+    vec![1]
+  );
+
+  // Close reasons 0..=10 keep their exact indices; the declarative terminal is appended at 11.
+  let stock = [
+    CloseReason::OwnerInitiated,
+    CloseReason::CycleAdmissionInsufficient,
+    CloseReason::TriggerAdmissionInsufficient,
+    CloseReason::ConsecutiveFailures,
+    CloseReason::WindowExpired,
+    CloseReason::CycleNonceExhausted,
+    CloseReason::AutoCloseNonceReached,
+    CloseReason::RetryAttemptsExhausted,
+    CloseReason::BehaviorPolicySatisfied,
+    CloseReason::FundingGraceExpired,
+    CloseReason::SchedulerIndexExhausted,
+  ];
+  for (index, reason) in stock.into_iter().enumerate() {
+    assert_eq!(reason.encode(), vec![index as u8], "{reason:?}");
+  }
+  assert_eq!(CloseReason::FundingThresholdCrossed.encode(), vec![11]);
+
+  // Every index still fits one byte, so no MEL or key-width growth follows from appending.
+  assert_eq!(
+    <ServiceResidenceKind as codec::MaxEncodedLen>::max_encoded_len(),
+    1
+  );
+  assert_eq!(
+    <ParkNegativeReason as codec::MaxEncodedLen>::max_encoded_len(),
+    1
+  );
+  assert_eq!(<CloseReason as codec::MaxEncodedLen>::max_encoded_len(), 1);
+
+  // Declarative termininals map onto the canonical close reasons without inventing new ones.
+  assert_eq!(
+    DeclarativeTerminalReason::FundingThresholdCrossed.close_reason(),
+    CloseReason::FundingThresholdCrossed
+  );
+  assert_eq!(
+    DeclarativeTerminalReason::WindowExpired.close_reason(),
+    CloseReason::WindowExpired
+  );
+  assert_eq!(
+    DeclarativeTerminalReason::OwnerInitiated.close_reason(),
+    CloseReason::OwnerInitiated
+  );
+  assert_eq!(
+    DeclarativeTerminalReason::AutoCloseNonceReached.close_reason(),
+    CloseReason::AutoCloseNonceReached
+  );
+  assert_eq!(
+    DeclarativeTerminalReason::Safety(CloseReason::ConsecutiveFailures).close_reason(),
+    CloseReason::ConsecutiveFailures
+  );
+}
+
+#[test]
+fn common_path_owns_no_sidecar_and_holds_no_declarative_component() {
+  new_test_ext().execute_with(|| {
+    let actor_id = create_user_with(
+      ALICE,
+      Mutability::Mutable,
+      manual_schedule(),
+      None,
+      inert_contract_steps(),
+    );
+    assert_eq!(Actors::actor_declarative_lifecycle(actor_id), None);
+    assert_eq!(hold_breakdown(actor_id).declarative_lifecycle, 0);
+  });
+}
+
+#[test]
+fn admission_owner_prices_the_sidecar_and_clears_it_exactly_once() {
+  new_test_ext().execute_with(|| {
+    let actor_id = create_user_with(
+      ALICE,
+      Mutability::Mutable,
+      manual_schedule(),
+      None,
+      inert_contract_steps(),
+    );
+    let before = hold_total(&hold_breakdown(actor_id));
+
+    assert_ok!(Actors::set_declarative_lifecycle(
+      actor_id,
+      250,
+      declarative_policy()
+    ));
+    let admitted = hold_breakdown(actor_id);
+    assert!(
+      admitted.declarative_lifecycle > 0,
+      "retained sidecar bytes must be backed by their own hold component"
+    );
+    assert_eq!(
+      hold_total(&admitted),
+      before + admitted.declarative_lifecycle,
+      "the hold delta is exactly the declarative component"
+    );
+    assert_eq!(
+      Actors::actor_declarative_lifecycle(actor_id),
+      Some(declarative_state(declarative_policy(), 250))
+    );
+
+    // Updating the policy in place keeps one component, never a second one.
+    assert_ok!(Actors::set_declarative_lifecycle(
+      actor_id,
+      250,
+      DeclarativeLifecyclePolicy {
+        funding_threshold: Some(500),
+        max_cycles: Some(2),
+      }
+    ));
+    let updated = hold_breakdown(actor_id);
+    assert_eq!(updated, admitted, "policy update reuses the same component");
+    assert_eq!(
+      Actors::actor_declarative_lifecycle(actor_id),
+      Some(declarative_state(
+        DeclarativeLifecyclePolicy {
+          funding_threshold: Some(500),
+          max_cycles: Some(2),
+        },
+        250
+      ))
+    );
+
+    assert_ok!(Actors::clear_declarative_lifecycle(actor_id));
+    assert_eq!(Actors::actor_declarative_lifecycle(actor_id), None);
+    let cleared = hold_breakdown(actor_id);
+    assert_eq!(cleared.declarative_lifecycle, 0);
+    assert_eq!(
+      hold_total(&cleared),
+      before,
+      "removal releases the companion component exactly once"
+    );
+  });
+}
+
+#[test]
+fn declarative_owner_refusal_is_atomic_including_the_hold() {
+  new_test_ext().execute_with(|| {
+    let actor_id = create_user_with(
+      ALICE,
+      Mutability::Mutable,
+      manual_schedule(),
+      None,
+      inert_contract_steps(),
+    );
+    let before = fixture_storage_root();
+    set_declarative_lifecycle_gate(false);
+
+    assert_noop!(
+      Actors::set_declarative_lifecycle(actor_id, 250, declarative_policy()),
+      Error::<Test>::DeclarativeLifecycleUnavailable
+    );
+    assert_noop!(
+      Actors::enter_declarative_closing(actor_id, DeclarativeTerminalReason::OwnerInitiated),
+      Error::<Test>::DeclarativeLifecycleUnavailable
+    );
+    assert_eq!(
+      fixture_storage_root(),
+      before,
+      "refusals are storage-neutral"
+    );
+    assert_eq!(Actors::actor_declarative_lifecycle(actor_id), None);
+    set_declarative_lifecycle_gate(true);
+
+    // A System Actor can never own the profile, and the refusal keeps the hold untouched.
+    let system_id = create_system_with(CHARLIE, manual_schedule(), None, inert_contract_steps());
+    let system_before = fixture_storage_root();
+    assert_noop!(
+      Actors::set_declarative_lifecycle(system_id, 0, declarative_policy()),
+      Error::<Test>::DeclarativeLifecycleInvariant
+    );
+    assert_eq!(fixture_storage_root(), system_before);
+  });
+}
+
+#[test]
+fn policy_update_refuses_to_orphan_an_open_cycle_reservation() {
+  new_test_ext().execute_with(|| {
+    let actor_id = create_user_with(
+      ALICE,
+      Mutability::Mutable,
+      manual_schedule(),
+      None,
+      inert_contract_steps(),
+    );
+    let mut reserved = declarative_state(declarative_policy(), 250);
+    reserved.cycle_fee_reservation = 100;
+    crate::ActorDeclarativeLifecycles::<Test>::insert(actor_id, reserved);
+    let before = fixture_storage_root();
+
+    // Replacing the policy while fee backing is still reserved would strand that backing.
+    assert_noop!(
+      Actors::set_declarative_lifecycle(actor_id, 250, declarative_policy()),
+      Error::<Test>::DeclarativeLifecycleInvariant
+    );
+    assert_noop!(
+      Actors::clear_declarative_lifecycle(actor_id),
+      Error::<Test>::DeclarativeLifecycleInvariant
+    );
+    assert_eq!(
+      fixture_storage_root(),
+      before,
+      "refusals are storage-neutral"
+    );
+
+    // Once the Cycle exits, the replacement commits with a cleared reservation.
+    let mut released = declarative_state(declarative_policy(), 250);
+    released.cycle_fee_reservation = 0;
+    crate::ActorDeclarativeLifecycles::<Test>::insert(actor_id, released);
+    assert_ok!(Actors::set_declarative_lifecycle(
+      actor_id,
+      250,
+      DeclarativeLifecyclePolicy {
+        funding_threshold: Some(500),
+        max_cycles: Some(1),
+      }
+    ));
+    let replaced = Actors::actor_declarative_lifecycle(actor_id).expect("sidecar present");
+    assert_eq!(replaced.cycle_fee_reservation, 0);
+    assert_eq!(replaced.policy.max_cycles, Some(1));
+  });
+}
+
+#[test]
+fn committed_closing_is_irreversible_and_preserves_close_backing() {
+  new_test_ext().execute_with(|| {
+    let actor_id = create_user_with(
+      ALICE,
+      Mutability::Mutable,
+      manual_schedule(),
+      None,
+      inert_contract_steps(),
+    );
+    publish_live_service(actor_id);
+    let service_before = crate::ServiceNodes::<Test>::contains_key(actor_id);
+    assert!(
+      service_before,
+      "fixture must own a Service membership so the cleanup-only rewrite is exercised"
+    );
+    assert_ok!(Actors::set_declarative_lifecycle(
+      actor_id,
+      250,
+      declarative_policy()
+    ));
+    // Fund a live Cycle reservation the exit must return.
+    let mut with_reservation =
+      Actors::actor_declarative_lifecycle(actor_id).expect("sidecar present");
+    with_reservation.cycle_fee_reservation = 400;
+    crate::ActorDeclarativeLifecycles::<Test>::insert(actor_id, with_reservation);
+    let held_before = hold_breakdown(actor_id);
+
+    assert_ok!(Actors::enter_declarative_closing(
+      actor_id,
+      DeclarativeTerminalReason::FundingThresholdCrossed
+    ));
+    let closing = Actors::actor_declarative_lifecycle(actor_id).expect("sidecar retained");
+    assert_eq!(
+      closing.closing_intent,
+      Some(DeclarativeTerminalReason::FundingThresholdCrossed)
+    );
+    assert_eq!(
+      closing.cycle_fee_reservation, 0,
+      "a committed exit returns the whole Cycle reservation"
+    );
+    assert_eq!(
+      closing.close_backing_reserve, 250,
+      "Close backing stays protected until final cleanup"
+    );
+    assert_eq!(
+      hold_breakdown(actor_id),
+      held_before,
+      "the retained sidecar keeps its hold until final cleanup"
+    );
+    if service_before {
+      let node = crate::ServiceNodes::<Test>::get(actor_id).expect("membership retained");
+      assert!(
+        node.kind.is_cleanup_only(),
+        "final Close keeps its exact ring position as cleanup-only Closing"
+      );
+      let process = Actors::actor_processes(actor_id).expect("process retained");
+      assert_eq!(
+        process.residence,
+        Some(crate::ProcessResidence::Service(
+          ServiceResidenceKind::Closing
+        )),
+        "the process residence agrees with its cleanup-only membership"
+      );
+    }
+
+    // Irreversible: no re-entry, no policy change, no second intent.
+    assert_noop!(
+      Actors::enter_declarative_closing(actor_id, DeclarativeTerminalReason::OwnerInitiated),
+      Error::<Test>::DeclarativeLifecycleInvariant
+    );
+    assert_noop!(
+      Actors::set_declarative_lifecycle(actor_id, 250, declarative_policy()),
+      Error::<Test>::DeclarativeLifecycleInvariant
+    );
+    assert_noop!(
+      Actors::clear_declarative_lifecycle(actor_id),
+      Error::<Test>::DeclarativeLifecycleInvariant
+    );
+    assert_eq!(
+      Actors::actor_declarative_lifecycle(actor_id)
+        .expect("sidecar retained")
+        .closing_intent,
+      Some(DeclarativeTerminalReason::FundingThresholdCrossed)
+    );
+  });
+}
+
+#[test]
+fn final_close_releases_the_sidecar_and_its_hold_exactly_once() {
+  new_test_ext().execute_with(|| {
+    let actor_id = create_user_with(
+      ALICE,
+      Mutability::Mutable,
+      manual_schedule(),
+      None,
+      inert_contract_steps(),
+    );
+    let baseline = hold_total(&hold_breakdown(actor_id));
+    assert_ok!(Actors::set_declarative_lifecycle(
+      actor_id,
+      250,
+      declarative_policy()
+    ));
+    let component = hold_breakdown(actor_id).declarative_lifecycle;
+    assert!(component > 0);
+    assert_ok!(Actors::enter_declarative_closing(
+      actor_id,
+      DeclarativeTerminalReason::OwnerInitiated
+    ));
+    assert!(
+      Actors::actor_declarative_lifecycle(actor_id).is_some(),
+      "the sidecar survives until final cleanup"
+    );
+
+    assert_ok!(Actors::close_actor(RuntimeOrigin::signed(ALICE), actor_id));
+    assert_eq!(
+      Actors::actor_declarative_lifecycle(actor_id),
+      None,
+      "final Close retires the sidecar"
+    );
+    assert_eq!(
+      Actors::actor_state_hold(actor_id),
+      None,
+      "final Close releases the whole hold, including the companion component"
+    );
+    // Re-close cannot double-release: the identity is gone.
+    assert_noop!(
+      Actors::close_actor(RuntimeOrigin::signed(ALICE), actor_id),
+      Error::<Test>::ActorNotFound
+    );
+    // A fresh Actor reusing the same slot starts without a companion key or component.
+    let fresh_id = create_user_with(
+      ALICE,
+      Mutability::Mutable,
+      manual_schedule(),
+      None,
+      inert_contract_steps(),
+    );
+    assert_eq!(Actors::actor_declarative_lifecycle(fresh_id), None);
+    assert_eq!(hold_breakdown(fresh_id).declarative_lifecycle, 0);
+    assert_eq!(hold_total(&hold_breakdown(fresh_id)), baseline);
+  });
+}
+
+#[cfg(feature = "try-runtime")]
+mod try_state_closing_agreement {
+  use super::*;
+
+  #[test]
+  fn try_state_ties_cleanup_only_membership_to_the_committed_intent() {
+    new_test_ext().execute_with(|| {
+      let actor_id = create_user_with(
+        ALICE,
+        Mutability::Mutable,
+        manual_schedule(),
+        None,
+        inert_contract_steps(),
+      );
+      publish_live_service(actor_id);
+      assert_ok!(Actors::set_declarative_lifecycle(
+        actor_id,
+        250,
+        declarative_policy()
+      ));
+      // Live membership without a committed intent is the ordinary admitted shape.
+      assert_ok!(Actors::do_try_state());
+
+      assert_ok!(Actors::enter_declarative_closing(
+        actor_id,
+        DeclarativeTerminalReason::WindowExpired
+      ));
+      // Cleanup-only membership with a committed intent agrees.
+      assert_ok!(Actors::do_try_state());
+
+      // A live membership under a committed intent is refused.
+      let mut node = crate::ServiceNodes::<Test>::get(actor_id).expect("membership retained");
+      node.kind = ServiceResidenceKind::Live;
+      crate::ServiceNodes::<Test>::insert(actor_id, node);
+      assert!(Actors::do_try_state().is_err());
     });
   }
 }

@@ -14504,6 +14504,7 @@ pub mod pallet {
         breakdown.contract_body,
         breakdown.detector,
         breakdown.run,
+        breakdown.declarative_lifecycle,
       ]
       .into_iter()
       .try_fold(T::Balance::zero(), |total, component| {
@@ -14527,6 +14528,7 @@ pub mod pallet {
           contract_body: T::Balance::zero(),
           detector: T::Balance::zero(),
           run: T::Balance::zero(),
+          declarative_lifecycle: T::Balance::zero(),
         }
       } else {
         ActorStateHolds::<T>::get(actor_id)
@@ -14576,6 +14578,7 @@ pub mod pallet {
         contract_body: T::Balance::zero(),
         detector: T::Balance::zero(),
         run: T::Balance::zero(),
+        declarative_lifecycle: T::Balance::zero(),
       };
       if identity.actor_class.actor_type() == ActorType::System {
         return Ok(ActorStateHoldBreakdown {
@@ -14583,6 +14586,16 @@ pub mod pallet {
           ..breakdown
         });
       }
+
+      // The opt-in declarative sidecar is a companion key: absent on the common path, so no hold is
+      // charged for it and no price is inherited from a policy the Actor does not own.
+      breakdown.declarative_lifecycle = if ActorDeclarativeLifecycles::<T>::contains_key(actor_id) {
+        Self::state_hold_component(
+          <DeclarativeLifecycleStateOf<T> as codec::MaxEncodedLen>::max_encoded_len(),
+        )?
+      } else {
+        T::Balance::zero()
+      };
 
       let Some((hot, admission)) = authority else {
         ensure!(
@@ -14736,6 +14749,7 @@ pub mod pallet {
             contract_body: T::Balance::zero(),
             detector: T::Balance::zero(),
             run: T::Balance::zero(),
+            declarative_lifecycle: T::Balance::zero(),
           },
         ),
         (None, None) => return Ok(()),
@@ -16948,6 +16962,10 @@ pub mod pallet {
               SystemSovereigns::<T>::insert(sovereign_id, SystemSovereignState::Vacant);
             }
           }
+          // A declarative sidecar never outlives its Active owner. Removing it here makes the hold
+          // reconciliation below release the companion component exactly once, in the same
+          // transaction that retires the rest of the Actor state.
+          ActorDeclarativeLifecycles::<T>::remove(actor_id);
           Self::reconcile_actor_state_hold_with_authority(actor_id)?;
           Self::deposit_event(Event::ActorClosed { actor_id, reason });
           Ok(())
@@ -17143,10 +17161,9 @@ pub mod pallet {
     /// A sidecar is valid only for an admitted Active Mutable User Actor, only while the host gate
     /// is enabled, and only while its Cycle reservation, pre-Opening park and committed Closing
     /// intent stay disjoint. Every other shape is refused rather than reinterpreted.
-    fn validate_declarative_lifecycle_state(
+    fn validate_declarative_lifecycle_owner(
       actor_id: ActorId,
-      state: &DeclarativeLifecycleStateOf<T>,
-    ) -> DispatchResult {
+    ) -> Result<ActorGeneration, DispatchError> {
       Self::ensure_declarative_lifecycle_gate()?;
       let ActorSemanticState::Active(record) =
         ActorSemanticStates::<T>::get(actor_id).ok_or(Error::<T>::DeclarativeLifecycleInvariant)?
@@ -17161,6 +17178,14 @@ pub mod pallet {
         record.identity.mutability == Mutability::Mutable,
         Error::<T>::DeclarativeLifecycleInvariant
       );
+      Ok(record.generation)
+    }
+
+    fn validate_declarative_lifecycle_state(
+      actor_id: ActorId,
+      state: &DeclarativeLifecycleStateOf<T>,
+    ) -> DispatchResult {
+      Self::validate_declarative_lifecycle_owner(actor_id)?;
       // A committed terminal intent owns the whole Cycle exit: no reservation may survive it.
       ensure!(
         state.closing_intent.is_none() || state.cycle_fee_reservation.is_zero(),
@@ -17200,6 +17225,155 @@ pub mod pallet {
       Ok(())
     }
 
+    /// Admission and update owner for the opt-in declarative sidecar.
+    ///
+    /// Policy replacement is refused while an admitted Cycle still owns a reservation or a Run is
+    /// open, so a policy change can neither orphan fee backing nor rewrite an in-flight Cycle. The
+    /// state hold is reconciled in the same transaction, so retained sidecar bytes are backed from
+    /// the first committed block while the common no-policy path keeps a zero component.
+    pub fn set_declarative_lifecycle(
+      actor_id: ActorId,
+      close_backing: T::Balance,
+      policy: DeclarativeLifecyclePolicy<T::Balance>,
+    ) -> DispatchResult {
+      Self::validate_declarative_lifecycle_owner(actor_id)?;
+      if let Some(existing) = ActorDeclarativeLifecycles::<T>::get(actor_id) {
+        ensure!(
+          existing.closing_intent.is_none(),
+          Error::<T>::DeclarativeLifecycleInvariant
+        );
+        ensure!(
+          existing.cycle_fee_reservation.is_zero(),
+          Error::<T>::DeclarativeLifecycleInvariant
+        );
+      }
+      ensure!(
+        !ActorRunStateStore::<T>::contains_key(actor_id),
+        Error::<T>::DeclarativeLifecycleInvariant
+      );
+      let sovereign = Self::declarative_lifecycle_sovereign(actor_id)?;
+      let balance = T::AssetOps::balance(&sovereign, T::FeeNativeAssetId::get());
+      let preservable = declarative_preservable_fee_native(
+        balance,
+        T::MinUserBalance::get(),
+        T::Balance::zero(),
+        close_backing,
+      );
+      let state = DeclarativeLifecycleState::<T::Balance, BlockNumberFor<T>>::new(
+        policy,
+        close_backing,
+        preservable,
+      );
+      polkadot_sdk::frame_support::storage::with_transaction(|| {
+        let result = Self::put_declarative_lifecycle_state(actor_id, state)
+          .and_then(|()| Self::reconcile_actor_state_hold_with_authority(actor_id));
+        match result {
+          Ok(()) => polkadot_sdk::frame_support::storage::TransactionOutcome::Commit(Ok(())),
+          Err(error) => {
+            polkadot_sdk::frame_support::storage::TransactionOutcome::Rollback(Err(error))
+          }
+        }
+      })
+    }
+
+    /// Update owner that retires a declarative sidecar and its state hold exactly once.
+    pub fn clear_declarative_lifecycle(actor_id: ActorId) -> DispatchResult {
+      Self::ensure_declarative_lifecycle_gate()?;
+      if let Some(existing) = ActorDeclarativeLifecycles::<T>::get(actor_id) {
+        ensure!(
+          existing.closing_intent.is_none(),
+          Error::<T>::DeclarativeLifecycleInvariant
+        );
+        ensure!(
+          existing.cycle_fee_reservation.is_zero(),
+          Error::<T>::DeclarativeLifecycleInvariant
+        );
+      }
+      polkadot_sdk::frame_support::storage::with_transaction(|| {
+        let result = Self::remove_declarative_lifecycle_state(actor_id)
+          .and_then(|()| Self::reconcile_actor_state_hold_with_authority(actor_id));
+        match result {
+          Ok(()) => polkadot_sdk::frame_support::storage::TransactionOutcome::Commit(Ok(())),
+          Err(error) => {
+            polkadot_sdk::frame_support::storage::TransactionOutcome::Rollback(Err(error))
+          }
+        }
+      })
+    }
+
+    /// Commits the irreversible cleanup-only declarative terminal without destroying state.
+    ///
+    /// The Cycle reservation returns to its source, the protected Close backing stays untouched
+    /// until final cleanup, and an existing Service member becomes cleanup-only in place so final
+    /// Close keeps its exact ring position and never appends a second membership.
+    pub fn enter_declarative_closing(
+      actor_id: ActorId,
+      reason: DeclarativeTerminalReason,
+    ) -> DispatchResult {
+      let generation = Self::validate_declarative_lifecycle_owner(actor_id)?;
+      polkadot_sdk::frame_support::storage::with_transaction(|| {
+        let result = (|| -> DispatchResult {
+          let mut state = ActorDeclarativeLifecycles::<T>::get(actor_id)
+            .ok_or(Error::<T>::DeclarativeLifecycleInvariant)?;
+          state
+            .commit_closing_intent(reason)
+            .map_err(|_| Error::<T>::DeclarativeLifecycleInvariant)?;
+          Self::put_declarative_lifecycle_state(actor_id, state)?;
+          if ServiceNodes::<T>::contains_key(actor_id) {
+            Self::mark_service_member_closing(ActorRef {
+              actor_id,
+              generation,
+            })
+            .map_err(|_| Error::<T>::ActorInvariant)?;
+          }
+          Self::reconcile_actor_state_hold_with_authority(actor_id)?;
+          Ok(())
+        })();
+        match result {
+          Ok(()) => polkadot_sdk::frame_support::storage::TransactionOutcome::Commit(Ok(())),
+          Err(error) => {
+            polkadot_sdk::frame_support::storage::TransactionOutcome::Rollback(Err(error))
+          }
+        }
+      })
+    }
+
+    fn declarative_lifecycle_sovereign(actor_id: ActorId) -> Result<T::AccountId, DispatchError> {
+      let ActorSemanticState::Active(record) =
+        ActorSemanticStates::<T>::get(actor_id).ok_or(Error::<T>::DeclarativeLifecycleInvariant)?
+      else {
+        return Err(Error::<T>::DeclarativeLifecycleInvariant.into());
+      };
+      Ok(record.identity.sovereign_account)
+    }
+
+    /// Rewrites one existing Service membership into cleanup-only `Closing` in place.
+    fn mark_service_member_closing(actor: ActorRef) -> Result<(), ServiceRingMutationError> {
+      if !polkadot_sdk::frame_support::storage::transactional::is_transactional() {
+        return Err(ServiceRingMutationError::TransactionRequired);
+      }
+      let mut node =
+        ServiceNodes::<T>::get(actor.actor_id).ok_or(ServiceRingMutationError::MemberMissing)?;
+      if node.generation != actor.generation {
+        return Err(ServiceRingMutationError::StaleGeneration);
+      }
+      if node.kind.is_cleanup_only() {
+        return Ok(());
+      }
+      let mut process =
+        ActorProcesses::<T>::get(actor.actor_id).ok_or(ServiceRingMutationError::ProcessMissing)?;
+      if process.generation != actor.generation
+        || process.residence != Some(ProcessResidence::Service(node.kind))
+      {
+        return Err(ServiceRingMutationError::ProcessResidenceMismatch);
+      }
+      node.kind = ServiceResidenceKind::Closing;
+      process.residence = Some(ProcessResidence::Service(ServiceResidenceKind::Closing));
+      ServiceNodes::<T>::insert(actor.actor_id, node);
+      ActorProcesses::<T>::insert(actor.actor_id, process);
+      Ok(())
+    }
+
     #[cfg(any(feature = "try-runtime", all(test, feature = "runtime-benchmarks")))]
     fn do_try_state_declarative_lifecycle() -> Result<(), polkadot_sdk::sp_runtime::TryRuntimeError>
     {
@@ -17217,6 +17391,14 @@ pub mod pallet {
             "declarative lifecycle sidecar has no Active Mutable User owner or overlaps lifecycle authority",
           )
         })?;
+        // A committed intent and the Service membership must agree on cleanup-only authority.
+        if let Some(node) = ServiceNodes::<T>::get(actor_id)
+          && node.kind.is_cleanup_only() != state.closing_intent.is_some()
+        {
+          return Err(TryRuntimeError::Other(
+            "declarative Service membership disagrees with its committed Close intent",
+          ));
+        }
       }
       Ok(())
     }

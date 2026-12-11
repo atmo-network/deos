@@ -153,6 +153,16 @@ pub struct ActorRef {
 pub enum ServiceResidenceKind {
   Live,
   Pending,
+  /// Cleanup-only membership after a committed terminal intent. Never eligible for a Step, a new
+  /// Cycle or re-entry; it exists so final Close keeps its exact ring position (index 2).
+  Closing,
+}
+
+impl ServiceResidenceKind {
+  /// A `Closing` member is admitted only for bounded final cleanup, never for economic work.
+  pub fn is_cleanup_only(self) -> bool {
+    matches!(self, Self::Closing)
+  }
 }
 
 /// Why a current-state activation check may remain parked.
@@ -161,6 +171,9 @@ pub enum ServiceResidenceKind {
 )]
 pub enum ParkNegativeReason {
   ParkedBalanceBelowThreshold,
+  /// Pre-Opening park under the opt-in declarative profile: the paid readiness latch is retained
+  /// but the complete Cycle liability cannot be reserved (index 1).
+  OpeningFundingInsufficient,
 }
 
 /// Process-owned identity for a negative check. Dependency registrations and their revisions remain
@@ -626,6 +639,9 @@ pub enum CloseReason {
   BehaviorPolicySatisfied,
   FundingGraceExpired,
   SchedulerIndexExhausted,
+  /// Opt-in declarative profile: a true downward crossing of the configured fee-native threshold
+  /// at an admitted inter-Cycle boundary (index 11).
+  FundingThresholdCrossed,
 }
 
 #[derive(
@@ -1018,6 +1034,8 @@ pub struct ActorStateHoldBreakdown<Balance> {
   pub contract_body: Balance,
   pub detector: Balance,
   pub run: Balance,
+  /// Retained bytes of the opt-in declarative lifecycle sidecar; zero on every Actor without one.
+  pub declarative_lifecycle: Balance,
 }
 
 /// Per-Actor accounting authority for the owner's aggregate dedicated hold reason.

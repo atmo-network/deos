@@ -57,6 +57,8 @@ pub enum DeclarativeLifecycleError {
   NotClosing,
   /// Actor is not currently parked for pre-Opening funding.
   NotParked,
+  /// A policy change or close intent cannot run while an admitted Cycle still owns its reservation.
+  OpenRunPresent,
   /// Hint or review generation does not match the current Active generation.
   StaleGeneration,
 }
@@ -197,6 +199,19 @@ pub enum DeclarativeTerminalReason {
   Safety(CloseReason),
   AutoCloseNonceReached,
   FundingThresholdCrossed,
+}
+
+impl DeclarativeTerminalReason {
+  /// Canonical `CloseReason` reported by `ActorClosed` for this declarative terminal.
+  pub fn close_reason(self) -> CloseReason {
+    match self {
+      Self::WindowExpired => CloseReason::WindowExpired,
+      Self::OwnerInitiated => CloseReason::OwnerInitiated,
+      Self::Safety(reason) => reason,
+      Self::AutoCloseNonceReached => CloseReason::AutoCloseNonceReached,
+      Self::FundingThresholdCrossed => CloseReason::FundingThresholdCrossed,
+    }
+  }
 }
 
 /// Outcome of the pre-Opening / inter-Cycle declarative lifecycle reducer.
@@ -471,7 +486,17 @@ where
     Ok(released_cycle_reservation)
   }
 
-  /// Completes final `Closing` cleanup, retiring the protected Close reserve and returning
+  /// Typed negative-check reason this sidecar reports while it owns a pre-Opening park obligation.
+  ///
+  /// The canonical process residence is installed by the Service/dependency owner; this sidecar
+  /// remains the authority for `generation`, `review_at` and the profile's distinct reason.
+  pub fn park_negative_reason(&self) -> Option<super::ParkNegativeReason> {
+    self
+      .parked_generation
+      .map(|_| super::ParkNegativeReason::OpeningFundingInsufficient)
+  }
+
+  /// Final `Closing` cleanup, retiring the protected Close reserve and returning
   /// `(reason, retired_close_backing)`.
   pub fn finalize_closing(
     &mut self,
