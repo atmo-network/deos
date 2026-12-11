@@ -9527,6 +9527,70 @@ pub mod pallet {
       Some(ActorStepResourceEnvelope { control, effect })
     }
 
+    /// Consults the canonical declarative boundary reducer for one admitted Service boundary.
+    ///
+    /// Returns `None` for every Actor without an admitted sidecar, so the common path performs no
+    /// companion read. An already committed intent short-circuits every other terminal and forbids
+    /// re-entry. The optional funding sample commits with this admitted boundary and rolls back with
+    /// it, so a refused turn never advances the crossing baseline.
+    pub(super) fn declarative_service_boundary(
+      actor_id: ActorId,
+      cycle_nonce: u64,
+      terminal_reason: Option<CloseReason>,
+      opening_cycle_affordable: bool,
+      sovereign_account: &T::AccountId,
+    ) -> Result<Option<DeclarativeServiceBoundary>, ServiceRoundError> {
+      if !T::DeclarativeLifecycleGate::enabled() {
+        return Ok(None);
+      }
+      let Some(mut state) = ActorDeclarativeLifecycles::<T>::get(actor_id) else {
+        return Ok(None);
+      };
+      if let Some(committed) = state.closing_intent {
+        return Ok(Some(DeclarativeServiceBoundary::Committed(committed)));
+      }
+      let threshold_crossed = match state.policy.funding_threshold {
+        Some(threshold) => {
+          let balance = T::AssetOps::balance(sovereign_account, T::FeeNativeAssetId::get());
+          let preservable = state.preservable_fee_native(balance, T::MinUserBalance::get());
+          let monitor = state
+            .funding_monitor
+            .unwrap_or_else(|| DeclarativeFundingMonitor::install_baseline(preservable, threshold));
+          let (next, crossed) = monitor.sample_inter_cycle(preservable, threshold);
+          state.funding_monitor = Some(next);
+          ActorDeclarativeLifecycles::<T>::insert(actor_id, state);
+          crossed
+        }
+        None => false,
+      };
+      let window_expired = terminal_reason == Some(CloseReason::WindowExpired);
+      let independent_safety =
+        terminal_reason.filter(|reason| *reason != CloseReason::WindowExpired);
+      let decision = reduce_declarative_boundary(DeclarativeBoundaryInput {
+        existing_closing: None,
+        window_expired,
+        owner_close_requested: false,
+        independent_safety_terminal: independent_safety,
+        cycle_limit_reached: state
+          .policy
+          .max_cycles
+          .is_some_and(|target| cycle_nonce >= target),
+        funding_threshold_crossed: threshold_crossed,
+        opening_cycle_affordable,
+      });
+      Ok(Some(match decision {
+        DeclarativeBoundaryDecision::EnterClosing(reason) => {
+          DeclarativeServiceBoundary::Commit(reason)
+        }
+        // Declarative pre-Opening park stays unadmitted: the canonical Park residence is serviced
+        // only through dependency-owned timed reviews, which the profile does not own. The stock
+        // chain therefore keeps its own `CycleAdmissionInsufficient` fallback.
+        DeclarativeBoundaryDecision::ParkPreOpening | DeclarativeBoundaryDecision::AdmitOpening => {
+          DeclarativeServiceBoundary::Admit
+        }
+      }))
+    }
+
     pub(crate) fn service_canonical_round_head_inner(
       meter: &mut WeightMeter,
       now: BlockNumberFor<T>,
@@ -9886,19 +9950,42 @@ pub mod pallet {
                   .map_err(|_| ServiceRoundError::ProcessResidenceMismatch)
               })
               .transpose()?;
-            let close_reason = terminal_reason
-              .or_else(|| {
-                (financial_decision == Some(FinancialWaitDecision::GraceExpired))
-                  .then_some(CloseReason::FundingGraceExpired)
-              })
-              .or_else(|| {
-                (instance.on_unfunded == OnUnfunded::Close && admission_insufficient)
-                  .then_some(CloseReason::CycleAdmissionInsufficient)
-              })
-              .or_else(|| {
-                (instance.on_unfunded == OnUnfunded::Close && retry_action_insufficient)
-                  .then_some(CloseReason::CycleAdmissionInsufficient)
-              });
+            // The opt-in declarative profile owns its own terminal precedence at this admitted
+            // boundary and, once committed, admits nothing but final Close.
+            let declarative_boundary = Self::declarative_service_boundary(
+              actor.actor_id,
+              state.identity.cycle_nonce,
+              terminal_reason,
+              !admission_insufficient,
+              &instance.sovereign_account,
+            )?;
+            if let Some(DeclarativeServiceBoundary::Commit(reason)) = declarative_boundary {
+              // Commit the cleanup-only intent and consume this turn without destroying state or
+              // charging a second hold; the final-Close owner retires it on a later admitted turn.
+              Self::enter_declarative_closing(actor.actor_id, reason)
+                .map_err(|_| ServiceRoundError::ProcessResidenceMismatch)?;
+              return Ok((
+                ServiceRoundEncounter::DeclarativeClosingCommitted(actor),
+                Weight::zero(),
+                None,
+              ));
+            }
+            let close_reason = match declarative_boundary {
+              Some(DeclarativeServiceBoundary::Committed(reason)) => Some(reason.close_reason()),
+              _ => terminal_reason
+                .or_else(|| {
+                  (financial_decision == Some(FinancialWaitDecision::GraceExpired))
+                    .then_some(CloseReason::FundingGraceExpired)
+                })
+                .or_else(|| {
+                  (instance.on_unfunded == OnUnfunded::Close && admission_insufficient)
+                    .then_some(CloseReason::CycleAdmissionInsufficient)
+                })
+                .or_else(|| {
+                  (instance.on_unfunded == OnUnfunded::Close && retry_action_insufficient)
+                    .then_some(CloseReason::CycleAdmissionInsufficient)
+                }),
+            };
             let idle_no_work = state.hot.cycle_state == CycleState::Idle
               && !state.hot.pending_signal
               && state.run_state.is_none();

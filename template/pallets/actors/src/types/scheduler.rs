@@ -96,6 +96,21 @@ pub enum ServiceRoundEncounter {
   /// The global circuit breaker is active, so the eligible head keeps its exact placement and no
   /// Step effect or ordinary automatic terminal close runs this round.
   BreakerRefused(ActorRef),
+  /// The opt-in declarative lifecycle committed its cleanup-only `Closing` intent on this turn.
+  /// No Step ran and no state was destroyed; the Actor keeps its exact ring position and is
+  /// finalized by the final-Close owner on a later admitted turn.
+  DeclarativeClosingCommitted(ActorRef),
+}
+
+/// Declarative outcome of one admitted pre-Opening / inter-Cycle Service boundary.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum DeclarativeServiceBoundary {
+  /// A committed intent already owns this Actor: final Close only from here on.
+  Committed(super::DeclarativeTerminalReason),
+  /// Commit this cleanup-only intent now and defer destruction to a later admitted turn.
+  Commit(super::DeclarativeTerminalReason),
+  /// No declarative terminal won; the stock Service chain keeps its own decision.
+  Admit,
 }
 
 /// Rejected transaction-local operations on the Service-round frontier.

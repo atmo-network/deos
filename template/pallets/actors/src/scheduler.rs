@@ -488,7 +488,12 @@ impl<T: Config> Pallet<T> {
           starvation_observed = true;
           starved = executed == 0;
         }
-        Ok(ServiceRoundEncounter::NoWork(_)) => {
+        Ok(
+          ServiceRoundEncounter::NoWork(_)
+          // A committed cleanup-only intent consumed its turn without a Step or a destruction;
+          // the resident keeps its ring position and is finalized by a later admitted turn.
+          | ServiceRoundEncounter::DeclarativeClosingCommitted(_),
+        ) => {
           scanned = scanned.saturating_add(1);
         }
         Ok(

@@ -1181,3 +1181,198 @@ mod try_state_closing_agreement {
     });
   }
 }
+
+// --- Cohort 4: real Service boundary wiring ---
+
+fn arm_declarative_boundary_fixture(
+  threshold: Option<Balance>,
+) -> (
+  ActorId,
+  crate::ActorRef,
+  crate::ActorStateHoldBreakdownOf<Test>,
+) {
+  System::set_block_number(1);
+  let actor_id = create_user_with(
+    ALICE,
+    Mutability::Mutable,
+    manual_schedule(),
+    None,
+    inert_contract_steps(),
+  );
+  publish_live_service(actor_id);
+  // Fund the sovereign well above any configured threshold so installation takes an armed
+  // baseline; the later depletion is therefore a true downward crossing.
+  let sovereign = sovereign_account(actor_id);
+  assert_ok!(MockAssetOps::mint(
+    &sovereign,
+    TestAsset::Native,
+    10_000_000_000
+  ));
+  assert_ok!(Actors::set_declarative_lifecycle(
+    actor_id,
+    250,
+    DeclarativeLifecyclePolicy {
+      funding_threshold: threshold,
+      max_cycles: None,
+    },
+  ));
+  let held = hold_breakdown(actor_id);
+  // Arm the paid readiness latch while the sovereign can still pay its Trigger fee, then remove
+  // every unit so the pre-Opening Cycle is unaffordable and an armed threshold truly crosses.
+  assert_ok!(Actors::manual_trigger(
+    RuntimeOrigin::signed(ALICE),
+    actor_id
+  ));
+  let balance = MockAssetOps::balance(&sovereign, TestAsset::Native);
+  deplete_user_sovereign(actor_id, balance);
+  let generation = crate::ServiceNodes::<Test>::get(actor_id)
+    .expect("fixture owns a Service membership")
+    .generation;
+  (
+    actor_id,
+    crate::ActorRef {
+      actor_id,
+      generation,
+    },
+    held,
+  )
+}
+
+#[test]
+fn service_boundary_prefers_the_declarative_crossing_over_opening_insolvency() {
+  new_test_ext().execute_with(|| {
+    let (actor_id, actor, held) = arm_declarative_boundary_fixture(Some(1_000_000));
+    // The installed baseline is armed at or above the threshold, so the depleted sovereign is a
+    // true downward crossing rather than an unarmed baseline below `T`.
+    assert_eq!(
+      Actors::actor_declarative_lifecycle(actor_id)
+        .unwrap()
+        .funding_monitor,
+      Some(DeclarativeFundingMonitor {
+        previous_at_or_above_threshold: true
+      })
+    );
+    let ring_before = crate::ServiceHeader::<Test>::get().count;
+    let fees_before = fee_collections();
+
+    System::set_block_number(2);
+    let mut meter = polkadot_sdk::sp_weights::WeightMeter::with_limit(Weight::MAX);
+    assert_eq!(
+      Actors::service_canonical_round_head(&mut meter, 2),
+      Ok(crate::ServiceRoundEncounter::DeclarativeClosingCommitted(
+        actor
+      )),
+    );
+
+    // The crossing won, and it beat the stock `CycleAdmissionInsufficient` decision.
+    let committed = Actors::actor_declarative_lifecycle(actor_id).expect("sidecar retained");
+    assert_eq!(
+      committed.closing_intent,
+      Some(DeclarativeTerminalReason::FundingThresholdCrossed)
+    );
+    assert_eq!(
+      committed.close_backing_reserve, 250,
+      "Close backing is retained"
+    );
+    assert_eq!(committed.cycle_fee_reservation, 0);
+    assert_eq!(
+      crate::ServiceHeader::<Test>::get().count,
+      ring_before,
+      "committed Closing keeps its exact ring position"
+    );
+    let node = crate::ServiceNodes::<Test>::get(actor_id).expect("membership retained");
+    assert!(node.kind.is_cleanup_only());
+    assert!(
+      Actors::active_actor_view(actor_id).is_some(),
+      "committing the intent destroys no Actor state"
+    );
+    assert_eq!(
+      hold_breakdown(actor_id),
+      held,
+      "the retained sidecar keeps its hold and is never charged twice"
+    );
+    assert_eq!(fee_collections(), fees_before, "committing charges no fee");
+  });
+}
+
+#[test]
+fn service_boundary_falls_back_to_the_stock_opening_refusal_without_a_threshold() {
+  new_test_ext().execute_with(|| {
+    let (actor_id, _actor, _held) = arm_declarative_boundary_fixture(None);
+    System::set_block_number(2);
+    let mut meter = polkadot_sdk::sp_weights::WeightMeter::with_limit(Weight::MAX);
+    // No declarative terminal wins, so the stock chain owns the same unaffordable Opening.
+    assert_eq!(
+      Actors::service_canonical_round_head(&mut meter, 2),
+      Ok(crate::ServiceRoundEncounter::TerminallyClosed(
+        CloseReason::CycleAdmissionInsufficient
+      )),
+    );
+    assert_eq!(
+      Actors::actor_declarative_lifecycle(actor_id),
+      None,
+      "the final Close retires the sidecar"
+    );
+  });
+}
+
+#[test]
+fn committed_closing_admits_only_the_final_close_and_releases_every_owner_once() {
+  new_test_ext().execute_with(|| {
+    let (actor_id, actor, held) = arm_declarative_boundary_fixture(Some(1_000_000));
+    let ring_before = crate::ServiceHeader::<Test>::get().count;
+    System::set_block_number(2);
+    let mut meter = polkadot_sdk::sp_weights::WeightMeter::with_limit(Weight::MAX);
+    assert_eq!(
+      Actors::service_canonical_round_head(&mut meter, 2),
+      Ok(crate::ServiceRoundEncounter::DeclarativeClosingCommitted(
+        actor
+      )),
+    );
+
+    // The next admitted turn performs exactly one final Close: no Step, no re-entry.
+    System::set_block_number(3);
+    let mut meter = polkadot_sdk::sp_weights::WeightMeter::with_limit(Weight::MAX);
+    assert_eq!(
+      Actors::service_canonical_round_head(&mut meter, 3),
+      Ok(crate::ServiceRoundEncounter::TerminallyClosed(
+        CloseReason::FundingThresholdCrossed
+      )),
+    );
+    assert_eq!(Actors::actor_declarative_lifecycle(actor_id), None);
+    assert_eq!(Actors::actor_state_hold(actor_id), None);
+    assert!(Actors::active_actor_view(actor_id).is_none());
+    assert_eq!(
+      crate::ServiceHeader::<Test>::get().count,
+      ring_before - 1,
+      "only the final Close releases the ring position"
+    );
+    assert!(
+      System::events().iter().any(|record| matches!(
+        &record.event,
+        RuntimeEvent::Actors(Event::ActorClosed {
+          actor_id: closed,
+          reason: CloseReason::FundingThresholdCrossed,
+        }) if *closed == actor_id
+      )),
+      "the canonical close reason is the declarative terminal"
+    );
+    assert!(
+      !System::events().iter().any(|record| matches!(
+        &record.event,
+        RuntimeEvent::Actors(Event::ActionFeeCharged { .. })
+      )),
+      "a cleanup-only membership executes no Step"
+    );
+    assert!(held.declarative_lifecycle > 0);
+
+    // Nothing re-enters: the ring is empty and no second close or hold release can occur.
+    System::set_block_number(4);
+    let mut meter = polkadot_sdk::sp_weights::WeightMeter::with_limit(Weight::MAX);
+    assert_eq!(
+      Actors::service_canonical_round_head(&mut meter, 4),
+      Ok(crate::ServiceRoundEncounter::Empty),
+    );
+    assert_eq!(Actors::actor_state_hold(actor_id), None);
+  });
+}
