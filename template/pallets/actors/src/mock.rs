@@ -418,6 +418,11 @@ impl crate::DeclarativeLifecycleGate for MockDeclarativeLifecycleGate {
   fn enabled() -> bool {
     DECLARATIVE_LIFECYCLE_GATE.with(|v| v.get())
   }
+
+  fn closing_intent_control() -> Option<Weight> {
+    // Synthetic two-axis declaration for the mock host, not a production tariff.
+    Some(Weight::from_parts(200_000_000, 32_000))
+  }
 }
 
 pub fn set_declarative_lifecycle_gate(enabled: bool) {

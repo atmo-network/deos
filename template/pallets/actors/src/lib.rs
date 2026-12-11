@@ -9959,19 +9959,11 @@ pub mod pallet {
               !admission_insufficient,
               &instance.sovereign_account,
             )?;
-            if let Some(DeclarativeServiceBoundary::Commit(reason)) = declarative_boundary {
-              // Commit the cleanup-only intent and consume this turn without destroying state or
-              // charging a second hold; the final-Close owner retires it on a later admitted turn.
-              Self::enter_declarative_closing(actor.actor_id, reason)
-                .map_err(|_| ServiceRoundError::ProcessResidenceMismatch)?;
-              return Ok((
-                ServiceRoundEncounter::DeclarativeClosingCommitted(actor),
-                Weight::zero(),
-                None,
-              ));
-            }
             let close_reason = match declarative_boundary {
-              Some(DeclarativeServiceBoundary::Committed(reason)) => Some(reason.close_reason()),
+              Some(
+                DeclarativeServiceBoundary::Commit(reason)
+                | DeclarativeServiceBoundary::Committed(reason),
+              ) => Some(reason.close_reason()),
               _ => terminal_reason
                 .or_else(|| {
                   (financial_decision == Some(FinancialWaitDecision::GraceExpired))
@@ -9990,8 +9982,14 @@ pub mod pallet {
               && !state.hot.pending_signal
               && state.run_state.is_none();
             if let Some(reason) = close_reason {
-              let close_envelope = Self::close_control_weight_for_contract(&state.contract)
-                .ok_or(ServiceRoundError::ResourceUnavailable)?;
+              let close_envelope = match declarative_boundary {
+                Some(DeclarativeServiceBoundary::Commit(_)) => {
+                  T::DeclarativeLifecycleGate::closing_intent_control()
+                    .filter(|weight| weight.ref_time() > 0 && weight.proof_size() > 0)
+                }
+                _ => Self::close_control_weight_for_contract(&state.contract),
+              }
+              .ok_or(ServiceRoundError::ResourceUnavailable)?;
               let mut reservation =
                 if let Some((resource_state, limits)) = resource_authority.as_mut() {
                   Some(
@@ -10010,24 +10008,35 @@ pub mod pallet {
                 } else {
                   None
                 };
-              if !can_consume(
-                inspection_envelope.saturating_add(close_envelope),
-                Weight::zero(),
-              ) {
+              let complete = inspection_envelope
+                .checked_add(&close_envelope)
+                .ok_or(ServiceRoundError::ResourceUnavailable)?;
+              if !can_consume(complete, Weight::zero()) {
                 return Err(ServiceRoundError::InsufficientWeight);
               }
               incurred = Some(ActorStepResourceEnvelope {
                 control: close_envelope,
                 effect: Weight::zero(),
               });
-              // The service view repeats only the current Step; full authored authority belongs
-              // to destruction and is loaded only after its complete Control admission.
-              let LoadedActorStateOf::Active(full) = Self::load_actor_state(actor.actor_id) else {
-                return Err(ServiceRoundError::ProcessResidenceMismatch);
-              };
-              let run = full.run_state.clone();
-              Self::remove_actor_publication_and_finalize(actor, full, run.as_ref(), reason)
-                .map_err(|_| ServiceRoundError::ProcessResidenceMismatch)?;
+              encounter =
+                if let Some(DeclarativeServiceBoundary::Commit(intent)) = declarative_boundary {
+                  Self::enter_declarative_closing(actor.actor_id, intent)
+                    .map_err(|_| ServiceRoundError::ProcessResidenceMismatch)?;
+                  // Retain links but consume the round slot without recording a Step. Otherwise
+                  // the next scan (including same-block Drain) can immediately destroy this head.
+                  Self::advance_idle_service_head(actor, now)?;
+                  ServiceRoundEncounter::DeclarativeClosingCommitted(actor)
+                } else {
+                  // Only destruction needs the full authored body after Control admission.
+                  let LoadedActorStateOf::Active(full) = Self::load_actor_state(actor.actor_id)
+                  else {
+                    return Err(ServiceRoundError::ProcessResidenceMismatch);
+                  };
+                  let run = full.run_state.clone();
+                  Self::remove_actor_publication_and_finalize(actor, full, run.as_ref(), reason)
+                    .map_err(|_| ServiceRoundError::ProcessResidenceMismatch)?;
+                  ServiceRoundEncounter::TerminallyClosed(reason)
+                };
               if let (Some((resource_state, _)), Some(reservation)) =
                 (resource_authority.as_mut(), reservation.as_mut())
               {
@@ -10043,7 +10052,6 @@ pub mod pallet {
                   .map_err(|_| ServiceRoundError::ResourceUnavailable)?;
               }
               execution_weight = close_envelope;
-              encounter = ServiceRoundEncounter::TerminallyClosed(reason);
             } else if financial.is_none()
               && instance.on_unfunded == OnUnfunded::AwaitFunding
               && admission_insufficient

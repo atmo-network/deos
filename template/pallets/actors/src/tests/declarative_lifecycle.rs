@@ -1330,6 +1330,16 @@ fn committed_closing_admits_only_the_final_close_and_releases_every_owner_once()
       )),
     );
 
+    // Drain in the same round must not destroy the obligation just published by Service.
+    let committed_root = fixture_storage_root();
+    let mut same_round = WeightMeter::with_limit(Weight::MAX);
+    assert_eq!(
+      Actors::service_canonical_round_head(&mut same_round, 2),
+      Ok(crate::ServiceRoundEncounter::Closed),
+      "cleanup cannot run in the intent block"
+    );
+    assert_eq!(fixture_storage_root(), committed_root);
+
     // The next admitted turn performs exactly one final Close: no Step, no re-entry.
     System::set_block_number(3);
     let mut meter = polkadot_sdk::sp_weights::WeightMeter::with_limit(Weight::MAX);
@@ -1374,6 +1384,67 @@ fn committed_closing_admits_only_the_final_close_and_releases_every_owner_once()
       Ok(crate::ServiceRoundEncounter::Empty),
     );
     assert_eq!(Actors::actor_state_hold(actor_id), None);
+  });
+}
+
+#[test]
+fn a_retained_closing_head_does_not_starve_the_next_ring_member() {
+  new_test_ext().execute_with(|| {
+    let (actor_id, actor, held) = arm_declarative_boundary_fixture(Some(1_000_000));
+    // A second plain Mutable User follows the declarative head in the same ring.
+    let follower = create_user_with(
+      BOB,
+      Mutability::Mutable,
+      manual_schedule(),
+      None,
+      inert_contract_steps(),
+    );
+    publish_live_service(follower);
+    let ring_before = crate::ServiceHeader::<Test>::get().count;
+    assert_eq!(ring_before, 2, "fixture owns two ring members");
+    let follower_generation = crate::ServiceNodes::<Test>::get(follower)
+      .expect("follower membership")
+      .generation;
+    let follower_actor = crate::ActorRef {
+      actor_id: follower,
+      generation: follower_generation,
+    };
+
+    System::set_block_number(2);
+    let mut meter = WeightMeter::with_limit(Weight::MAX);
+    assert_eq!(
+      Actors::service_canonical_round_head(&mut meter, 2),
+      Ok(crate::ServiceRoundEncounter::DeclarativeClosingCommitted(
+        actor
+      )),
+    );
+    // The retained head consumed its own turn, so the cursor reaches the follower in the same
+    // round instead of re-entering the committed intent. The follower is Idle without a latch, so
+    // its admitted turn reports no work, which still proves it was not starved by the head.
+    let mut next = WeightMeter::with_limit(Weight::MAX);
+    assert_eq!(
+      Actors::service_canonical_round_head(&mut next, 2),
+      Ok(crate::ServiceRoundEncounter::NoWork(follower_actor)),
+    );
+    assert_eq!(
+      Actors::actor_declarative_lifecycle(actor_id)
+        .expect("committed head retained")
+        .close_backing_reserve,
+      250
+    );
+    assert_eq!(hold_breakdown(actor_id), held);
+    assert_eq!(crate::ServiceHeader::<Test>::get().count, ring_before);
+    // The follower's own admitted turn precedes the head's final Close, which is next block only.
+    System::set_block_number(3);
+    let mut meter = WeightMeter::with_limit(Weight::MAX);
+    assert_eq!(
+      Actors::service_canonical_round_head(&mut meter, 3),
+      Ok(crate::ServiceRoundEncounter::TerminallyClosed(
+        CloseReason::FundingThresholdCrossed
+      )),
+    );
+    assert_eq!(Actors::actor_declarative_lifecycle(actor_id), None);
+    assert_eq!(crate::ServiceHeader::<Test>::get().count, ring_before - 1);
   });
 }
 

@@ -253,6 +253,12 @@ pub trait DeclarativeLifecycleGate {
   fn enabled() -> bool {
     false
   }
+
+  /// Complete Control after inspection for publishing a Service intent and advancing the
+  /// retained turn. No final destruction or Action is included. Missing bounds refuse the turn.
+  fn closing_intent_control() -> Option<Weight> {
+    None
+  }
 }
 
 impl DeclarativeLifecycleGate for () {}
