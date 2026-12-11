@@ -1376,3 +1376,245 @@ fn committed_closing_admits_only_the_final_close_and_releases_every_owner_once()
     assert_eq!(Actors::actor_state_hold(actor_id), None);
   });
 }
+
+// --- Cohort 5: acceptance row 5 Freeze and Control ---
+
+/// Drives one declarative fixture to a committed cleanup-only `Closing` through a real Service call
+/// and returns the held breakdown captured before the commit.
+fn commit_declarative_closing(actor_id: ActorId) -> crate::ActorRef {
+  let generation = crate::ServiceNodes::<Test>::get(actor_id)
+    .expect("fixture owns a Service membership")
+    .generation;
+  let actor = crate::ActorRef {
+    actor_id,
+    generation,
+  };
+  System::set_block_number(2);
+  let mut meter = polkadot_sdk::sp_weights::WeightMeter::with_limit(Weight::MAX);
+  assert_eq!(
+    Actors::service_canonical_round_head(&mut meter, 2),
+    Ok(crate::ServiceRoundEncounter::DeclarativeClosingCommitted(
+      actor
+    )),
+  );
+  assert_eq!(
+    Actors::actor_declarative_lifecycle(actor_id)
+      .expect("sidecar retained")
+      .closing_intent,
+    Some(DeclarativeTerminalReason::FundingThresholdCrossed)
+  );
+  actor
+}
+
+#[test]
+fn freeze_preserves_the_committed_intent_ring_place_and_close_backing() {
+  new_test_ext().execute_with(|| {
+    let (actor_id, _actor, held) = arm_declarative_boundary_fixture(Some(1_000_000));
+    let ring_before = crate::ServiceHeader::<Test>::get().count;
+    let actor = commit_declarative_closing(actor_id);
+    let committed = Actors::actor_declarative_lifecycle(actor_id).expect("sidecar retained");
+    let fees_before = fee_collections();
+
+    // Freeze before the block's prepass reaches the committed obligation: the block-local halt is
+    // installed by the prepass it blocks, which is exactly the contract under test here.
+    System::set_block_number(3);
+    assert_ok!(Actors::set_global_circuit_breaker(
+      RuntimeOrigin::root(),
+      true
+    ));
+    Actors::on_initialize(3);
+    run_prepass();
+    let mut meter = polkadot_sdk::sp_weights::WeightMeter::with_limit(Weight::MAX);
+    assert_eq!(
+      Actors::service_canonical_round_head(&mut meter, 3),
+      Ok(crate::ServiceRoundEncounter::BreakerRefused(actor)),
+      "a frozen machine defers the committed cleanup obligation instead of destroying it",
+    );
+
+    assert_eq!(
+      Actors::actor_declarative_lifecycle(actor_id),
+      Some(committed),
+      "freeze preserves the exact intent, Close backing and Cycle reservation"
+    );
+    assert_eq!(
+      crate::ServiceHeader::<Test>::get().count,
+      ring_before,
+      "freeze preserves the exact ring position"
+    );
+    assert!(
+      crate::ServiceNodes::<Test>::get(actor_id).is_some_and(|node| node.kind.is_cleanup_only()),
+      "freeze preserves the cleanup-only membership"
+    );
+    assert!(Actors::active_actor_view(actor_id).is_some());
+    assert_eq!(hold_breakdown(actor_id), held, "freeze releases no hold");
+    assert_eq!(fee_collections(), fees_before, "freeze charges no fee");
+
+    // Same-block thaw must not clear the block-local halt that freeze installed.
+    assert_ok!(Actors::set_global_circuit_breaker(
+      RuntimeOrigin::root(),
+      false
+    ));
+    assert!(
+      Actors::block_resource_state().is_some_and(|state| state.optional_actor_work_halted()),
+      "same-block thaw retains the block-local halt"
+    );
+
+    // A later admitted block performs only the final Close, exactly once.
+    System::set_block_number(4);
+    let mut meter = polkadot_sdk::sp_weights::WeightMeter::with_limit(Weight::MAX);
+    assert_eq!(
+      Actors::service_canonical_round_head(&mut meter, 4),
+      Ok(crate::ServiceRoundEncounter::TerminallyClosed(
+        CloseReason::FundingThresholdCrossed
+      )),
+    );
+    assert_eq!(Actors::actor_declarative_lifecycle(actor_id), None);
+    assert_eq!(Actors::actor_state_hold(actor_id), None);
+    assert_eq!(crate::ServiceHeader::<Test>::get().count, ring_before - 1);
+    assert!(!System::events().iter().any(|record| matches!(
+      &record.event,
+      RuntimeEvent::Actors(Event::ActionFeeCharged { .. })
+    )));
+  });
+}
+
+/// Runs one control-limited Service turn and reports its declared two-axis receipt.
+fn declarative_close_receipt(
+  limit: Weight,
+) -> (
+  Weight,
+  Result<crate::ServiceRoundEncounter, crate::ServiceRoundError>,
+) {
+  let now = System::block_number();
+  let mut meter = polkadot_sdk::sp_weights::WeightMeter::with_limit(limit);
+  let encounter = Actors::service_canonical_round_head(&mut meter, now);
+  (meter.consumed(), encounter)
+}
+
+#[test]
+fn control_admission_settles_the_declared_two_axis_receipt_for_the_final_close() {
+  new_test_ext().execute_with(|| {
+    let (actor_id, _actor, held) = arm_declarative_boundary_fixture(Some(1_000_000));
+    commit_declarative_closing(actor_id);
+    let fees_before = fee_collections();
+    System::set_block_number(3);
+    let (receipt, encounter) = declarative_close_receipt(Weight::MAX);
+    assert_eq!(
+      encounter,
+      Ok(crate::ServiceRoundEncounter::TerminallyClosed(
+        CloseReason::FundingThresholdCrossed
+      )),
+    );
+    // Declared receipt, not a calibration: the complete Control cost of session discovery plus the
+    // final-Close envelope, reported on both axes, with zero effect and zero fee.
+    assert!(receipt.ref_time() > 0, "the final Close declares RefTime");
+    assert!(
+      receipt.proof_size() > 0,
+      "the final Close declares ProofSize"
+    );
+    assert_eq!(
+      fee_collections(),
+      fees_before,
+      "the final Close charges no fee"
+    );
+    assert!(held.declarative_lifecycle > 0);
+    assert_eq!(Actors::actor_declarative_lifecycle(actor_id), None);
+    assert_eq!(
+      Actors::actor_state_hold(actor_id),
+      None,
+      "exactly one hold release"
+    );
+  });
+}
+
+#[test]
+fn control_admission_refuses_each_axis_independently_without_charging_or_mutating() {
+  // Measure the declared receipt on a clean fixture first, then refuse one axis only.
+  let declared = new_test_ext().execute_with(|| {
+    let (actor_id, _actor, _held) = arm_declarative_boundary_fixture(Some(1_000_000));
+    commit_declarative_closing(actor_id);
+    System::set_block_number(3);
+    let (receipt, encounter) = declarative_close_receipt(Weight::MAX);
+    assert!(matches!(
+      encounter,
+      Ok(crate::ServiceRoundEncounter::TerminallyClosed(_))
+    ));
+    receipt
+  });
+  assert!(declared.ref_time() > 0 && declared.proof_size() > 0);
+
+  let mut refusals = Vec::new();
+  for (label, limit) in [
+    (
+      "RefTime short",
+      Weight::from_parts(declared.ref_time() - 1, u64::MAX),
+    ),
+    (
+      "ProofSize short",
+      Weight::from_parts(u64::MAX, declared.proof_size() - 1),
+    ),
+  ] {
+    let receipt = new_test_ext().execute_with(|| {
+      let (actor_id, actor, held) = arm_declarative_boundary_fixture(Some(1_000_000));
+      commit_declarative_closing(actor_id);
+      let committed = Actors::actor_declarative_lifecycle(actor_id).expect("sidecar retained");
+      let ring_before = crate::ServiceHeader::<Test>::get().count;
+      let fees_before = fee_collections();
+      System::set_block_number(3);
+      let root_before = fixture_storage_root();
+      let before_hold = hold_breakdown(actor_id);
+      let (receipt, encounter) = declarative_close_receipt(limit);
+      assert_eq!(
+        encounter,
+        Err(crate::ServiceRoundError::InsufficientWeight),
+        "{label} must refuse as insufficient admitted weight",
+      );
+      // Insufficient admitted weight is discovered after this round's own discovery and
+      // inspection, so that prefix is real performed work: the meter records it while the storage
+      // transaction rolls back. The complete final-Close envelope is never admitted.
+      assert!(
+        receipt.ref_time() > 0 && receipt.proof_size() > 0,
+        "{label} still records its incurred inspection prefix"
+      );
+      assert!(
+        receipt.ref_time() < declared.ref_time(),
+        "{label} never admits the final-Close RefTime"
+      );
+      assert!(
+        receipt.proof_size() < declared.proof_size(),
+        "{label} never admits the final-Close ProofSize"
+      );
+      assert_eq!(
+        fixture_storage_root(),
+        root_before,
+        "{label} mutates no state"
+      );
+      assert_eq!(
+        Actors::actor_declarative_lifecycle(actor_id),
+        Some(committed),
+        "{label} preserves the committed intent"
+      );
+      assert_eq!(
+        hold_breakdown(actor_id),
+        before_hold,
+        "{label} releases no hold"
+      );
+      assert_eq!(fee_collections(), fees_before, "{label} charges no fee");
+      assert!(Actors::active_actor_view(actor_id).is_some());
+      assert_eq!(
+        crate::ServiceHeader::<Test>::get().count,
+        ring_before,
+        "{label} keeps the exact ring position"
+      );
+      assert!(held.declarative_lifecycle > 0);
+      let _ = actor;
+      receipt
+    });
+    refusals.push((label, receipt));
+  }
+  assert_eq!(refusals.len(), 2);
+  assert_eq!(
+    refusals[0].1, refusals[1].1,
+    "both single-axis refusals stop at the same deterministic incurred prefix"
+  );
+}
