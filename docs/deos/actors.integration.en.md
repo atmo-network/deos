@@ -5595,6 +5595,12 @@ Drain charges 1,186,541,000 ps and 15,750 B of Control against 90,762 B of remai
 
 The Router case stops at its base-turn boundary, not the first shared rejection. Neither additional FRAME room nor unused effect capacity expands frozen Control. The result concerns declared admission for this parent, not physical proof consumption or all workloads.
 
+**Drain sufficiency screen.** For the common FRAME and economic maximum, `check_drain_headroom` checks both axes independently. Let F be the frozen fixed envelope, C unused Control after Prepass and housekeeping H, and S unused Shared Economic after Prepass effects and User settlement U. Let P be the Actor-only pre-idle FRAME charge less Prepass Control and effects, Q the full XCMP idle allowance and D the signed FRAME delta against that same inherent prefix. Given nonnegative C and S, a valid ExternalPhase, Executive idle entry, normally returning predecessors bounded by Q and an idle cap covering H, the following suffices for housekeeping:
+
+`F + C + S >= P + Q + max(D − U, 0)`
+
+The surplus plus `max(U − D, 0)` must equal the observed pre-idle FRAME remainder less Q and H. This is an accounting check, not a second reservation. The positive term is the net signed suffix excess on each axis, not a sum of individual corrections. Here P is 10,183,489,976 ps / 60,347 B. Without credit for smaller signed FRAME charges, the three surpluses in table order are 7,433,571, 2,913,505 and 4,970,435 proof bytes, each with positive RefTime. Other mandatory prefixes and positive net corrections still require independent bounds. The check neither restores the normative system quarter nor guarantees another Step.
+
 **Signed suffix accounting.** The same replay checks byte-identical inherent sequences and subtracts each signed block's pre-idle FRAME room from the Actor-only control. The resulting RefTime equals settled User dispatch in both profiles. For ProofSize, subtract the sum of included signed extrinsic lengths once from each ledger. The rejected remark is not an included extrinsic.
 
 | Signed suffix | RefTime on both ledgers (ps) | Encoded bytes | FRAME residual (B) | Economic residual (B) | Difference (B) |

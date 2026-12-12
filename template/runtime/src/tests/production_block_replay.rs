@@ -22043,6 +22043,73 @@ fn check_signed_proof_shortfall(authored: &AuthoredBlock, split: usize) {
   }
 }
 
+// This sufficient screen gives no credit for a smaller FRAME charge than
+// economic settlement. It does not impose a new reserve on dispatch.
+fn check_drain_headroom(
+  m: &FullExecutiveBlockMetrics,
+  after_inherents: Weight,
+  signed_frame: Weight,
+) {
+  use pallet_deos_actors::WeightInfo as _;
+  type W = <Runtime as pallet_deos_actors::Config>::WeightInfo;
+  let budget = BlockResourceBudgetValue::get();
+  let maximum = crate::configs::RuntimeBlockWeights::get().max_block;
+  assert_eq!(maximum, budget.maximum_block());
+  let xcmp = crate::XcmpQueue::on_idle_weight();
+  let floor = W::scheduler_on_idle_base() + W::block_resource_finalize();
+  assert!(floor.all_lte(<Runtime as pallet_deos_actors::Config>::ActorOnIdleReserve::get()));
+  let fixed_prefix = maximum
+    .checked_sub(&after_inherents)
+    .unwrap()
+    .checked_sub(&m.prepass_actor_control)
+    .unwrap()
+    .checked_sub(&m.prepass_actor_effect)
+    .unwrap();
+  let unused_control = budget
+    .limits()
+    .actor_control()
+    .checked_sub(&m.prepass_actor_control)
+    .unwrap()
+    .checked_sub(&floor)
+    .unwrap();
+  let unused_shared = budget
+    .limits()
+    .shared_economic()
+    .checked_sub(&m.prepass_actor_effect)
+    .unwrap()
+    .checked_sub(&m.user_dispatch)
+    .unwrap();
+  let available = budget
+    .fixed_envelope()
+    .checked_add(&unused_control)
+    .unwrap()
+    .checked_add(&unused_shared)
+    .unwrap();
+  let required = fixed_prefix.checked_add(&xcmp).unwrap();
+  let positive_gap = signed_frame.saturating_sub(m.user_dispatch);
+  let conservative = available
+    .checked_sub(&required)
+    .unwrap()
+    .checked_sub(&positive_gap)
+    .expect("positive correction must fit on both axes");
+  let actual = m
+    .pre_idle_remaining
+    .checked_sub(&xcmp)
+    .unwrap()
+    .checked_sub(&floor)
+    .unwrap();
+  assert_eq!(
+    conservative
+      .checked_add(&m.user_dispatch.saturating_sub(signed_frame))
+      .unwrap(),
+    actual
+  );
+  println!(
+    "Drain coverage: calls={} fixed_prefix={fixed_prefix:?} unused_control={unused_control:?} unused_shared={unused_shared:?} positive_gap={positive_gap:?} conservative={conservative:?} actual={actual:?}",
+    m.user_calls
+  );
+}
+
 #[test]
 fn full_executive_matched_demand_isolates_busy_drain_control() {
   use pallet_deos_actors::WeightInfo as _;
@@ -22088,6 +22155,7 @@ fn full_executive_matched_demand_isolates_busy_drain_control() {
       actor_only_room.get_or_insert_with(|| (inherents.encode(), m.pre_idle_remaining));
     assert_eq!(*mandatory, inherents.encode());
     let charged = room.checked_sub(&m.pre_idle_remaining).unwrap();
+    check_drain_headroom(m, *room, charged);
     let bytes = signed
       .iter()
       .map(|xt| xt.encoded_size() as u64)
