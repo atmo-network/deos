@@ -21754,6 +21754,7 @@ fn full_executive_governance_expiry_competes_with_actor_and_user_demand() {
         let signed_frame = room.checked_sub(&m.pre_idle_remaining).unwrap();
         check_drain_headroom(base, room, Weight::zero());
         check_drain_headroom(m, room, signed_frame);
+        check_signed_proof_corrections(&authored, split, signed_frame);
         let mandatory = room
           .checked_add(&base.prepass_actor_control)
           .unwrap()
@@ -21972,7 +21973,7 @@ fn mandatory_proof_coverage_before_first_signed_remark() {
 
 // Reapply only included extrinsics on a disposable recorder. No diagnostic
 // storage reads between signed calls: they would change the next proof delta.
-fn check_signed_proof_corrections(authored: &AuthoredBlock, split: usize, residual: u64) {
+fn check_signed_proof_corrections(authored: &AuthoredBlock, split: usize, charged: Weight) {
   use polkadot_sdk::frame_system;
   let mut ext = TestExternalities::new_with_code_and_state(
     &[],
@@ -22018,11 +22019,24 @@ fn check_signed_proof_corrections(authored: &AuthoredBlock, split: usize, residu
       length,
       u64::from(frame_system::BlockSize::<Runtime>::get().unwrap())
     );
-    assert_eq!(increments + topups, residual);
+    let bytes = signed
+      .iter()
+      .map(|xt| xt.encoded_size() as u64)
+      .sum::<u64>();
+    assert_eq!(bytes + increments + topups, charged.proof_size());
     (prefixes, samples, increments, topups)
   });
+  let pre_idle = recorder.estimate_encoded_size();
+  let header = ext.execute_with_recorder(recorder.clone(), Executive::finalize_block);
+  assert_eq!(header, authored.block.header);
+  let final_growth = recorder
+    .estimate_encoded_size()
+    .checked_sub(pre_idle)
+    .unwrap();
+  let final_proof = recorder.to_storage_proof();
+  let final_samples = provider.recorded_estimations();
   println!(
-    "Signed proof corrections: calls={} increments={increments} topups={topups}",
+    "Signed proof corrections: calls={} increments={increments} topups={topups} finalize_growth={final_growth}",
     prefixes.len()
   );
   if prefixes.is_empty() {
@@ -22039,7 +22053,7 @@ fn check_signed_proof_corrections(authored: &AuthoredBlock, split: usize, residu
   let recorder = Recorder::<polkadot_sdk::sp_core::Blake2Hasher>::default();
   let provider = RecordingProofSizeProvider::new(recorder.clone());
   observed.register_extension(ProofSizeExt::new(provider.clone()));
-  observed.execute_with_recorder(recorder, || {
+  observed.execute_with_recorder(recorder.clone(), || {
     Executive::initialize_block(&authored.block.header);
     let (inherents, signed) = authored.block.extrinsics.split_at(split);
     for xt in inherents {
@@ -22071,6 +22085,9 @@ fn check_signed_proof_corrections(authored: &AuthoredBlock, split: usize, residu
         .checked_sub(&System::block_weight().total()),
       Some(authored.metrics.pre_idle_remaining)
     );
+    assert_eq!(Executive::finalize_block(), authored.block.header);
+    assert_eq!(provider.recorded_estimations(), final_samples);
+    assert_eq!(recorder.to_storage_proof(), final_proof);
     println!(
       "Signed prefix coverage: calls={} minimum={minimum} index={minimum_index}",
       signed.len()
@@ -22474,7 +22491,7 @@ fn full_executive_matched_demand_isolates_busy_drain_control() {
     assert_eq!(charged.ref_time(), m.user_dispatch.ref_time());
     let frame_residual = charged.proof_size().checked_sub(bytes).unwrap();
     let economic_residual = m.user_dispatch.proof_size().checked_sub(bytes).unwrap();
-    check_signed_proof_corrections(&authored, split, frame_residual);
+    check_signed_proof_corrections(&authored, split, charged);
     if demand == UserDemand::ContinuousShared {
       check_rejected_remark(&authored, &fixture.signer);
       check_host_rejected_remark(&authored);

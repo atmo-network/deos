@@ -5671,7 +5671,18 @@ Both HRMP heads advance. Block 4 clears the expiry bucket and services only the 
 
 The [economic meter](../../template/runtime/src/configs/resource_meter.rs) settles before the outer `StorageWeightReclaim` correction. FRAME can replace dispatch proof with a recorder increment and add a shortfall against observed proof plus block size. `check_signed_proof_corrections` reapplies the included extrinsics on a disposable recorder and checks that sampling the starting ledger adds no proof bytes. The first replay requires two provider samples per signed call and performs no diagnostic storage reads between calls. For each pair it adds encoded length and nonnegative provider growth, then any deficit against the ending estimate plus cumulative block size. The reconstructed FRAME proof and block length match the replay ledger. Provider growth alone accounts for both FRAME residuals above; the calculated shortfall is zero in each case. This is neither compact PoV size nor transferable credit, and does not prove that FRAME always charges less.
 
-A second replay checks each reconstructed prefix against FRAME before the next signed extrinsic. The full provider sample stream must match the first replay, and the final pre-idle remainder must match the author. Across 510 included remarks and 80 included swaps, the smallest observed difference between FRAME proof already charged and (starting provider estimate + prior block size) was 2,847,765 B in each run, first attained at signed index zero. This is coverage of work already observed, not remaining block capacity. That comparison excludes rejected candidates, other mandatory prefixes and later finalization work; it does not bound proof growth within a new call.
+For each signed arm, `check_signed_proof_corrections` replays every reconstructed prefix against FRAME and checks the author's pre-idle remainder. Both native replays reproduce the authored header and agree on the final storage proof and provider sample stream. Coverage is FRAME proof already charged minus the starting provider estimate and prior block size. Across 2,732 signed positions, each minimum first occurred at index zero and no SDK shortfall top-up occurred.
+
+| Parent and demand | Calls | Minimum coverage (B) | Sum of provider pair increments (B) | Recorder growth from pre-idle through finalization (B) |
+| --- | ---: | ---: | ---: | ---: |
+| Busy ring, remarks | 510 | 2,847,765 | 494 | 1,104 |
+| Busy ring, swaps | 80 | 2,847,765 | 4,227 | 1,104 |
+| Governance, zero expiries | 508 | 2,842,490 | 565 | 2,687 |
+| Governance, 512 expiries | 508 | 4,138,141 | 565 | 2,687 |
+| Ready MQ, no new DMP | 563 | 1,551,615 | 439 | 924 |
+| Ready MQ, 105,467 B DMP | 563 | 1,551,615 | 439 | 924 |
+
+The busy Actor-only control added 1,386 B from pre-idle through finalization. These are recorder estimates, not compact witness sizes. Coverage of prior work is not remaining capacity, a bound on a new call or credit against later work. The matched signed replays exclude rejected attempts.
 
 **Rejected candidates.** After 510 included remarks, `check_rejected_remark` compares a clean prefix with three `ExhaustsResources` refusals under `apply_shared_candidate` (Executive inside a runtime storage transaction). The first recreates the excluded signer's next nonce and call with a new signature. Neither the recorded key map nor the estimate grows. The next two attempts reuse one signed nonce-zero remark from Charlie. Only the first adds a key, Charlie's previously unread `System::Account`. The recorder estimate rises from 91,337 to 91,502 B (+165 B), then stays flat.
 

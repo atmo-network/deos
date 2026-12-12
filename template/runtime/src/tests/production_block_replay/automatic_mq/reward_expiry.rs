@@ -563,6 +563,7 @@ fn mixed_reward_expiry_and_ready_mq_replay_from_one_block_witness() {
         .unwrap();
       assert_eq!(charged.ref_time(), m.user_dispatch.ref_time());
       check_drain_headroom(m, metrics.pre_idle_remaining, charged);
+      check_signed_proof_corrections(&signed, split, charged);
       assert_eq!(verify_outcomes(&signed), received);
       let signed_label = format!("{label}-signed");
       assert_import_from_serialized_witness(&signed, &parent, &keys, &signed_label);
