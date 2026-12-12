@@ -1584,6 +1584,213 @@ fn arm_declarative_boundary_fixture(
   )
 }
 
+fn cycle_limit_policy(n: u64) -> DeclarativeLifecyclePolicy<Balance> {
+  DeclarativeLifecyclePolicy {
+    funding_threshold: None,
+    max_cycles: Some(n),
+  }
+}
+
+#[test]
+fn cycle_limit_installed_after_a_completed_cycle_still_allows_the_next_cycle() {
+  new_test_ext().execute_with(|| {
+    System::set_block_number(1);
+    let id = create_user_with(
+      ALICE,
+      Mutability::Mutable,
+      manual_schedule(),
+      None,
+      transfer_contract_steps(BOB, 10),
+    );
+    fund_native(id, 10_000_000_000);
+    let before = native_balance(&BOB);
+    assert_ok!(Actors::manual_trigger(RuntimeOrigin::signed(ALICE), id));
+    run_canonical_block_at(2, Weight::MAX);
+    assert_eq!(Actors::actor_identity(id).unwrap().cycle_nonce, 1);
+    assert_eq!(native_balance(&BOB), before + 10);
+    System::set_block_number(3);
+    assert_ok!(Actors::set_declarative_lifecycle(
+      id,
+      250,
+      cycle_limit_policy(1)
+    ));
+    assert_ok!(Actors::manual_trigger(RuntimeOrigin::signed(ALICE), id));
+    run_canonical_block_at(4, Weight::MAX);
+    assert_eq!(native_balance(&BOB), before + 20);
+    assert_eq!(Actors::actor_identity(id).unwrap().cycle_nonce, 2);
+    assert!(has_actor_event(|event| {
+      matches!(event, Event::CycleSummary {
+        actor_id, cycle_nonce: 2, result: CycleResult::Completed, ..
+      } if *actor_id == id)
+    }));
+  });
+}
+
+#[test]
+fn cycle_limit_replacement_binds_once_and_preserves_the_authored_count() {
+  new_test_ext().execute_with(|| {
+    let id = create_user_with(
+      ALICE,
+      Mutability::Mutable,
+      manual_schedule(),
+      None,
+      inert_contract_steps(),
+    );
+    set_actor_cycle_nonce_coherent(id, 40);
+    let read = || Actors::actor_declarative_lifecycle(id).unwrap();
+    let policy = cycle_limit_policy(5);
+    assert_ok!(Actors::set_declarative_lifecycle(id, 250, policy));
+    assert_eq!(
+      (read().policy, read().cycle_limit_nonce),
+      (policy, Some(45))
+    );
+    let held = hold_breakdown(id);
+
+    // Advance the prepared identity, not the policy. Exact reapplication cannot renew N.
+    set_actor_cycle_nonce_coherent(id, 42);
+    let root = fixture_storage_root();
+    assert_ok!(Actors::set_declarative_lifecycle(id, 250, policy));
+    assert_eq!(fixture_storage_root(), root);
+    let changed = cycle_limit_policy(2);
+    assert_ok!(Actors::set_declarative_lifecycle(id, 250, changed));
+    assert_eq!(
+      (read().policy, read().cycle_limit_nonce),
+      (changed, Some(44))
+    );
+    assert_eq!(hold_breakdown(id), held);
+    let encoded = read().encode();
+    assert!(encoded.len() <= crate::DeclarativeLifecycleStateOf::<Test>::max_encoded_len());
+    assert_eq!(
+      crate::DeclarativeLifecycleStateOf::<Test>::decode(&mut &encoded[..]).unwrap(),
+      read()
+    );
+    #[cfg(feature = "try-runtime")]
+    assert_ok!(Actors::do_try_state());
+
+    // A lower-level caller also supplies only N; a forged absolute target has no authority.
+    let mut supplied = declarative_state(cycle_limit_policy(3), 250);
+    supplied.cycle_limit_nonce = Some(u64::MAX);
+    assert_ok!(Actors::put_declarative_lifecycle_state(id, supplied));
+    assert_eq!(read().cycle_limit_nonce, Some(45));
+    assert_ok!(Actors::set_declarative_lifecycle(
+      id,
+      250,
+      declarative_policy()
+    ));
+    assert_eq!(read().cycle_limit_nonce, None);
+  });
+}
+
+#[test]
+fn cycle_limit_at_the_bound_target_precedes_a_simultaneous_funding_crossing() {
+  new_test_ext().execute_with(|| {
+    System::set_block_number(1);
+    let (id, actor, _) = arm_declarative_boundary_fixture(Some(1_000_000));
+    // Prepared pre-Opening race, not a substitute for post-summary publication.
+    set_actor_cycle_nonce_coherent(id, 40);
+    let policy = DeclarativeLifecyclePolicy {
+      funding_threshold: Some(1_000_000),
+      max_cycles: Some(2),
+    };
+    assert_ok!(Actors::set_declarative_lifecycle(id, 250, policy));
+    let state = Actors::actor_declarative_lifecycle(id).unwrap();
+    assert_eq!(state.cycle_limit_nonce, Some(42));
+    assert!(
+      state
+        .funding_monitor
+        .unwrap()
+        .previous_at_or_above_threshold
+    );
+    set_actor_cycle_nonce_coherent(id, 42);
+    System::set_block_number(2);
+    let mut meter = WeightMeter::with_limit(Weight::MAX);
+    assert_eq!(
+      Actors::service_canonical_round_head(&mut meter, 2),
+      Ok(crate::ServiceRoundEncounter::DeclarativeClosingCommitted(
+        actor
+      ))
+    );
+    assert_eq!(
+      Actors::actor_declarative_lifecycle(id)
+        .unwrap()
+        .closing_intent,
+      Some(DeclarativeTerminalReason::AutoCloseNonceReached)
+    );
+    assert!(Actors::actor_run_state(id).is_none());
+  });
+}
+
+#[cfg(feature = "try-runtime")]
+#[test]
+fn cycle_limit_audit_rejects_missing_past_or_future_based_targets() {
+  new_test_ext().execute_with(|| {
+    let id = create_user_with(
+      ALICE,
+      Mutability::Mutable,
+      manual_schedule(),
+      None,
+      inert_contract_steps(),
+    );
+    set_actor_cycle_nonce_coherent(id, 40);
+    assert_ok!(Actors::set_declarative_lifecycle(
+      id,
+      250,
+      cycle_limit_policy(5)
+    ));
+    assert_ok!(Actors::do_try_state());
+    for invalid in [None, Some(39), Some(46)] {
+      crate::ActorDeclarativeLifecycles::<Test>::mutate(id, |state| {
+        state.as_mut().unwrap().cycle_limit_nonce = invalid;
+      });
+      assert!(Actors::do_try_state().is_err(), "target {invalid:?}");
+    }
+  });
+}
+
+#[test]
+fn cycle_limit_refuses_invalid_installation_and_replacement_atomically() {
+  new_test_ext().execute_with(|| {
+    let id = create_user_with(
+      ALICE,
+      Mutability::Mutable,
+      manual_schedule(),
+      None,
+      inert_contract_steps(),
+    );
+    let horizon = TestMaxAutoCloseNonceHorizon::get();
+    for n in [0, horizon + 1] {
+      assert_noop!(
+        Actors::set_declarative_lifecycle(id, 250, cycle_limit_policy(n)),
+        Error::<Test>::DeclarativeLifecycleInvariant
+      );
+    }
+    assert_ok!(Actors::set_declarative_lifecycle(
+      id,
+      250,
+      cycle_limit_policy(horizon)
+    ));
+    assert_noop!(
+      Actors::set_declarative_lifecycle(id, 250, cycle_limit_policy(horizon + 1)),
+      Error::<Test>::DeclarativeLifecycleInvariant
+    );
+    assert_noop!(
+      Actors::put_declarative_lifecycle_state(id, declarative_state(cycle_limit_policy(0), 250)),
+      Error::<Test>::DeclarativeLifecycleInvariant
+    );
+    assert_ok!(Actors::clear_declarative_lifecycle(id));
+    set_actor_cycle_nonce_coherent(id, u64::MAX - 1);
+    assert_ok!(Actors::set_declarative_lifecycle(
+      id,
+      250,
+      cycle_limit_policy(1)
+    ));
+    assert_noop!(
+      Actors::set_declarative_lifecycle(id, 250, cycle_limit_policy(2)),
+      Error::<Test>::DeclarativeLifecycleInvariant
+    );
+  });
+}
+
 fn check_open_cycle_sampling(low_at: u64) {
   new_test_ext().execute_with(|| {
     System::set_block_number(1);

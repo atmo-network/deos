@@ -9614,8 +9614,7 @@ pub mod pallet {
         independent_safety_terminal: independent_safety,
         cycle_limit_reached: opening
           && state
-            .policy
-            .max_cycles
+            .cycle_limit_nonce
             .is_some_and(|target| instance.cycle_nonce >= target),
         funding_threshold_crossed: threshold_crossed,
         opening_cycle_affordable,
@@ -17349,7 +17348,7 @@ pub mod pallet {
     /// intent stay disjoint. Every other shape is refused rather than reinterpreted.
     fn validate_declarative_lifecycle_owner(
       actor_id: ActorId,
-    ) -> Result<ActorGeneration, DispatchError> {
+    ) -> Result<ActorSemanticRecordOf<T>, DispatchError> {
       Self::ensure_declarative_lifecycle_gate()?;
       let ActorSemanticState::Active(record) =
         ActorSemanticStates::<T>::get(actor_id).ok_or(Error::<T>::DeclarativeLifecycleInvariant)?
@@ -17364,14 +17363,14 @@ pub mod pallet {
         record.identity.mutability == Mutability::Mutable,
         Error::<T>::DeclarativeLifecycleInvariant
       );
-      Ok(record.generation)
+      Ok(record)
     }
 
     fn validate_declarative_lifecycle_state(
       actor_id: ActorId,
       state: &DeclarativeLifecycleStateOf<T>,
-    ) -> DispatchResult {
-      Self::validate_declarative_lifecycle_owner(actor_id)?;
+    ) -> Result<ActorSemanticRecordOf<T>, DispatchError> {
+      let record = Self::validate_declarative_lifecycle_owner(actor_id)?;
       // A committed terminal intent owns the whole Cycle exit: no reservation may survive it.
       ensure!(
         state.closing_intent.is_none() || state.cycle_fee_reservation.is_zero(),
@@ -17387,17 +17386,55 @@ pub mod pallet {
         state.parked_generation.is_none() || state.closing_intent.is_none(),
         Error::<T>::DeclarativeLifecycleInvariant
       );
-      Ok(())
+      Ok(record)
     }
 
-    fn ensure_declarative_replacement_allowed(actor_id: ActorId) -> DispatchResult {
-      if let Some(existing) = ActorDeclarativeLifecycles::<T>::get(actor_id) {
+    /// Reuse the installed base for an unchanged limit. Reapplying a policy must not
+    /// postpone its terminal; a new N starts at the latest terminated nonce.
+    fn resolve_declarative_cycle_limit(
+      actor_id: ActorId,
+      record: &ActorSemanticRecordOf<T>,
+      policy: DeclarativeLifecyclePolicy<T::Balance>,
+      previous: Option<&DeclarativeLifecycleStateOf<T>>,
+    ) -> Result<Option<u64>, DispatchError> {
+      let header = ActorContractHeads::<T>::get(actor_id)
+        .filter(|head| head.header.admission_identity == record.admission.admission_identity)
+        .ok_or(Error::<T>::DeclarativeLifecycleInvariant)?
+        .header;
+      let latest = record.identity.cycle_nonce;
+      let base = match (policy.max_cycles, previous) {
+        (Some(n), Some(old)) if old.policy.max_cycles == Some(n) => old
+          .cycle_limit_nonce
+          .filter(|target| *target >= latest)
+          .and_then(|target| target.checked_sub(n))
+          .filter(|base| *base <= latest)
+          .ok_or(Error::<T>::DeclarativeLifecycleInvariant)?,
+        _ => latest,
+      };
+      policy
+        .validate(
+          record.identity.actor_class.actor_type(),
+          record.identity.mutability,
+          header.on_unfunded,
+          header.has_close_when,
+          header.parked_balance_activation.is_some(),
+          base,
+          T::MaxAutoCloseNonceHorizon::get(),
+        )
+        .map_err(|_| Error::<T>::DeclarativeLifecycleInvariant.into())
+    }
+
+    fn ensure_declarative_replacement_allowed(
+      actor_id: ActorId,
+    ) -> Result<Option<DeclarativeLifecycleStateOf<T>>, DispatchError> {
+      let current = ActorDeclarativeLifecycles::<T>::get(actor_id);
+      if let Some(existing) = current {
         ensure!(
           existing.closing_intent.is_none() && existing.cycle_fee_reservation.is_zero(),
           Error::<T>::DeclarativeLifecycleInvariant
         );
       }
-      Ok(())
+      Ok(current)
     }
 
     /// Gate-checked declarative sidecar write, owned by the host admission/update owner.
@@ -17407,16 +17444,25 @@ pub mod pallet {
     /// complete declarative ownership shape instead of trusting the caller's intent.
     pub fn put_declarative_lifecycle_state(
       actor_id: ActorId,
-      state: DeclarativeLifecycleStateOf<T>,
+      mut state: DeclarativeLifecycleStateOf<T>,
     ) -> DispatchResult {
-      Self::validate_declarative_lifecycle_state(actor_id, &state)?;
+      let record = Self::validate_declarative_lifecycle_state(actor_id, &state)?;
       // Only terminal publication may create an intent, atomically with its ring position.
       ensure!(
-        state.closing_intent.is_none(),
+        state.closing_intent.is_none() && !ActorRunStateStore::<T>::contains_key(actor_id),
         Error::<T>::DeclarativeLifecycleInvariant
       );
-      Self::ensure_declarative_replacement_allowed(actor_id)?;
-      ActorDeclarativeLifecycles::<T>::insert(actor_id, state);
+      let previous = Self::ensure_declarative_replacement_allowed(actor_id)?;
+      state.cycle_limit_nonce =
+        Self::resolve_declarative_cycle_limit(actor_id, &record, state.policy, previous.as_ref())?;
+      if let Some(old) = previous
+        && old.policy.funding_threshold == state.policy.funding_threshold
+      {
+        state.funding_monitor = old.funding_monitor;
+      }
+      if previous != Some(state) {
+        ActorDeclarativeLifecycles::<T>::insert(actor_id, state);
+      }
       Ok(())
     }
 
@@ -17439,12 +17485,9 @@ pub mod pallet {
       close_backing: T::Balance,
       policy: DeclarativeLifecyclePolicy<T::Balance>,
     ) -> DispatchResult {
-      Self::validate_declarative_lifecycle_owner(actor_id)?;
-      ensure!(
-        !ActorRunStateStore::<T>::contains_key(actor_id),
-        Error::<T>::DeclarativeLifecycleInvariant
-      );
-      let sovereign = Self::declarative_lifecycle_sovereign(actor_id)?;
+      let sovereign = Self::validate_declarative_lifecycle_owner(actor_id)?
+        .identity
+        .sovereign_account;
       let balance = T::AssetOps::balance(&sovereign, T::FeeNativeAssetId::get());
       let preservable = declarative_preservable_fee_native(
         balance,
@@ -17492,7 +17535,7 @@ pub mod pallet {
       actor_id: ActorId,
       reason: DeclarativeTerminalReason,
     ) -> DispatchResult {
-      let generation = Self::validate_declarative_lifecycle_owner(actor_id)?;
+      let generation = Self::validate_declarative_lifecycle_owner(actor_id)?.generation;
       Self::ensure_machine_unfrozen()?;
       polkadot_sdk::frame_support::storage::with_transaction(|| {
         let result = (|| -> DispatchResult {
@@ -17522,15 +17565,6 @@ pub mod pallet {
           }
         }
       })
-    }
-
-    fn declarative_lifecycle_sovereign(actor_id: ActorId) -> Result<T::AccountId, DispatchError> {
-      let ActorSemanticState::Active(record) =
-        ActorSemanticStates::<T>::get(actor_id).ok_or(Error::<T>::DeclarativeLifecycleInvariant)?
-      else {
-        return Err(Error::<T>::DeclarativeLifecycleInvariant.into());
-      };
-      Ok(record.identity.sovereign_account)
     }
 
     /// Exchange an Idle publication for one tail slot in the intent transaction.
@@ -17642,11 +17676,18 @@ pub mod pallet {
             "declarative lifecycle sidecar exists while the host gate refuses the profile",
           ));
         }
-        Self::validate_declarative_lifecycle_state(actor_id, &state).map_err(|_| {
+        let record = Self::validate_declarative_lifecycle_state(actor_id, &state).map_err(|_| {
           TryRuntimeError::Other(
             "declarative lifecycle sidecar has no Active Mutable User owner or overlaps lifecycle authority",
           )
         })?;
+        if Self::resolve_declarative_cycle_limit(actor_id, &record, state.policy, Some(&state))
+          != Ok(state.cycle_limit_nonce)
+        {
+          return Err(TryRuntimeError::Other(
+            "invalid declarative policy or Cycle target",
+          ));
+        }
         if state.closing_intent.is_some()
           && Self::actor_hot(actor_id)
             .is_none_or(|hot| hot.pending_signal || hot.trigger_wakeup_pointer.is_some())

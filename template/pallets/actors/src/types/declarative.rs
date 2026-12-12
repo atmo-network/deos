@@ -297,6 +297,8 @@ pub fn cycle_result_qualifies_for_cycle_limit(_result: CycleResult) -> bool {
 )]
 pub struct DeclarativeLifecycleState<Balance, BlockNumber> {
   pub policy: DeclarativeLifecyclePolicy<Balance>,
+  /// Absolute target bound at installation, not a second counter. Keep the authored N intact.
+  pub cycle_limit_nonce: Option<u64>,
   pub funding_monitor: Option<DeclarativeFundingMonitor>,
   /// Remaining reserved Cycle fee backing; strictly `0` when Idle, Parked, or Closing.
   pub cycle_fee_reservation: Balance,
@@ -315,7 +317,8 @@ where
   Balance: Copy + PartialOrd + Zero + CheckedAdd + CheckedSub + Saturating,
   BlockNumber: Copy,
 {
-  /// Initializes sidecar state at creation or replacement after fees/holds settle.
+  /// Initializes a fresh (nonce zero) model. The pallet binds the target to the authenticated
+  /// terminated nonce on installation or replacement, never to a caller-supplied target.
   pub fn new(
     policy: DeclarativeLifecyclePolicy<Balance>,
     close_backing_reserve: Balance,
@@ -326,6 +329,7 @@ where
       .map(|t| DeclarativeFundingMonitor::install_baseline(initial_preservable_fee_native, t));
     Self {
       policy,
+      cycle_limit_nonce: policy.max_cycles,
       funding_monitor,
       cycle_fee_reservation: Balance::zero(),
       close_backing_reserve,
