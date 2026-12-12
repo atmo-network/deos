@@ -7638,6 +7638,68 @@ fn prepare_veto_holder_runtime_upgrade_proposal(item_id: u32) -> crate::Hash {
 }
 
 #[test]
+fn unanimous_runtime_upgrade_pass_survives_full_urgent_calendar() {
+  use crate::configs::governance_config::{MaxMaturingProposalsPerEpoch, ProposalUrgentVotingPeriod};
+  use pallet_governance::{MaturingProposalTouch, ProposalMaturityBuckets};
+
+  new_test_ext().execute_with(|| {
+    let domain = PROTOCOL_GOVERNANCE_DOMAIN;
+    let item_id = 115;
+    let code_hash = prepare_veto_holder_runtime_upgrade_proposal(item_id);
+    let ordinary = Governance::proposal_scheduled_maturity_epoch(domain, item_id).unwrap();
+    let now = System::block_number();
+    let urgent = now + ProposalUrgentVotingPeriod::get();
+    assert!(urgent < ordinary);
+    // Synthetic occupancy isolates the writer; no claim about signed saturation.
+    let mut peers = Governance::proposal_maturity_bucket(urgent);
+    assert!(peers.is_empty());
+    for i in 0..MaxMaturingProposalsPerEpoch::get() {
+      peers
+        .try_push(MaturingProposalTouch {
+          domain,
+          item_id: 900 + i,
+        })
+        .unwrap();
+    }
+    ProposalMaturityBuckets::<Runtime>::insert(urgent, &peers);
+    assert_ok!(Governance::cast_vote(
+      RuntimeOrigin::signed(ALICE),
+      domain,
+      item_id,
+      pallet_governance::ProposalVoteKind::Pass,
+    ));
+    System::assert_has_event(RuntimeEvent::Governance(
+      pallet_governance::Event::ProposalUrgentAccelerationRefused {
+        domain,
+        item_id,
+        authorization_epoch: now,
+        reserved_maturity_epoch: Some(ordinary),
+      },
+    ));
+    assert_eq!(Governance::proposal_maturity_bucket(urgent), peers);
+    assert_eq!(
+      Governance::proposal_scheduled_maturity_epoch(domain, item_id),
+      None
+    );
+    let stale = Governance::proposal_maturity_bucket(ordinary);
+    assert_eq!(stale.len(), 1);
+    assert_eq!((stale[0].domain, stale[0].item_id), (domain, item_id));
+    assert_eq!(
+      Governance::finalized_proposal_outcome(domain, item_id),
+      Some(approved_outcome(
+        now,
+        0,
+        pallet_governance::ProposalEnactmentOutcome::Enacted { epoch: now },
+      ))
+    );
+    assert_eq!(
+      Governance::authorized_runtime_upgrade().unwrap().code_hash,
+      code_hash
+    );
+  });
+}
+
+#[test]
 fn veto_supply_locked_in_keyless_account_retires_unanimous_runtime_upgrade_path() {
   use polkadot_sdk::sp_runtime::traits::AccountIdConversion;
 
