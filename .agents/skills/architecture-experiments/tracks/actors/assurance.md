@@ -1210,6 +1210,18 @@ ReservedXcmpWeight is the component-wise saturating residual of carried context 
 - `cumulus-pallet-xcmp-queue/src/lib.rs::handle_xcmp_messages` meters up to three signals per packet, independent of the XCM sender cache. In `weights.rs`, each tag costs 2,767 B and one read/write plus 2 or 3 million ps. With the runtime RocksDB schedule, 48 pairs require 12,240,000,000 ps and 265,632 B internally. Even assigning all 205,405 B of ordinary context room to this meter admits 74 tags (204,758 B), not 75 (207,525 B). At that limit the handler drops the remainder of the failing packet, not necessarily all later packets.
 - This rules out simply using the context proof room as a lossless handler allowance over that geometry. It does **not** add 265,632 B to the joint witness: repeated changes touch the same `OutboundXcmpStatus`. Do not infer physical excess, discount internal charges, or conflate immediate signals with queued XCM. Require an enforced producer bound or a separately justified meter-to-outer mapping; test mixed signals and payloads against the same meter, including the first unaffordable transition.
 
+**Producer scope.** In the same vendored queue, `on_queue_changed` selects Suspend or Resume from the ready-page thresholds and suspension state. `send_signal` inserts the two-byte encoding of one format and one tag at the destination key, replacing any pending signal. `take_outbound_messages` takes that page separately before payloads; the ordinary `send_fragment` callers select XCM formats. Thus the signal writer emits one tag per emitted signal packet, not one packet per threshold crossing. This is a property of that writer, not of a ParaId.
+
+| Handler operand over 32 full packets | Internal ProofSize subtotal |
+| --- | ---: |
+| 32 single-tag signals | 88,544 B |
+| 28 single-tag signals and first XCM packet from each of four ready senders | 148,576 B |
+| 28 three-tag signals and the same four ready senders | 303,528 B |
+
+For the mixed rows, charge `28 × tags × 2,767 + 4 × (5,487 + 12,288)` before any additional work. The candidate binds `MaxInboundPageSize` to the 12 KiB heap; first access prepays its full position slope of one proof byte per byte if ready. These are conditional meter operands, not simultaneous parent reachability, a complete price or permission to spend the apparent difference.
+
+Locked relay `polkadot-runtime-parachains 30.0.0/src/hrmp.rs::check_outbound_hrmp` checks recipient order, channel and sizes/counts, not the signal encoding. The consolidated patch's genesis ID/head checks do not bind every peer to that writer across upgrades. Nor does `validate_inbound_context_profile` count signal tags. A single registered pair cannot establish that restriction for four peers. Keep the broader handler domain unless all producers and upgrades are constrained or an equivalent pre-transport bound is proved.
+
 ### MQ Context Direct Caller Boundary
 
 **Debug negative control:** Retains the DMP mutation before the exact out-of-weight refusal, then restores pre-context root/Parent queue and all prior MQ registration. The native panic leaves the generated call's with_storage_layer open; its level guard unwinds before storage rollback. The fixture rolls back that known layer and its own caller layer, with level-key/root assertions, not blind history draining or raw repair. call expansion41.0.1/call.rs:239–246 and FRAME transactional.rs:106–127 own the scope. This is native failure semantics, not a general trap/physical rollback certificate.
