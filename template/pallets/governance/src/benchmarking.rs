@@ -1452,6 +1452,88 @@ mod benches {
     assert!(!ProposalVotesByItem::<T>::contains_key(domain, item_id));
   }
 
+  // Categorical calendar controls, not a slope or a bound on all vote histories.
+  #[benchmark(extra)]
+  fn cast_vote_urgent_upgrade(c: Linear<0, 1>) -> Result<(), BenchmarkError> {
+    let kind = ProposalPayloadKind::L1RootAction;
+    if !T::ProposalPayloadExecutor::can_execute(kind) {
+      return Err(BenchmarkError::Skip);
+    }
+    let voter: T::AccountId = whitelisted_caller();
+    frame_system::Pallet::<T>::set_block_number(1u32.into());
+    let now = T::EpochProvider::current_epoch();
+    let (domain, hash, _) = T::BenchmarkHelper::prepare_primary_eligible_submitter(&voter)?;
+    assert_eq!(
+      T::BenchmarkHelper::prepare_protection_voter(&voter)?,
+      domain
+    );
+    let total = T::VetoVotePowerProvider::total_issuance(domain);
+    assert!(total > 0);
+    assert_eq!(
+      T::VetoVotePowerProvider::raw_vote_weight(domain, &voter),
+      total
+    );
+    assert!(Pallet::<T>::authorized_runtime_upgrade().is_none());
+    let item_id = benchmark_item_id::<T>(1);
+    Pallet::<T>::submit_proposal(
+      RawOrigin::Root.into(),
+      domain,
+      item_id,
+      voter.clone(),
+      ProposalCadenceMode::Ordinary,
+      kind,
+      hash,
+    )?;
+    let ordinary = ProposalMaturityReservedAt::<T>::get(domain, item_id).unwrap();
+    let urgent = Pallet::<T>::proposal_urgent_primary_close_epoch(now)?;
+    assert!(now < urgent && urgent < ordinary);
+    let capacity = T::MaxMaturingProposalsPerEpoch::get();
+    assert!(capacity > 0);
+    // Seed only occupancy. The last free slot permits a move; a full bucket
+    // refuses acceleration without rejecting the unanimous authorization.
+    for i in 0..(capacity - 1 + c) {
+      Pallet::<T>::schedule_proposal_maturity_at(urgent, domain, benchmark_item_id::<T>(i + 2))?;
+    }
+    let mut peers = ProposalMaturityBuckets::<T>::get(urgent);
+    assert_eq!(peers.len(), (capacity - 1 + c) as usize);
+
+    #[extrinsic_call]
+    cast_vote(
+      RawOrigin::Signed(voter),
+      domain,
+      item_id,
+      ProposalVoteKind::Pass,
+    );
+
+    assert!(!ActiveProposals::<T>::contains_key(domain, item_id));
+    assert!(!ProposalMaturityReservedAt::<T>::contains_key(
+      domain, item_id
+    ));
+    assert!(!ProposalPendingEnactmentAt::<T>::contains_key(
+      domain, item_id
+    ));
+    let stale = MaturingProposalTouch { domain, item_id };
+    if c == 0 {
+      peers.try_push(stale).unwrap();
+      assert!(ProposalMaturityBuckets::<T>::get(ordinary).is_empty());
+    } else {
+      assert_eq!(
+        ProposalMaturityBuckets::<T>::get(ordinary).as_slice(),
+        &[stale]
+      );
+    }
+    assert_eq!(ProposalMaturityBuckets::<T>::get(urgent), peers);
+    let authorization = Pallet::<T>::authorized_runtime_upgrade().unwrap();
+    assert!(authorization.check_version);
+    assert!(matches!(
+      Pallet::<T>::proposal_execution_detail(domain, item_id),
+      Some(ProposalExecutionDetail::Succeeded(
+        ProposalExecutionSuccessDetail::RuntimeUpgradeAuthorized { code_hash }
+      )) if code_hash == authorization.code_hash
+    ));
+    Ok(())
+  }
+
   // Categorical, raw-only preparation: initial primary, initial protection,
   // replacement, full-target refusal, then late terminal-retention refusal.
   // Wide frozen companions are a semantic overapproximation, not jointly funded history.

@@ -3091,6 +3091,17 @@ fn maturity_benchmark_advertises_and_serves_the_reference_range() {
     .any(|entry| entry.name == refusal));
   verify(requeue, &[]);
   verify(refusal, &[]);
+
+  let urgent = b"cast_vote_urgent_upgrade";
+  assert!(!regular.iter().any(|entry| entry.name == urgent));
+  let extra = <Governance as Benchmarking>::benchmarks(true)
+    .into_iter()
+    .find(|entry| entry.name == urgent)
+    .unwrap();
+  assert_eq!(extra.components, vec![(BenchmarkParameter::c, 0, 1)]);
+  for c in 0..=1 {
+    verify(urgent, &[(BenchmarkParameter::c, c)]);
+  }
 }
 
 #[cfg(feature = "runtime-benchmarks")]
