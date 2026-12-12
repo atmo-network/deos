@@ -4338,6 +4338,33 @@ fn apply_shared_candidate(
   .expect("one bounded authoring attempt fits the storage transaction limit")
 }
 
+// Recheck the rejected bytes at the restored prefix. The SDK error alone
+// cannot distinguish an earlier FRAME limit from the economic reservation.
+fn assert_shared_refusal(xt: &crate::UncheckedExtrinsic) {
+  use polkadot_sdk::{frame_system::CheckWeight, sp_io::storage};
+  let info = xt.get_dispatch_info();
+  let len = xt.encoded_size();
+  let (_, next_len) = CheckWeight::<Runtime>::do_validate(&info, len).unwrap();
+  storage::start_transaction();
+  let frame = CheckWeight::<Runtime>::do_prepare(&info, len, next_len);
+  storage::rollback_transaction();
+  frame.expect("FRAME admits the next remark at this prefix");
+  let mut state = Actors::block_resource_state().unwrap();
+  let charge = polkadot_sdk::frame_system::calculate_consumed_extrinsic_weight::<RuntimeCall>(
+    &crate::configs::RuntimeBlockWeights::get(),
+    &info,
+    len,
+  );
+  assert_eq!(
+    state.reserve(
+      state.budget().unwrap().limits(),
+      pallet_deos_actors::BlockResourceDomain::UserDispatch,
+      charge,
+    ),
+    Err(pallet_deos_actors::BlockResourceError::LimitExceeded)
+  );
+}
+
 fn saturate_user_dispatch(
   signer: &sr25519::Pair,
   block_number: u32,
@@ -4380,7 +4407,10 @@ fn saturate_user_dispatch(
       Ok(result) => {
         result.unwrap_or_else(|error| panic!("valid user call failed dispatch: {error:?}"))
       }
-      Err(error) if fill_shared => return (calls, next_weight, Some(error)),
+      Err(error) if fill_shared => {
+        assert_shared_refusal(&extrinsic);
+        return (calls, next_weight, Some(error));
+      }
       Err(error) => panic!("valid user call rejected: {error:?}"),
     }
     extrinsics.push(extrinsic);
@@ -22098,6 +22128,27 @@ fn check_host_rejected_remark(authored: &AuthoredBlock) {
         for xt in &authored.block.extrinsics[..split] {
           Executive::apply_extrinsic(xt.clone()).unwrap().unwrap();
         }
+        // Negative control: only the synthetic FRAME length is one byte short.
+        // The identical signed call must still fit after restoring the prefix.
+        use polkadot_sdk::{frame_system, sp_io::storage};
+        let info = candidate.get_dispatch_info();
+        let len = candidate.encoded_size();
+        let max = *crate::configs::RuntimeBlockLength::get()
+          .max
+          .get(info.class);
+        let prior = Actors::block_resource_state().unwrap();
+        storage::start_transaction();
+        frame_system::BlockSize::<Runtime>::put(max - u32::try_from(len).unwrap() + 1);
+        assert_eq!(
+          frame_system::CheckWeight::<Runtime>::do_validate(&info, len),
+          Err(InvalidTransaction::ExhaustsResources.into())
+        );
+        assert_eq!(
+          apply_shared_candidate(candidate.clone()),
+          Err(InvalidTransaction::ExhaustsResources.into())
+        );
+        assert_eq!(Actors::block_resource_state(), Some(prior));
+        storage::rollback_transaction();
         Executive::apply_extrinsic(candidate.clone())
           .unwrap()
           .unwrap();
