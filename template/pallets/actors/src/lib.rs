@@ -13667,7 +13667,7 @@ pub mod pallet {
         return Ok(());
       }
       let now = frame_system::Pallet::<T>::block_number();
-      Self::ensure_control_mutation_allowed(&snapshot, now)?;
+      Self::ensure_control_mutation_allowed(actor_id, &snapshot, now)?;
       Self::with_control_transaction(|| {
         let Some(ActorSemanticState::Active(record)) = ActorSemanticStates::<T>::get(actor_id)
         else {
@@ -13737,7 +13737,7 @@ pub mod pallet {
         return Ok(());
       }
       let now = frame_system::Pallet::<T>::block_number();
-      Self::ensure_control_mutation_allowed(&snapshot, now)?;
+      Self::ensure_control_mutation_allowed(actor_id, &snapshot, now)?;
       Self::with_control_transaction(|| {
         let Some(ActorSemanticState::Active(record)) = ActorSemanticStates::<T>::get(actor_id)
         else {
@@ -13926,7 +13926,7 @@ pub mod pallet {
         || current_contract.window != contract.window;
       let steps_changed = current_contract.steps != contract.steps;
       let now = frame_system::Pallet::<T>::block_number();
-      Self::ensure_control_mutation_allowed(&snapshot, now)?;
+      Self::ensure_control_mutation_allowed(actor_id, &snapshot, now)?;
       Self::validate_contract_steps_shape(snapshot.actor_class.actor_type(), &contract.steps)?;
       Self::validate_parked_balance_activation(&contract)?;
       if snapshot.actor_class.actor_type() == ActorType::System {
@@ -14181,7 +14181,11 @@ pub mod pallet {
         instance.mutability == Mutability::Mutable,
         Error::<T>::ImmutableActor
       );
-      Self::ensure_control_mutation_allowed(&instance, frame_system::Pallet::<T>::block_number())?;
+      Self::ensure_control_mutation_allowed(
+        actor_id,
+        &instance,
+        frame_system::Pallet::<T>::block_number(),
+      )?;
       Self::do_deactivate_actor(actor_id, instance)
     }
 
@@ -14208,7 +14212,7 @@ pub mod pallet {
         Error::<T>::ActorRunNotFound
       );
       let now = frame_system::Pallet::<T>::block_number();
-      Self::ensure_control_mutation_allowed(&instance, now)?;
+      Self::ensure_control_mutation_allowed(actor_id, &instance, now)?;
       Self::with_control_transaction(|| {
         ensure!(
           Self::cancel_run_internal(actor_id, CancellationReason::Explicit, None)?,
@@ -16752,10 +16756,30 @@ pub mod pallet {
       Ok(())
     }
 
+    // Only the admitted Service turn may consume a committed cleanup obligation.
+    fn ensure_no_committed_cleanup(
+      actor_id: ActorId,
+      instance: &ActiveActorViewOf<T>,
+    ) -> DispatchResult {
+      if T::DeclarativeLifecycleGate::enabled()
+        && instance.actor_class.actor_type() == ActorType::User
+        && instance.mutability == Mutability::Mutable
+      {
+        ensure!(
+          !ActorDeclarativeLifecycles::<T>::get(actor_id)
+            .is_some_and(|state| state.closing_intent.is_some()),
+          Error::<T>::DeclarativeLifecycleInvariant
+        );
+      }
+      Ok(())
+    }
+
     fn ensure_control_mutation_allowed(
+      actor_id: ActorId,
       instance: &ActiveActorViewOf<T>,
       now: BlockNumberFor<T>,
     ) -> DispatchResult {
+      Self::ensure_no_committed_cleanup(actor_id, instance)?;
       ensure!(
         instance.last_control_mutation_block != now,
         Error::<T>::ControlMutationRateLimited
@@ -16846,18 +16870,7 @@ pub mod pallet {
         state.contract.clone(),
       );
       ensure!(current == *instance, Error::<T>::ActorNotFound);
-      // Once committed, only the admitted Service turn may consume the intent. Neither an
-      // owner Close nor a sweep may skip the ring, even after the intent block has ended.
-      if T::DeclarativeLifecycleGate::enabled()
-        && instance.actor_class.actor_type() == ActorType::User
-        && instance.mutability == Mutability::Mutable
-      {
-        ensure!(
-          !ActorDeclarativeLifecycles::<T>::get(actor_id)
-            .is_some_and(|state| state.closing_intent.is_some()),
-          Error::<T>::DeclarativeLifecycleInvariant
-        );
-      }
+      Self::ensure_no_committed_cleanup(actor_id, instance)?;
       // Canonical publication is generation-bound; a legacy primary uses its retained owner.
       if !ActorControlLocators::<T>::contains_key(actor_id)
         && !ActorUnsignaledControlCells::<T>::contains_key(actor_id)
@@ -17364,6 +17377,16 @@ pub mod pallet {
       Ok(())
     }
 
+    fn ensure_declarative_replacement_allowed(actor_id: ActorId) -> DispatchResult {
+      if let Some(existing) = ActorDeclarativeLifecycles::<T>::get(actor_id) {
+        ensure!(
+          existing.closing_intent.is_none() && existing.cycle_fee_reservation.is_zero(),
+          Error::<T>::DeclarativeLifecycleInvariant
+        );
+      }
+      Ok(())
+    }
+
     /// Gate-checked declarative sidecar write, owned by the host admission/update owner.
     ///
     /// The caller MUST run this inside its own committing transaction so a later refusal in the
@@ -17374,6 +17397,12 @@ pub mod pallet {
       state: DeclarativeLifecycleStateOf<T>,
     ) -> DispatchResult {
       Self::validate_declarative_lifecycle_state(actor_id, &state)?;
+      // Only terminal publication may create an intent, atomically with its ring position.
+      ensure!(
+        state.closing_intent.is_none(),
+        Error::<T>::DeclarativeLifecycleInvariant
+      );
+      Self::ensure_declarative_replacement_allowed(actor_id)?;
       ActorDeclarativeLifecycles::<T>::insert(actor_id, state);
       Ok(())
     }
@@ -17381,6 +17410,7 @@ pub mod pallet {
     /// Gate-checked declarative sidecar removal; the common path keeps no companion key.
     pub fn remove_declarative_lifecycle_state(actor_id: ActorId) -> DispatchResult {
       Self::ensure_declarative_lifecycle_gate()?;
+      Self::ensure_declarative_replacement_allowed(actor_id)?;
       ActorDeclarativeLifecycles::<T>::remove(actor_id);
       Ok(())
     }
@@ -17397,16 +17427,6 @@ pub mod pallet {
       policy: DeclarativeLifecyclePolicy<T::Balance>,
     ) -> DispatchResult {
       Self::validate_declarative_lifecycle_owner(actor_id)?;
-      if let Some(existing) = ActorDeclarativeLifecycles::<T>::get(actor_id) {
-        ensure!(
-          existing.closing_intent.is_none(),
-          Error::<T>::DeclarativeLifecycleInvariant
-        );
-        ensure!(
-          existing.cycle_fee_reservation.is_zero(),
-          Error::<T>::DeclarativeLifecycleInvariant
-        );
-      }
       ensure!(
         !ActorRunStateStore::<T>::contains_key(actor_id),
         Error::<T>::DeclarativeLifecycleInvariant
@@ -17438,17 +17458,6 @@ pub mod pallet {
 
     /// Update owner that retires a declarative sidecar and its state hold exactly once.
     pub fn clear_declarative_lifecycle(actor_id: ActorId) -> DispatchResult {
-      Self::ensure_declarative_lifecycle_gate()?;
-      if let Some(existing) = ActorDeclarativeLifecycles::<T>::get(actor_id) {
-        ensure!(
-          existing.closing_intent.is_none(),
-          Error::<T>::DeclarativeLifecycleInvariant
-        );
-        ensure!(
-          existing.cycle_fee_reservation.is_zero(),
-          Error::<T>::DeclarativeLifecycleInvariant
-        );
-      }
       polkadot_sdk::frame_support::storage::with_transaction(|| {
         let result = Self::remove_declarative_lifecycle_state(actor_id)
           .and_then(|()| Self::reconcile_actor_state_hold_with_authority(actor_id));
@@ -17479,7 +17488,7 @@ pub mod pallet {
           state
             .commit_closing_intent(reason)
             .map_err(|_| Error::<T>::DeclarativeLifecycleInvariant)?;
-          Self::put_declarative_lifecycle_state(actor_id, state)?;
+          Self::validate_declarative_lifecycle_state(actor_id, &state)?;
           let actor = ActorRef {
             actor_id,
             generation,
@@ -17489,6 +17498,7 @@ pub mod pallet {
           } else {
             Self::append_declarative_cleanup(actor)?;
           }
+          ActorDeclarativeLifecycles::<T>::insert(actor_id, state);
           Self::reconcile_actor_state_hold_with_authority(actor_id)?;
           Ok(())
         })();

@@ -965,7 +965,18 @@ fn policy_update_refuses_to_orphan_an_open_cycle_reservation() {
     crate::ActorDeclarativeLifecycles::<Test>::insert(actor_id, reserved);
     let before = fixture_storage_root();
 
-    // Replacing the policy while fee backing is still reserved would strand that backing.
+    // The host's lower-level helpers must not bypass the policy owner's backing check.
+    assert_noop!(
+      Actors::put_declarative_lifecycle_state(
+        actor_id,
+        declarative_state(declarative_policy(), 250)
+      ),
+      Error::<Test>::DeclarativeLifecycleInvariant
+    );
+    assert_noop!(
+      Actors::remove_declarative_lifecycle_state(actor_id),
+      Error::<Test>::DeclarativeLifecycleInvariant
+    );
     assert_noop!(
       Actors::set_declarative_lifecycle(actor_id, 250, declarative_policy()),
       Error::<Test>::DeclarativeLifecycleInvariant
@@ -1818,6 +1829,89 @@ fn commit_declarative_closing(actor_id: ActorId) -> crate::ActorRef {
     Some(DeclarativeTerminalReason::FundingThresholdCrossed)
   );
   actor
+}
+
+#[test]
+fn closing_contract_cannot_be_replaced_but_an_exact_noop_is_still_inert() {
+  new_test_ext().execute_with(|| {
+    let (id, _, _) = arm_declarative_boundary_fixture(Some(1_000_000));
+    commit_declarative_closing(id);
+    System::set_block_number(3);
+    let mut contract = Actors::actor_contract(id).unwrap();
+    let before = fixture_storage_root();
+    assert_ok!(Actors::update_contract(
+      RuntimeOrigin::signed(ALICE),
+      id,
+      contract.clone()
+    ));
+    assert_eq!(fixture_storage_root(), before);
+    contract.trigger = Trigger::cadenced(20);
+    assert_noop!(
+      Actors::update_contract(RuntimeOrigin::signed(BOB), id, contract.clone()),
+      Error::<Test>::NotOwner
+    );
+    assert_noop!(
+      Actors::update_contract(RuntimeOrigin::signed(ALICE), id, contract),
+      Error::<Test>::DeclarativeLifecycleInvariant
+    );
+  });
+}
+
+#[test]
+fn closing_cannot_be_deactivated_before_the_service_turn() {
+  new_test_ext().execute_with(|| {
+    let (id, _, _) = arm_declarative_boundary_fixture(Some(1_000_000));
+    commit_declarative_closing(id);
+    System::set_block_number(3);
+    assert_noop!(
+      Actors::deactivate_actor(RuntimeOrigin::signed(BOB), id),
+      Error::<Test>::NotOwner
+    );
+    assert_noop!(
+      Actors::deactivate_actor(RuntimeOrigin::signed(ALICE), id),
+      Error::<Test>::DeclarativeLifecycleInvariant
+    );
+    let mut meter = WeightMeter::with_limit(Weight::MAX);
+    assert_eq!(
+      Actors::service_canonical_round_head(&mut meter, 3),
+      Ok(crate::ServiceRoundEncounter::TerminallyClosed(
+        CloseReason::FundingThresholdCrossed
+      ))
+    );
+  });
+}
+
+#[test]
+fn sidecar_write_cannot_fabricate_or_replace_an_intent() {
+  new_test_ext().execute_with(|| {
+    let (id, _, _) = arm_declarative_boundary_fixture(Some(1_000_000));
+    let original = Actors::actor_declarative_lifecycle(id).unwrap();
+    let mut fabricated = original;
+    fabricated.closing_intent = Some(DeclarativeTerminalReason::OwnerInitiated);
+    assert_noop!(
+      Actors::put_declarative_lifecycle_state(id, fabricated),
+      Error::<Test>::DeclarativeLifecycleInvariant
+    );
+    commit_declarative_closing(id);
+    assert_noop!(
+      Actors::put_declarative_lifecycle_state(id, original),
+      Error::<Test>::DeclarativeLifecycleInvariant
+    );
+  });
+}
+
+#[test]
+fn sidecar_removal_cannot_orphan_a_committed_cleanup_member() {
+  new_test_ext().execute_with(|| {
+    let (id, _, _) = arm_declarative_boundary_fixture(Some(1_000_000));
+    commit_declarative_closing(id);
+    assert_noop!(
+      Actors::remove_declarative_lifecycle_state(id),
+      Error::<Test>::DeclarativeLifecycleInvariant
+    );
+    #[cfg(feature = "try-runtime")]
+    assert_ok!(Actors::do_try_state());
+  });
 }
 
 #[test]
