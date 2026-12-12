@@ -18222,21 +18222,69 @@ fn saturate_user_base_with_router_swaps(
   }
 }
 
+fn prepare_saturated_prepass() -> (u32, Vec<ActorId>) {
+  System::set_block_number(1);
+  assert_synthetic_actor_genesis();
+  let actor_ids = setup_inert_actors(128, 1_000 * crate::EXISTENTIAL_DEPOSIT);
+  let block = 2;
+  System::set_block_number(block);
+  System::reset_events();
+  System::set_block_consumed_resources(Weight::zero(), 0);
+  set_consensus_timestamp(
+    u64::from(block).saturating_mul(primitives::ecosystem::params::ACTOR_CADENCE_TICK_MILLIS),
+  );
+  assert_eq!(Actors::on_initialize(block), Weight::zero());
+  ensure_current_resource_state();
+  (block, actor_ids)
+}
+
+#[test]
+fn saturated_prepass_requires_both_idle_floor_axes_without_refreezing() {
+  use pallet_deos_actors::WeightInfo as _;
+  type W = <Runtime as pallet_deos_actors::Config>::WeightInfo;
+  synthetic_actor_test_ext().execute_with(|| {
+    let (block, _) = prepare_saturated_prepass();
+    let prepass = Actors::block_resource_state().unwrap();
+    let budget = prepass.budget().unwrap();
+    assert_eq!(budget, BlockResourceBudgetValue::get());
+    let floor = W::scheduler_on_idle_base() + W::block_resource_finalize();
+    let root = || polkadot_sdk::sp_io::storage::root(crate::VERSION.state_version());
+    let before = root();
+    // These are alternative invocation inputs, not multiple passes in a real block.
+    for short in [Weight::from_parts(1, 0), Weight::from_parts(0, 1)] {
+      let remaining = floor.checked_sub(&short).unwrap();
+      assert_eq!(Actors::on_idle(block, remaining), Weight::zero());
+      assert_eq!(root(), before);
+    }
+    let head = Actors::service_header();
+    assert!(head.cursor.is_some());
+    assert_eq!(Actors::on_idle(block, floor), floor);
+    assert_eq!(Actors::service_header(), head);
+    let finalized = Actors::block_resource_state().unwrap();
+    assert_eq!(finalized.budget().unwrap(), budget);
+    assert_eq!(finalized.outstanding_reservations(), 0);
+    assert!(!finalized.optional_actor_work_halted());
+    assert_eq!(
+      finalized.usage().actor_control_used(),
+      prepass.usage().actor_control_used() + floor
+    );
+    assert_eq!(
+      finalized.usage().actor_effect_used(),
+      prepass.usage().actor_effect_used()
+    );
+    assert_eq!(
+      Actors::finalized_block_resource_telemetry(),
+      Some(finalized.finalized_snapshot().unwrap())
+    );
+    Actors::on_finalize(block);
+    assert!(Actors::block_resource_state().is_none());
+  });
+}
+
 #[test]
 fn saturated_prepass_preserves_drain_finalization_reachability() {
   synthetic_actor_test_ext().execute_with(|| {
-    System::set_block_number(1);
-    assert_synthetic_actor_genesis();
-    let actor_ids = setup_inert_actors(128, 1_000 * crate::EXISTENTIAL_DEPOSIT);
-    let block = 2;
-    System::set_block_number(block);
-    System::reset_events();
-    System::set_block_consumed_resources(Weight::zero(), 0);
-    set_consensus_timestamp(
-      u64::from(block).saturating_mul(primitives::ecosystem::params::ACTOR_CADENCE_TICK_MILLIS),
-    );
-    assert_eq!(Actors::on_initialize(block), Weight::zero());
-    ensure_current_resource_state();
+    let (block, actor_ids) = prepare_saturated_prepass();
     let prepass = Actors::block_resource_state().expect("Prepass resource state exists");
     assert!(!prepass.optional_actor_work_halted());
     Actors::on_idle(block, Weight::MAX);
