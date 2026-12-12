@@ -1097,7 +1097,7 @@ fn final_close_releases_the_sidecar_and_its_hold_exactly_once() {
       inert_contract_steps(),
     );
     let baseline = hold_total(&hold_breakdown(actor_id));
-    publish_live_service(actor_id);
+    assert!(!crate::ServiceNodes::<Test>::contains_key(actor_id));
     assert_ok!(Actors::set_declarative_lifecycle(
       actor_id,
       250,
@@ -1117,6 +1117,12 @@ fn final_close_releases_the_sidecar_and_its_hold_exactly_once() {
     assert_noop!(
       Actors::close_actor(RuntimeOrigin::signed(ALICE), actor_id),
       Error::<Test>::DeclarativeLifecycleInvariant
+    );
+    assert_eq!(crate::ServiceHeader::<Test>::get().count, 1);
+    let mut same_block = WeightMeter::with_limit(Weight::MAX);
+    assert_eq!(
+      Actors::service_canonical_round_head(&mut same_block, 1),
+      Ok(crate::ServiceRoundEncounter::Closed)
     );
     System::set_block_number(2);
     let mut meter = WeightMeter::with_limit(Weight::MAX);
@@ -1155,9 +1161,168 @@ fn final_close_releases_the_sidecar_and_its_hold_exactly_once() {
   });
 }
 
+// Temporal Triggers and schedule windows are mutually exclusive at admission.
+fn scheduled_closing_source(temporal: bool) -> ActorId {
+  System::set_block_number(1);
+  let id = create_user_with(
+    ALICE,
+    Mutability::Mutable,
+    if temporal {
+      timer_schedule(20)
+    } else {
+      manual_schedule()
+    },
+    (!temporal).then_some(ScheduleWindow { start: 1, end: 101 }),
+    inert_contract_steps(),
+  );
+  assert_ok!(Actors::set_declarative_lifecycle(
+    id,
+    250,
+    declarative_policy()
+  ));
+  assert!(!crate::ServiceNodes::<Test>::contains_key(id));
+  assert_eq!(crate::DeadlineHandles::<Test>::contains_key(id), !temporal);
+  assert_eq!(
+    crate::TriggerDeadlineHandles::<Test>::contains_key(id),
+    temporal
+  );
+  #[cfg(feature = "try-runtime")]
+  assert_ok!(Actors::do_try_state());
+  id
+}
+
+#[test]
+fn closing_replaces_each_deadline_at_the_tail_without_cutting_the_round() {
+  for temporal in [false, true] {
+    new_test_ext().execute_with(|| {
+      let id = scheduled_closing_source(temporal);
+      let peer = create_user_with(
+        BOB,
+        Mutability::Mutable,
+        manual_schedule(),
+        None,
+        inert_contract_steps(),
+      );
+      publish_live_service(peer);
+      let head = crate::ServiceHeader::<Test>::get().cursor.unwrap();
+      let source = Actors::actor_processes(id).unwrap();
+      let held = hold_breakdown(id);
+      System::set_block_number(2);
+      assert_ok!(Actors::enter_declarative_closing(
+        id,
+        DeclarativeTerminalReason::OwnerInitiated
+      ));
+      let header = crate::ServiceHeader::<Test>::get();
+      assert_eq!((header.count, header.cursor), (2, Some(head)));
+      let node = crate::ServiceNodes::<Test>::get(id).unwrap();
+      assert_eq!((node.previous, node.next), (head, head));
+      assert_eq!(node.generation, source.generation);
+      assert_eq!(node.kind, ServiceResidenceKind::Closing);
+      assert_eq!((node.last_considered, node.eligible_from), (2, 3));
+      let ActorEligibility::Active(view) = Actors::actor_eligibility(id).unwrap() else {
+        panic!("cleanup is still an Active obligation");
+      };
+      assert_eq!(
+        view.eligibility.terminal_reason,
+        Some(CloseReason::OwnerInitiated)
+      );
+      assert_eq!(
+        view.residence,
+        crate::ActorActivationResidence::Service(ServiceResidenceKind::Closing)
+      );
+      assert_eq!(hold_breakdown(id), held);
+      assert!(!crate::DeadlineHandles::<Test>::contains_key(id));
+      assert!(!crate::TriggerDeadlineHandles::<Test>::contains_key(id));
+      #[cfg(feature = "try-runtime")]
+      assert_ok!(Actors::do_try_state());
+      let mut meter = WeightMeter::with_limit(Weight::MAX);
+      assert_eq!(
+        Actors::service_canonical_round_head(&mut meter, 2),
+        Ok(crate::ServiceRoundEncounter::NoWork(head))
+      );
+      assert_eq!(
+        Actors::service_canonical_round_head(&mut meter, 2),
+        Ok(crate::ServiceRoundEncounter::Closed)
+      );
+      System::set_block_number(3);
+      assert_eq!(
+        Actors::service_canonical_round_head(&mut meter, 3),
+        Ok(crate::ServiceRoundEncounter::TerminallyClosed(
+          CloseReason::OwnerInitiated
+        ))
+      );
+      assert_eq!(crate::ServiceHeader::<Test>::get().cursor, Some(head));
+      assert_eq!(Actors::actor_state_hold(id), None);
+      #[cfg(feature = "try-runtime")]
+      assert_ok!(Actors::do_try_state());
+    });
+  }
+}
+
+#[test]
+fn closing_append_overflow_restores_the_deadline_and_uncommitted_source() {
+  for temporal in [false, true] {
+    new_test_ext().execute_with(|| {
+      let id = scheduled_closing_source(temporal);
+      System::set_block_number(u64::MAX);
+      assert_noop!(
+        Actors::enter_declarative_closing(id, DeclarativeTerminalReason::OwnerInitiated),
+        Error::<Test>::ActorInvariant
+      );
+      assert!(
+        Actors::actor_declarative_lifecycle(id)
+          .unwrap()
+          .closing_intent
+          .is_none()
+      );
+      assert_eq!(crate::DeadlineHandles::<Test>::contains_key(id), !temporal);
+      assert_eq!(
+        crate::TriggerDeadlineHandles::<Test>::contains_key(id),
+        temporal
+      );
+    });
+  }
+}
+
 #[cfg(feature = "try-runtime")]
 mod try_state_closing_agreement {
   use super::*;
+
+  #[test]
+  fn try_state_rejects_an_intent_without_a_cleanup_member() {
+    new_test_ext().execute_with(|| {
+      let id = scheduled_closing_source(false);
+      crate::ActorDeclarativeLifecycles::<Test>::mutate(id, |state| {
+        state.as_mut().unwrap().closing_intent = Some(DeclarativeTerminalReason::OwnerInitiated);
+      });
+      assert!(Actors::do_try_state().is_err());
+    });
+  }
+
+  #[test]
+  fn cleanup_without_its_sidecar_refuses_service_and_fails_try_state() {
+    new_test_ext().execute_with(|| {
+      let id = scheduled_closing_source(true);
+      assert_ok!(Actors::enter_declarative_closing(
+        id,
+        DeclarativeTerminalReason::OwnerInitiated
+      ));
+      crate::ActorDeclarativeLifecycles::<Test>::remove(id);
+      assert!(Actors::do_try_state().is_err());
+      assert_eq!(
+        Actors::actor_eligibility(id),
+        Err(ActorClassificationError::ActorInvariant)
+      );
+      System::set_block_number(2);
+      let before = fixture_storage_root();
+      let mut meter = WeightMeter::with_limit(Weight::MAX);
+      assert_eq!(
+        Actors::service_canonical_round_head(&mut meter, 2),
+        Err(crate::ServiceRoundError::ProcessResidenceMismatch)
+      );
+      assert_eq!(fixture_storage_root(), before);
+    });
+  }
 
   #[test]
   fn try_state_ties_cleanup_only_membership_to_the_committed_intent() {

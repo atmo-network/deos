@@ -7154,11 +7154,12 @@ impl<T: Config> Pallet<T> {
       residence,
       financial_wait,
       behavior_episode: Self::project_behavior_episode(actor_id, &state.contract)?,
-      eligibility: Self::classify_actor_lifecycle_loaded(
-        actor_id,
-        &instance,
-        state.run_state.as_ref(),
-      )?,
+      eligibility: if residence == ActorActivationResidence::Service(ServiceResidenceKind::Closing)
+      {
+        Self::classify_declarative_cleanup(actor_id)?.1
+      } else {
+        Self::classify_actor_lifecycle_loaded(actor_id, &instance, state.run_state.as_ref())?
+      },
     }))
   }
 

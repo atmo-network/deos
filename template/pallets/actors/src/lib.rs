@@ -9527,12 +9527,39 @@ pub mod pallet {
       Some(ActorStepResourceEnvelope { control, effect })
     }
 
-    /// Consults the canonical declarative boundary reducer for one admitted Service boundary.
-    ///
-    /// Returns `None` for every Actor without an admitted sidecar, so the common path performs no
-    /// companion read. An already committed intent short-circuits every other terminal and forbids
-    /// re-entry. The optional funding sample commits with this admitted boundary and rolls back with
-    /// it, so a refused turn never advances the crossing baseline.
+    /// Cleanup has no Trigger to classify. Authenticate its reason before selecting the
+    /// ordinary terminal Control path, preserving the same machine Freeze as live Service.
+    pub(crate) fn classify_declarative_cleanup(
+      actor_id: ActorId,
+    ) -> Result<
+      (
+        DeclarativeTerminalReason,
+        ActorClassification<BlockNumberFor<T>>,
+      ),
+      ActorClassificationError,
+    > {
+      if !T::DeclarativeLifecycleGate::enabled() {
+        return Err(ActorClassificationError::ActorInvariant);
+      }
+      let intent = ActorDeclarativeLifecycles::<T>::get(actor_id)
+        .and_then(|state| state.closing_intent)
+        .ok_or(ActorClassificationError::ActorInvariant)?;
+      let execution_phase = if GlobalCircuitBreaker::<T>::get() {
+        ActorExecutionPhase::GlobalCircuitBreaker
+      } else {
+        ActorExecutionPhase::Ready
+      };
+      Ok((
+        intent,
+        ActorClassification {
+          terminal_reason: Some(intent.close_reason()),
+          execution_phase,
+        },
+      ))
+    }
+
+    /// The optional funding sample commits with this admitted non-cleanup boundary and
+    /// rolls back with it, so a refused turn never advances the crossing baseline.
     pub(super) fn declarative_service_boundary(
       actor_id: ActorId,
       cycle_nonce: u64,
@@ -9546,8 +9573,8 @@ pub mod pallet {
       let Some(mut state) = ActorDeclarativeLifecycles::<T>::get(actor_id) else {
         return Ok(None);
       };
-      if let Some(committed) = state.closing_intent {
-        return Ok(Some(DeclarativeServiceBoundary::Committed(committed)));
+      if state.closing_intent.is_some() {
+        return Err(ServiceRoundError::ProcessResidenceMismatch);
       }
       let threshold_crossed = match state.policy.funding_threshold {
         Some(threshold) => {
@@ -9859,12 +9886,19 @@ pub mod pallet {
                   UnpaidActorService::AtTimeTrigger { due_tick } => Some(due_tick),
                   _ => None,
                 });
-            let classification = Self::classify_actor_loaded_with_unpaid_trigger(
-              &instance,
-              state.run_state.as_ref(),
-              unpaid_trigger_due,
-            )
-            .map_err(|_| ServiceRoundError::ProcessResidenceMismatch)?;
+            let (committed, classification) = if service_kind.is_cleanup_only() {
+              let (intent, classification) = Self::classify_declarative_cleanup(actor.actor_id)
+                .map_err(|_| ServiceRoundError::ProcessResidenceMismatch)?;
+              (Some(intent), classification)
+            } else {
+              let classification = Self::classify_actor_loaded_with_unpaid_trigger(
+                &instance,
+                state.run_state.as_ref(),
+                unpaid_trigger_due,
+              )
+              .map_err(|_| ServiceRoundError::ProcessResidenceMismatch)?;
+              (None, classification)
+            };
             if classification.execution_phase
               == crate::types::ActorExecutionPhase::GlobalCircuitBreaker
             {
@@ -9952,13 +9986,16 @@ pub mod pallet {
               .transpose()?;
             // The opt-in declarative profile owns its own terminal precedence at this admitted
             // boundary and, once committed, admits nothing but final Close.
-            let declarative_boundary = Self::declarative_service_boundary(
-              actor.actor_id,
-              state.identity.cycle_nonce,
-              terminal_reason,
-              !admission_insufficient,
-              &instance.sovereign_account,
-            )?;
+            let declarative_boundary = match committed {
+              Some(intent) => Some(DeclarativeServiceBoundary::Committed(intent)),
+              None => Self::declarative_service_boundary(
+                actor.actor_id,
+                state.identity.cycle_nonce,
+                terminal_reason,
+                !admission_insufficient,
+                &instance.sovereign_account,
+              )?,
+            };
             let close_reason = match declarative_boundary {
               Some(
                 DeclarativeServiceBoundary::Commit(reason)
@@ -17411,8 +17448,8 @@ pub mod pallet {
     /// Commits the irreversible cleanup-only declarative terminal without destroying state.
     ///
     /// The Cycle reservation returns to its source, the protected Close backing stays untouched
-    /// until final cleanup, and an existing Service member becomes cleanup-only in place so final
-    /// Close keeps its exact ring position and never appends a second membership.
+    /// until final cleanup. Retain a Service member in place or atomically replace an Idle
+    /// source with one ordinary B+1 cleanup member. The caller owns transition admission.
     pub fn enter_declarative_closing(
       actor_id: ActorId,
       reason: DeclarativeTerminalReason,
@@ -17426,12 +17463,14 @@ pub mod pallet {
             .commit_closing_intent(reason)
             .map_err(|_| Error::<T>::DeclarativeLifecycleInvariant)?;
           Self::put_declarative_lifecycle_state(actor_id, state)?;
+          let actor = ActorRef {
+            actor_id,
+            generation,
+          };
           if ServiceNodes::<T>::contains_key(actor_id) {
-            Self::mark_service_member_closing(ActorRef {
-              actor_id,
-              generation,
-            })
-            .map_err(|_| Error::<T>::ActorInvariant)?;
+            Self::mark_service_member_closing(actor).map_err(|_| Error::<T>::ActorInvariant)?;
+          } else {
+            Self::append_declarative_cleanup(actor)?;
           }
           Self::reconcile_actor_state_hold_with_authority(actor_id)?;
           Ok(())
@@ -17454,6 +17493,44 @@ pub mod pallet {
       Ok(record.identity.sovereign_account)
     }
 
+    /// Exchange an unlatched Idle publication for one tail slot in the intent transaction.
+    /// Detach authenticates and releases the previous Deadline and temporal Trigger, if any.
+    fn append_declarative_cleanup(actor: ActorRef) -> DispatchResult {
+      let (record, process) =
+        Self::load_canonical_actor_semantic_state(actor).map_err(|_| Error::<T>::ActorInvariant)?;
+      ensure!(
+        record.hot.cycle_state == CycleState::Idle
+          && !record.hot.pending_signal
+          && matches!(
+            (process.status, process.residence),
+            (ProcessStatus::Disabled(_), None)
+              | (
+                ProcessStatus::Serving,
+                Some(ProcessResidence::Deadline { .. })
+              )
+          ),
+        Error::<T>::DeclarativeLifecycleInvariant
+      );
+      let LoadedActorStateOf::Active(source) = Self::load_actor_state(actor.actor_id) else {
+        return Err(Error::<T>::ActorInvariant.into());
+      };
+      Self::detach_actor_publication(actor, source, None)?;
+      ActorProcesses::<T>::insert(
+        actor.actor_id,
+        ActorProcess {
+          status: ProcessStatus::Serving,
+          residence: Some(ProcessResidence::Service(ServiceResidenceKind::Closing)),
+          ..process
+        },
+      );
+      Self::insert_service_member(
+        actor,
+        ServiceResidenceKind::Closing,
+        frame_system::Pallet::<T>::block_number(),
+      )
+      .map_err(|_| Error::<T>::ActorInvariant.into())
+    }
+
     /// Rewrites one existing Service membership into cleanup-only `Closing` in place.
     fn mark_service_member_closing(actor: ActorRef) -> Result<(), ServiceRingMutationError> {
       if !polkadot_sdk::frame_support::storage::transactional::is_transactional() {
@@ -17465,12 +17542,12 @@ pub mod pallet {
         return Err(ServiceRingMutationError::StaleGeneration);
       }
       if node.kind.is_cleanup_only() {
-        return Ok(());
+        return Err(ServiceRingMutationError::ProcessResidenceMismatch);
       }
       let mut process =
         ActorProcesses::<T>::get(actor.actor_id).ok_or(ServiceRingMutationError::ProcessMissing)?;
-      if process.generation != actor.generation
-        || process.residence != Some(ProcessResidence::Service(node.kind))
+      if process.status != ProcessStatus::Serving
+        || !Self::process_has_service_authority(actor, &process, node.kind)
       {
         return Err(ServiceRingMutationError::ProcessResidenceMismatch);
       }
@@ -17499,8 +17576,8 @@ pub mod pallet {
           )
         })?;
         // A committed intent and the Service membership must agree on cleanup-only authority.
-        if let Some(node) = ServiceNodes::<T>::get(actor_id)
-          && node.kind.is_cleanup_only() != state.closing_intent.is_some()
+        if ServiceNodes::<T>::get(actor_id).is_some_and(|node| node.kind.is_cleanup_only())
+          != state.closing_intent.is_some()
         {
           return Err(TryRuntimeError::Other(
             "declarative Service membership disagrees with its committed Close intent",
@@ -17525,6 +17602,11 @@ pub mod pallet {
         ));
       }
       for (actor_id, node) in &nodes {
+        if node.kind.is_cleanup_only() && !ActorDeclarativeLifecycles::<T>::contains_key(actor_id) {
+          return Err(TryRuntimeError::Other(
+            "cleanup-only Service node has no declarative owner",
+          ));
+        }
         if !matches!(ActorSemanticStates::<T>::get(actor_id),
           Some(ActorSemanticState::Active(record)) if record.generation == node.generation)
           || !ActorProcesses::<T>::get(actor_id).is_some_and(|process| {
@@ -18069,8 +18151,11 @@ pub mod pallet {
             if !hot.lifecycle.is_paused()
               && !hot.pending_signal
               && hot.trigger_wakeup_pointer.is_none()
-              && ActorProcesses::<T>::get(actor_id)
-                .is_none_or(|process| process.status != ProcessStatus::AwaitingFunding) =>
+              && ActorProcesses::<T>::get(actor_id).is_none_or(|process| {
+                process.status != ProcessStatus::AwaitingFunding
+                  && process.residence
+                    != Some(ProcessResidence::Service(ServiceResidenceKind::Closing))
+              }) =>
           {
             return Err(TryRuntimeError::Other(
               "unlatched temporal actor has no Trigger temporal membership",
