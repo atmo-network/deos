@@ -2318,14 +2318,73 @@ fn freeze_preserves_the_committed_intent_ring_place_and_close_backing() {
   });
 }
 
+fn closing_inspection() -> Weight {
+  use crate::WeightInfo;
+  TestWeightInfo::service_round_begin_populated()
+    .checked_add(&TestWeightInfo::service_round_probe_eligible())
+    .unwrap()
+    .checked_add(&TestWeightInfo::scheduler_actor_state_probe())
+    .unwrap()
+}
+
+fn closing_drain() -> crate::BlockResourceState<u64> {
+  let mut ledger = crate::BlockResourceState::new(System::block_number());
+  assert_ok!(ledger.begin_prepass(<Test as crate::Config>::BlockResourceBudget::get()));
+  assert_ok!(ledger.open_external_phase());
+  assert_ok!(ledger.begin_drain());
+  ledger
+}
+
+// A caller-owned allowance must constrain the turn even with an unlimited meter.
+// Both paths settle the incurred Control exactly once, including on internal failure.
+fn serve_closing(
+  ledger: &mut crate::BlockResourceState<u64>,
+  caller_reserved: bool,
+  limit: Weight,
+  incurred: Weight,
+) -> Result<crate::ServiceRoundEncounter, crate::ServiceRoundError> {
+  use crate::BlockResourceDomain::{ActorControl, ActorDrainEffect};
+  let now = System::block_number();
+  let limits = <Test as crate::Config>::BlockResourceBudget::get().limits();
+  let fees = fee_collections();
+  let prior = ledger.usage().actor_control_used();
+  let mut meter = WeightMeter::with_limit(if caller_reserved { Weight::MAX } else { limit });
+  let result = if caller_reserved {
+    let mut pass = ledger.reserve(limits, ActorControl, limit).unwrap();
+    let result = Actors::service_canonical_round_head_with_reserved_control(
+      &mut meter,
+      now,
+      ledger,
+      limits,
+      ActorDrainEffect,
+      limit,
+    );
+    assert_ok!(ledger.settle(&mut pass, meter.consumed()));
+    result
+  } else {
+    Actors::service_canonical_round_head_with_resources(
+      &mut meter,
+      now,
+      ledger,
+      limits,
+      ActorDrainEffect,
+    )
+  };
+  assert_eq!(meter.consumed(), incurred);
+  assert_eq!(
+    ledger.usage().actor_control_used(),
+    prior.checked_add(&incurred).unwrap()
+  );
+  assert_eq!(ledger.usage().actor_effect_used(), Weight::zero());
+  assert_eq!(ledger.outstanding_reservations(), 0);
+  assert_eq!(fee_collections(), fees);
+  result
+}
+
 /// Exercise the same prepared head through the two Service Control owners. Derive the
 /// limits from the mock declarations, never from a previous successful meter reading.
 fn check_closing_control(caller_reserved: bool) {
-  use crate::{
-    BlockResourceDomain::{ActorControl, ActorDrainEffect},
-    BlockResourceState, DeclarativeLifecycleGate, ServiceRoundEncounter, ServiceRoundError,
-    WeightInfo,
-  };
+  use crate::{DeclarativeLifecycleGate, ServiceRoundEncounter, ServiceRoundError};
   use polkadot_sdk::frame_support::{
     storage::{TransactionOutcome, with_transaction_unchecked},
     traits::fungible::InspectHold,
@@ -2336,12 +2395,7 @@ fn check_closing_control(caller_reserved: bool) {
     let reason: RuntimeHoldReason = crate::HoldReason::ActorState.into();
     let owner_hold = || Balances::balance_on_hold(&reason, &ALICE);
     let sovereign = sovereign_account(id);
-    let fees = fee_collections();
-    let inspection = TestWeightInfo::service_round_begin_populated()
-      .checked_add(&TestWeightInfo::service_round_probe_eligible())
-      .unwrap()
-      .checked_add(&TestWeightInfo::scheduler_actor_state_probe())
-      .unwrap();
+    let inspection = closing_inspection();
     let intent = MockDeclarativeLifecycleGate::closing_intent_control().unwrap();
     for (now, suffix, expected) in [
       (
@@ -2370,49 +2424,9 @@ fn check_closing_control(caller_reserved: bool) {
       let before = fixture_storage_root();
       assert!(suffix.ref_time() > 0 && suffix.proof_size() > 0);
       let complete = inspection.checked_add(&suffix).unwrap();
-      let budget = <Test as crate::Config>::BlockResourceBudget::get();
-      let limits = budget.limits();
-      let mut ledger = BlockResourceState::new(now);
-      assert_ok!(ledger.begin_prepass(budget));
-      assert_ok!(ledger.open_external_phase());
-      assert_ok!(ledger.begin_drain());
-
-      // A caller-owned allowance must constrain the turn even with an unlimited meter.
-      // Settle its single pass reservation against actual work, including refused inspections.
-      let mut serve = |limit: Weight, incurred: Weight| {
-        let prior = ledger.usage().actor_control_used();
-        let mut meter = WeightMeter::with_limit(if caller_reserved { Weight::MAX } else { limit });
-        let result = if caller_reserved {
-          let mut pass = ledger.reserve(limits, ActorControl, limit).unwrap();
-          let result = Actors::service_canonical_round_head_with_reserved_control(
-            &mut meter,
-            now,
-            &mut ledger,
-            limits,
-            ActorDrainEffect,
-            limit,
-          );
-          assert_ok!(ledger.settle(&mut pass, meter.consumed()));
-          result
-        } else {
-          Actors::service_canonical_round_head_with_resources(
-            &mut meter,
-            now,
-            &mut ledger,
-            limits,
-            ActorDrainEffect,
-          )
-        };
-        assert_eq!(meter.consumed(), incurred);
-        assert_eq!(
-          ledger.usage().actor_control_used(),
-          prior.checked_add(&incurred).unwrap()
-        );
-        assert_eq!(ledger.usage().actor_effect_used(), Weight::zero());
-        assert_eq!(ledger.outstanding_reservations(), 0);
-        assert_eq!(fee_collections(), fees);
-        result
-      };
+      let mut ledger = closing_drain();
+      let mut serve =
+        |limit, incurred| serve_closing(&mut ledger, caller_reserved, limit, incurred);
 
       for deficit in [Weight::from_parts(1, 0), Weight::from_parts(0, 1)] {
         assert_eq!(
@@ -2468,6 +2482,102 @@ fn check_closing_control(caller_reserved: bool) {
       assert_ok!(ledger.finish_drain());
     }
   });
+}
+
+#[test]
+fn admitted_cleanup_hold_failure_restores_the_head_but_retains_control_and_halts() {
+  use crate::{BlockResourceDomain, BlockResourceError, ServiceRoundEncounter, ServiceRoundError};
+  use polkadot_sdk::frame_support::traits::{
+    fungible::{InspectHold, MutateHold},
+    tokens::Precision,
+  };
+
+  for caller_reserved in [false, true] {
+    new_test_ext().execute_with(|| {
+      let (id, actor, held) = arm_declarative_boundary_fixture(Some(1_000_000));
+      commit_declarative_closing(id);
+      let sovereign = sovereign_account(id);
+      assert_ok!(MockAssetOps::mint(
+        &sovereign,
+        TestAsset::Native,
+        10_000_000
+      ));
+      let custody = native_balance(&sovereign);
+      let fees = fee_collections();
+      let reason: RuntimeHoldReason = crate::HoldReason::ActorState.into();
+      let owner_hold = || Balances::balance_on_hold(&reason, &ALICE);
+      assert_eq!(owner_hold(), hold_total(&held));
+      let intent = Actors::actor_declarative_lifecycle(id).unwrap();
+      assert_eq!(intent.close_backing_reserve, 250);
+      let complete = closing_inspection()
+        .checked_add(&Actors::close_dispatch_weight_upper())
+        .unwrap();
+
+      // Prepared ledger inconsistency: the Actor record still requires the full exact release.
+      // No enclosing storage rollback shields the Service transaction under test.
+      System::set_block_number(3);
+      assert_eq!(
+        Balances::release(&reason, &ALICE, 1, Precision::Exact),
+        Ok(1)
+      );
+      let before = fixture_storage_root();
+      let mut ledger = closing_drain();
+      assert_eq!(
+        serve_closing(&mut ledger, caller_reserved, complete, complete),
+        Err(ServiceRoundError::ProcessResidenceMismatch)
+      );
+      assert_eq!(fixture_storage_root(), before);
+      assert_eq!(crate::ServiceHeader::<Test>::get().cursor, Some(actor));
+      assert_eq!(Actors::actor_declarative_lifecycle(id), Some(intent));
+      assert_eq!(hold_breakdown(id), held);
+      assert_eq!(owner_hold(), hold_total(&held) - 1);
+      assert_eq!(native_balance(&sovereign), custody);
+      assert!(ledger.optional_actor_work_halted());
+      assert!(matches!(
+        ledger.reserve(
+          <Test as crate::Config>::BlockResourceBudget::get().limits(),
+          BlockResourceDomain::ActorControl,
+          complete
+        ),
+        Err(BlockResourceError::OptionalActorWorkHalted)
+      ));
+      assert_ok!(ledger.finish_drain());
+
+      // Repair only the deliberately removed unit. A fresh block can now retire the same intent.
+      assert_ok!(Balances::hold(&reason, &ALICE, 1));
+      #[cfg(feature = "try-runtime")]
+      assert_ok!(Actors::do_try_state());
+      System::set_block_number(4);
+      let mut next = closing_drain();
+      assert_eq!(
+        serve_closing(&mut next, caller_reserved, complete, complete),
+        Ok(ServiceRoundEncounter::TerminallyClosed(
+          CloseReason::FundingThresholdCrossed
+        ))
+      );
+      assert!(!next.optional_actor_work_halted());
+      assert_ok!(next.finish_drain());
+      assert_eq!(
+        System::events()
+          .iter()
+          .filter(|record| matches!(
+            &record.event,
+            RuntimeEvent::Actors(Event::ActorClosed {
+              actor_id, reason: CloseReason::FundingThresholdCrossed
+            }) if *actor_id == id
+          ))
+          .count(),
+        1
+      );
+      assert_eq!(owner_hold(), 0);
+      assert_eq!(Actors::actor_declarative_lifecycle(id), None);
+      assert_eq!(crate::ServiceHeader::<Test>::get().count, 0);
+      assert_eq!(native_balance(&sovereign), custody);
+      assert_eq!(fee_collections(), fees);
+      #[cfg(feature = "try-runtime")]
+      assert_ok!(Actors::do_try_state());
+    });
+  }
 }
 
 #[test]
