@@ -19,23 +19,43 @@ const manifest = JSON.parse(
   ),
 );
 
-test('Actor admission errors decode at their generated metadata discriminants', async () => {
+test('selected Actors metadata preserves every pinned dispatch discriminant', async () => {
   const metadata = unifyMetadata(
     decAnyMetadata(await readActorsTestMetadata()),
   );
   const pallet = metadata.pallets.find((entry) => entry.name === 'Actors');
-  assert.ok(pallet?.errors);
-  const codec = getDynamicBuilder(getLookupFn(metadata)).buildDefinition(
-    pallet.errors.type,
-  );
+  assert.equal(pallet?.index, manifest.pallet.index);
+  for (const family of ['calls', 'events', 'errors']) {
+    const variants = metadata.lookup[pallet[family].type].def;
+    assert.equal(variants.tag, 'variant');
+    const byIndex = new Map(variants.value.map((v) => [v.index, v.name]));
+    assert.equal(
+      byIndex.size,
+      variants.value.length,
+      `duplicate ${family} index`,
+    );
+    for (const { name, index } of manifest.pallet[family]) {
+      assert.equal(
+        byIndex.get(index),
+        name,
+        `${family}[${index}] must remain ${name}`,
+      );
+    }
+  }
   for (const name of [
     'UserAdmissionUnavailable',
     'UserIdentityCapacityExceeded',
   ]) {
     const variant = manifest.pallet.errors.find((entry) => entry.name === name);
-    assert.ok(variant, `${name} must be present in the current-source ABI`);
+    assert.deepEqual(variant?.fields, [], `${name} must remain a unit error`);
+  }
+  const codec = getDynamicBuilder(getLookupFn(metadata)).buildDefinition(
+    pallet.errors.type,
+  );
+  for (const { name, index, fields } of manifest.pallet.errors) {
+    if (fields.length !== 0) continue;
     const encoded = codec.enc({ type: name, value: undefined });
-    assert.deepEqual([...encoded], [variant.index]);
+    assert.deepEqual([...encoded], [index]);
     assert.equal(codec.dec(encoded).type, name);
   }
 });

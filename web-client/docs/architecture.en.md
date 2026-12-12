@@ -176,6 +176,8 @@ The DEOS simulation adapter selects the current finalized hash or accepts an exp
 
 ### Actor Hold Codec Boundary
 
+Before regenerating the manifest, run [the ABI comparison](../scripts/test-actors-abi-manifest.mjs) with `DEOS_ACTORS_TEST_METADATA_PATH` pointing to the candidate SCALE file. It checks the pallet index, every pinned call, event and error discriminant, and unit-error codec round trips. Running only after regeneration loses the old comparison baseline. Added variants can pass this check without being supported by the browser; it does not check payload compatibility or admission.
+
 The committed `deos.scale` snapshot (`2a16a1fc…`) and Actors ABI manifest expose five `u128` components. `projectStateHold` and the format-2 vector reader require precisely those fields. A decoded sixth field, even zero, yields explicit unavailability for the quote or rejection of the vector. The runtime example `actor_cost_vectors.rs::hold_breakdown_value` still emits five names. Passing the committed checks establishes internal agreement only.
 
 [Cost projection tests](../scripts/test-actors-cost-projection.mjs) follow the storage map and `ActorCostApi::actor_cost_quote` result to the same breakdown type within each registry. With `DEOS_ACTORS_TEST_METADATA_PATH` set to the isolated native v16 export at `0cd01ed8` (`48e413bd…`), `declarative_lifecycle` precedes `total`. Re-encoding the nested hold with the pinned codec loses 16 bytes. For a five-component subtotal of 36, a sixth value of 0 or 7 fails the stale sum check; 36 passes as a false total of 36 instead of 72.
