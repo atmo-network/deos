@@ -180,7 +180,9 @@ The committed `deos.scale` snapshot (`2a16a1fc…`) and Actors ABI manifest expo
 
 [Cost projection tests](../scripts/test-actors-cost-projection.mjs) follow the storage map and `ActorCostApi::actor_cost_quote` result to the same breakdown type within each registry. With `DEOS_ACTORS_TEST_METADATA_PATH` set to the isolated native v16 export at `0cd01ed8` (`48e413bd…`), `declarative_lifecycle` precedes `total`. Re-encoding the nested hold with the pinned codec loses 16 bytes. For a five-component subtotal of 36, a sixth value of 0 or 7 fails the stale sum check; 36 passes as a false total of 36 instead of 72.
 
-These are constructed codec inputs, not evidence that the refusing reference host produces a nonzero component or that the typed transport accepts stale metadata. Once the decoder has dropped bytes, checking object keys cannot detect the loss. Keep the native fixture separate from the committed vector hash and Wasm qualification.
+The stale decoder above is a negative control. The same test file runs `createClient(...).getTypedApi(deos)` with a synthetic finalized header, a metadata cache fixture and a SCALE response to the actual `chainHead_v1_call`. PAPI 2.2.2 builds its decoder from that block's metadata. With the native fixture it accepts the extended result and preserves the sixth amount of 36 and total of 72. The five-field browser projection then refuses the layout. With pinned metadata the full quote projects successfully. `asHash` accepts PAPI's fixed-byte hex identities only with a `0x` prefix and exactly 64 hex digits, normalizing to lowercase alongside byte-container inputs.
+
+This exercises the installed typed call and adapter, not live RPC, the correctness of a metadata cache, Wasm equality or a reachable nonzero component on the refusing host. A stale codec that already dropped bytes cannot be repaired by checking object keys.
 
 ## 4. Domain Ownership
 

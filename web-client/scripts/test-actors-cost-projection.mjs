@@ -2,13 +2,15 @@
 Domain: Actors cost projection validation
 Owns: Fail-closed fixtures for independent runtime cost owners and actual Action receipts.
 Excludes: Metadata generation, chain transport, fee policy, and historical event indexing.
-Zone: Web-client validation entrypoint; imports only the automation cost contract.
+Zone: Client conformance; uses PAPI with an in-memory provider, not a network.
 */
+import { deos } from '@polkadot-api/descriptors';
 import {
   getDynamicBuilder,
   getLookupFn,
 } from '@polkadot-api/metadata-builders';
 import {
+  Blake2256,
   decAnyMetadata,
   unifyMetadata,
 } from '@polkadot-api/substrate-bindings';
@@ -16,6 +18,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
+import { createClient } from 'polkadot-api';
 
 import { readActorsTestMetadata } from './actors-test-metadata.mjs';
 
@@ -189,6 +192,139 @@ test('hold storage and quote share a type; a stale decoder can mistake a compone
     } else {
       assert.equal(projectActorCostQuote(quote).stateHold.total, 36n);
     }
+  }
+});
+
+const hex = (bytes) => `0x${Buffer.from(bytes).toString('hex')}`;
+
+// One synthetic finalized header; only transport and the metadata cache are fixtures.
+function costClient(bytes, output) {
+  // Zero parent, compact block zero, two zero roots and an empty digest.
+  const header = new Uint8Array(32 + 1 + 32 + 32 + 1);
+  const at = hex(Blake2256(header));
+  const calls = [];
+  const provider = (receive) => ({
+    disconnect() {},
+    send({ id, method, params }) {
+      const reply = (result) => receive({ jsonrpc: '2.0', id, result });
+      const event = (result) =>
+        receive({
+          jsonrpc: '2.0',
+          method: 'chainHead_v1_followEvent',
+          params: { subscription: 'head', result },
+        });
+      queueMicrotask(() => {
+        switch (method) {
+          case 'chainHead_v1_follow':
+            reply('head');
+            event({ event: 'initialized', finalizedBlockHashes: [at] });
+            return event({ event: 'bestBlockChanged', bestBlockHash: at });
+          case 'chainHead_v1_header':
+            return reply(hex(header));
+          case 'chainHead_v1_storage':
+            assert.deepEqual(params[2], [
+              { key: '0x3a636f6465', type: 'hash' },
+            ]);
+            reply({ result: 'started', operationId: id, discardedItems: 0 });
+            event({
+              event: 'operationStorageItems',
+              operationId: id,
+              items: [{ key: '0x3a636f6465', hash: hex(hash(9)) }],
+            });
+            return event({ event: 'operationStorageDone', operationId: id });
+          case 'chainHead_v1_call':
+            calls.push(params);
+            reply({ result: 'started', operationId: id });
+            return event({
+              event: 'operationCallDone',
+              operationId: id,
+              output,
+            });
+          case 'chainHead_v1_unfollow':
+          case 'chainHead_v1_stopOperation':
+            return;
+          default:
+            assert.fail(`Unexpected request: ${method}`);
+        }
+      });
+    },
+  });
+  return {
+    client: createClient(provider, { getMetadata: async () => bytes }),
+    at,
+    calls,
+  };
+}
+
+test(
+  'typed Actor cost uses the finalized runtime codec',
+  { timeout: 5000 },
+  async () => {
+    assert.deepEqual(await deos.getMetadata(), metadataBytes);
+    const bytes = await readActorsTestMetadata();
+    const codec = getDynamicBuilder(
+      getLookupFn(unifyMetadata(decAnyMetadata(bytes))),
+    ).buildRuntimeCall('ActorCostApi', 'actor_cost_quote').value;
+    const quote = activeUserQuote();
+    const value = quote.value;
+    for (const owner of [
+      value.prospective_trigger_fee,
+      value.prospective_pipeline_fee,
+      value.maximum_next_action_fee,
+    ]) {
+      owner.production_weight_identity = hex(owner.production_weight_identity);
+    }
+    value.prospective_pipeline_fee.admission_identity = hex(hash(2));
+    const changed = holdSchema(bytes).names.includes('declarative_lifecycle');
+    if (changed) {
+      value.actor_state_hold.breakdown.declarative_lifecycle = 36n;
+      value.actor_state_hold.total = 72n;
+    }
+    const { client, at, calls } = costClient(bytes, hex(codec.enc(quote)));
+    try {
+      assert.equal((await client.getFinalizedBlock()).hash, at);
+      const api = client.getTypedApi(deos);
+      const decoded = await api.apis.ActorCostApi.actor_cost_quote(7n, { at });
+      assert.deepEqual(decoded.value.actor_state_hold, value.actor_state_hold);
+      assert.deepEqual(calls, [
+        ['head', at, ACTORS_COST_RUNTIME_API, '0x0700000000000000'],
+      ]);
+      const result = await readActorCost(api, at, 7);
+      if (changed) {
+        assert.equal(result.projection, null);
+        assert.match(
+          result.unavailableReason,
+          /Unsupported Actor state hold component/,
+        );
+      } else {
+        assert.deepEqual(
+          result.projection,
+          projectActorCostQuote(activeUserQuote()),
+        );
+        assert.equal(result.unavailableReason, null);
+      }
+    } finally {
+      client.destroy();
+    }
+  },
+);
+
+test('typed fee identities require exactly 32 hex bytes', () => {
+  const quote = activeUserQuote();
+  const pipeline = quote.value.prospective_pipeline_fee;
+  pipeline.admission_identity = '0x' + 'AB'.repeat(32);
+  assert.equal(
+    projectActorCostQuote(quote).prospectivePipelineFee.admissionIdentity,
+    '0x' + 'ab'.repeat(32),
+  );
+  for (const invalid of [
+    'ab'.repeat(32),
+    '0x' + 'ab'.repeat(31),
+    '0x' + 'ab'.repeat(33),
+    '0x' + 'zz'.repeat(32),
+  ]) {
+    pipeline.admission_identity = invalid;
+    assert.throws(() => projectActorCostQuote(quote), /32 bytes/);
   }
 });
 

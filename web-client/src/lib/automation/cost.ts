@@ -140,6 +140,13 @@ function bytesOf(value: unknown, field: string): Uint8Array {
 }
 
 function asHash(value: unknown, field: string): string {
+  // PAPI decodes fixed [u8; 32] fields as hex, not a byte container.
+  if (typeof value === 'string') {
+    if (!/^0x[0-9a-fA-F]{64}$/.test(value)) {
+      throw new Error(`${field} must contain 32 bytes`);
+    }
+    return value.toLowerCase();
+  }
   const bytes = bytesOf(value, field);
   if (bytes.length !== 32) throw new Error(`${field} must contain 32 bytes`);
   return `0x${Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('')}`;
