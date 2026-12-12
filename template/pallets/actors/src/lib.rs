@@ -14738,6 +14738,7 @@ pub mod pallet {
       // The opt-in declarative sidecar is a companion key: absent on the common path, so no hold is
       // charged for it and no price is inherited from a policy the Actor does not own.
       breakdown.declarative_lifecycle = if ActorDeclarativeLifecycles::<T>::contains_key(actor_id) {
+        ensure!(authority.is_some(), Error::<T>::StateHoldInvariant);
         Self::state_hold_component(
           <DeclarativeLifecycleStateOf<T> as codec::MaxEncodedLen>::max_encoded_len(),
         )?
@@ -16098,9 +16099,18 @@ pub mod pallet {
       })
     }
 
-    fn do_deactivate_actor(actor_id: ActorId, _instance: ActiveActorViewOf<T>) -> DispatchResult {
+    fn do_deactivate_actor(actor_id: ActorId, instance: ActiveActorViewOf<T>) -> DispatchResult {
       let now = frame_system::Pallet::<T>::block_number();
       polkadot_sdk::frame_support::storage::with_transaction(|| {
+        // Only the Active epoch owns the policy and its refundable hold. Removing it never
+        // refunds the Creation Fee. Unsettled Cycle backing must not disappear with the epoch.
+        if T::DeclarativeLifecycleGate::enabled()
+          && instance.actor_class.actor_type() == ActorType::User
+          && ActorDeclarativeLifecycles::<T>::contains_key(actor_id)
+          && let Err(error) = Self::remove_declarative_lifecycle_state(actor_id)
+        {
+          return polkadot_sdk::frame_support::storage::TransactionOutcome::Rollback(Err(error));
+        }
         // Canonical deactivation owns one removal transition. Publishing an intermediate Idle
         // successor before detaching it would compose two independently validated scheduler
         // transitions inside this transaction and reject the second against provisional state.

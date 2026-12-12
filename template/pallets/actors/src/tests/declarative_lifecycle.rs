@@ -1858,6 +1858,124 @@ fn closing_contract_cannot_be_replaced_but_an_exact_noop_is_still_inert() {
 }
 
 #[test]
+fn deactivation_retires_only_the_active_epoch_and_rollback_restores_it() {
+  use polkadot_sdk::frame_support::traits::fungible::InspectHold;
+
+  new_test_ext().execute_with(|| {
+    let fee_sink = TestFeeSink::get();
+    let creation = TestActorCreationFee::get();
+    let sink_before = native_balance(&fee_sink);
+    let id = create_user_with(
+      ALICE,
+      Mutability::Mutable,
+      timer_schedule(20),
+      None,
+      inert_contract_steps(),
+    );
+    let contract = Actors::actor_contract(id).unwrap();
+    let sovereign = sovereign_account(id);
+    let reason: RuntimeHoldReason = crate::HoldReason::ActorState.into();
+    let owner_hold = || Balances::balance_on_hold(&reason, &ALICE);
+    let ordinary = hold_breakdown(id);
+    assert_ok!(Actors::set_declarative_lifecycle(
+      id,
+      creation,
+      declarative_policy()
+    ));
+    let active = hold_breakdown(id);
+    assert!(active.declarative_lifecycle > 0);
+    assert_eq!(owner_hold(), hold_total(&active));
+    let owner_before = native_balance(&ALICE);
+    let custody = native_balance(&sovereign);
+    assert!(custody > 0);
+    let fees = fee_collections();
+    assert_eq!(native_balance(&fee_sink), sink_before + creation);
+    System::set_block_number(2);
+    // Inject failure after hold reconciliation and event publication, not before detachment.
+    set_fail_create_checkpoint(true);
+    assert_noop!(
+      Actors::deactivate_actor(RuntimeOrigin::signed(ALICE), id),
+      DispatchError::Other("AtomicityCreateCheckpointFailed")
+    );
+    set_fail_create_checkpoint(false);
+    assert_eq!(owner_hold(), hold_total(&active));
+    assert!(crate::TriggerDeadlineHandles::<Test>::contains_key(id));
+    assert_eq!(
+      Actors::actor_declarative_lifecycle(id)
+        .unwrap()
+        .close_backing_reserve,
+      creation
+    );
+
+    assert_ok!(Actors::deactivate_actor(RuntimeOrigin::signed(ALICE), id));
+    assert_eq!(Actors::actor_declarative_lifecycle(id), None);
+    assert_eq!(Actors::actor_processes(id), None);
+    assert!(!crate::TriggerDeadlineHandles::<Test>::contains_key(id));
+    let dormant = hold_breakdown(id);
+    assert!(dormant.identity > 0);
+    assert_eq!(hold_total(&dormant), dormant.identity);
+    assert_eq!(owner_hold(), dormant.identity);
+    assert_eq!(
+      native_balance(&ALICE),
+      owner_before + hold_total(&active) - dormant.identity
+    );
+    assert_eq!(native_balance(&sovereign), custody);
+    assert_eq!(native_balance(&fee_sink), sink_before + creation);
+    assert_eq!(fee_collections(), fees);
+    #[cfg(feature = "try-runtime")]
+    assert_ok!(Actors::do_try_state());
+
+    System::set_block_number(3);
+    assert_ok!(Actors::activate_actor(
+      RuntimeOrigin::signed(ALICE),
+      id,
+      contract
+    ));
+    assert_eq!(Actors::actor_declarative_lifecycle(id), None);
+    assert_eq!(hold_breakdown(id), ordinary);
+    assert_eq!(owner_hold(), hold_total(&ordinary));
+    assert_eq!(native_balance(&sovereign), custody);
+    assert_eq!(native_balance(&fee_sink), sink_before + creation);
+    assert_eq!(fee_collections(), fees);
+    #[cfg(feature = "try-runtime")]
+    assert_ok!(Actors::do_try_state());
+  });
+}
+
+#[test]
+fn deactivation_cannot_price_an_unavailable_sidecar_as_dormant_state() {
+  new_test_ext().execute_with(|| {
+    let id = scheduled_closing_source(false);
+    System::set_block_number(2);
+    set_declarative_lifecycle_gate(false);
+    assert_noop!(
+      Actors::deactivate_actor(RuntimeOrigin::signed(ALICE), id),
+      Error::<Test>::StateHoldInvariant
+    );
+    set_declarative_lifecycle_gate(true);
+    assert!(crate::DeadlineHandles::<Test>::contains_key(id));
+    #[cfg(feature = "try-runtime")]
+    assert_ok!(Actors::do_try_state());
+  });
+}
+
+#[test]
+fn deactivation_cannot_discard_unsettled_cycle_backing() {
+  new_test_ext().execute_with(|| {
+    let id = scheduled_closing_source(false);
+    // Prepared outstanding liability, not a claim that Opening already reserves it.
+    crate::ActorDeclarativeLifecycles::<Test>::mutate(id, |state| {
+      state.as_mut().unwrap().cycle_fee_reservation = 100;
+    });
+    System::set_block_number(2);
+    assert_noop!(
+      Actors::deactivate_actor(RuntimeOrigin::signed(ALICE), id),
+      Error::<Test>::DeclarativeLifecycleInvariant
+    );
+  });
+}
+
+#[test]
 fn closing_cannot_be_deactivated_before_the_service_turn() {
   new_test_ext().execute_with(|| {
     let (id, _, _) = arm_declarative_boundary_fixture(Some(1_000_000));
