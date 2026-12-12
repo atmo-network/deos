@@ -5052,6 +5052,24 @@ fn author_complete_block_after_with_expected_dispatch(
     );
     (block, metrics)
   });
+  finish_recorded_block(
+    ext,
+    execution_recorder,
+    pre_state,
+    inherent_data,
+    block,
+    metrics,
+  )
+}
+
+fn finish_recorded_block(
+  mut ext: TestExternalities,
+  execution_recorder: Recorder<polkadot_sdk::sp_core::Blake2Hasher>,
+  pre_state: Storage,
+  inherent_data: InherentData,
+  block: Block,
+  metrics: FullExecutiveBlockMetrics,
+) -> AuthoredBlock {
   // The post-state diagnostic scan must not enter the block's trie-read recording.
   let execution_backend_keys = execution_recorder
     .recorded_keys()
@@ -5216,17 +5234,21 @@ fn assert_complete_block_replays_with_aura(authored: &AuthoredBlock) -> Header {
     authored.pre_state.children_default.is_empty(),
     "TOP-only fixtures require no initial child storage"
   );
-  let mut replay = TestExternalities::new_with_code_and_state(
-    &authored.pre_state.top[well_known_keys::CODE],
-    authored.pre_state.clone(),
-    crate::VERSION.state_version(),
-  );
-  let sealed = replay.execute_with(|| seal_complete_native_block(&authored.block));
-  let recorder = Recorder::<polkadot_sdk::sp_core::Blake2Hasher>::default();
-  replay.register_extension(ProofSizeExt::new(RecordingProofSizeProvider::new(
-    recorder.clone(),
-  )));
-  replay.execute_with_recorder(recorder, || {
+  let fresh = || {
+    TestExternalities::new_with_code_and_state(
+      &authored.pre_state.top[well_known_keys::CODE],
+      authored.pre_state.clone(),
+      crate::VERSION.state_version(),
+    )
+  };
+  let mut replay = fresh();
+  type Executor = BlockExecutor<Runtime, Executive>;
+  // Match validate_block: seal verification and auxiliary prechecks must
+  // not seed the execution recorder or carry their overlays into Executive.
+  let mut checks = fresh();
+  assert_eq!(checks.backend.root(), replay.backend.root());
+  let (sealed, verified) = checks.execute_with(|| {
+    let sealed = seal_complete_native_block(&authored.block);
     crate::apis::validate_context_inherent_geometry(&authored.inherent_data).unwrap();
     assert!(
       authored
@@ -5234,9 +5256,16 @@ fn assert_complete_block_replays_with_aura(authored: &AuthoredBlock) -> Header {
         .check_extrinsics(&sealed.clone().into())
         .ok()
     );
-    <BlockExecutor<Runtime, Executive> as ExecuteBlock<Block>>::execute_block(
-      sealed.clone().into(),
-    );
+    let mut verified = sealed.clone().into();
+    <Executor as ExecuteBlock<Block>>::verify_and_remove_seal(&mut verified);
+    (sealed, verified)
+  });
+  let recorder = Recorder::<polkadot_sdk::sp_core::Blake2Hasher>::default();
+  replay.register_extension(ProofSizeExt::new(RecordingProofSizeProvider::new(
+    recorder.clone(),
+  )));
+  replay.execute_with_recorder(recorder, || {
+    <Executor as ExecuteBlock<Block>>::execute_verified_block(verified);
   });
   replay.execute_with(|| assert_eq!(current_top_storage().top, authored.post_state.top));
   assert_no_auxiliary_block_overlay(&replay);
@@ -5244,7 +5273,7 @@ fn assert_complete_block_replays_with_aura(authored: &AuthoredBlock) -> Header {
   assert_eq!(replay.backend.root(), sealed.header.state_root());
   let lengths = sealed
     .extrinsics
-    .iter() // deos-bypass: bounded-iter -- the selected native fragment has three inherents and at most forty signed calls
+    .iter() // deos-bypass: bounded-iter -- take(3) restricts the length report to the three inherents
     .take(3)
     .map(Encode::encoded_size)
     .collect::<Vec<_>>();
@@ -22443,12 +22472,20 @@ fn check_window_mortal_demand(authored: &AuthoredBlock, signer: &sr25519::Pair, 
   let recorder = Recorder::<polkadot_sdk::sp_core::Blake2Hasher>::default();
   let provider = RecordingProofSizeProvider::new(recorder.clone());
   ext.register_extension(ProofSizeExt::new(provider.clone()));
-  ext.execute_with_recorder(recorder, || {
+  let (block, metrics) = ext.execute_with_recorder(recorder.clone(), || {
     Executive::initialize_block(&authored.block.header);
-    for xt in &authored.block.extrinsics {
+    let mut extrinsics = authored.inherent_data.create_extrinsics();
+    assert_eq!(extrinsics.encode(), authored.block.extrinsics.encode());
+    for xt in &extrinsics {
       Executive::apply_extrinsic(xt.clone()).unwrap().unwrap();
     }
+    let prepass = Actors::block_resource_state().unwrap().usage();
     let initial = System::block_weight().total();
+    let maximum = crate::configs::RuntimeBlockWeights::get().max_block;
+    assert_eq!(
+      maximum.checked_sub(&initial),
+      Some(authored.metrics.pre_idle_remaining)
+    );
     let mut first = None;
     let mut total = 0;
     for (i, xt) in calls.into_iter().enumerate() {
@@ -22456,7 +22493,8 @@ fn check_window_mortal_demand(authored: &AuthoredBlock, signer: &sr25519::Pair, 
       let before = System::block_weight().total().proof_size();
       let length = u64::from(System::block_size());
       let bytes = xt.encoded_size() as u64;
-      Executive::apply_extrinsic(xt).unwrap().unwrap();
+      Executive::apply_extrinsic(xt.clone()).unwrap().unwrap();
+      extrinsics.push(xt);
       let samples = provider.recorded_estimations();
       let [start, end] = samples[index..] else {
         panic!("one signed provider pair expected")
@@ -22476,18 +22514,73 @@ fn check_window_mortal_demand(authored: &AuthoredBlock, signer: &sr25519::Pair, 
       .unwrap();
     let state = Actors::block_resource_state().unwrap();
     assert_eq!(state.outstanding_reservations(), 0);
-    let mut metrics = authored.metrics.clone();
-    metrics.user_calls = 200;
-    metrics.user_dispatch = state.usage().user_dispatch_used();
-    let room = authored.metrics.pre_idle_remaining;
-    metrics.pre_idle_remaining = room.checked_sub(&charged).unwrap();
-    check_drain_headroom(&metrics, room, charged);
+    let room = maximum
+      .checked_sub(&System::block_weight().total())
+      .unwrap();
+    let block = Block {
+      header: Executive::finalize_block(),
+      extrinsics,
+    };
+    assert!(Actors::block_resource_state().is_none());
+    let finalized = Actors::finalized_block_resource_telemetry().unwrap();
+    assert_eq!(finalized.block_number(), number);
+    assert!(!finalized.optional_actor_work_halted());
+    let metrics = authored_metrics(
+      &BTreeMap::new(),
+      200,
+      None,
+      None,
+      authored.metrics.prepass_steps,
+      authored.metrics.prepass_trigger_occurrences,
+      prepass.actor_control_used(),
+      prepass.actor_effect_used(),
+      room,
+    );
+    assert_eq!(metrics.user_dispatch, state.usage().user_dispatch_used());
+    check_drain_headroom(&metrics, authored.metrics.pre_idle_remaining, charged);
     println!(
       "Mortal demand: block={number} first={first:?} topups={total} charged={charged:?} user={:?}",
       metrics.user_dispatch
     );
     assert!(total > 0);
+    (block, metrics)
   });
+  let signed = finish_recorded_block(
+    ext,
+    recorder,
+    authored.pre_state.clone(),
+    authored.inherent_data.clone(),
+    block,
+    metrics,
+  );
+  // Negative control: prechecks in the execution recorder can change the
+  // first proof baseline and therefore the final root after a positive top-up.
+  if number == 4098 {
+    let mut branch = fresh();
+    let trace = Recorder::<polkadot_sdk::sp_core::Blake2Hasher>::default();
+    let observed = RecordingProofSizeProvider::new(trace.clone());
+    branch.register_extension(ProofSizeExt::new(observed.clone()));
+    let header = branch.execute_with_recorder(trace, || {
+      crate::apis::validate_context_inherent_geometry(&signed.inherent_data).unwrap();
+      assert!(
+        signed
+          .inherent_data
+          .check_extrinsics(&signed.block.clone().into())
+          .ok()
+      );
+      Executive::initialize_block(&signed.block.header);
+      for xt in &signed.block.extrinsics {
+        Executive::apply_extrinsic(xt.clone()).unwrap().unwrap();
+      }
+      Executive::finalize_block()
+    });
+    let baseline = provider.recorded_estimations();
+    let polluted = observed.recorded_estimations();
+    assert_eq!(polluted.len(), baseline.len());
+    assert!(polluted[0] > baseline[0]);
+    assert_ne!(header.state_root(), signed.block.header.state_root());
+  }
+  assert_complete_block_replays_with_aura(&signed);
 }
 
 // Disposable replay: do not feed a diagnostic full-map read into authoring or import.
