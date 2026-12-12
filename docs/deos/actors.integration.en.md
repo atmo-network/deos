@@ -5637,6 +5637,10 @@ Block 5 has a 1,375 B sealed block and 9,150,151 B of declared housekeeping proo
 
 The recorded proof including root construction recovers the original value or absence and reproduces the committed root given the single-key delta (37 then 73 B values). This checks root repair, not Executive import. Neither estimate is a production bound, a compact proof size or permission to reduce RefTime or change admission.
 
+**Executive status lineage.** The separate `xcmp-populated-status` arm below seeds two Suspend signals before block 4. With diagnostic ingress and no new DMP, the [phase recorder](../../template/runtime/src/tests/production_block_replay/automatic_mq/reward_expiry_xcmp_phase.rs) finds no original 37 B status payload at initialization. The context proof authenticates it against the parent. It occurs once through finalization; the different 37 B overlay after opaque support updates never appears as an original. This does not exercise in-block signal packets or threshold-triggered suspension.
+
+The compact block proof grew from 75,877 B at initialization to 75,994 B after context, 76,214 B before finalization and 76,820 B at completion. These are whole-phase totals. Finalization added 23 nodes, including 22 needed for root reconstruction as a group: removing that group prevented reconstruction. Native proof-only import passed for the 2,311 B block. The shared status payload does not eliminate other finalization work.
+
 **Horizontal queue lineage (diagnostic ingress only).** [The mixed XCMP fixture](../../template/runtime/src/tests/production_block_replay/automatic_mq/reward_expiry_xcmp.rs) uses an ingress override of (800,035,444 ps, 116,446 B), not the stock zero-proof allowance. Old MQ service retains (350,000,000,000 ps, 875,000 B). Block 4 processes the old warm head, appends to the rewritten tail, creates a cold sibling page and expires 512 entries. The mixed arm also receives 33 DMP bodies. Both arms use inherents only.
 
 | Arm | Pending after block 4 | Completed in blocks 5 / 6 / 7 | Block 4 housekeeping proof surplus | Block 5 compact proof |

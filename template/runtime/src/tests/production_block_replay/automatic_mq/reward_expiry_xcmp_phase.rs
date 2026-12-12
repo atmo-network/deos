@@ -63,6 +63,7 @@ pub(super) fn capture(
   parent: &Header,
   warm: AggregateMessageOrigin,
   label: &str,
+  populated_status: bool,
 ) -> StorageProof {
   let original_root = *parent.state_root();
   let version = crate::VERSION.state_version();
@@ -114,6 +115,16 @@ pub(super) fn capture(
   };
   ext.execute_with_recorder(recorder.clone(), || apply(&authored.block.extrinsics[0]));
   let context = recorder.to_storage_proof();
+  let status =
+    polkadot_sdk::frame_support::storage::storage_prefix(b"XcmpQueue", b"OutboundXcmpStatus");
+  let advertised = ext
+    .overlayed_changes()
+    .changes()
+    .find_map(|(k, change)| {
+      (k.as_slice() == status).then(|| change.clone().value().unwrap().clone())
+    })
+    .expect("opaque packets update support flags");
+  assert_eq!(advertised.len(), 37);
   let after_append = overlay_page(&ext);
   assert_ne!(after_append, after_old_mq);
   assert!(after_append.len() > after_old_mq.len());
@@ -126,6 +137,19 @@ pub(super) fn capture(
   let header = ext.execute_with_recorder(recorder.clone(), Executive::finalize_block);
   let finalized = recorder.to_storage_proof();
   assert_eq!(header, authored.block.header);
+  if populated_status {
+    let original = &authored.pre_state.top[status.as_slice()];
+    assert_eq!(original.len(), 37);
+    assert_ne!(original, &advertised);
+    assert!(!init.iter_nodes().any(|node| node == original));
+    for proof in [&context, &pre_finalize, &finalized] {
+      assert_eq!(proof.iter_nodes().filter(|n| *n == original).count(), 1);
+      assert!(!proof.iter_nodes().any(|node| node == &advertised));
+    }
+    let db = context.to_memory_db::<Blake2Hasher>();
+    let trie = TrieDBBuilder::<LayoutV1<Blake2Hasher>>::new(&db, &original_root).build();
+    assert_eq!(trie.get(&status).unwrap().as_ref(), Some(original));
+  }
   assert_no_auxiliary_block_overlay(&ext);
   // Drain a detached copy after observing the finalization proof. It keeps exact SDK
   // mutations (including same-value puts); no TOP diff or partial delta stands in for it.

@@ -257,6 +257,42 @@ fn mixed_reward_expiry_with_cold_and_ready_tail_xcmp_in_one_context() {
       }
     };
     if !with_parent {
+      // Seed two status entries through real signals, separately from the matched parents.
+      use polkadot_sdk::{
+        cumulus_pallet_xcmp_queue::{ChannelSignal, WeightInfo as XcmpWeights},
+        cumulus_primitives_core::{XcmpMessageFormat, XcmpMessageHandler},
+      };
+      let populated = TestExternalities::new(pre.clone()).execute_with(|| {
+        let wire = (XcmpMessageFormat::Signals, ChannelSignal::Suspend).encode();
+        let limit = X::suspend_channel() * 2;
+        assert_eq!(
+          <crate::XcmpQueue as XcmpMessageHandler>::handle_xcmp_messages(
+            peers
+              .iter()
+              .map(|&peer| (para_id(peer), due - 1, wire.as_slice())),
+            limit,
+          ),
+          limit
+        );
+        current_top_storage()
+      });
+      let mut populated_parent = parent.clone();
+      populated_parent
+        .set_state_root(*parent_header_for(populated.clone(), &[], due - 1).state_root());
+      let populated_data = context_with_sibling_packets(
+        &populated_parent,
+        due,
+        vec![],
+        &[(WARM, &warm_body), (COLD, &cold_body)],
+        &mut RelayQueues::default(),
+        peers,
+      );
+      let block = author(populated, &populated_parent, due, populated_data);
+      check_room(&block);
+      let case = "xcmp-populated-status";
+      phase::capture(&block, &populated_parent, sibling(WARM), case, true);
+      assert_import_from_serialized_witness(&block, &populated_parent, &keys, case);
+
       // The same horizontal packets on the stock parent must not be mistaken for
       // delivery just because the transport heads and the block both advance.
       let stock_limit = crate::configs::ReservedXcmpWeight::get();
@@ -348,7 +384,7 @@ fn mixed_reward_expiry_with_cold_and_ready_tail_xcmp_in_one_context() {
       assert!(balance > before && balance - before <= amount);
       balance
     });
-    let prefix = phase::capture(&authored, &parent, sibling(WARM), label);
+    let prefix = phase::capture(&authored, &parent, sibling(WARM), label, false);
     assert_eq!(
       matched_prefix.get_or_insert_with(|| prefix.clone()),
       &prefix
