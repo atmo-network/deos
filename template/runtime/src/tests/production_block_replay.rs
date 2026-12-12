@@ -4246,6 +4246,21 @@ pub(super) fn inherent_data_for_para(
   data
 }
 
+// This fixture uses a runtime storage transaction, not a node-side host transaction.
+fn apply_shared_candidate(
+  extrinsic: crate::UncheckedExtrinsic,
+) -> polkadot_sdk::sp_runtime::ApplyExtrinsicResult {
+  polkadot_sdk::frame_support::storage::transactional::with_transaction_opaque_err(|| {
+    let result = Executive::apply_extrinsic(extrinsic);
+    if result.is_ok() {
+      polkadot_sdk::frame_support::storage::TransactionOutcome::Commit(result)
+    } else {
+      polkadot_sdk::frame_support::storage::TransactionOutcome::Rollback(result)
+    }
+  })
+  .expect("one bounded authoring attempt fits the storage transaction limit")
+}
+
 fn saturate_user_dispatch(
   signer: &sr25519::Pair,
   block_number: u32,
@@ -4280,16 +4295,7 @@ fn saturate_user_dispatch(
       return (calls, next_weight, None);
     }
     let result = if fill_shared {
-      // Match block authoring: rejected candidates leave no state in the committed block.
-      polkadot_sdk::frame_support::storage::transactional::with_transaction_opaque_err(|| {
-        let result = Executive::apply_extrinsic(extrinsic.clone());
-        if result.is_ok() {
-          polkadot_sdk::frame_support::storage::TransactionOutcome::Commit(result)
-        } else {
-          polkadot_sdk::frame_support::storage::TransactionOutcome::Rollback(result)
-        }
-      })
-      .expect("one bounded authoring attempt fits the storage transaction limit")
+      apply_shared_candidate(extrinsic.clone())
     } else {
       Executive::apply_extrinsic(extrinsic.clone())
     };
@@ -21924,6 +21930,61 @@ fn check_signed_proof_corrections(authored: &AuthoredBlock, split: usize, residu
   });
 }
 
+fn check_rejected_remark(authored: &AuthoredBlock, signer: &sr25519::Pair) {
+  let replay = |reject: bool| {
+    let mut ext = TestExternalities::new_with_code_and_state(
+      &[],
+      authored.pre_state.clone(),
+      crate::VERSION.state_version(),
+    );
+    let recorder = Recorder::<polkadot_sdk::sp_core::Blake2Hasher>::default();
+    let provider = RecordingProofSizeProvider::new(recorder.clone());
+    ext.register_extension(ProofSizeExt::new(provider.clone()));
+    ext.execute_with_recorder(recorder.clone(), || {
+      Executive::initialize_block(&authored.block.header);
+      for xt in &authored.block.extrinsics {
+        Executive::apply_extrinsic(xt.clone()).unwrap().unwrap();
+      }
+      if reject {
+        // Recreate the first excluded call and nonce, not a byte-identical signature.
+        let nonce = authored.metrics.user_calls;
+        let call = RuntimeCall::System(polkadot_sdk::frame_system::Call::remark {
+          remark: (System::block_number(), nonce).encode(),
+        });
+        let candidate =
+          actors_integration_tests::signed_extrinsic_in_current_context(signer, nonce, call);
+        let before = recorder.estimate_encoded_size();
+        let keys = recorder.recorded_keys();
+        let samples = provider.recorded_estimations();
+        let snapshot = || {
+          (
+            System::block_weight(),
+            System::block_size(),
+            System::account_nonce(crate::AccountId::from(signer.public())),
+            Actors::block_resource_state().unwrap(),
+          )
+        };
+        let prior = snapshot();
+        assert_eq!(prior.2, nonce);
+        assert_eq!(prior.3.outstanding_reservations(), 0);
+        assert_eq!(
+          apply_shared_candidate(candidate),
+          Err(InvalidTransaction::Custom(44).into())
+        );
+        assert_eq!(snapshot(), prior);
+        assert_eq!(recorder.estimate_encoded_size(), before);
+        assert_eq!(recorder.recorded_keys(), keys);
+        let observations = provider.recorded_estimations();
+        assert!(observations.starts_with(&samples));
+        assert_eq!(&observations[samples.len()..], &[before]);
+      }
+    });
+    // Root calculation must not change the observed recorder.
+    ext.execute_with(|| polkadot_sdk::sp_io::storage::root(crate::VERSION.state_version()))
+  };
+  assert_eq!(replay(false), replay(true));
+}
+
 // Counterfactual host samples isolate the SDK correction. This is not a
 // reachable proof history or a complete block under the substituted provider.
 fn check_signed_proof_shortfall(authored: &AuthoredBlock, split: usize) {
@@ -22036,6 +22097,7 @@ fn full_executive_matched_demand_isolates_busy_drain_control() {
     let economic_residual = m.user_dispatch.proof_size().checked_sub(bytes).unwrap();
     check_signed_proof_corrections(&authored, split, frame_residual);
     if demand == UserDemand::ContinuousShared {
+      check_rejected_remark(&authored, &fixture.signer);
       check_signed_proof_shortfall(&authored, split);
     }
     if demand == UserDemand::ActorOnly {
