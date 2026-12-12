@@ -194,6 +194,19 @@ fn mixed_reward_expiry_with_cold_and_ready_tail_xcmp_in_one_context() {
       peers,
     );
     let authored = author(pre.clone(), &parent, due, data);
+    // Only the ingress allowance is overridden. Check the actual FRAME remainder
+    // against the configured economic split without inferring stock admission.
+    let check_room = |candidate: &AuthoredBlock| {
+      let m = &candidate.metrics;
+      assert_eq!(m.user_dispatch, Weight::zero());
+      assert_eq!(candidate.block.extrinsics.len(), 3);
+      println!(
+        "Joint idle case={label} block={}",
+        candidate.block.header.number()
+      );
+      check_drain_headroom(m, m.pre_idle_remaining, Weight::zero());
+    };
+    check_room(&authored);
     let RuntimeCall::ParachainSystem(parachain_system::Call::set_validation_data {
       inbound_messages_data,
       ..
@@ -275,6 +288,17 @@ fn mixed_reward_expiry_with_cold_and_ready_tail_xcmp_in_one_context() {
       &prefix
     );
     assert_import_from_serialized_witness(&authored, &parent, &keys, label);
+    // This fixture starts both sibling books at page zero. The warm page is
+    // rewritten and the cold page created; both are originals for later service.
+    let page = |peer| {
+      polkadot_sdk::pallet_message_queue::Pages::<Runtime>::hashed_key_for(sibling(peer), 0u32)
+    };
+    assert!(!authored.pre_state.top.contains_key(&page(COLD)));
+    assert!(authored.post_state.top.contains_key(&page(COLD)));
+    assert_ne!(
+      authored.pre_state.top[&page(WARM)],
+      authored.post_state.top[&page(WARM)]
+    );
     let mut drain_parent = authored.block.header;
     let mut state = authored.post_state;
     let mut warm_pending = VecDeque::from([
@@ -288,6 +312,8 @@ fn mixed_reward_expiry_with_cold_and_ready_tail_xcmp_in_one_context() {
       let data =
         context_with_sibling_packets(&drain_parent, number, vec![], &[], &mut queues, peers);
       let next = author(state, &drain_parent, number, data);
+      check_room(&next);
+      let mut serviced_pages = Vec::new();
       let previous = pending.len() + warm_pending.len() + cold_pending.len();
       last_balance = TestExternalities::new(next.post_state.clone()).execute_with(|| {
         check_heads(&queues);
@@ -300,7 +326,11 @@ fn mixed_reward_expiry_with_cold_and_ready_tail_xcmp_in_one_context() {
         }
         let mut paid = 0u128;
         for (peer, queue) in [(WARM, &mut warm_pending), (COLD, &mut cold_pending)] {
-          for id in processed(sibling(peer)) {
+          let completed = processed(sibling(peer));
+          if !completed.is_empty() {
+            serviced_pages.push(page(peer));
+          }
+          for id in completed {
             assert_eq!(id, queue.pop_front().expect("unexpected sibling ID").0);
             paid += 1;
           }
@@ -329,7 +359,13 @@ fn mixed_reward_expiry_with_cold_and_ready_tail_xcmp_in_one_context() {
       if previous > 0 {
         assert!(serviced > 0, "custody made no progress");
       }
-      assert_import_from_serialized_witness(&next, &drain_parent, &[], label);
+      for (peer, empty) in [
+        (WARM, warm_pending.is_empty()),
+        (COLD, cold_pending.is_empty()),
+      ] {
+        assert_eq!(next.post_state.top.contains_key(&page(peer)), !empty);
+      }
+      assert_import_from_serialized_witness(&next, &drain_parent, &serviced_pages, label);
       println!(
         "REWARD_EXPIRY_JOINT_DRAIN case={label} block={number} completed={serviced} pending={remaining}"
       );

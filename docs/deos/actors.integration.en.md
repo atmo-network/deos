@@ -5633,6 +5633,15 @@ Equal compact proof lengths do not imply equal proof contents or equal total PoV
 
 Block 5 has a 1,375 B sealed block and 9,150,151 B of declared housekeeping proof surplus on both maximum-body lineages. Compact state proofs are 156,279 B after the inherent-only parent and 156,287 B after the signed parent. Against the 256 B body control (51,064 B), the inherent-only maximum adds 105,215 B of compact proof. This comparison does not attribute the entire difference to payload bytes or establish a production cap, continuous ingress rate or signed demand during service.
 
+**Horizontal queue lineage (diagnostic ingress only).** [The mixed XCMP fixture](../../template/runtime/src/tests/production_block_replay/automatic_mq/reward_expiry_xcmp.rs) uses an ingress override of (800,035,444 ps, 116,446 B), not the stock zero-proof allowance. Old MQ service retains (350,000,000,000 ps, 875,000 B). Block 4 processes the old warm head, appends to the rewritten tail, creates a cold sibling page and expires 512 entries. The mixed arm also receives 33 DMP bodies. Both arms use inherents only.
+
+| Arm | Pending after block 4 | Completed in blocks 5 / 6 / 7 | Block 4 housekeeping proof surplus | Block 5 compact proof |
+| --- | ---: | --- | ---: | ---: |
+| XCMP | 3 | 3 / 0 / not run | 7,964,309 B | 52,380 B |
+| XCMP + DMP | 36 | 3 / 33 / 0 | 7,858,320 B | 157,797 B |
+
+All seven blocks pass the two-axis screen and serialized-witness import. Each serviced sibling page is recovered from the corresponding parent proof; both pages are checked in block 5 for XCMP alone, one each in blocks 5 and 6 for mixed traffic. Per-origin FIFO and page removal are checked separately from aggregate counts. No production ingress, sustained service or signed saturation follows.
+
 **Signed suffix accounting.** The same replay checks byte-identical inherent sequences and subtracts each signed block's pre-idle FRAME room from the Actor-only control. The resulting RefTime equals settled User dispatch in both profiles. For ProofSize, subtract the sum of included signed extrinsic lengths once from each ledger. The rejected remark is not an included extrinsic.
 
 | Signed suffix | RefTime on both ledgers (ps) | Encoded bytes | FRAME residual (B) | Economic residual (B) | Difference (B) |
