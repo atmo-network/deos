@@ -1969,13 +1969,9 @@ Historical four-watch preparation passed the dedicated User/System boundary-and-
 The fresh reference benchmark Wasm has SHA-256 `d880b46f047d0230b9c641b1cb28986539b08730614ee9a2fe570a5186bb76c5`; selected sources are Actors `lib.rs` `e368aa31375ffa306dd581525ad3286e994436e8d896f45a9d84f1c47a55a54f`, `benchmarking.rs` `7033c1ffa8454b999a2c8649afd33e0f04c146c5932922f0d421caf18eafb7ce` and reference `actor_config.rs` `91d59f2dad6453251fd4e980767d530fdc150577a52ba70334bc96a403acb67c`. Actors generated Weight, lock, benchmark script and runner retain their preceding identities. The initial complete-Close collection builds this artifact; the two pure-removal collections explicitly reuse it. Each componentless profile has one timing row and one DB row at two steps, one repeat and zero minimum duration.
 
 | Four-watch profile | DB reads/writes/repeated reads/repeated writes | Reported proof bytes | Raw JSON SHA-256 |
-
 | --- | --- | ---: | --- |
-
 | `close_actor_user_parked_two_clock_both_deep` | 127/98/157/0 | 64,785 | `6903581a1da879763ca073a91f8f2618b77a9ce90665095ee15ea66292e1ecfa` |
-
 | `close_parked_dependency_interior_reclamation` | 557/538/144/0 | 36,968 | `6f76e9cb90b0bb53385cfd6d467740d3472577ba7fa4a7f399becbd9503ba050` |
-
 | `close_parked_dependency_reclamation` | 304/301/95/0 | 13,821 | `aad77dd79daccccd3afc46ebd8eee801c71af0efa928f1bea7b35dedd2b0d654` |
 
 The complete two-clock profile includes public User Close and retains full registration pages/peers. Pure last-source and interior profiles measure the established removal owners, with remaining teardown outside measurement. All retain the raw host's pre-measure setup-event commit and separate post-measure commit boundary. These low-repeat observations establish neither a maximum nor a CPU improvement, tariff, generated coefficient, accepted baseline or four-watch Control certificate. Reducing the supported watch domain is the owner-approved capability tradeoff; historical twelve-watch timing is no same-semantics comparison.
@@ -1989,17 +1985,11 @@ env -u SKIP_WASM_BUILD ./scripts/benchmarks.sh --skip-build --extra --extrinsic 
 The historical four-source retention corpus fixes 9,968 pages and 309,008 holes per source with the existing five-nibble selection rule. Its eight typed suffix read roots replay exactly. Encoded read proof is `877,085` bytes, including `867,926` unique required strict-descendant bytes, below its `2,504,736`-byte Control allowance. This selected suffix forest establishes neither complete Close containment nor an aggregate maximum, current Control attribution, RefTime, compact/compressed PoV or a performance comparison with the historical twelve-source domain.
 
 | Historical four-source artifact | SHA-256 |
-
 | --- | --- |
-
 | Fixed JSON | `0d8ae6552e01ef1127451d0f97fa9320ed5913ac4384bc5ffd4cf13f48302db6` |
-
 | Generator source | `0275d2a730e93d09b2bae2810ab9700e13495c0e4d793170ab13048a15e5b991` |
-
 | Shared corpus validator | `a34eca2929a4c5cb8a21e020588d276e18437ea8b6c1303abb5085af6e174da1` |
-
 | Proof source / native binary | `3ef5806c7b44e610f7c669bedc8de56f40c397ae5ae80085b6278b33fd765dab` / `3fa61d1aa2b9eb02734b0027a3b4e5f3e5c1250746ccd75718e1b703c4c2cc64` |
-
 | Arithmetic source / native binary | `25f5f0e7f02fb8030b57990dba0d5c697d6c7cba5a296ca33c99f98f91f2ecf4` / `2d81f8e323540eafd6dc13a27df52d76e96562d103f83bbef8a142812213916d` |
 
 The hash-bound arithmetic reconciles `510,456,656` temporary epochs, `9,968` permanent births, serial-recipe births `1,279,043,392`, and watch-width counts `[0,173037088,90234688,62285536,184899344]`. The largest frontier is `320,000,128`; the forty-owner allocation peaks at 250 identities per owner, 9,989 identities and 9,976 Active Actors. Four Normal-empty spacers and the corrected setup count give a conditional construction endpoint of block `2,552,520,738`, including the separately scoped admission prefix. The partitioned current-coded capital reservation is `4,108,404.096705528064` Native units. These are compressed capacity/codec/fee calculations, not authenticated chronology, native full-corpus construction, certified tariffs or physical admission. The preceding four-source artifact retains the earlier 66-call setup and endpoint as historical arithmetic; `target/parked-setup-fee-evidence/qualification.json` binds the correction to 69 non-permanent setup calls.
@@ -2019,25 +2009,15 @@ The corrected `parked_negative_reviews_preserve_creator_and_body_projection_in_c
 The shared signed-epoch helper now separates pool construction from the watch domain. Current Parked fixtures use one real LP source and one paid producer; the public four-pool prefix still checks all four ledgers, reserves, supply and equal staking/liquidity outputs. The following finite endpoints pass both named presets in default-native and try-runtime; the latter checks Actor invariants after each helper block. Counts are per preset and endpoint, not additive history segments.
 
 | Current finite endpoint | Complete suffix blocks per preset | Verified state |
-
 | --- | --- | --- |
-
 | Signed setup | 90 | One source/producer, 55 signed calls, bounded fee multiplier |
-
 | Retained-page bootstrap | 290 | Seven gap epochs, frontier 39, 31 exact forward/inverse holes, active scan |
-
 | Nonempty watch subsets | 300 | One mask, frontier 40, unchanged permanent custody/episode/body/hold, temporary pages reclaimed |
-
 | Permanent birth | 420 | New page 2 slot 0, frontier 65, retained first-page holes and active scan |
-
 | Paired retirement/birth | 415 | The same source successor with two signed creators in one block |
-
 | Maximum-width birth | 96 | Twelve Steps, four predicates/Step, sixteen-entry source/asset/funding lists, one watch, negative review without Run/Service |
-
 | Two-cohort churn and Close | 595 | Pages 0/2, 62 exact holes, empty page 1 reclaimed, complete source deletion and fresh ID on re-registration |
-
 | Prepared Session rotation | 90 | Blocks 3569–3658, canonical opaque hash window, live paid producer and source scan through real Session hooks |
-
 | Public four-pool prefix | 30 after signed preparation | Four independent pools and unchanged exact monetary assertions; User admission remains disabled |
 
 The maximum-width Close-body factory fills distinct LP identities when the watched input supplies fewer than four. These identities need no allocated ledger because the admitted Actor remains Parked and its unreachable Steps do not execute; they preserve body width without expanding watches. Existing four-asset bodies retain their encoded fields. The finite two-cohort recipe uses 31 retained-page epochs, a 32-epoch temporary-page gap and 31 second-page epochs, retaining its exact hole and reclamation checks. It does not execute or prove the historical corpus.
@@ -2147,13 +2127,9 @@ The original funded preparation recovers byte-for-byte after inlining its unchan
 The separately selected `actor_retention_admission --call-footprint` records the temporary `deactivate_actor`/`activate_actor` pair in one complete native author/import block per preset at block 3,600. It retains the complete 2,721,984-key prepared state and zero watched target custody. Both recorded points reconcile roots and match the earlier nine-block bridge's first FRAME total, declared housekeeping headroom and recorder estimate exactly: `(55,215,667,946 ps, 1,028,911 bytes)`, `(292,264,712,909 ps, 2,393,404 bytes)` and `297,173` bytes. These metric equalities do not establish initial public chronology or state equivalence.
 
 | Prepared signed call | Encoded extrinsic bytes | Newly recorded backend keys | Cumulative encoded proof bytes | Added proof bytes |
-
 | --- | ---: | ---: | ---: | ---: |
-
 | Preceding inherent context | — | — | 55,799 | — |
-
 | `deactivate_actor` | 115 | 175 | 280,167 | 224,368 |
-
 | `activate_actor` | 215 | 26 | 292,377 | 12,210 |
 
 Deactivation's new-key set includes 128 reverse hole keys and four forward hole keys, matching four sources with 32 absent reverse positions and one provisional forward position each. Its eight registration-page keys and other namespace roles remain separately visible. The second call adds four asset-account keys but no additional hole-map backend key in this point. These are differences against the existing block recorder: repeated, already-recorded and overlay-only reads are excluded, so the table is not a complete per-call access/decode/write inventory or an additive maximum. The cumulative encoded proof and the full-block recorder estimate use different accounting and must not be substituted for FRAME or generated Control.
@@ -2181,27 +2157,16 @@ Terminal diagnostic failures before correction retain exact sources/artifacts: m
 The separately selected `actor_retention_hole_domain FIXED_PAGE_JSON --signed-pair-input` now supplies a conditional Actors dispatch-transition inventory for the recipe's two distinct temporary Actors. Both use one `StopCycle`, Manual readiness, Mutable User ownership, absent behavior/window/temporal/financial-wait policy and no Run or custody; the deactivated Actor is Parked, possibly with its Block review still installed, and the activated Actor starts Dormant. The permanent first Actor retains a registration in every source, all source IDs remain exactly `0..4`, and scans remain active. These are closed-construction premises, not consequences of the live capacity limit. The currency/FRAME boundary inputs are qualified separately below, including an Actor scalar reached by the signed resource-meter extension; host commit/rollback remains an independent owner.
 
 | Selected storage role | Distinct read roles / possible pre-state deletions | Conditional geometry |
-
 | --- | --- | --- |
-
 | Seventeen Actor-keyed maps inventoried above | 2 / at most 2 per map | Same finite `0..9,989` image; no Contract tails or behavior/wait companions |
-
 | Registrations and registration positions | 8 / 4 per map | Joined four-source × Actor-ID 48-byte suffix image |
-
 | Registration pages | 24 / 4 | Joined permanent four-source page image plus at most two temporary page IDs per source |
-
 | Source headers, revisions and source-to-asset maps | 4 / 0 per map | Finite source IDs `0..4`; source-final deletion and scan-ring removal are unreachable |
-
 | Asset-to-source map | 4 / 0 | Fixed Local-asset key width; existing source resolution does not touch its allocator |
-
 | Deadline headers and two legacy guards | 2 / 1 for headers, 0 for guards | Old review key and new `B+1` key only |
-
 | Deadline member pages | 1 per old/new key / at most 1 total | Page 0 only; at most three Block members per bucket |
-
 | Block heap pages and reverse positions | 33 / 1 pages; 31 / 1 positions | Removal allowance 18 pages/16 positions plus insertion allowance 15/15; 313 possible C32 heap page IDs |
-
 | Block heap length and three Actor scalars | 1 / 0 each | Breaker, Active count and Active limit; no identity/owner-slot reallocation |
-
 | Hole tables | 1 forward and 32 reverse reads per source / 0 | Reused `611,626`-byte input; provisional retirement writes/removal stay in the overlay |
 
 Heap comparisons consume numeric keys from heap pages; they do not load each peer's Deadline header. Joined source images account for namespace/source ancestors once rather than assuming four independent arbitrary 48-node source paths. Their terminal suffix width is 48 bytes, so the finite read formula above replaces 61 with `48 + 37`. Adding an equal-width terminal introduces at most one extra child reference (33 bytes) or one two-child branch (`7 + 2 × 33 = 73`); each new selected path maps to an old terminal path. Consequently the page branch term is bounded by `C(q) + 73 × m`, with `m <= 8` temporary keys across the four sources. Native and independent marginal-merge checks also cover all 64 cells of the image augmented by eight extreme temporary IDs. This witness supports the codec calculation; the arbitrary-ID bound follows from the structural insertion argument.
@@ -2325,17 +2290,11 @@ Using 8,175,623 bytes only as the supplied candidate H, the retained maximum-non
 The current successful no-policy recipe permits a joint ProofSize bound. Prepass executes ordinary Steps; its zero cutoff argument does not disable effects. Both passes share the same immutable Service round, and each committed effectful or Idle consideration marks `last_considered`. The selected seven-member model includes seven Close guards and one ending selector. Nonterminal actual settlement releases the guards without changing admission, giving a 782,697-byte bound for all distinct members' Control/effects. Two additional full inspection envelopes conservatively cover the pass exits, including a capacity refusal before execution. Keep one current Close guard beyond accumulated actual work to admit the next Step; do not sum already released guards. This argument requires coherent successful selected transitions, no independently inserted Service member and custody-zero temporary identities that remain Parked/Dormant across the signed pair.
 
 | Joint coded ProofSize owner | Upper bytes |
-
 | --- | ---: |
-
 | Non-Actor pre-signed registration, including scheduled rotation and both current callbacks | 671,842 |
-
 | Prepass initialization, Deadline and scan, excluding reserved Drain housekeeping | 327,241 |
-
 | Seven distinct successful or Idle Service members, with released Close guards | 782,697 |
-
 | Two pass-exit inspections | 25,064 |
-
 | One current Step Close admission guard | 81,886 |
 
 Let L0 be the total encoded lengths charged by FRAME for the three already admitted bare inherents, including compact framing. The selected quiet hook owners give P0.proof at most `L0 + 1,794,312`. With the same supplied H and signed lengths, second-call prepare is at most `L0 + 10,060,905` and the joint Service admission bound, including possible preceding XCMP, housekeeping and the current cleanup guard, is `L0 + 10,177,092`. Thus L0 at most 424,855 bytes suffices for second prepare and at most 308,668 bytes suffices for the joint proof envelope. The scheduled rotation declaration and settlement/contraction callback registrations remain additive on this tree; nonrotation is bounded by that upper. Zero coded proof in the Authorship/Aura/Parachain/XCM owners does not erase their physical reads from the trie inventory. The generic fixed-budget proof component, 2,971,550 bytes, is not the actual pre-signed prefix.
@@ -2357,15 +2316,10 @@ The retained selected native window has a conservative coded RefTime envelope un
 Six generated owners and all DB terms are independently source-derived with the pinned RocksDbWeight; these declarations do not certify physical CPU or a production system quarter. Local `target/parked-frame-ref-time-evidence/qualification.json` binds unchanged sources, Weights and SDK inputs, the retained native Service/static-budget witness and independent arithmetic; no native or history replay occurs.
 
 | Selected coded FRAME envelope | RefTime upper, ps | ProofSize upper, bytes |
-
 | --- | ---: | ---: |
-
 | Before first signed validation | 1,268,252,936,351 | 1,809,760 |
-
 | Second signed prepare | 1,283,659,468,351 | 9,952,159 |
-
 | Complete window with current Service admission | 1,408,514,669,483 | 10,068,346 |
-
 | Remaining against the common ceiling | 591,485,330,517 | 417,414 |
 
 These are independent component-wise conservative bounds under the same closed successful recipe, not simultaneous measurements. The selected coded window fits both dimensions conditionally; the retained proof bound and all input/round conditions remain unchanged. Remaining construction premises focus on physical RefTime and host transaction/root cost, production-provider and full public birth/admission/initial-prefix equivalence, preservation of the closed hook/ledger/fee-pacing inputs and joint composition through the horizon. Signed nonce/codec arithmetic already bounds each operator by 510,466,698 and temporary deactivate/activate encodings by 119/219 bytes; repeating those probes would not close physical admission. FRAME admission, frozen UserDispatch reservation and post-inner host-proof correction remain separate owners.
@@ -2459,15 +2413,10 @@ Under the declared no-extra-input/hold/freeze/reserve and nonaliasing conditions
 A fresh current-SDK `actor_retention_history` run completes its finite arithmetic in 0.165 seconds, retaining the coded signed-fee upper `52,444,801,000,000` and independently checked fixed-point margin for one capped Normal block plus four Normal-empty blocks. More than four quiet blocks separate the sole vote from setup; the seven donor transfers and forty owner transfers also have four empty blocks between their groups. Under that class/pacing domain, each group starts at multiplier at most one. Six donors each send 900,000 Native to Alice; the seventh sends 200,000 to Bob. All donors retain more than their gift plus one complete fee upper. Alice then pays forty conservative fee uppers and only thirty-nine net 30,000-unit owner gifts because her self-targeted transfer has no net value debit. The resulting available lower bounds exceed the setup's existing capital predicates:
 
 | Wallet class after owner funding | Available Native lower bound | Selected capital requirement |
-
 | --- | ---: | ---: |
-
 | Alice | 5,380,823.693668585440 | 2,632,000 for four producers, own allowance and operator cash |
-
 | Bob | 1,382,921.503606846976 | 1,352,000 for own allowance and operator cash |
-
 | Each of six 900,000-unit donors | 282,869.058805846976 | 30,000 owner allowance |
-
 | Each of twenty-eight numeric recipients | 29,999.999000000000 | 17,264.083194 coded non-epoch upper |
 
 The numeric bound preserves one ED outside availability. Alice's unchanged Local(0) also exceeds the first quarter-unit pool input. `target/parked-public-funding-bridge-evidence/qualification.json` binds exact current source/SDK/Weight, the fresh arithmetic artifact, independent per-wallet integer calculations and retained conditional semantic owners. This bridge stops at the post-owner-funding snapshot and first Local(0) input predicate: it does not transfer root-prepared pool/bootstrap state to the public endpoint or certify recursive LP stock, successful signed admission, complete System/consensus/resource/host state, physical costs or joint horizon preservation. The separate current pacing owner above repairs the capped-load induction for initial pool and birth batches.
@@ -2475,11 +2424,8 @@ The numeric bound preserves one ED outside availability. Alice's unchanged Local
 The conditional LP-stock bridge now continues from those public wallet/funding lower bounds through the four recursive pool pairs. Each new zero-reserve/zero-supply pool receives one Native UNIT and a quarter UNIT of Local(0) or the preceding LP. Checked U256 multiplication and the exact integer square root give 500,000,000,000 total LP units: 100 are minted to the pool and 499,999,999,900 go to the creator. The first three LP ledgers each supply 250,000,000,000 units to the next new pool before their 10,000,000,000-unit producer gift; the final LP has no successor debit. The resulting creator balances are:
 
 | LP ledger | After successor-pool input and producer gift | Preserve minimum |
-
 | --- | ---: | ---: |
-
 | First three | 239,999,999,900 each | 1 |
-
 | Fourth | 489,999,999,900 | 1 |
 
 Both declared presets retain at least 5,380,400.123260585440 available Native after eight complete signed-fee uppers, four Native UNIT inputs and twelve conservative ED touch deposits. This exceeds the already conservative producer/owner/operator capital target by 2,748,400.123260585440 Native. Initial Local(0) also retains more than its minimum after the first quarter-UNIT debit. Public pool creation uses the transactional Router lifecycle and LP namespace; its force-create port selects no user asset-creation deposit, setup fee is zero, and touches reserve only on the creator. Each producer receives Native before its LP; fresh consumer references fit the sixteen-reference limit. Unit Asset callbacks/Holder and the anchor-only freezer preserve the declared creator/producer quantity under the closed account/ledger domain.
@@ -2539,11 +2485,8 @@ A clock-prepared signed regression now covers the first eighteen setup blocks at
 The eighteen-block suffix commits 51 signed funding/pool calls, creates the first two pools/four feeds and retains User admission, fifteen System identities, three Active Actors and zero dependency sources. History expiry is 187,220; actual cleanup occurs at 187,221 with cursor lag two and successor phase RewardExpiry. The same block retains Fee Sink Idle readiness at nonce 18,721, with no CycleStarted event. At 187,222 the empty successor restores Maturing; Fee Sink starts and completes its one-Step Cycle at nonce 18,722, with exactly one executed Step and next due tick 2,246,772. A cadence deadline materializes readiness; B+1 admits Opening and the first Step. All selected blocks preserve resource closure, Normal-empty spacer accounting and Actor try-state; optional service never halts.
 
 | Prepared block | Accounted Actor Control | Accounted Actor effect | Reconciled branch |
-
 | --- | --- | --- | --- |
-
 | 187,221 | 5,841,976,000 ps / 70,993 bytes | 0 ps / 0 bytes | Governance history removed and Fee Sink readiness latched |
-
 | 187,222 | 4,279,639,666 ps / 66,651 bytes | 2,522,931,067 ps / 13,811 bytes | Empty reward successor and useful Fee Sink Opening/completion |
 
 `target/parked-governance-cleanup-overlap-evidence/qualification.json` binds the frozen native artifact, exact old-file inversion, conditional gap/source audit, actual cleanup/latch/useful-Step witnesses and fresh Clippy/format/completion checks. These are functional and current declared-ledger observations, not physical maxima. The constructed parents and scalar/Timestamp projections do not establish full public initial-state, fee-multiplier, Session/consensus/backend or production host-context equivalence. Complete the source-preservation/initial-state transfer before attaching this prepared suffix to public chronology; then finish the public pool/first-source/setup/bootstrap connection and whole horizon. The SDK client-depth defect and complete physical/production bindings remain independent open owners.
@@ -2559,17 +2502,11 @@ Each prepared gap start now also has a complete ten-block cadence witness on bot
 The quiet Actors clock component now has a conditional source induction through the three pre-setup gaps. Its base is `b = 10k + 3`, with `13 ≤ b ≤ 187,203`, anchor tick 12, 6,000 ms blocks and 500 ms ticks. Fee Sink is an unpaused System Actor with one unchanged allocation Step, zero cooldown, no window/Close/Park/nonce policy or Run, and visible Native at most 18,898,261,536; its strict predicate requires more than 20,999,999,999. The source set contains only its singleton Tick deadline and one Service node; the dependency scan list is empty and other Actors have no activated source. Fixed Contract/certificate/configuration/Weight inputs, no extra Actor ingress or lifecycle mutation, and admitted complete caller/resource phases are explicit hypotheses.
 
 | Period position | Selected source transition | Retained result |
-
 | --- | --- | --- |
-
 | `b+1…b+7`, `b+10` | Future Tick frontier; deferred Idle Service head | Only Service round/last-considered advance; no attempt, fee or Task |
-
 | `b+8` | Temporal worker extracts the due member, rearms, then commits readiness | The future member is removed by latching; Service is reinserted Pending with eligibility `b+9`; no Cycle opens |
-
 | `b+9` | Cadenced Opening rearms; the first Step's balance predicate is false | One completed Cycle; nonce `k+1`, last-Cycle/attempt `b+9`; no Run, effect, fee or hold |
-
 | Empty deadline bucket | Last page and heap key are removed; the next distinct key is absent | Fresh page 0, next-page 1, slot/index 0; no cumulative page allocator |
-
 | Completed residence | `try_store_service_control_state` promotes Pending only for a non-Idle successor | This one-Step completion stays Pending; eligibility `b+9`, consideration/round `b+10` |
 
 The recurrence follows the inspected canonical Deadline worker, occurrence commit, cadence rearm, single-Step completion, Service advancement/publication and finalized resource owners. `next_cadence_due_tick(12, 120, 12(b+9)) = 12(b+18)`: the next deadline advances exactly 120 ticks. Every full period therefore adds one nonce, ten to last-Cycle/attempt/eligibility/consideration/round and 120 to deadline keys/pointers, preserving all other Actor semantics, cold authority and carrier/raw state. System fee/hold paths return without currency mutation; the false predicate never invokes SplitTransfer. Legacy queue/clock/cutoff carriers are not written, dependency probing is read-only when empty, and healthy nonstarved Drain retains no growing history. Transient resource state is removed at finalization; equal admitted phase geometry retains the snapshot's budget/usage/halt.
@@ -2581,15 +2518,10 @@ Induction translates the three guarded parents to nonce/last-Cycle/deadline trip
 Six disposable ten-block periods now cross the next configured Session boundary from each guarded gap prefix, on both presets: 3,593→3,603, 46,793→46,803 and 147,593→147,603. Actual rotation at each multiple of 3,600 increments the prepared Session index once; readiness follows one block later and Opening/completion two blocks later. Every block preserves complete custody and consumes no Actor effect or Normal Weight. The final sixteen-part Actors projection equals its normalized start, and the original prefix stays byte-exact. Since 3,600 is divisible by ten, the fixed-clock rotation residue 0 cannot coincide with readiness residue 1 or Opening residue 2.
 
 | Quiet-period phase | Native blocks | Minimum observed FRAME remainder (RefTime / proof bytes) | Minimum Actor housekeeping headroom (RefTime / proof bytes) |
-
 | --- | --- | --- | --- |
-
 | Ordinary | 42 | 1,987,056,723,877 / 10,390,266 | 301,308,511,388 / 2,466,816 |
-
 | Session rotation | 6 | 1,968,633,334,907 / 9,769,828 | 301,308,511,388 / 2,466,816 |
-
 | Readiness | 6 | 1,983,989,458,877 / 10,359,847 | 298,241,246,388 / 2,436,397 |
-
 | Opening/completion | 6 | 1,985,556,125,211 / 10,364,189 | 299,807,912,722 / 2,440,739 |
 
 The observer computes componentwise housekeeping headroom as the minimum of FRAME remainder after the complete XCMP idle declaration, the configured Actor idle reserve and configured Control minus actual Prepass Control. All sixty observations admit the unchanged scheduler-base/finalization declaration of 627,308,000 RefTime / 3,120 proof bytes. The table reports componentwise minima of these finite observations; it supplies no universal recorded-proof or physical maximum. Prepared Session counters are retained from the original prefix, so this does not establish the historical public Session/consensus state at projected heights.
@@ -2601,13 +2533,9 @@ The pre-setup Session component now has a conditional source induction. Named fr
 A rotation increments CurrentIndex once and republishes the same Validators/QueuedKeys. Some(validators) makes QueuedChanged true even when the roster is unchanged, so that flag becomes stored true after the first rotation and stays true. DisabledValidators remains absent under the closed recipe. With fixed Period 3,600, Offset zero and no key/roster/candidacy/disable or mode mutation, induction gives `CurrentIndex = floor(height / 3,600)`. Conditional preparation now transfers that scalar and its flag alongside the earlier Actor/Governance clocks; it does not execute the skipped rotations.
 
 | Prepared quiet gap | Session index before → after | Periodic successors |
-
 | --- | --- | --- |
-
 | 13 → 43,203 | 0 → 12 | 12 |
-
 | 43,213 → 144,003 | 12 → 40 | 28 |
-
 | 144,013 → 187,203 | 40 → 52 | 12 |
 
 Six actual next-boundary periods now rotate at coherent indices 0→1, 12→13 and 40→41, on both presets. Every block preserves the complete raw Session/Staking/CollatorSelection state outside CurrentIndex, QueuedChanged and LastAuthoredBlock, all Aura authority keys and all custody. This selected projection encodes 1,208 bytes at each guarded prefix; it is not a state-proof measurement. All sixty FRAME/Actor resource rows remain exactly equal to the previous finite witness. Enactment at 187,204 retains index 52 and stored QueuedChanged true. The old prepared-counter observations keep their original identities.
@@ -2619,13 +2547,9 @@ The selected quiet consensus clocks now have a conditional source recurrence und
 The two unchanged validators alternate by `b mod 2`. Authorship finds that account through the Session roster, CollatorSelection writes its LastAuthoredBlock `b`, and finalization removes the transient Author cache. A zero collator pot gives zero reward, for which the locked Currency transfer returns without mutation. Validator `i` therefore retains last-authored height `b - ((b mod 2 + 2 - i) mod 2)`. Every selected gap shifts by a multiple of ten and two, so both records advance by exactly delta and retain their parity. No key, namespace member or mirror grows in the selected recurrence.
 
 | Prepared parent | Aura slot / relay slot / last-relay block | Relay authored count | Last-authored heights by validator index |
-
 | --- | --- | --- | --- |
-
 | 43,203 | 43,203 / 43,203 / 43,203 | 1 | 43,202 / 43,203 |
-
 | 144,003 | 144,003 / 144,003 / 144,003 | 1 | 144,002 / 144,003 |
-
 | 187,203 | 187,203 / 187,203 / 187,203 | 1 | 187,202 / 187,203 |
 
 Six reached bases now guard those clocks, the exact two-author map, absent Author cache and matching AuraExt mirror. Six actual cadence periods and six actual Session periods preserve the complete normalized raw Aura/AuraExt/Authorship namespaces, both author records and last-relay scalar: ten entries encoding 593 bytes. This encoding is not a state proof. All sixty declared FRAME/Actor resource rows remain byte-for-byte equal to the earlier finite resource observations. Preparation adds only the four selected clock successors and checks its complete normalized projection against the original; no skipped interval is executed.
@@ -2635,19 +2559,12 @@ Six reached bases now guard those clocks, the exact two-author map, absent Autho
 The complete finite TOP-state inventory now reconciles every before/after key in those twelve actual ten-block periods. Metadata assigns each key a unique storage owner or preserves its full raw key under `UnmappedTop`; all 29 unmapped keys remain static in every period. The artifact retains every changed raw key/value, owner population and value-byte total. Counts, additions/removals/changes and unchanged-byte conservation reconcile independently. These snapshots enumerate TOP storage only: their zero child-map counts do not establish absence of actual child, offchain, backend or host state.
 
 | Actual period, repeated on both presets | TOP keys before → after | Owner labels | Changed owner families | System hashes before → after |
-
 | --- | --- | --- | --- | --- |
-
 | 13 → 23, cadence | 226 → 236 | 115 | 27 | 13 → 23 |
-
 | 3,593 → 3,603, Session | 226 → 238 | 117 | 30 | 13 → 23 |
-
 | 43,213 → 43,223, cadence | 243 → 253 | 121 | 27 | 23 → 33 |
-
 | 46,793 → 46,803, Session | 243 → 253 | 121 | 28 | 23 → 33 |
-
 | 144,013 → 144,023, cadence | 257 → 267 | 125 | 27 | 33 → 43 |
-
 | 147,593 → 147,603, Session | 257 → 267 | 125 | 28 | 33 → 43 |
 
 The live `BlockHashCount` is 4,096. Locked FRAME initialization inserts hash `b−1`; finalization removes `b−4,097` when nonzero and preserves genesis. A canonical post-block map therefore contains key 0 plus `max(1, b−4,096)..b−1`, at most 4,097 hashes including genesis. The prepared parents above retain sparse earlier maps; each actual period adds ten hashes and removes none. Source recurrence establishes the canonical key population under complete sequential execution, not actual historical H256 values or caller proof costs. Current sparse-parent resource observations do not certify canonical late-height lookup geometry or headroom.
@@ -2751,13 +2668,9 @@ Pre-setup fee preparation now folds the configured SDK `FeeMultiplierUpdate::con
 The locked unsigned FixedU128 arithmetic rounds rational conversion, saturating multiplication and division down at precision `10^18`. At zero Normal weight, the exact map is `F(x) = max(10^17, x − floor(18,749,824,218,750x / 10^18))`. The quarter target is exact in both configured dimensions. The coefficient lies between zero and the precision, so each increment of x changes the decrement by zero or one: F is monotone, strictly decreases above the minimum and fixes the minimum. An independent arbitrary-integer evaluator reproduces every native transfer and complete-block successor, including all floor operations and clamping.
 
 | Corrected prepared parent | Raw multiplier inner value | Conditional meaning |
-
 | --- | --- | --- |
-
 | 43,203 | 444,833,194,661,154,631 | Exact empty recurrence from reached block 13 |
-
 | 144,003 | 100,000,000,000,000,000 | Minimum reached before maturity |
-
 | 187,203 and 187,204 | 100,000,000,000,000,000 | Remaining empty/maturity/enactment blocks preserve minimum |
 
 There is also a vote-proof-independent upper. Starting block 13 at the conservative maximum one, 43,190 empty corrections give `444941484951744997`. Full Normal consumption in either dimension bounds any admitted vote, giving at most `444966513614184866`; the next 100,790 empty corrections reach the minimum after 79,618 decreases and one fixed-point check. Omitting the nine actual empty blocks after the vote makes this bound conservative. Monotonicity and the absorbing minimum therefore fix the public scalar at `0.1` by parent 144003 through enactment, conditional on the closed input/Normal-empty and coherently admitted caller premises. The reclaimed vote proof and sparse parent hashes cannot change this scalar conclusion; they still matter to full admission, history and ledgers.
@@ -2773,17 +2686,11 @@ The closed Immortal CheckGenesis and CheckMortality extensions share key 0; Era'
 The existing kernel role already covers those keys independently of map population: 44-byte typed keys, 32-byte H256 values, 72 query-suffix nibble positions and four guarded global ancestors give read/net inputs `53,356 / 54,640` bytes. No factor of 4,097 is required for three path operations. These conservative codec/trie inputs preserve the namespace and foreign-sibling premises; they do not price physical work or establish complete block admission. The entire kernel remains `204,737 / 215,009` input bytes, so existing coded composition receives no model delta from this population qualification.
 
 | Synthetic complete-window block | Hashes before / transient / after | Pruned key | Recorded read / net proof bytes |
-
 | --- | --- | --- | --- |
-
 | 4,096 | 4,095 / 4,096 / 4,096 | None | 3,220 / 3,220 |
-
 | 4,097 | 4,096 / 4,097 / 4,097 | None | 3,220 / 3,220 |
-
 | 4,098 | 4,097 / 4,098 / 4,097 | 1 | 4,336 / 4,381 |
-
 | 187,204 | 4,097 / 4,098 / 4,097 | 183,107 | 3,771 / 3,771 |
-
 | 2,552,520,738 | 4,097 / 4,098 / 4,097 | 2,552,516,641 | 4,138 / 4,138 |
 
 Each native V1 witness uses actual typed storage keys, legal 32-byte opaque values and the guarded namespace forest. It replays genesis read, absent new-parent read and the optional old-prune read; then it inserts the parent, prunes the old key and reconstructs the same post-root from the recorded proof. Independent set arithmetic checks canonical populations at the pruning boundaries and endpoint. These are bounded synthetic storage fragments, explicitly outside admitted runtime state and authentic chain history. Their recorded byte counts are selected observations, not maxima, compact PoV or physical Weight.
@@ -2799,15 +2706,10 @@ Empty HRMP processing sets HrmpWatermark to `b` and LastProcessedHrmpMessage to 
 Both the parent Header number and its RPSR relay number use `Compact<u32>`. For non-genesis parent height `p`, let `w` be that compact width. An unsealed Aura/RPSR Header has `149 + 2w` bytes; one sr25519 Aura seal adds 71 bytes. HeadData framing adds two bytes and PersistedValidationData adds another fixed 40. TrustedSet rotation with unchanged keys adds no AuthoritiesChange digest even when Session's QueuedChanged is true; no disabling or extra digest source is admitted by this shape.
 
 | Parent-height compact width | Unsealed Header | Sealed Header | Unsealed ValidationData | Sealed ValidationData |
-
 | --- | --- | --- | --- | --- |
-
 | 1 byte, below 64 | 151 | 222 | 193 | 264 |
-
 | 2 bytes, below 16,384 | 153 | 224 | 195 | 266 |
-
 | 4 bytes, below 1,073,741,824 | 157 | 228 | 199 | 270 |
-
 | 5 bytes, through the endpoint | 159 | 230 | 201 | 272 |
 
 The separate genesis parent has an empty Digest: Header 98 and ValidationData 140 bytes. Twenty-one synthetic typed contexts cover genesis, every compact threshold, setup and the endpoint's parent. Native proof readers recover the exact immediate parent, slot, fixed host configuration, empty channels and absent upgrade signals. Independent Python parses complete Header/digest/ValidationData images, both compact owners and SCALE proof nodes. The recorded relay-proof sizes of 769–901 bytes are selected test-trie observations, not an arbitrary relay-proof or physical maximum.
@@ -2823,19 +2725,12 @@ Import uses `cumulus_pallet_aura_ext::BlockExecutor<Runtime, Executive>`, whose 
 The initial fixture incorrectly equated key declaration order with runtime authority order and failed before its first block. Both presets expose Bob/Alice in their actual ordered authorities; key selection now searches the selected public key instead. The failed source, binary and terminal output remain retained. At block one, each preset additionally rejects missing, multiple, invalid and wrong-author seals through the SDK guard before execution, with every TOP byte unchanged. These eight caught guard failures are expected negative witnesses, not failed positive replay.
 
 | Native caller evidence | Qualified finite result |
-
 | --- | --- |
-
 | Fresh complete blocks | 68, blocks 1–34 on both presets |
-
 | Actual signed transfers | 8, four per preset |
-
 | SDK seal guards | 8 rejected before state changes |
-
 | Sealed Header bytes | 222 throughout this below-64 height interval |
-
 | ValidationData bytes | 140 with the genesis parent; 264 thereafter |
-
 | Whole-Actors quiet projections | 14, 24 and 34 on both presets |
 
 `target/parked-sealed-native-caller-evidence/qualification.json` binds the `7.38 s` positive native run, exact source/binary, ordered sealed-parent hashes, eight negative guards and archive-verified Aura/validate-module sources. Removing the added cfg(test) family restores the preceding complete test module exactly; its 224 native blocks and earlier conditional component/codec inputs retain their source-bound scopes without rerun. Runtime production code, generated Weight, dependencies and production bindings are unchanged. Package all-target Clippy in default and benchmark/try-runtime modes, formatting and scoped completion pass.
@@ -2847,23 +2742,14 @@ For the declared Actor-only spacer composition, parachain context, Timestamp and
 The exact `U512` margin covers one arbitrarily full mutation block followed by four Normal-empty blocks for every starting multiplier in `[0.1, 1]`, including rounding and minimum clamping. The current source join applies this induction to every declared phase below. The bound is the multiplier at signing: all calls grouped in one block use its parent value because `NextFeeMultiplier` updates only at finalization. A saturated block starting at one may finish at raw `1,000,056,251,582,031,250`; four spacers restore a value no greater than the starting value. Neither a constant multiplier nor a post-block ceiling of one is claimed.
 
 | Declared phase | Fee-pacing relation |
-
 | --- | --- |
-
 | Four Governance preparation calls | Consecutive blocks; eight fresh current-native observations across both presets stay below both quarter targets, so the multiplier does not increase. |
-
 | Vote, maturity and enactment | The isolated vote has more than four Normal-empty successors; the retained closed-caller fee-clock lemma yields the minimum at block 187204. |
-
 | Seven donor and forty creator transfers | Each group shares one signed block, then four spacers. |
-
 | Four pool batches | Each two-call create/add-liquidity block has four spacers. |
-
 | First permanent birth and four producers | One birth block and one twelve-call producer-preparation block each have four spacers. |
-
 | Two one-time Dormant births | One shared signed block, then 64 spacers. |
-
 | Ordered mask/gap/hole epochs and later births | Every activation/retirement or paired retirement/birth block has four spacers, independently of subset or cohort changes. |
-
 | Final temporary retirement | One deactivation block plus four spacers. |
 
 The finite Complete churn diagnostic previously omitted spacers after three phase exits, the second permanent birth and three source-reclamation mutations. Its current helper adds 28 complete empty blocks, keeps every signed call in order and checks the parent multiplier before every signed block. Both presets pass 610 linked authored/imported blocks in default and `try-runtime` modes; fresh four-block Governance preparation also passes both presets. The reclamation extension is outside the fixed retained-source corpus, so its added diagnostic blocks do not change the corpus horizon or capital formula.
@@ -2877,15 +2763,10 @@ Each operator's epoch reservation is `814,202.048352764032` Native, inside its s
 The wallet currency relation now joins the signed-parent fee induction through the declared count. At most 255 identity records require `4,609,635,000,000` held base units per owner, aggregated under one typed ActorState reason. The complete non-epoch debit reservation leaves free balance at least `12,735,916,806,000,000`, or reducible balance at least `12,735,915,806,000,000` after protecting ED. Exact hold replacement changes only the target delta; release is not needed to fund a later admission. The generated distinct-reason list and funded Native provider admit its first hold.
 
 | Selected account domain | Conditional reference successor |
-
 | --- | --- |
-
 | Forty creator/operator wallets | Eight asset classes, one aggregate Balances consumer and at most one Session consumer give at most ten under the sixteen-consumer limit, including Assets' spare-reference check. Positive free margins preserve Native provider and nonce. |
-
 | Four producer sovereigns | Native funding precedes the one LP consumer. Holds stay on owners; positive Native/LP floors preserve that provider and existing account, with no repeated first-consumer transition. |
-
 | Two temporary sovereigns | One-time Dormant births at Alice slot 253 and Bob slot 254 each pin one provider. Activation/deactivation preserves it; zero selected custody requires no asset consumer. |
-
 | Retained permanent Parked sovereigns | Active User creation adds no provider pin. Producer LP credits target the owner wallet; negative reviews create no currency account or reference on these zero-custody addresses. |
 
 Each producer retains at least `88,404,338,343,749,072` Native base units before the ED reduction and `7,447,666,466` LP units. Its complete next-cycle fee/floor remains funded. The closed Native plus Local(0) issuance cap bounds credits and hold-release prechecks below twice `14,987,979,576,889,010,688`, far below u128 overflow. Selected transfers, holds and fees preserve these predicates; the Native bridge conserves the combined supply and burns decrease it. Arbitrary sovereign capacity and repeated fresh Dormant births are outside this result.
@@ -2893,15 +2774,10 @@ Each producer retains at least `88,404,338,343,749,072` Native base units before
 `target/parked-currency-reference-join-evidence/qualification.json` binds the joint manual source induction, nine current owners, six exact selected component transfers and independently checked integer bounds. It discharges separate repeated wallet currency/hold and selected producer-provider capacity assumptions in the fixed admitted recipe. Current SDK53 account functions transfer exactly; an old whole runtime is not transferred. No compiled input changes, so the preceding native/Clippy/format evidence is reused. Actual initial/setup, full caller/resource/scan/Service/hook/event and horizon closure, physical costs, tariffs and production binding remain open.
 
 | Remaining repetition premise | Required qualification |
-
 | --- | --- |
-
 | Producer service | Current declarations/caps fit and the conditional min-heap/B+1 argument gives a six-block gap; the finite signed bridge observes five. Preserve every authority, funding, successful-quantum and member-set condition through the complete horizon. |
-
 | Custody and fees | The joint conditional currency/reference relation covers fixed wallet holds/payments, producer Native/LP and two one-time Dormant pins through the declared count. Supply/counter coherence, assigned funded setup, exact routing/pacing and no additional debit/hold/freeze/class changes remain required. Qualify their actual initial state and every noncurrency caller/resource/Service/hook prerequisite together. |
-
 | Authority and clocks | Conditional scalar/namespace qualification below covers identity births, reactivation generations, producer Cycle/revision growth, clock successors and allocator growth. Preserve its fixed-Contract/no-other-flow, Q1 and transition-count conditions; qualify all caller/resource prerequisites and runtime-hook preservation. The construction uses Manual Parked Contracts and one-tick Cadenced producers, not a persistent AtTime delay. |
-
 | Runtime composition | Qualify session, Governance, Fee Sink and other mandatory work without resource halt, unexpected Actor destruction, scan exhaustion or topology-changing effects. |
 
 The current `actor_retention_history` additionally qualifies the declared recipe's scalar horizon through block `2,552,520,738`. Genesis IDs 0–14 and one-time births give `NextActorId <= 9,989`; repeated activation uses the same two Dormant identities. `insert_active_actor_with_admission` increments generation on reactivation, while `do_deactivate_actor` preserves it, so `510,456,657` conservatively bounds either temporary generation, including one spare increment. Permanent Parked Actors remain at Cycle/plan revision zero under the zero-custody/negative-review invariant; their plan revision comes from `identity.cycle_nonce`, not an independent counter. Q1 bounds each unchanged one-Step producer's Cycle nonce by its `2,552,333,534`-block span.
@@ -3017,31 +2893,18 @@ The source relation retains strict last-relay height, one zero-bandwidth/no-sign
 The twelve finite pre-setup TOP inventories now have a reconciled composition map. Their union contains 100 metadata owner labels and 29 resolved service-key labels; each of these 129 observed owners has exactly one domain below. This establishes coverage of that observed union only. It does not prove preservation of every additional reachable or absent storage item, child state, offchain overlay, backend or host context. Local `target/parked-top-owner-composition-evidence/qualification.json` binds the exact owner/condition map and sixteen retained qualifications. Current repository, locked SDK and Weight sources remain unchanged, so no native rerun is needed; earlier observations retain their captured scope. All eleven/twenty-four SDK sources of the earlier empty-message/scheduled-hook qualifications match current locked sources exactly. Changed repository inputs use their current component qualifications, not a blanket relabelling of historical native evidence.
 
 | Domain | Observed owners | Conditional relation in omitted blocks |
-
 | --- | ---: | --- |
-
 | Service keys | 29 | Fixed versions, native code and genesis marker |
-
 | Actors | 21 | Fee Sink cadence/machine phase; fixed cold state; fresh telemetry output |
-
 | Governance | 19 | Cursor increment; fixed undue agenda, locks and rewards |
-
 | Consensus and author | 9 | Advancing slots/Timestamp/author clock; fixed roster and zero reward |
-
 | Session | 6 | Periodic index/queued flag; fixed validators and keys |
-
 | Ledger and economic definitions | 9 | Fixed custody, holds, assets, pools, curves and issuance |
-
 | System kernel and buffers | 9 | Successor/upgrade guards retained; old buffers replaced |
-
 | System hash window | 1 | Canonical bounded key population; opaque values |
-
 | Parachain context and messages | 17 | Retained ancestry/relay guard; fresh inputs and empty message state |
-
 | XCM and XCMP | 3 | Fixed safe version and empty queues |
-
 | Fee multiplier | 1 | Exact Normal-empty recurrence with executed vote boundary |
-
 | Static configuration and preimage | 5 | No omitted pool, para, preimage or legacy-version mutation |
 
 The shared pre-setup premises are fixed source/configuration, coherent increasing parent/relay/slot inputs, empty messages, the unchanged TrustedSet roster, zero author/security obligations and no economic effects in omitted blocks. Governance obligations stay beyond each gap endpoint; the vote, maturity and enactment remain actual boundary transitions.
@@ -3057,21 +2920,13 @@ Writer closure therefore remains explicit for every declared owner and supported
 Current-source inspection joins a conditional boundary relation for ten additional typed owners and three raw stems. It starts from ordinary fresh genesis and uses complete canonical Executive blocks with at most five applied extrinsics, matching inherents and normal callback returns. The selected recipe excludes extra raw/System-helper writes, nonempty indexed events and late author, reclaim or credit access. Source equivalence retains the earlier kernel, payment, extension and lifecycle arguments; it does not relabel their historical native artifacts as current measurements. Local `target/parked-transient-kernel-preservation-evidence/qualification.json` binds 34 reviewed definitions and the catalogue subset.
 
 | Owner family | Within the selected block | Completed boundary |
-
 | --- | --- | --- |
-
 | System phase, size, inherent and reclaim scalars; raw index and entropy | Fresh initialization, current application and post-dispatch updates | Index taken; finalization kills phase/size/inherent/entropy; last application kills reclaim |
-
 | System ExtrinsicCount and ExtrinsicData | Only indices `0..N-1`; finished-extrinsic transition records `N` | Count and exactly those `N` entries taken |
-
 | System EventTopics | Reset before initialization; plain events have empty topics | Empty under the no-indexed-writer condition |
-
 | Timestamp DidUpdate | One accepted inherent sets true | Finalizer takes true and removes marker |
-
 | Authorship Author | Current digest lookup may cache an account | Cache killed; no subsequent lookup |
-
 | TransactionPayment TxPaymentCredit | Qualified prepayment stores credit; ordinary post-dispatch takes it | Absent between serial calls and at finalization |
-
 | Raw FRAME transaction level | Guard increments before real transaction; normal exit closes then decrements | One-to-zero kills key; entry absence restored |
 
 ExtrinsicData emptiness is inductive, not a prefix-clear assumption. Fresh System genesis writes no data/count; starting with an empty map and index zero, each normally completed application inserts only its current index and advances once. Finalization consumes the count and all current indices, leaving the entire map empty again. The earlier pre-setup fragment has `N <= 5`, so at most five records coexist there. An extra index write or aborted/partial execution invalidates this argument; arbitrary malformed predecessors are excluded. This closes the independent finished-map emptiness premise of the selected kernel input, not complete caller or resource admission.
@@ -3083,21 +2938,13 @@ Fresh current-source default and try-runtime runs complete 136 authored and inde
 For the selected funding contribution, forty zero-tip signed calls emit at most five payment/result events each. Thirty-nine non-self transfers add one Transfer each; twenty-eight first Native credits add NewAccount and Endowed; three inherent results add three successes. Upgraded funded signers and Fee Sink, preserved account references and successful credit consumption exclude upgrade, dust and failed-credit callbacks. The table bounds these selected event attempts and record content, before adding other hook or call events.
 
 | Funding event family | Attempts upper | Record bytes upper |
-
 | --- | ---: | ---: |
-
 | System ExtrinsicSuccess | 43 | 28 |
-
 | System NewAccount | 28 | 40 |
-
 | Balances Endowed | 28 | 56 |
-
 | Balances Transfer | 39 | 88 |
-
 | Balances Deposit | 80 | 56 |
-
 | Balances Withdraw | 40 | 56 |
-
 | TransactionPayment TransactionFeePaid | 40 | 72 |
 
 The selected 298 records total at most 16,924 bytes. Phase uses at most five bytes, empty topics one, and outer/inner event tags two; the current two Compact<u64> Weight fields take at most eighteen bytes. With no other events, the vector's two-byte prefix gives 16,926 bytes. A joint bound must add hook/Actor/Governance records and use the actual total-count prefix width; counter overflow can omit events and is not excluded by this contribution alone. Local `target/parked-block-event-carrier-evidence/qualification.json` binds the ten current source owners, exact diagnostic-only source inverse, fresh finite census and validation. The complete selected event join below discharges fanout and encoded-buffer content under the same premises; actual joint initial/caller/resource/horizon and physical/tariff/host/production acceptance remain open.
@@ -3105,21 +2952,13 @@ The selected 298 records total at most 16,924 bytes. Phase uses at most five byt
 The selected scheduled contribution adds a conditional bound of 74 event attempts and 4,397 record-content bytes per complete block. Current source review retains the admitted seven-member Service/five-temporal domain, fixed TrustedSet roster, negative watched custody and sole successful Governance proposal. Each selected producer can detect and execute only once across Prepass and drain: strict future Cadenced rearm, B+1 publication and current-round marks prevent duplicate work. These bounds cover the named contributions below, not the entire application or hook graph.
 
 | Selected scheduled owner | Event attempts upper | Record bytes upper |
-
 | --- | ---: | ---: |
-
 | Negative Parked event/review workers | 0 | 0 |
-
 | Four LP User producers | 52 | 3,244 |
-
 | Fee Sink | 10 | 569 |
-
 | Fixed-roster Session | 2 | 20 |
-
 | Authorship reward | 1 | 88 |
-
 | Idle starvation update | 1 | 12 |
-
 | Sole-proposal Governance hooks | 8 | 464 |
 
 Each LP producer allows six Actor control/task receipts, three Native fee transfers, one LP transfer and three one-sided ActorState hold deltas: temporal progression, Trigger commit and final Service publication. Canonical Opening rearm adds no hold reconciliation. Existing funded upgraded accounts and preserved LP/reference capacity exclude new-account, dust and upgrade callbacks. Fee Sink pays no System fee, but an invoked Action still emits a zero-fee receipt. Its successful split adds two Native transfers, one Native slash/rescind and one Local(0) mint; predicate skip fits the same allowance. Negative Parked commit helpers change topology only; concrete balance observations are read-only.
@@ -3131,23 +2970,14 @@ Local `target/parked-scheduled-event-contribution-evidence/qualification.json` b
 The selected signed-call contribution covers fourteen application families and joins them with the retained five payment/result events per signed call and three inherent results per complete block. Each lifecycle call reaches one final same-owner hold/release and one named Actor event. Active creation adds one ledger creation-fee transfer; first Dormant creation additionally allows one System NewAccount. Activation/deactivation adds no provider pin. Idle/no-Run cancellation returns before cycle events, and Close moves no custody. Permanent Parked/birth Contracts retain MaxContractSteps StopCycle descriptors; only temporary Contracts have one Step. Contract length changes hold sizing, not event payload or fanout.
 
 | Selected phase | Signed calls upper | Signed/inherent attempts upper | Record bytes upper |
-
 | --- | ---: | ---: | ---: |
-
 | One Governance preparation or vote | 1 | 13 | 684 |
-
 | Seven donor transfers | 7 | 59 | 3,248 |
-
 | Forty owner funding transfers | 40 | 298 | 16,924 |
-
 | One pool creation/liquidity pair | 2 | 31 | 1,846 |
-
 | Initial active User birth | 1 | 11 | 582 |
-
 | Four producer preparations | 12 | 91 | 5,324 |
-
 | Two Dormant births or lifecycle calls | 2 | 21 | 1,160 |
-
 | Quiet block | 0 | 3 | 84 |
 
 Pool creation allows eleven application records: one zero-value Withdraw, at most three Reserved/Touched pairs, ForceCreated, PoolCreated and two Oracle FeedRegistered records. Balanced withdrawal emits Withdraw even when the setup fee is zero; zero-credit Drop emits none. Native touch is inactive in the selected Union, making the three-touch allowance conservative. Deposit-backed asset accounts create no System reference. First liquidity allows seven records: two transfers, two LP mints, LiquidityAdded and first Native pool credit's NewAccount/Endowed. Unit asset/feed callbacks and the read-only Anchor freezer add none; LP recipients already have Native providers.
@@ -3159,19 +2989,12 @@ Local `target/parked-signed-call-event-contribution-evidence/qualification.json`
 The complete current event join covers all 27 runtime pallets and the three actual inherents under the fixed admitted successful recipe. No remaining scheduled owner adds events beyond the named 74-attempt allowance. Current FRAME emission and hook expansion sources forward ordinary deposit_event through an empty topic slice and supply inert default hooks; their newly captured files match the unchanged locked crate archive. Twenty-two of 24 prior SDK hook files are byte-exact, including Parachain System and XCMP despite version changes. The changed XCM file preserves every normal hook body, while Assets 53 adds no normal hook. Current Assets call semantics retain their separate signed owner rather than inheriting the historical Assets 52 contract.
 
 | Current hook family | Pallets | Additional event attempts |
-
 | --- | ---: | ---: |
-
 | Default ordinary hooks | 14 | 0 |
-
 | Timestamp/Aura/AuraExt markers and consensus checks | 3 | 0 |
-
 | TransactionPayment multiplier finalization | 1 | 0 |
-
 | Parachain/empty MQ/XCMP/XCM paths | 4 | 0 |
-
 | SessionRotation adapter, already counted in Session | 1 | 0 |
-
 | Authorship/Session/Governance/Actors, already counted | 4 | 0 |
 
 The current Executive uses AllPalletsWithSystem; tuple initialization/finalization and cyclic idle service call each member at most once. Unit pre/post-inherent/transaction callbacks and MultiBlockMigrator add none; no pallet overrides normal poll. Session's NeverEndSession leaves one explicit periodic Rotation adapter. Empty MQ ServiceHead, absent XCMP legacy state and absent XCM migration/empty discovery queue bypass message execution. Empty relay messages, channels, outbound lists and upgrade/peer/CoreInfo input bypass parachain event branches; unit OnSystemEvent adds none. Selected local calls and Tasks preserve those empty inputs. Timestamp/Aura only set or check scalars. Actor Prepass is the third inherent and uses the already counted single canonical round across Prepass and drain.
@@ -3185,15 +3008,10 @@ A further conditional join derives ordinary finalization for the three retained 
 Executive authoring and import both run finished-extrinsic bookkeeping, unit PostTransactions, idle and finalizers in order. Unit migration cannot skip idle. Cyclic pallet dispatch visits each owner once; MQ idle is disabled, and the retained FRAME lower already subtracts a possible preceding XCMP allowance. Actors first admits and settles housekeeping in ExternalPhase, then enters FreshDrain and reserves one Control pass. Closed/Empty discovery consumes only the selector, invokes no Action or policy and settles to zero outstanding. Conservation of frozen domain limits makes finish_drain and the current telemetry snapshot succeed; on_finalize takes the temporary state and passes its block/phase/reservation guard.
 
 | Retained caller case | Available ProofSize lower | Housekeeping plus selector | Remaining lower |
-
 | --- | ---: | ---: | ---: |
-
 | Temporary epoch | 513,459 | 8,181 | 505,278 |
-
 | Repeated permanent birth | 176,559 | 8,181 | 168,378 |
-
 | First-source permanent birth | 172,009 | 8,181 | 163,828 |
-
 | Bare successor | 1,212,563 | 8,181 | 1,204,382 |
 
 Local `target/parked-repeat-finalization-evidence/qualification.json` binds eighteen current source owners, 52 body groups and the six Service-node writer families. It recomposes declared housekeeping/selector Weight as `(852,940,000 ps, 8,181 bytes)` and the current XCMP allowance from generated sources; RefTime leaves at least 184,033,589,722 ps after this selected tail. Timestamp and Parachain finalizer guards retain their admitted single-inherent/empty-message/ancestry inputs. This discharges a separate successful Drain/resource-finalizer assumption for these conditional cases; actual joint initial/setup, all caller and horizon premises, native recorder input bounds, physical costs, tariffs and production acceptance remain open. Sources and native artifacts are unchanged; exact applicable checks are reused.
@@ -3201,23 +3019,14 @@ Local `target/parked-repeat-finalization-evidence/qualification.json` binds eigh
 The current native `actor_retention_history --signed-call-inputs` quote covers all fixed setup and reclamation call groups through the complete UncheckedExtrinsic type. It uses maximum nonce width, fixed-size representative Id addresses and Sr25519 signatures, with the actual amounts and Contract shapes. It performs no authentication, dispatch or block replay. Setup has seventy signed calls: seven donors, forty creator transfers, four two-call pools, one twelve-Step Manual birth, twelve producer preparation calls and two Dormant identities. Reclamation has two permanent Close calls, one source recreation and two temporary Close calls.
 
 | Selected call group | Calls per block | Encoded bytes upper | Declared FRAME/User ProofSize |
-
 | --- | ---: | ---: | ---: |
-
 | Donor transfers | 7 | 1,071 | 230,475 |
-
 | Creator funding | 40 | 6,080 | 1,316,960 |
-
 | Pool creation and liquidity | 2 | 330 | 63,503 |
-
 | First Manual/Parked birth | 1 | 247 | 90,879 |
-
 | Four producer preparations | 12 | 1,992 | 637,156 |
-
 | Dormant identities | 2 | 228 | 181,492 |
-
 | Either paired Close group | 2 | 238 | 181,502 |
-
 | Source recreation | 1 | 219 | 90,851 |
 
 Complete extension Weight is call-dependent: each of the fifty-five direct Native/LP transfers declares `(1,195,729,000 ps, 29,179 bytes)`, including `(699,903,000 ps, 20,433 bytes)` above the ordinary `(495,826,000 ps, 8,746 bytes)`. No post-dispatch refund is assumed. The configured base adds 125,000,000 ps per call, while complete wire length adds ProofSize. The forty-call group is largest in both dimensions at `(59,391,200,000 ps, 1,316,960 bytes)`; the frozen User turn leaves `(243,839,082,388 ps, 1,182,249 bytes)`. Every positive prefix fits this declared User-domain condition under coherent ExternalPhase and admitted prior calls.
@@ -3229,13 +3038,9 @@ The exact signed FRAME recurrence extends from two calls to every serial prefix 
 This derives an explicit acceptance criterion, retaining the current conditional P0 `(1,268,861,940,914 ps, 1,811,253 bytes)`, B0 at most 16,941 bytes, coherent successful calls and the marked-round premise. RefTime remains bounded by P0 plus every declared call/extension/base charge. Every quoted individual call fits the current Normal maximum extrinsic `(1,799,875,000,000 ps, 9,437,184 bytes)`, and the largest complete length is 23,021 bytes below the 2,621,440-byte Normal limit. Normal max_total is the common ceiling and its reserved pool is zero; no overrun is assumed.
 
 | Selected constraint | Native provider ceiling H |
-
 | --- | ---: |
-
 | All forty funding prepares | 8,635,655 bytes |
-
 | All twelve producer prepares | 8,581,883 bytes |
-
 | Funding plus possible XCMP and closed Actor Drain | 8,550,965 bytes |
 
 One common H at most 8,550,965 bytes suffices for every quoted prefix and its declared closed Drain tail. At that boundary the funding case leaves exactly the required 8,181 bytes after XCMP; other groups leave positive slack. RefTime leaves at least 670,176,919,086 ps after the complete declared tail. Fresh Service publication is marked now and eligible at B+1, while selected negative Parked publication, Dormant creation and Close preserve existing markers. The full marked Prepass and successful placement remain premises. Existing two-call H profiles cannot establish the new forty-wallet, producer-preparation or source-reclaiming Close inputs.
@@ -3249,11 +3054,8 @@ Balances uses System as AccountStore. Transfer, nonce, payment withdrawal/refund
 Eighteen named/raw roles retain current native codec values and guarded namespace ancestors. For each role with key length k, q distinct queries, a global ancestor allowance g and external value-blob allowance v, the conservative read input is `(g + 2*q*max(k-32,0))*650 + q*(1284+v) + 5`. Repeated nonce/fee/event access does not multiply distinct keys. Reset Events and freshly written ExtrinsicData need no old external blob; the latter still conservatively includes the three inherent keys plus all selected signed keys. These are source/trie input bounds, not measured proof or physical Weight.
 
 | Funding group | System account keys | Absent sovereign keys | Signed read input upper |
-
 | --- | ---: | ---: | ---: |
-
 | Seven donors | 10 | 2 | 1,019,876 bytes |
-
 | Forty creator transfers | 41 | 40 | 5,973,786 bytes |
 
 For the canonical fresh shared native recorder, no root computation, child trie, drain/reset or host transaction boundary occurs between these outer samples. Thus `H_after <= H_before_first + I_signed`. Under the common 8,550,965-byte absolute criterion, the original forty-call contribution would require a separately proved prelude input at most 2,577,179 bytes. That earlier sufficient allowance is not a proved prelude bound. The complete early-topology refinement below supplies a different, jointly sufficient pair of bounds; other setup/reclamation calls and complete host context remain open.
@@ -3267,11 +3069,8 @@ For a canonical H256/V1 namespace with at most n equal-width live keys, the comp
 The resulting 4,869,306-byte prelude covers initialization, three inherents, PostInherents/Prepass and pre-first-sample diagnostics under the retained read profiles. Donor/funding blocks 187,205 and 187,210 are nonrotating; their coherent Maturing/catch-up-one Governance candidate buckets are empty before terminal expiry at 187,220. Fixed TrustedSet, empty-message, clock/Parachain and Fee Sink floor/recipient premises remain required. Future terminal metadata being live does not itself add a selected lookup. The signed SovereignIndex absence reads use the same full-prefix cap of fifteen original entries, costing 24,689 bytes for either group. This refinement, rather than the earlier 2,577,179-byte allowance, makes the larger prelude jointly sufficient.
 
 | Funding group | Refined signed input | Absolute native recorder upper | FRAME tail proof upper | Block proof spare |
-
 | --- | ---: | ---: | ---: | ---: |
-
 | Seven donors | 913,942 bytes | 5,783,248 bytes | 7,713,034 bytes | 2,772,726 bytes |
-
 | Forty creator transfers | 3,447,860 bytes | 8,317,166 bytes | 10,251,961 bytes | 233,799 bytes |
 
 The absolute recorder bound sums prelude and signed inputs under one fresh shared nonreset recorder and unchanged backend root, before finalization/root computation. The forty-call maximum prepare proof is 10,167,271 bytes; the table adds possible preceding XCMP and closed Drain. Its complete declared RefTime upper remains 1,329,823,080,914, leaving 670,176,919,086. Local `target/parked-funding-absolute-recorder-evidence/qualification.json` binds 24 reviewed owners, 38 body groups, retained source/codec/read profiles and independent arithmetic. Source completeness is the stated manual argument, not automatic reachability. This qualifies conditional funding recorder/proof admission only. Coherent admitted P0/resource/round/currency/authenticated success, other setup/reclamation providers, joint public initial/horizon, production host/PVF, physical Close/RefTime, tariffs and generated binding remain open.
@@ -3285,9 +3084,7 @@ The 100-byte Assets account keys have one fixed width, so their canonical intern
 The early 4,869,306-byte prelude transfers conditionally across all four pool blocks: there are still no User Actors, Parked sources or producers, and the original fifteen-System topology and retained read limits remain applicable. Pool two at 187,220 precedes terminal Governance cleanup in the empty spacer at 187,221. The completing spacer at 187,222 restores Maturing with empty agendas and lag two before pools three/four. Every pool block is nonrotating. This separates the actual cleanup phase from the quiet signed-block read argument; component/public predecessor equivalence, successful currency/reference branches and coherent admitted P0/resource/round/callers remain required.
 
 | Pool group | Signed input upper | Absolute native recorder upper | Maximum FRAME prepare proof | XCMP/closed-Drain tail proof | Block proof spare |
-
 | --- | ---: | ---: | ---: | ---: | ---: |
-
 | Each two-call pool block | 1,067,673 bytes | 5,936,979 bytes | 7,791,350 bytes | 7,866,024 bytes | 2,619,736 bytes |
 
 The pool recorder upper is 2,613,986 bytes below the common 8,550,965-byte criterion. Complete declared RefTime remains 1,275,996,970,914, leaving 724,003,029,086. Local `target/parked-pool-absolute-recorder-evidence/qualification.json` binds 22 reviewed owners, 68 body groups, twenty-six read roles, exact source/catalogue/SDK inputs and independent arithmetic. Source completeness remains the explicit manual conditional proof. Existing native/Clippy evidence retains its original scope; no new native block or maximum sample is claimed. Conditional funding and pool recorder/proof admission are qualified; other setup/reclamation providers, admitted/authenticated caller composition, joint public initial/horizon, production host/PVF, physical Close/RefTime, tariffs and generated binding remain open.
@@ -3299,9 +3096,7 @@ The signed input pads all 65 current typed Actor declarations, including empty r
 Sixteen non-Actor signed/payment/System/raw roles add 336,873 bytes; CurrentBlockResourceState is covered once by the Actor namespace. Four LP definitions, four LP accounts at the new sovereign and one owner Balances Holds vector add 541,136 bytes. Assets total_balance uses the unit Holder; Native state-hold checks use the owner's System account and bounded Holds, with no separate Lock/Freeze/named-reserve collection. Creation fee collection is ledger-only to Fee Sink. Three System keys conservatively pad owner, sovereign and Sink. Actor creation is untracked by AddressEventIngress. Owner funding, preserved floors, hold capacity, arithmetic and exact source/callback conditions remain premises.
 
 | First Parked birth | Signed input upper | Absolute native recorder upper | Maximum FRAME prepare proof | XCMP/closed-Drain tail proof | Block proof spare |
-
 | --- | ---: | ---: | ---: | ---: | ---: |
-
 | One twelve-Step/four-watch creation | 2,790,843 bytes | 7,660,149 bytes | 9,562,281 bytes | 9,589,111 bytes | 896,649 bytes |
 
 The first-birth recorder is 890,816 bytes below the common criterion. Complete declared RefTime remains 1,278,628,134,914, leaving 721,371,865,086. Local `target/parked-first-birth-absolute-recorder-evidence/qualification.json` binds 20 reviewed owners, 57 body groups, all sixty-five Actor rows, sixteen base roles and three ledger roles, plus eight exact catalogue owners and independent arithmetic. This qualifies conditional first-birth native recorder/serial proof admission only; source completeness remains the manual argument. No Rust, native execution or production binding changed. This first-birth bound does not by itself qualify later setup/reclamation providers, admitted/authenticated caller composition, joint public initial/horizon, production host/PVF, physical Close/RefTime, tariffs or generated binding.
@@ -3313,9 +3108,7 @@ The retained 83 non-Actor prelude rows add 3,433,008 bytes, global successor pad
 Each fixed transfer resolves an absent SovereignIndex entry because its Actor is created afterward, so ingress performs no recipient preflight or notify. Current LP transfers use the unit Holder and pure Anchor freezer; new insufficient accounts use the native provider installed by the preceding transfer. Native keep-alive transfers, fees and aggregate Actor holds stay within System Account, TotalIssuance and Holds. Preserved floors, arithmetic and consumer capacity remain required. Creation executes no Task; new Service visibility is B+1. No market/Oracle, approval, deposit-touch, named-reserve, source-history or economic producer Step branch is selected in this recorder interval.
 
 | Producer preparation | Absolute native recorder upper | Maximum FRAME prepare proof | XCMP/closed-Drain tail proof | Block proof spare |
-
 | --- | ---: | ---: | ---: | ---: |
-
 | Four three-call producer triples | 8,141,865 bytes | 10,045,742 bytes | 10,072,572 bytes | 413,188 bytes |
 
 The recorder upper leaves 409,100 bytes below the common criterion. Complete declared RefTime remains 1,316,635,812,914, leaving 683,364,187,086. Local `target/parked-producer-absolute-recorder-evidence/qualification.json` binds 22 reviewed owners, 80 body groups, exact catalogue/source/SDK inputs and independent arithmetic. It qualifies conditional producer native recorder/serial proof admission only; source completeness remains the manual argument. No Rust, native execution or production binding changed. The following source-recreation argument owns that conditional recorder bound; full-corpus permanent Close inputs, joint admitted/authenticated caller/P0/round/currency and public initial/horizon, production host/PVF maxima, physical Close/RefTime, tariffs and generated binding remain open.
@@ -3327,9 +3120,7 @@ Before the last outer reclaim sample, the backend contains twenty identities: fi
 Sixteen non-Actor signed roles plus the owner Holds vector add 483,887 bytes. Five ExtrinsicData keys cover three inherents and two signed calls. The Dormant calls select no Task, Asset transfer/account, deposit-touch, market/Oracle or System-sovereign allocation branch. The same canonical guarded H256/V1 backend and one fresh shared native Recorder remain unchanged through the last outer sample; no root/drain/backend commit or recorder reset is selected. This twenty-entry Actor cap applies to this finite setup boundary, without proving later source recreation or historical populations.
 
 | Dormant identity preparation | Absolute native recorder upper | Maximum FRAME prepare proof | XCMP/closed-Drain tail proof | Block proof spare |
-
 | --- | ---: | ---: | ---: | ---: |
-
 | Two Contract=None User births | 7,423,621 bytes | 9,325,734 bytes | 9,352,564 bytes | 1,133,196 bytes |
 
 The recorder upper leaves 1,127,344 bytes below the common criterion. Complete declared RefTime remains 1,286,824,388,914, leaving 713,175,611,086. Local `target/parked-dormant-absolute-recorder-evidence/qualification.json` binds 22 reviewed owners, 86 body groups, exact catalogue/source/SDK inputs and independent arithmetic. It qualifies conditional Dormant native recorder/serial proof admission only; source completeness remains the manual argument. No Rust, native execution or production binding changed. The following source-recreation argument owns that conditional recorder bound; full-corpus permanent Close inputs, joint admitted/authenticated caller/P0/round/currency and public initial/horizon, production host/PVF maxima, physical Close/RefTime, tariffs and generated binding remain open.
@@ -3343,9 +3134,7 @@ After complete permanent cleanup, the backend retains fifteen original Systems, 
 The retained 83 non-Actor prelude rows, global successor and conservative temporary-hole padding add 4,512,015 bytes. Sixteen signed roles add 273,107 bytes, including owner/Fee Sink System accounts and four ExtrinsicData keys for three inherents plus one signed call. Four LP definitions, four custody Asset accounts and one complete owner Holds vector add 541,136 bytes. Producers/Fee Sink keep their original economic profiles without an inactivity assumption. Quiet post-cleanup Governance, nonrotation, coherent actual P0/round/currency and no extra messages/calls remain required. The guarded H256/V1 backend and one fresh shared native Recorder remain unchanged through the last outer reclaim; no root, backend commit/drain or recorder reset is selected.
 
 | Conditional source recreation | Absolute native recorder upper | Maximum FRAME prepare proof | XCMP/closed-Drain tail proof | Block proof spare |
-
 | --- | ---: | ---: | ---: | ---: |
-
 | One four-watch Dormant reactivation | 7,856,954 bytes | 9,759,058 bytes | 9,785,888 bytes | 699,872 bytes |
 
 The recorder upper leaves 694,011 bytes below the common criterion. Complete declared RefTime remains 1,277,561,784,914, leaving 722,438,215,086. Local `target/parked-source-recreation-absolute-recorder-evidence/qualification.json` binds 22 reviewed owners, 111 body groups and exact catalogue/source/SDK/Weight inputs with independent arithmetic. It qualifies conditional source-recreation native recorder/serial proof only; source completeness and cleanup projection remain manual arguments. No Rust, native execution or production binding changed. Full-corpus permanent/reclamation recorder inputs, full cleanup admission, joint authenticated caller/P0/round/currency and public initial/horizon, production host/PVF maxima, physical Close/RefTime, tariffs and generated binding remain open.
@@ -3357,9 +3146,7 @@ The unchanged backend still has 21 identities: fifteen original Systems, four pr
 The retained non-Actor prelude/global successor/temporary-hole padding adds 4,512,015 bytes. Producer/Fee Sink effects and the temporary negative review retain their original bounded profiles. Quiet post-cleanup Governance, nonrotation, coherent actual P0/immutable round/clocks/currency, exact hold releases and payment/floor/no-dust conditions remain required. One fresh shared native Recorder keeps the same guarded H256/V1 backend through the last outer sample; no root, drain/backend commit or recorder reset is selected. The final source owner removes each page's C32 holes, both mappings/header/revision and its scan-ring node, leaving no source/process tombstone; afterward only the original Systems and producers remain.
 
 | Conditional temporary Close | Absolute native recorder upper | Maximum FRAME prepare proof | XCMP/closed-Drain tail proof | Block proof spare |
-
 | --- | ---: | ---: | ---: | ---: |
-
 | Active/Parked then Dormant User | 7,399,066 bytes | 9,301,189 bytes | 9,328,019 bytes | 1,157,741 bytes |
 
 The recorder upper leaves 1,151,899 bytes below the common criterion. Complete declared RefTime remains 1,289,063,476,914, leaving 710,936,523,086. Local `target/parked-temporary-close-absolute-recorder-evidence/qualification.json` binds 23 reviewed owners, 115 body groups and exact catalogue/source/SDK/Weight inputs with independent arithmetic. It qualifies conditional paired temporary Close native recorder/serial proof only; branch completeness and cleanup projection remain manual arguments. No Rust, native execution or production binding changed. Full-corpus permanent/reclamation recorder inputs, full cleanup admission, joint authenticated caller/P0/round/currency and public initial/horizon, production host/PVF maxima, physical Close/RefTime, tariffs and generated binding remain open.
@@ -3371,9 +3158,7 @@ Canonical Parked detachment releases each exact review Deadline and four registr
 Sixteen signed roles plus the same owner's complete Holds vector add 356,355 bytes, including owner/Fee Sink System accounts and five ExtrinsicData keys. Neither Close selects signed Asset definition/account, Task, transfer, Creation Fee, provider/deposit-touch, market/Oracle, AtTime or wait/policy branches; transfer-only AddressEventIngress ignores both. The retained 83 non-Actor prelude rows, global successor and conservative temporary-hole padding add 4,512,015 bytes. Original System/producer/Fee Sink and negative review profiles remain required. Quiet Governance, nonrotation, coherent actual P0/immutable round/clocks/currency, floors/no-dust and no extra calls/messages stay conditional. One fresh shared native Recorder retains the guarded H256/V1 backend until last outer reclaim, without root, drain/backend commit or recorder reset.
 
 | Conditional finite permanent Close | Absolute native recorder upper | Maximum FRAME prepare proof | XCMP/closed-Drain tail proof | Block proof spare |
-
 | --- | ---: | ---: | ---: | ---: |
-
 | Two twelve-Step/four-watch Users | 8,216,570 bytes | 10,118,693 bytes | 10,145,523 bytes | 340,237 bytes |
 
 The recorder upper leaves 334,395 bytes below the common criterion. Complete declared RefTime remains 1,289,063,476,914, leaving 710,936,523,086. Local `target/parked-finite-permanent-close-absolute-recorder-evidence/qualification.json` binds 23 reviewed owners, 115 body groups and exact catalogue/source/SDK/Weight inputs with independent arithmetic. It qualifies the finite paired permanent Close native recorder/serial proof only; branch and cardinality completeness remain manual arguments. No Rust, native execution or production binding changed. This reclamation extension stays outside the retained-source corpus horizon. Full-corpus recorder inputs/cleanup admission, joint authenticated caller/P0/round/currency and public initial/horizon, production host/PVF maxima, physical Close/RefTime/tariffs and generated binding remain open.
@@ -3385,11 +3170,8 @@ Full-corpus permanent-page retirement now has a separate selected hole-read argu
 Reuse the retained q=63 finite-image upper, including its guarded source ancestors and terminal/partial/value/foreign allowances. Current Actor lib, corpus module and Cargo.lock match that qualification; the branch/curve bodies and default hole-math tail remain exact despite later CLI additions. Earlier valid page deletions leave coherent subsets, and swap removal preserves the key domains. Before last outer reclaim, first-call changes remain overlay-only on the unchanged backend. Two Close calls therefore admit the sum of two q=63 read unions; duplicated ancestors are conservative. This neither extrapolates a q=126 curve nor assumes overlap savings, and performs no new key enumeration or history replay.
 
 | Conditional full-corpus hole reads only | Backend paths per source/namespace | Read-input upper |
-
 | --- | ---: | ---: |
-
 | One permanent Close | 63 | 1,290,128 bytes |
-
 | Two Close calls on one unchanged backend | 63 + 63 | 2,580,256 bytes |
 
 Local `target/parked-permanent-hole-selection-evidence/qualification.json` binds the C32 query ledger, seven body groups, three reviewed owners and exact retained image/source inputs. Query selection remains a manual source argument; independent checks establish arithmetic and provenance. This closes only the hole-table read component. It transfers no net-deletion/root allowance and qualifies no complete Recorder, FRAME, compact PoV or physical cost. The conditional Actor-owned join below includes this component; complete the non-Actor/currency/callback Recorder join with the actual caller. Complete cleanup admission, coherent P0/round/currency, authenticated public initial/repetition/horizon, host/PVF maxima, physical Close/RefTime, tariffs and production binding remain open. No Rust or native block changed.
@@ -3399,13 +3181,9 @@ The full-corpus Tail owner now has a separate nested-key read projection. `Actor
 Let C(r) be the retained Actor-ID branch union for at most r selected IDs in 0..9988. Equal-width outer keys preserve uniqueness through their raw u64 suffix even if hash prefixes collide. Beyond each 24-byte outer key, at most three distinct 20-byte chunk terminals produce at most two branches and four child references: 2 × 7 + 4 × 33 = 146 bytes. Charge all three terminal paths per selected ID, with full 44-byte partial, 37-byte leaf/hash overhead and the typed blob. The current guarded namespace has five ancestor nodes, giving the conditional read upper 5 × 650 + C(r) + 146r + 3r × (44 + 37 + 3,404) + 1,284 + 5. Subset deletion/absence cannot add branch positions or fanout. This reuses the checked outer image; it enumerates no new Actor or chunk key image.
 
 | Conditional Tail-prefix read capacity | Selected Actor IDs | Read-input upper |
-
 | --- | ---: | ---: |
-
 | All three chunks of one ID | 1 | 17,089 bytes |
-
 | All three chunks of two IDs | 2 | 29,071 bytes |
-
 | All three chunks of ten IDs | 10 | 124,736 bytes |
 
 Local `target/parked-tail-selection-evidence/qualification.json` binds five reviewed owners, eleven body groups, the exact retained Actor image and compiled typed catalogue, with independent arithmetic. Repeated load/removal or overlay access adds no distinct backend key. These rows bound one unchanged-backend Tail-prefix read union; the ten-ID row is capacity, not a verified prelude/caller selection. Domain preservation remains a manual source argument. No root/deletion-collapse allowance transfers, and no complete Actor/head/source/Deadline/ledger/prelude/callback or Recorder/FRAME sum follows. The conditional Actor-owned join below includes this component; complete the non-Actor/currency/callback join, cleanup admission, initial/horizon, physical Close/RefTime, tariffs, host/PVF and production binding remain open. No Rust or native block changed.
@@ -3494,19 +3272,13 @@ The selected public Close path now has a guarded descendant join. Two canonical 
 
 Permanent registrations keep sources0..3 nonempty, cutting source retirement. No policy/monitor/wait or System locator branch executes. Contract/run/semantic/count/slot/sovereign cleanup stays at the selected targets and retained scalar owners. Hold reconciliation follows semantic removal, so the exact existing owner hold releases through Balances with ordinary System events, without custody transfer or a new fee. Admission identity helpers use configured bounds, generated Weight tables and bounded encoding/hashing; they add no Oracle/market reads and do not certify physical Weight.
 
-`target/parked-public-close-descendant-input-evidence/qualification.json` binds 61 selected methods, twelve manually guarded branch cuts and six external boundaries, 124 source owners and 571 body groups. All 159 repository, 182 SDK and 16 Weight identities remain exact; no Rust, dependency, binding, enumeration or native block changed. Candidate/margin remain 8,461,511/89,454. This conditional source join is stronger than lexical reachability discovery, but requires the stated target/coherence/geometry premises. Remaining prepass/hook/economic descendants, whole-block root/caller/admission, authentic initial/repetition/horizon and physical/production acceptance stay open.
-
 The selected mandatory fair scan now has a guarded descendant/key join. Prepass admits its probe plus one member/completion unit before Service. Under the retained coherent four-source cursor/generation/plan premises, a hole or matching live handle advances; a live acknowledgement updates the same page, registration and plan and inserts/coalesces its Pending event. At completion, a newer revision installs the authoritative successor frontier. Stale retirement and Completed source-ring removal are cut by those premises, not by changing the worker. Publication frequency and admitted coherent quanta through the horizon remain independently required.
 
 Five selected methods reach eleven Actor storage owners; six may write. Each owner uses one fixed scalar, supplied source, cursor-derived page/registration or scanned Actor key per unit, already covered by the retained four-source/15-ID/13-registration/29-page unions. No selected Actor remove/take occurs. FRAME transaction guard entry/exit still uses the retained raw transaction-level key, including its zero-level removal. The worker loads no Actor or Contract and invokes no Task, predicate, fee, custody or event path. No complete Prepass, root or physical-cost conclusion follows from this selected scan join.
 
-`target/parked-prepass-scan-descendant-input-evidence/qualification.json` binds 29 lexical storage sites, including 5 excluded stale-branch sites, three guarded branch cuts and three external boundaries. Overall review now binds 124 source owners and 575 body groups; all 159 repository, 182 SDK and 16 Weight inputs remain exact. No Rust, dependency, binding, enumeration or native block changed; candidate/margin remain 8,461,511/89,454. Remaining Deadline, Service, hook and economic descendants, whole-block root/caller/admission, authenticated initial/repetition/horizon and physical/production acceptance stay open.
-
 The selected negative Block-Deadline review now has a guarded descendant/key join. Selector and worker retain the same generation-bound Parked owner. The worker prefers its existing causal event; otherwise it publishes the due review before interpretation. Fixed four LP watches keep anchor/current custody zero and minimum one, so all deltas stay below the 100-minimum floor. Both routes consume their exact Pending result, replace acknowledgements at the same four source positions, update Park review_at and install Some(Block(B+1)). No positive wake, new registration, changed watch, Contract loading, Task/predicate, fee or custody effect is selected.
 
 Process Deadline insertion/removal uses trigger_owner=false. Page0 has no linked/vacancy neighbours; the retained 86-byte old Block-page codec permits at most three live ActorRefs, and one insertion gives at most four, below C32. Guarded branches exclude temporal reverse handles, neighbour/full-page repair, Tick rearm and namespace-terminal fallback. Two old/new bucket paths, four registration/page paths and the existing heap/inverse allowances 33/31 cover the selected mutations, including a new bucket absence. Pending/timed-review destruction and heap repair retain existing deletion padding; no complete root bound is inferred.
-
-`target/parked-block-review-descendant-input-evidence/qualification.json` binds 39 selected methods, six guarded edge cuts, four direct-site cut methods and five external boundaries, with 125 source owners/591 body groups. RuntimeAssetOps reads only the four fixed Asset/Account pairs; archive-authenticated pallet-assets unit Holder returns None. One read-only provider file raises SDK evidence inputs 182→183 without a compiled graph change. All 159 repository/16 Weight inputs remain exact; no Rust, dependency, binding, enumeration or native block changed. Candidate/margin stay 8,461,511/89,454. Tick, Service/hook/economic descendants, whole-block root/caller/admission, authentic initial/repetition/horizon and physical/production acceptance remain open.
 
 The selected Tick occurrence now has a guarded descendant/key join. Five initialized Cadenced owners are one-Step, Idle/run absent, unlatched, Serving/Service, no-policy/Close and funded/nonterminal under the retained recipe. The worker removes the original temporal Deadline, loads only the authenticated head/first Step, places the checked next cadence and reconciles the detector hold. Successful canonical occurrence removes that future Trigger handle again, latches readiness and republishes the same Service Actor as Pending at B+1. There is no bootstrap, AtTime, retry/Park/financial source, terminal Close, Action or predicate execution.
 
@@ -3514,15 +3286,11 @@ The temporary rearm adds at most one bucket to five original Tick keys; page0 re
 
 Four User producers use the existing Alice hold owner and their funded Native custody; the System Fee Sink has zero Trigger fee and no state hold. User fee quotation uses WeightToFee directly, and collection is ledger-only into the existing sink. Rearm/latch hold changes use Balances at the same owner. The existing forty-key Holds and 79-key System.Account forests and plain event/transaction callbacks retain their scope; no LP publication, recipient ingress, staking bridge or EventTopics fanout occurs. Pure financial/cleanup admission maxima still run and are not replaced by observed actuals.
 
-`target/parked-tick-occurrence-descendant-input-evidence/qualification.json` binds 66 guarded methods, fifteen edge-cut methods, three direct-range methods and five external boundaries, with 125 source owners/626 body groups. All 159 repository/183 SDK/16 Weight inputs remain exact; no Rust, dependency, binding, enumeration or native block changed. Candidate/margin stay 8,461,511/89,454. This join requires the stated admitted coherent/funded inputs. Remaining Service/hook/economic descendants, whole-block root/caller/admission, authentic initial/repetition/horizon and physical/production acceptance remain open.
-
 The selected resource-backed canonical Service path now has a guarded descendant/key join. Prepass Base and Drain use the same round marker and coherent seven-member identity domain. Empty/closed, no-work/deferred and resource refusal remain covered. At most five initialized Cadenced owners execute one-Step Idle Openings: four funded User LP producers and the System Fee Sink. The other two Service owners stay Idle/unlatched. All selected headers use no policy and on_unfunded=Close and remain nonterminal after one AbortCycle failure; retry, financial, authored terminal and namespace-exhaustion substitutions are outside these retained premises.
 
 Opening authenticates the current-Step plan and reloads the complete authored Contract. User Opening charges its stored complete Pipeline Machine fee. The five executable Contracts each have one Step, so reconstruction loads no tail and writes no continued Run. Cadenced rearm reads the current Timestamp tick and inserts one next Trigger Deadline before effects. Completion, false predicate, resolution skip or bounded AbortCycle failure updates the same semantic/identity and Service keys; ordinary placement advances the captured ring successor. Hold/fee failure rolls back provisional state while recorder and resource accounting retain performed work.
 
 Four User fixed-one LP Transfer tasks and the Fee Sink two-leg Native Percent SplitTransfer reuse the retained economic-effect/callback boundaries. Fee Sink alone evaluates one Native BalanceAbove atom; false completes the skipped cycle. Pipeline and actual Action fees are ledger-only into the same sink, and User detector holds use the same Alice owner. Existing 15-ID maps, seven Service keys, forty-key Holds, 79-key Account, five Asset definitions/seventeen account inputs and four active LP sources cover these calls. Tick rearm remains in the five-old/six-new key union, one original heap page and eleven inverse paths.
-
-`target/parked-service-descendant-input-evidence/qualification.json` binds 88 selected methods, 21 guarded edge-cut methods, two direct-range methods and six external boundaries, with 126 source owners/685 body groups. All 159 repository/183 SDK/16 Weight inputs remain exact; no Rust, dependency, binding, enumeration or native block changed. Candidate/margin stay 8,461,511/89,454. Outer hooks and concrete economic descendants still need full key/write/root reconciliation, followed by actual caller/P0/round, authenticated initial/repetition/horizon/currency and complete physical/production acceptance. This conditional Service join does not close those gates.
 
 The selected mandatory Actors hook wrappers now have a conditional key/provider join. Prepass requires current Timestamp/validation context, freezes the configured budget, reserves complete generated Deadline/scan/finalization envelopes, attempts one Block then one Tick frontier and at most one fair scan unit, then runs resource-backed Base Service. Circuit-breaker/halt and failure paths retain the same scalar keys. Existing guarded worker qualifications keep their selected coherence, geometry, funding and nonterminal premises; this join does not prove their historical preservation or physical admission.
 
@@ -3530,15 +3298,11 @@ Drain reads the current ExternalPhase authority, settles mandatory housekeeping 
 
 Production budget getters compose fixed configuration and generated Weight declarations without reading economic storage. The native cfg(test) override uses a private thread-local isolated scope; retained complete-block helpers and fixtures invoke no such scope and its None arm returns configured. Resource/usage transitions perform checked in-memory arithmetic. Concrete financial physical ports still return default None, while terminal/financial envelope selection remains evaluated; this qualification neither enables AwaitFunding nor certifies generated Close costs.
 
-`target/parked-outer-hook-descendant-input-evidence/qualification.json` binds 19 selected wrapper/helper methods, six retained phase/event boundaries and one excluded fallback, 22 Actor storage sites/four owners, four concrete provider rows and six external joins. Overall review binds 128 source owners/732 body groups; all 159 repository/183 SDK/16 Weight identities remain exact. No Rust, dependency, binding, enumeration or native block changed; candidate/margin stay 8,461,511/89,454. Concrete economic descendants and whole-block source/key/write/root reconciliation, actual caller/P0/round, authentic initial/repetition/horizon/currency and complete physical/production acceptance remain open.
-
 The concrete selected economic descendants now have a conditional typed SDK/key join. Four fixed-one LP Transfers use the inherited fungibles Mutate default and concrete Assets Inspect/Unbalanced helpers, not public pallet transfer dispatch. Native Currency transfer delegates to the inherited fungible Mutate default with AllowDeath/Expendable; preflight, write_balance, System reference checks and plain callbacks use supplied participants. BestEffort destination/error paths remain in the source closure. Five Asset definitions, nine effect/seventeen retained account inputs and the old79-account System forest retain these paths; this does not prove funding or conservation through the horizon.
 
 The two-leg Fee Sink Native SplitTransfer excludes security-reward certification. Both legs read Local(0) existence before the bridge destination check; only the Dormant Native-liquidity recipient is slashed and receives direct generic Local(0) mint. Negative imbalance drop changes Native issuance; mint writes Asset supply/account and emits Issued. No Local mint ingress or publication follows. Internal preflight/post-inbound sees only three recipient keys: Alice and the native pool are unregistered, while the one registered destination is canonical Dormant with no process, Contract, run or legacy authority.
 
 Dormant ingress returns before active/financial Trigger, policy, terminal or Service work. Four LP publications coalesce in their already-active revision/scan nodes; Native source lookup is absent. Unit Holder, pure non-anchor freezer, configured System account store and plain events retain the previous callback owners. Task/transfer transactions include ledger, bridge, inbound and publication failures; rollback does not erase performed backend recording. Successful account floors, nonexhausted LP/source state, Local(0) sufficiency/overflow headroom and complete native conservation remain conditional recipe premises.
-
-`target/parked-concrete-economic-descendant-input-evidence/qualification.json` binds 19 selected Actor callback methods/7 guarded methods, 29 Actor sites (17 retained) across 12 owners, 21 direct SDK storage sites/4 owners and five typed/four external joins. Overall review binds 131 source owners/755 body groups. All 159 repository/183 preceding SDK/16 Weight inputs remain exact; one read-only consequence-enum source adds SDK input184 from its unchanged archive. No Rust, dependency, binding, enumeration or native block changed; candidate/margin stay 8,461,511/89,454. Complete whole-block source/key/write/root reconciliation, actual caller/P0/round, authentic initial/repetition/horizon/currency and physical/production acceptance remain open.
 
 The selected consensus/authorship/Timestamp/payment descendants now have a conditional source/key join. Session itself never rotates; the separate periodic SessionRotation path retains both rotating and nonrotating blocks. SessionKeys selects Aura alone, with an empty before-ending default. Fixed TrustedSet returns Invulnerables before LP-backed selection. Empty reward pots and active snapshot exclude expiry/cancel/claim work; the scheduled-Session global-successor and overlay input remains retained. Default-native and try-runtime are covered; the benchmark-only raw security-mode override is excluded.
 
@@ -3546,36 +3310,44 @@ Scheduled Session keeps the fixed validator/key roster and reads the old twenty-
 
 Payment finalization uses the actual SlowAdjustingFeeUpdate alias, static parameter declarations and TargetedFeeAdjustment converter. System BlockWeight and the existing NextFeeMultiplier/TxPaymentCredit singletons cover its chain inputs; arithmetic alone does not certify multiplier evolution through the horizon. Stored-credit NoDrop only suppresses/moves its inner value; unwrapping a retained credit can invoke the existing Balances issuance Drop. Plain events, generated getters and physical Weight providers keep separate reviewed owners. No additional original-key envelope was found under these selected premises.
 
-`target/parked-consensus-hook-descendant-input-evidence/qualification.json` binds 10 normal hook roots, 9 typed/4 external joins and 45 direct storage sites (37 retained) across 18 owners. Overall review binds 134 source owners/774 body groups. All 159 repository/184 preceding SDK/16 Weight inputs remain exact; one read-only default-handler source from the unchanged archive adds SDK input185; the stored-credit source was already retained. No Rust, dependency, binding, enumeration or native block changed; candidate/margin stay 8,461,511/89,454. Remaining Parachain/message/XCM/Governance descendants and complete whole-block/source/key/write/root/caller/initial/repetition/physical acceptance remain open.
-
 The remaining selected Parachain/message/XCM/quiet-Governance descendants now have a conditional source/key join. Parachain initialization/inherent/finalization retain the existing validation, host/messaging, unincluded-segment, PoV/watermark and delivery-factor scalars even with no messages. The immediate-parent constructor supplies empty inbound/channel/descendant data and no upgrade signal, peer, CoreInfo or bundle. FixedVelocityConsensusHook and ancestor/bandwidth helpers retain their scalar owners. RelayChainStateProof builds a separate memory-db backend from supplied relay proof; its relay lookups add no parachain main-trie original key, while relay/PoV/PVF/host cost stays open.
 
 Empty DMP/HRMP branches return before queue handlers, processed-message tails or overrides. Empty outbound XCMP skips channel/page/signal/per-recipient callbacks. Empty UMP signals exclude appends, but finalization still reads/writes UpwardDeliveryFeeFactor through the real FeeTracker default. Unit Parachain side hooks and pure supplied-Digest selectors retain no extra callback. MessageQueue initialization reaches absent ServiceHead before book/ring/processor work; idle cap is None and its mutex is an in-memory token. XCMP idle may refuse Weight or read absent private v3 status and return; no legacy message or enqueue path is selected.
 
 PolkadotXcm reads absent CurrentMigration and takes/rewrites an empty VersionDiscoveryQueue; migration, notification and send descendants are excluded. Quiet Governance reads System Number through the concrete u32 epoch provider. Zero pending length excludes cursor/item/payload/enactment work. Maturing plus three globally empty bucket families selects at most one catch-up candidate under bound1 and advances only LastProcessedEpoch. Plain environmental/log/Weight providers retain the earlier System owners. Empty-state predicates are conditional inputs, not authenticated proof that they hold throughout the construction horizon.
 
-`target/parked-runtime-hook-descendant-input-evidence/qualification.json` binds 7 normal hook roots/one inherent, 14 typed/4 external joins and 120 direct storage sites (74 retained) across 40 owners. Overall review binds 139 source owners/823 body groups. All 159 repository/185 SDK/16 Weight inputs remain exact, including the already retained Cumulus Digest source. No Rust, dependency, binding, enumeration or native block changed; candidate/margin stay 8,461,511/89,454. Complete whole-block source/key/write/root reconciliation, actual caller/P0/round, authentic initial/repetition/horizon/currency and physical/production acceptance remain open.
-
 The conditional selected whole-block source/key/write/root union now joins all20 explicit normal hooks (11 initialization, six finalization and three idle), three bare inherents and two signed Close calls, including the twelve signed-extension leaves and one reclaim wrapper. The actual runtime macro defaults to index sorting, so SessionRotation25 follows Aura23/AuraExt24 despite its earlier source declaration. Tuple delegation preserves this order; idle begins at block number modulo27. Matching LastRuntimeUpgrade, absent BlocksTillUpgrade and unit MultiBlockMigrator exclude migration and raw pending-code effects. These conditions remain explicit construction/horizon inputs.
 
 The native author also signs scripted calls and reads diagnostic metrics inside Recorder. Its valid-context/current-block guards exclude synthetic repair or a repeated prepass only under the successful ordered-inherent premise; the actual helper selects Id, Immortal, disabled metadata and tip0. Prepass/events, telemetry and queue getters reuse retained owners. ActorOnly and exactly two scripted calls are required; broader demand is outside this union. Authoring/import share final idle/finalize/System-root paths; import parent checking reuses BlockHash. No selected child-storage writer produces a child delta, while supplied relay proof remains a separate backend.
 
-`target/parked-whole-block-union-input-evidence/qualification.json` binds 151 writer-declaration owners to 138 read envelopes and 13 quiet declarations. Its 879 source references retain 727 across 106 direct owners; duplicates are reference observations, not execution counts. All selected original paths and 136 ordinary/two hole-root owners remain covered. Overall review binds 149 owners/850 body groups and 193 SDK files; eight newly retained files match locked archives without dependency changes. Read7,539,117 plus hole277,016/Actor430,950/non-Actor214,428 padding remains8,461,511, with conditional margin89,454. This closes the selected conditional input union only; actual caller/P0/round, initial/repetition/horizon/currency, complete proof/admission and physical/production acceptance remain open.
+**Paired Close: conditional source coverage.** The following receipts bind the preceding paths in order. Counts of source owners, body groups and SDK files are cumulative snapshots, not execution counts. Each row retains the target, coherence, geometry and funding premises of its path. Guarded branch checks go beyond lexical discovery; they do not prove that the selected history occurs.
+
+| Qualification receipt | Owners / groups | SDK files | Selected scope | Remaining at this cut |
+| --- | ---: | ---: | --- | --- |
+| `target/parked-public-close-descendant-input-evidence/qualification.json` | 124 / 571 | 182 | 61 methods, 12 manually guarded branch cuts, 6 external boundaries | Prepass, hooks and economic descendants |
+| `target/parked-prepass-scan-descendant-input-evidence/qualification.json` | 124 / 575 | 182 | 29 lexical storage sites including 5 excluded stale sites, 3 guarded cuts, 3 external boundaries | Deadline, Service, hooks and economics |
+| `target/parked-block-review-descendant-input-evidence/qualification.json` | 125 / 591 | 183 | 39 methods, 6 guarded edge cuts, 4 direct-site cut methods, 5 external boundaries | Tick, Service, hooks and economics |
+| `target/parked-tick-occurrence-descendant-input-evidence/qualification.json` | 125 / 626 | 183 | 66 guarded methods, 15 edge-cut methods, 3 direct-range methods, 5 external boundaries | Service, hooks and economics |
+| `target/parked-service-descendant-input-evidence/qualification.json` | 126 / 685 | 183 | 88 methods, 21 guarded edge-cut methods, 2 direct-range methods, 6 external boundaries | Outer hooks and concrete economic key/write/root reconciliation |
+| `target/parked-outer-hook-descendant-input-evidence/qualification.json` | 128 / 732 | 183 | 19 wrappers/helpers, 6 phase/event boundaries, 1 excluded fallback, 22 Actor sites across 4 owners, 4 provider rows, 6 external joins | Concrete economics and whole-block reconciliation |
+| `target/parked-concrete-economic-descendant-input-evidence/qualification.json` | 131 / 755 | 184 | 19 Actor callbacks/7 guarded methods, 29 Actor sites (17 retained) across 12 owners, 21 direct SDK sites across 4 owners, 5 typed/4 external joins | Whole-block reconciliation |
+| `target/parked-consensus-hook-descendant-input-evidence/qualification.json` | 134 / 774 | 185 | 10 normal hook roots, 9 typed/4 external joins, 45 direct storage sites (37 retained) across 18 owners | Parachain, messages, XCM, Governance and whole-block reconciliation |
+| `target/parked-runtime-hook-descendant-input-evidence/qualification.json` | 139 / 823 | 185 | 7 normal hook roots and 1 inherent, 14 typed/4 external joins, 120 direct storage sites (74 retained) across 40 owners | Whole-block reconciliation |
+| `target/parked-whole-block-union-input-evidence/qualification.json` | 149 / 850 | 193 | 151 writer declarations: 138 read envelopes and 13 quiet; 727 of 879 source references retained across 106 direct owners | Only the conditional source/key/write/root union closes |
+
+The nine descendant checks retain 159 repository and 16 Weight identities; no Rust, dependency, binding, enumeration or native block changed. Block review adds a read-only provider file: RuntimeAssetOps reads only the four fixed Asset/Account pairs and the archive-authenticated pallet-assets unit Holder returns None. The economic and consensus checks add the consequence enum and default handler respectively from unchanged archives. Stored-credit and Cumulus Digest sources were already retained. The final union adds eight locked-archive files without changing dependencies.
+
+The union covers all selected original paths, 136 ordinary and two hole-root owners. Duplicate references do not imply repeated execution. Every row uses the same conditional candidate and margin in the **Current conditional paired Close read and selected deletion-root composition** table below. The intermediate rows leave whole-block reconciliation open. Even the final union does not establish actual caller/P0/round, authenticated initial state, repetition, horizon or currency preservation, complete proof and admission, physical cost or production acceptance.
 
 The separate `actor_retention_close_pair` native point uses the unchanged four-source corpus, 9,968 permanent cohorts and 9,989 identities. Preparation produces 2,721,984 main-trie keys, retires the active temporary and sets synthetic parent/Governance clocks for block 2,552,520,723. Targets 21/22 have different owners, twelve StopCycle Steps, three tails, Manual readiness, four LP watches and zero custody. Both presets execute three bare inherents and two signed Close calls, each 115 bytes, on independent committed-backend copies. Preparation, signatures and quotes remain outside Recorder; no query primes either block recorder.
 
 Both author/import executions reconcile the complete state root and record 1,533,011 encoded StorageProof bytes. The provider estimate is 1,533,009 bytes; these measurements remain distinct. Assertions verify synchronous identity/Contract/tail/process/Parked/review/slot destruction, both hold releases, exact nonce/fee changes, zero custody and surviving source topology. ExternalPhase, frozen budget, Actor usage and the immutable round survive both calls with zero outstanding reservations. Finalization clears current resource state and retains non-halted telemetry. These are native point results, not maximum physical Weight or tariffs.
 
 | Cold prepared complete block phase, both presets | Encoded StorageProof bytes | Registered FRAME ProofSize bytes |
-
 | --- | ---: | ---: |
-
 | Before first signed Close | 54,907 | 171,692 |
-
 | After first signed Close | 952,506 | 1,069,288 |
-
 | After second signed Close | 1,527,929 | 1,644,826 |
-
 | Complete author/import block | 1,533,011 | — |
 
 The observed cold P0 Service header has count 0 and no cursor; Actor effect usage is zero. This point therefore does not witness the conditional union's selected seven-member Service phase, its full Prepass/P0/round or uniform cleanup admission. The finite predecessor below separately witnesses a seven-member native caller point; transferring the complete caller/proof/admission argument still requires its review/heap geometry and construction premises to agree. Neither synthetic initial state authenticates a public predecessor or repetition horizon. Initial/setup, custody/funding/currency/hooks, horizon and physical/production obligations remain open; the conditional 8,461,511-byte input candidate is unchanged.
@@ -3587,15 +3359,10 @@ The `--service-phase` mode starts from the same synthetic corpus at parent block
 All four Cadenced-one-Step LP producers commit paid transfers and publish their watched-source revisions; predecessor counts are `[5, 4, 4, 4]`. Service grows from two to seven members: System Actors 0/1/10 and User producers 15/16/17/18. At the final Close block, P0 has seven members, cursor 17 and nonzero Actor effects. Both signed calls preserve that immutable round, frozen resource limits and Actor usage; cleanup/currency/custody postconditions and complete author/import roots pass in both presets.
 
 | Service-phase complete block, both presets | Encoded StorageProof bytes | Registered FRAME ProofSize bytes |
-
 | --- | ---: | ---: |
-
 | Before first signed Close | 94,398 | 301,237 |
-
 | After first signed Close | 1,009,279 | 1,215,714 |
-
 | After second signed Close | 1,587,198 | 1,793,748 |
-
 | Complete author/import block | 1,592,995 | — |
 
 The complete provider estimate is 1,592,993 bytes, distinct from encoded proof. P0 registered RefTime is 31,181,873,976 ps; Actor Control is `(18,784,851,000 ps, 234,567 bytes)` and effects are `(1,463,533,000 ps, 6,196 bytes)`. Closed-round Drain headroom is `(284,445,431,388 ps, 2,264,642 bytes)`. These are native point observations under current coded admission, not physical maxima or tariffs.
@@ -3609,15 +3376,10 @@ The `--review-normalized` mode authors/imports 9,988 complete ordinary predecess
 All four producers make 2,247 paid LP transfers with source-revision publication. First/successor maximum publication gaps are `[5, 5, 5, 6]` blocks, with the six-block bound checked throughout this finite prefix. The final P0 has seven Service members, cursor 16 and nonzero effects. Both presets retain cleanup/currency/custody postconditions and complete author/import root agreement within each preset. This finite check does not establish the 510,456,656-epoch horizon or authentic initial routing, IDs, owners and custody.
 
 | Review-normalized complete block, both presets | Encoded StorageProof bytes | Registered FRAME ProofSize bytes |
-
 | --- | ---: | ---: |
-
 | Before first signed Close | 128,542 | 301,237 |
-
 | After first signed Close | 1,050,738 | 1,221,993 |
-
 | After second signed Close | 1,638,236 | 1,809,606 |
-
 | Complete author/import block | 1,646,082 | — |
 
 The provider estimate is 1,646,080 bytes. P0 Control/effect declarations and closed-round Drain headroom match the twenty-block point above; they remain distinct from physical costs. The normalized review geometry fits the selected recipe bounds. Transfer to the complete conditional source/key/read/write/deletion model, initial/setup equivalence, uniform complete admission, horizon/currency preservation and physical host/PVF maxima remain open.
@@ -3627,15 +3389,10 @@ The provider estimate is 1,646,080 bytes. P0 Control/effect declarations and clo
 `target/parked-normalized-close-lookup-bridge-evidence/qualification.json` transfers the saved Recorder key differences for both signed Close calls into the conditional lookup-role model. Both presets have the same 1,108 distinct new original-backend keys in 38 typed owners, with no unknown namespace or width violation. All 44 repository model owners and 104 of 105 external owners retain their bytes under the current graph; the remaining Session file retains identical non-benchmark code. All 105 external owners are covered by the current SDK inventory. The executions retain their captured stable2606-2 identity; this bridge performs no new blocks, hash-image enumeration or runtime-source mutation.
 
 | Selected Close increment role, each preset | First Close | Second Close | Conditional role checked |
-
 | --- | ---: | ---: | --- |
-
 | Forward hole positions | 252 | 248 | At most 63 new keys per source/call; sources 0–3 |
-
 | Reverse hole indices | 252 | 252 | At most 63 new keys per source/call; fixed pages and slots 0–31 |
-
 | Contract tails | 3 | 3 | Actor 21/22, chunks 0–2 within the 45-query whole-model envelope |
-
 | Block heap pages | 2 | 2 | Block clock, page indices at most 312 within each 60-query Close part |
 
 The first forward-hole increment contains four provisional absence lookups at index 309,008, one per source, immediately beyond the original 31 × 9,968 occupied index domain. The original-write ledger already includes that absence plus 31 owned and 31 last paths per source/call; the retained terminal-path argument covers absent equal-width lookups. No extra terminal or q126 curve is inferred. The second increment adds 62 previously unrecorded forward keys per source; overlap remains inside the persistent Recorder interval.
@@ -3645,17 +3402,11 @@ Those saved differences omit P0 keys and earlier-recorded overlap, so they do no
 `target/parked-normalized-storage-footprint-evidence/qualification.json` owns a fresh stable2606-3 replay of the same 9,988-block predecessor and two-owner Close on both presets: 19,978 authored/imported block pairs pass. Complete proof remains 1,646,082 bytes, with provider estimate 1,646,080. Per-block root agreement, review geometry and `[5, 5, 5, 6]` producer publication gaps pass. Added native observations serialize cumulative Recorder keys and inspect a cloned final overlay outside recording; runtime, economic and Weight sources remain unchanged.
 
 | Fresh cumulative Recorder image, each preset | Distinct original-backend keys |
-
 | --- | ---: |
-
 | P0 | 216 |
-
 | After first signed Close | 778 |
-
 | After second signed Close | 1,324 |
-
 | Complete author interval | 1,332 |
-
 | Complete import interval | 1,330 |
 
 The author interval has 93 typed/raw owners. Finalization adds eight previously unrecorded keys; the two Close increments retain the earlier 1,108-key role checks exactly. Import keys form a subset: author-side `do_create_inherent` additionally reads `LastProcessedDownwardMessage` and `LastProcessedHrmpMessage`; consuming the supplied empty-message inherent does not require those reads. Proof bytes and final-overlay images still agree. The two presets have identical recorded key sets; their actual state roots remain independently captured.
@@ -3671,37 +3422,21 @@ Digest, Events, ValidationData and RelayStateProof have old values of 58, 794, 2
 The qualification binds 162 repository sources, ten context surfaces, 193 inherited SDK files plus one archive-exact changeset review file, 16 unchanged Weight files and the executed ELF. Fresh default/bench-try Clippy, format, diagnostic audits and the completion gate pass. The conditional candidate/margin remains 8,461,511/89,454 bytes. Value allowances are reconciled for this observed point only. Joint source/trie/branch and value preservation beyond it, initial/repetition/horizon, uniform complete admission, physical Close/RefTime/tariffs, host/PVF and production bindings remain open.
 
 | Current conditional paired Close read and selected deletion-root composition | Bytes |
-
 | --- | ---: |
-
 | Actor-owned read component | 5,150,587 |
-
 | Non-Actor prelude excluding shared System.Account/Holds/ExtrinsicData | 1,739,860 |
-
 | Global successor input | 467,381 |
-
 | Two-owner signed/currency component excluding shared Account/Holds | 70,171 |
-
 | Shared closed System.Account forest | 70,310 |
-
 | Shared forty-creator Holds forest | 36,919 |
-
 | Shared ExtrinsicData absence | 3,889 |
-
 | Conservative read-input sum | 7,539,117 |
-
 | Independent paired hole deletion/root padding | 277,016 |
-
 | Independent selected non-hole Actor deletion padding | 430,950 |
-
 | Read plus hole/Actor deletion candidate | 8,247,083 |
-
 | Independent selected non-Actor/raw deletion padding | 214,428 |
-
 | Read and selected deletion-root input candidate | 8,461,511 |
-
 | Retained coded provider window | 8,550,965 |
-
 | Conditional selected-input margin | 89,454 |
 
 Local `target/parked-non-actor-deletion-root-evidence/qualification.json` binds 76 source owners, 235 body groups and the complete typed key-envelope ledger. It retains 159 repository and 16 Weight inputs; fifteen checksum/archive-verified read-only SDK inputs raise the retained set from 164 to 179 without a dependency or compiled graph change. Prior read/hole/Actor rows remain exact. Maximum prepare and XCMP/Drain candidates are 10,363,634/10,390,464, leaving 122,126/95,296 against 10,485,760. The preceding Actor and shared Account components remain owned by their qualifications. The earlier loose hole-root failure remains scoped in `target/parked-hole-root-input-evidence/qualification.json`; it is not an impossibility result. Current fit is likewise conditional input arithmetic, not observed proof or complete admission.
@@ -3713,19 +3448,12 @@ The payment relation relies on its previously qualified funded prepayment and co
 Actors contributes 44 declarations outside the observed TOP union. Current-source inspection qualifies conditional absence or completed-boundary cleanup for 19 of them in the default compiled no-policy, Close-only recipe. The argument starts from ordinary named genesis and coherent canonical semantic/process publication; it excludes raw/helper injection, fixture/benchmark staging, upgrades and pre-cutover state. Local `target/parked-actors-absence-source-evidence/qualification.json` binds the complete fourteen-module named-accessor inventory, 53 legacy mutation sites and reviewed caller cuts. These lexical checks establish provenance; the seed/successor argument is manual, not an automatic reachability proof.
 
 | Actor owner family | Declarations | Selected preservation relation |
-
 | --- | ---: | --- |
-
 | Legacy Ready chunks/head/tail/occupancy, ControlLocators and UnsignaledControlCells | 6 | Canonical cancellation/publication bypasses fresh legacy creators; existing-primary updates require a locator; empty tombstone draining writes nothing |
-
 | Legacy Waiting chunks/heads/tails/occupancies/cursor indices and WakeupCursor pages/length | 7 | Temporal bootstrap and Cadenced rearm return through typed TriggerDeadline publication; cursor mutation requires an existing Waiting owner/index/page |
-
 | PrepassExecutionCutoff and NextWakeupClock | 2 | No named accessor or setter in the retained production pallet modules; no selected raw writer |
-
 | ActorBehaviorPolicies and ActorBehaviorMonitors | 2 | Absent `close_when` compiles/prepares no companion; later monitor writes require an authenticated existing policy |
-
 | ActorFinancialWaits | 1 | Entry requires an AwaitFunding header; re-certification requires an existing episode; selected contracts use Close |
-
 | CurrentBlockResourceState | 1 | One temporary scalar; successful finalization takes it after phase/reservation checks; persistent telemetry remains separately owned |
 
 Legacy absence is a caller argument. Compiled `commit_paged_enqueue`, `restore_unsignaled_from_authority` and retained wakeup scheduling can create state without a previous locator. The selected canonical cancellation, temporal bootstrap and cadence branches return through current publication before reaching them; other first-entry roots use test/benchmark-only staging. Mirror/removal paths reject missing authority or pages. Query defaults of zero do not mean stored zero keys. All fifteen legacy declarations remain physically absent under these conditions; removal of their source/declarations stays at the separate post-baseline gate.
@@ -3737,25 +3465,15 @@ The other 25 Actor declarations need population/value or branch-specific absence
 Current source composition covers all 25 remaining additional Actor declarations under the same closed recipe. Local `target/parked-actors-live-state-source-evidence/qualification.json` binds named mutation sites, both storage-prefix aliases and retained component source equality. The manual relations below require coherent admitted predecessors and successful normal transactional transitions; the verifier checks exact inputs and inventory membership, not automatic semantics. Together with the nineteen-owner relation, all 44 additional Actor declarations have conditional source relations. This does not establish complete phase/caller preservation for the 21 original observed Actor owners.
 
 | Actor owner family | Declarations | Selected seed/successor relation |
-
 | --- | ---: | --- |
-
 | Contract tail | 1 | Exact `ceil(max(N-1,0)/4)` indices; replacement deletes the old suffix and destruction removes the complete admitted range; `N <= 12` gives at most three chunks |
-
 | Run | 1 | Negative Parked Actors execute no Step; funded successful/skipped sole-Step producers and Fee Sink complete without Continuation; retry/unpaid/multi-Step execution is excluded |
-
 | State holds and owner-slot bitmaps | 2 | One current record per identity and one bitmap per owner; exact hold delta preserves the aggregate reason; identity Close releases backing/bit and removes an empty bitmap |
-
 | Balance-source forward/reverse maps and allocator | 3 | Four distinct watches allocate four checked IDs from fresh zero; existing reverse ownership returns before allocation; last registration removes maps and future registration gets a fresh ID |
-
 | Revisions, scan-source selector and nodes | 3 | One revision/fixed target per source and unique active ring membership; completion removes or hands off; at most four sources; empty selector scalar may remain stored |
-
 | Registration headers/pages, positions/handles and free-position/index maps | 6 | Exact inverse ownership; acknowledgement changes in place; empty C32 pages remove their hole metadata before deletion; last registration retires source topology |
-
 | Plans, episodes, timed reviews, check owners and pending events/reviews | 6 | At most one value per map/current Actor; same-owner events coalesce; exact consumption commits the next plan before removing Pending; wake/retirement deletes companions |
-
 | Process/Park Deadline handles | 1 | One generation-bound inverse per current residence/review; exact slot/residence removal and transactional rearm; temporal Trigger handles retain a separate owner |
-
 | Global breaker and idle starvation | 2 | No selected freeze/thaw writer; qualified nonhalted closed-round Drain retains `starved=false`; absent defaults remain physically absent |
 
 The live bounds consume the existing registration/capacity and wallet relations: at most 9,976 Active Actors, 9,989 identities, forty owners, 39,876 total pages/live registrations per corresponding family and 1,236,036 transient entries per free-hole family. Exact geometry therefore gives at most 29,928 tail chunks; Actor-keyed companions remain bounded by current identities or Active processes. These are conditional storage populations, not Weight coefficients. Source allocation has a separate first-entry argument: derived defaults are `next=0`, `exhausted=false`; four distinct watches consume IDs `0..3`. Existing permanent watches prevent repeated allocation. Full initial admission, custody and actual caller closure are still required.
@@ -3767,27 +3485,16 @@ Pending state is current authority, not a notification archive. Each map has one
 Nineteen additional economic declarations now have conditional current-source seed/setup/suffix relations. Local `target/parked-economic-state-source-evidence/qualification.json` binds 37 named mutation sites across eleven owning modules and 78 function definitions on the unchanged 156 repository/source inputs, 143 locked SDK inputs and fifteen Weight inputs. Fifteen selected pool/register and ledger functions transfer exactly from the earlier public pool component. Current SDK53 class creation instead uses the separately reviewed unit allocator; the old complete runtime is not relabelled current. The verifier binds lexical inventory and equality, not automatic Rust reachability or successful public admission.
 
 | Economic owner family | Declarations | Selected seed/setup/suffix relation |
-
 | --- | ---: | --- |
-
 | Asset Conversion Pools | 1 | Empty named genesis; four admitted canonical creations install four fixed pair/LP records; add-liquidity and later Transfers change ledgers without replacing PoolInfo |
-
 | Foreign Location mappings | 2 | Genesis Foreign asset definition installs no registry mapping; closed calls/messages select no registration, linking or location migration; both maps remain empty |
-
 | Assets NextAssetId | 1 | Named genesis selects None; configured unit allocator never writes this scalar during receipt/LP creation; separate namespaces retain their own allocators |
-
 | Assets Approvals and Reserves | 2 | No genesis entries or selected approval/delegated-transfer/reserve helper; touch deposits use Native reserved balances rather than Assets.Reserves |
-
 | Balances Account | 1 | Configured AccountStore is System; genesis and selected balance mutations use System.Account, leaving the separate declaration empty |
-
 | Balances Freezes, Locks, Reserves and InactiveIssuance | 4 | Closed holds/unnamed deposits/direct transfers select no freeze, lock, named reserve or inactive-issuance writer; XCM locking is cut by the empty-message/no-call condition |
-
 | Router LP pairs and fee | 2 | Four canonical LP entries occupy one bounded map; no subsequent registration or fee setter/L2 fee payload; fee scalar remains absent with its configured query default |
-
 | Oracle feed/producer registries | 4 | Four pairs register eight active feeds under one Router producer; two bounded ID vectors and one producer's feed vector remain fixed; callbacks are inert |
-
 | Oracle Observations | 1 | Pool registration/add-liquidity publishes no observation; sole publication writer is excluded by the no-market/no-publication recipe; no scheduled expiry writer |
-
 | TMC TotalNativeMinted | 1 | Genesis records curve initial issuance without this scalar; direct Native-to-Local bridge mint bypasses TMC native distribution, leaving its query value zero and key absent |
 
 Pool metadata is not reserve custody. Fee Sink can credit the selected pool's Native ledger without changing its PoolInfo or publishing an Oracle observation. LP Transfers preserve LP supply but move balances between their actual endpoints. Native slash/Local(0) mint changes issuance through the separately qualified ledger relation; this argument does not assume constant Native issuance or reserves. Eight configured feeds likewise imply no observation entries. Fresh query defaults are distinguished from persisted default keys.
@@ -3797,29 +3504,17 @@ Absence follows only under the closed current recipe. Registry registration, del
 Thirty-eight additional message/upgrade declarations and the three remaining raw stems now have conditional current-source relations. Local `target/parked-message-upgrade-state-source-evidence/qualification.json` binds 131 named mutation sites, 93 function definitions and eleven manual seed/setup/suffix/phase relations. The 156 repository/source and fifteen Weight inputs remain unchanged; six read-only SDK modules are retained with lock/checksum/archive provenance, giving 149 SDK inputs. Four SDK files transfer exactly from the earlier empty-message component. XCM 29.1.0 adds size-sensitive dispatch weights, so only nine selected XCM bodies transfer; the whole old native runtime and unselected dispatch weights are not relabelled current.
 
 | Message/upgrade owner family | Declarations/stems | Selected seed/setup/suffix relation |
-
 | --- | ---: | --- |
-
 | MessageQueue books, pages and head | 3 | No genesis writer or selected enqueue invocation; absent head returns before processor/queue callbacks; configured idle service is unit/None |
-
 | Parachain downward head/cursor | 2 | Empty downward input skips the entire head/cursor/DmpQueue branch; expected default relay MQC head remains an explicit input |
-
 | Parachain announced capacity and upgrade Options | 3 | Initialization/inherent can materialize one scalar/Option each; finalization takes/kills all three; encoded None is not physical absence |
-
 | Parachain validation code/flag | 3 | No selected schedule/notify/GoAhead path; initializer/finalizer cleanup retains absence; System pending-code relation is coupled |
-
 | Parachain custom head, peer/signals and overrides | 5 | No custom/override writer; peer=None kills, sender takes pending fields, no CoreInfo creates signals; old override translation is unselected |
-
 | Parachain BlockWeightMode | 1 | Initializer kills; inherited unit PreInherents and selected FRAME CheckWeight exclude actual dynamic-hook/extension first writers |
-
 | XCM migration/query/version owners | 6 | Default supported_version is empty; absent migration and empty discovery loop select no query/request/subscription; neighbouring discovery queue is rewritten empty |
-
 | XCM traps, aliases and local/remote locks | 4 | No XCM processor, send/lock ticket, alias control or operational migration; ordinary local holds/deposits have separate ledger owners |
-
 | XCM recorder and suspension | 3 | Real recorder/control setters are unselected; false/None query defaults stay physically absent |
-
 | XCMP configuration/suspension/outbound/fee and legacy raw status | 6 + 1 raw | Empty handler/outbound ring and no sender/callback/control; ordinary lazy migration returns on absent legacy status before writes/enqueue |
-
 | System authorization/countdown and raw heap/pending code | 2 + 2 raw | Fresh genesis installs none; no code/heap/raw setter; ordinary Executive pending-upgrade check returns on absent countdown |
 
 The queue argument requires no enqueue invocation. `MessageQueue::do_enqueue_messages` can knit the ready ring and insert a book even for an empty iterator; zero payload count alone does not preserve absence. Empty DMP input instead skips DmpQueue, empty horizontal input skips every XCMP payload, and absent legacy status returns before its migration enqueue. MessageQueue initialization still charges/reads before its missing-head return. XCMP `on_idle` can call lazy migration without a runtime upgrade; its early return has its own source owner. Empty `OutboundXcmpStatus` and `VersionDiscoveryQueue` are persisted neighbouring owners, not absent declarations.
@@ -3829,25 +3524,15 @@ Transient Parachain fields have phase-specific relations. Initialization puts an
 Twenty-one additional native staking/security, Session and CollatorSelection declarations now have conditional current-source absence relations. Local `target/parked-security-session-state-source-evidence/qualification.json` binds 75 named mutation sites and the actual normal TrustedSet caller composition. Two unchanged local custody/view modules and two locked SDK migration modules are retained read-only, giving 158 repository/source and 151 SDK inputs; Weight inputs remain fifteen. Two Session/Collator SDK files transfer exactly, and twelve selected runtime/staking functions transfer from the earlier quiet-session component. The complete historical native runtime/resource scope is not relabelled current.
 
 | Security/session owner family | Declarations | Selected seed/setup/suffix relation |
-
 | --- | ---: | --- |
-
 | Native LP positions, participant/operator indexes and three totals | 6 | Genesis creates no custody; ordinary Stake updates the direct pool/receipt; no selected lock/redelegation or aggregate helper |
-
 | Pending native LP unlocks | 1 | No request/withdraw caller or prior position; passage of time alone invokes no unlock writer |
-
 | Native governance LP custody and pending unlock | 2 | Vote lock/provider reads are separate from explicit LP custody calls; TrustedSet alone does not exclude these APIs |
-
 | Native governance asset custody, total and pending unlock | 3 | Ordinary receipt stake and vote-power reads select no asset lock/request/withdraw or total helper |
-
 | Active/retained security snapshots, pots, claims and liability | 5 | TrustedSet skips opening; actual start_session settlement returns with no due pot, and contraction writes nothing with absent active/planned obligations |
-
 | Last native-security boundary diagnostic | 1 | TrustedSet new_session returns before all diagnostic calls; direct note helper remains a real unguarded writer |
-
 | CandidateList | 1 | Genesis writes invulnerables/bond/desired count only; custom trusted manager and authorship select no candidate/control/migration writer |
-
 | DisabledValidators | 1 | Genesis creates none; ordinary rotation may kill; no disable/reenable/offence or legacy migration invocation |
-
 | ExternallySetKeys | 1 | Genesis uses inner_set_keys directly; no external interface setter, signed key call or alternate controller |
 
 TrustedSet does not skip every security callback. Genesis and ordinary rotations invoke `start_session`, which first examines retention and then contracts obligations. With no reward pots, retention returns no due epoch; with no active snapshot/current planned pot, contraction has no write. The changing Session epoch does not create obligations or diagnostics. Ordinary Stake(Local(0)) and Fee Sink staking ingress still change the direct receipt pool/ledger. Governance's vote lock and its read-only NativeGovernanceLockProvider likewise do not create explicit Staking custody records. Actual complete boundary admission/resource accounting retains its separate owner.
@@ -3857,21 +3542,13 @@ Physical absence requires excluding the real first writers. `reenable_index` can
 The remaining seven additional Governance/Preimage declarations now have conditional preparation, lifetime, cleanup and suffix relations. Fresh Governance genesis writes only StorageVersion; the closed recipe prepares and submits one ordinary L2ParameterChange proposal and records one winning Aye account. Current configuration sets confirmation to zero, winning-vote lookback to three, terminal retention to sixteen and singleton service caps above one. Local `target/parked-governance-preimage-state-source-evidence/qualification.json` binds 25 named mutation sites, 69 reviewed definitions and 52 exact local function transfers from the retained signed component. The lexical inventory binds inputs; it is not a Rust reachability proof.
 
 | Additional typed owner | Selected preparation/lifetime and successor relation |
-
 | --- | --- |
-
 | PayloadAdmissionWitnesses | One bounded witness at block 3; transactional signed submission at block 4 takes it and releases its reserve; no further preparation |
-
 | WinningVoteWindows | Sole winner creates a three-slot window with one total item and rolling sum one; successful expiry rotation sets zero and mutate_exists deletes the entry |
-
 | ExpiryBuckets | One deduplicated touch at actual recording epoch plus three; successful singleton service takes the bucket without reinserting a remainder |
-
 | FinalizedProposalOutcomeExpiryBuckets | Approved/NotAttempted creates no expiry; terminal enactment schedules one touch at execution epoch plus sixteen; successful retention service removes it and owned history |
-
 | ProposalConfirmStartedAt | Only insertion is behind the nonzero confirmation branch; installed zero-period maturity resolves directly and other selected paths only remove |
-
 | ProposalUrgentAuthorizedAt | Actual L2 payload is denied before threshold evaluation by the L1RootAction-only urgent policy; ordinary cadence alone would not prove absence |
-
 | Preimage.StatusFor | Fresh legacy namespace is absent; current note/request use RequestStatusFor; absent lazy-update take returns before currency unreserve/new consideration |
 
 These are phase relations, not an all-absent snapshot claim. Witness, winning window, reward expiry and terminal expiry are real transient records with selected key population at most one each. Successful cleanup and no further ingress yield physical absence in the quiet suffix. The retained paced component records its winning epoch at 144,004, enactment at 187,204, terminal expiry at 187,220 and quiet start at 187,222. Exact reviewed functions and installed constants preserve that component scope; its minimal Actor-prepass native preparation does not establish current complete-block initial/resource admission.
@@ -3881,27 +3558,16 @@ Current preimage reads may run lazy migration. With absent legacy StatusFor, its
 The original observed Governance/Preimage owners now join those seven additional declarations through preparation, vote, maturity, delayed enactment, terminal cleanup and quiet phases. Local `target/parked-governance-observed-phase-evidence/qualification.json` binds 21 observed owners, 57 named mutation sites, 73 definitions and 58 exact local function transfers. Fresh genesis and the closed sole ordinary L2 proposal constrain each selected key population to at most one. Actual signed/provider/cleanup success remains required; the historical native component is retained within its exact scope.
 
 | Original observed owner group | Count | Selected quiet disposition after successful cleanup |
-
 | --- | --- | --- |
-
 | ActiveProposals, ProposalAuthorsByItem, ProposalVotesByItem | 3 | Resolution removes active/votes and takes author; no new admission or vote |
-
 | ActiveProposalIdsByDomain | 1 | try_mutate removes the sole item but persists the domain key as an empty vector |
-
 | ProposalMaturityBuckets | 1 | Successful zero-confirm singleton maturity takes its bucket without remainder or requeue |
-
 | Metadata, winning option, finalized record and finalized-domain IDs | 4 | Terminal retention removes records; finalized-ID mutate_exists deletes the empty index |
-
 | Pending-at, pending members and pending cursor | 3 | Successful enactment releases the member, deletes the empty collection and kills cursor |
-
 | Participation and authorship lifetime totals | 2 | One account retains participation/winning and authored/successful counters at one each |
-
 | WinningVoteResolutionWindows | 1 | One three-slot domain window retains its original resolution epoch and single item; reward expiry does not remove it |
-
 | GovernanceLocks and VotePowerCustodyByAccount | 2 | Stored lock-until and positive receipt-custody position remain; elapsed eligibility does not unlock or delete them |
-
 | LastProcessedEpoch and CurrentEpochServicePhase | 2 | Cursor advances by one per canonical block while stored Maturing stays fixed |
-
 | Current Preimage status and payload | 2 | One Unrequested ticket/length and bounded payload remain stored; Governance fetch does not request or clear them |
 
 Empty logical state is not uniformly physical absence. The active proposal index persists empty because its remover uses try_mutate; finalized IDs and pending members instead use mutate_exists deletion. An undue singleton pending member also writes a real zero cursor; successful release later kills it. Winning-vote resolution history and lifetime totals remain after rolling account-window expiry. Terminal proposal cleanup neither unlocks receipt custody nor drops the Preimage hold. The closed recipe has no authored unlock/clear or new participation; these bounded values stay fixed even while epoch-dependent eligibility/read views change.
@@ -3913,25 +3579,15 @@ Current signed Preimage note uses the installed EnsureRoot manager boundary and 
 Fifteen original Session/Aura/AuraExt/CollatorSelection/ParachainInfo owners now have conditional fresh-genesis, ordinary-block, rotation-boundary and finalization joins. Local `target/parked-session-aura-observed-phase-evidence/qualification.json` binds 40 named mutation sites, 54 definitions, four exact SDK-file transfers and sixteen exact function transfers. Both presets install Alice/Bob with distinct Aura keys; collator genesis sorts their identities, writes bond sixteen ED and desired candidates zero. Normal TrustedSet planning returns that fixed roster. Key setters, candidate/control/benchmark helpers, offences and migrations remain excluded by the closed recipe.
 
 | Original observed owner group | Count | Selected phase/successor relation |
-
 | --- | --- | --- |
-
 | Invulnerables, CandidacyBond, DesiredCandidates | 3 | Fixed sorted two-member roster, bond and stored zero candidate target |
-
 | NextKeys and KeyOwner | 2 | Two key/reverse-owner entries per map from checked genesis; rotation reads without changing them |
-
 | Validators and QueuedKeys | 2 | Two-member vectors remain equal while real periodic rotation rewrites them |
-
 | QueuedChanged | 1 | Genesis absent/default false; first rotation stores true because Some identities count as changed even when equal |
-
 | CurrentIndex | 1 | Separate SessionRotation advances once at positive multiples of 3600; Session NeverEndSession prevents a second scheduler |
-
 | Aura and AuraExt Authorities | 2 | Fixed two-key vectors; Aura equality avoids authority-change log, while AuraExt finalizer refreshes its cache |
-
 | CurrentSlot and RelaySlotInfo | 2 | Matching digest/timestamp/proof replaces slot with b and relay tuple with (b,1) |
-
 | LastAuthoredBlock | 1 | After the first two blocks, two fixed author keys alternate between current b and previous b-1 |
-
 | ParachainId | 1 | Preset-owned identity remains fixed and matches the conditional relay-proof constructor |
 
 A fixed roster does not make rotation a no-op. SDK rotation increments Session index, invokes end/start/new-session callbacks, rewrites Validators/QueuedKeys, emits its events and stores QueuedChanged=true after a Some result. Aura still receives the actual changed argument and compares the next authority list; equality suppresses change_authorities and its consensus log. AuraExt reads its cache at initialization and writes the current authority list at finalization. Native-security start_session still examines retention and contracts TrustedSet obligations; the retained empty-pot/active/planned cut yields no obligation write. None of these selected value relations removes their current-block Weight or event owners.
@@ -3943,23 +3599,14 @@ Authorship resolves Aura slot modulo two through Session Validators and calls Co
 Twenty original ParachainSystem/PolkadotXcm/XcmpQueue owners now have conditional fresh/setup/initialization/inherent/finalization joins. Local `target/parked-parachain-message-observed-phase-evidence/qualification.json` binds 52 named mutation sites, 57 definitions, five exact SDK-file transfers and four exact function transfers. The actual locked FeeTracker source is checksum-bound as one added read-only input; compiled runtime, dependencies and Weight remain unchanged. Canonical relay input supplies parent.encode(), increasing relay number/slot b, empty inbound messages, no peer/signals and no CoreInfo/BundleInfo. These are selected constructor conditions, not guarantees for arbitrary relay input.
 
 | Original observed owner group | Count | Selected phase/successor relation |
-
 | --- | --- | --- |
-
 | ValidationData and RelayStateProof | 2 | Current supplied PVD/proof replaces previous opaque payload; initialization clears ValidationData |
-
 | HostConfiguration and RelevantMessagingState | 2 | Fixed selected proof defaults; zero used bandwidth preserves empty channels and UMP capacity (8,1024) |
-
 | LastRelayChainBlockNumber, HrmpWatermark, LastProcessedHrmpMessage, LastHrmpMqcHeads | 4 | Closed b stores b, b, (b,0) and empty heads; empty HRMP still writes cursors |
-
 | UnincludedSegment and AggregatedUnincludedSegment | 2 | Coherent included parent removes previous singleton; finalizer appends zero-bandwidth ancestor and replaces watermark with Head(b) |
-
 | PendingUpwardMessages, UpwardMessages, HrmpOutboundMessages, ProcessedDownwardMessages | 4 | Empty result vectors and zero DMP count are stored by real hooks, with outgoing/count keys cleared next initialization |
-
 | PoVMessagesTracker and PreviousCoreCount | 2 | No core/bundle digest makes strict 0>0 false; tracker resets to current root with zero counters and core count one |
-
 | UpwardDeliveryFeeFactor | 1 | Default factor one is a numeric fixed point; empty-queue decrease still writes one each finalization |
-
 | SafeXcmVersion, VersionDiscoveryQueue, OutboundXcmpStatus | 3 | Preset safe version persists; XCM initialization and XCMP extraction store empty queue/status values |
 
 Empty queues do not make ParachainSystem state constant. Initialization assigns the previous ancestor its actual System parent hash; the inherent must include that exact encoded parent so pruning removes it before the real capacity check. Subtracting zero bandwidth leaves the previous aggregate watermark; finalization uses Head(b), which replaces it. The new closed singleton has head=None, zero UMP/HRMP bandwidth and no consumed upgrade signal. Last relay number and HRMP watermark advance to b, while the opaque relay root, proof and validation payload are current-input replacements. At H_end the scalar number/watermark is 2,552,520,738 and cursor is (H_end,0), within u32; actual parent/proof/seal and relay/host admission remain open.
@@ -3969,21 +3616,13 @@ The proof builder omits DMQ head, queue-capacity and HRMP-index entries. Current
 Eleven original System/Timestamp owners now have conditional fresh/setup/Executive/inherent/extension/finalization joins. Local `target/parked-system-timestamp-observed-phase-evidence/qualification.json` binds 40 named mutation sites, 59 definitions, six exact SDK-file transfers and two exact function transfers; the BlockHashCount declaration is separately compared across the old/current common SDK module. All 158 source/lock, 153 SDK and fifteen Weight inputs stay exact, with no new compiled input or native history execution. System.Account is joined in the ledger cohort below, where payments, holds, providers and nonces determine its successor.
 
 | Original observed owner group | Count | Selected phase/successor relation |
-
 | --- | --- | --- |
-
 | Number and ParentHash | 2 | Strict sequential Number advances to b; current supplied parent hash replaces the old placeholder/value and both persist after finalize |
-
 | BlockHash | 1 | Insert supplied parent at b-1; prune positive b-4097, preserving genesis; post/initialized maxima are 4097/4098 |
-
 | Digest | 1 | Executive extracts current PreRuntime input, then current relay-root log is appended; previous digest is replaced |
-
 | Events and EventCount | 2 | Executive reset precedes initialization; only current retained events accumulate, and vector/count remain after finalize |
-
 | BlockWeight | 1 | Reset, register actual base/hooks, prepare/reclaim extrinsics and register poll/idle; retain the resulting current class ledger |
-
 | LastRuntimeUpgrade and two refcount markers | 3 | Checked genesis stores deos-runtime/spec 1 and true markers; matching guard and no migration preserve them |
-
 | Timestamp.Now | 1 | One current inherent stores 6000*b and calls Aura; marker cleanup leaves Now for the next block's check |
 
 System genesis uses hash69 for ParentHash and BlockHash[0]; initialization of block one replaces them with the actual supplied genesis-parent hash. The placeholder is not a history certificate. Number is read before overwrite and must be the strict predecessor. At closed b, hash keys are `{0} union [max(1,b-4096),b-1]`, with size `min(b,4097)`; initialization may temporarily hold 4098. At H_end the first positive retained key is 2,552,516,642 and the finalizer prunes 2,552,516,641. Actual H256 values, parent/header coherence and complete host chain remain open; earlier synthetic windows certify their declared input geometry only. Offchain worker inserts current height and extra logs in its own context, so overlay isolation remains required.
