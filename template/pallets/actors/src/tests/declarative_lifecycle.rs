@@ -1584,6 +1584,206 @@ fn arm_declarative_boundary_fixture(
   )
 }
 
+fn assert_cycle_limit_cleanup(id: ActorId, now: u64) {
+  let state = Actors::actor_declarative_lifecycle(id).expect("intent retains the Actor");
+  assert_eq!(
+    state.closing_intent,
+    Some(DeclarativeTerminalReason::AutoCloseNonceReached)
+  );
+  assert_eq!(state.close_backing_reserve, 250);
+  assert_eq!(state.cycle_fee_reservation, 0);
+  assert_eq!(
+    state.cycle_limit_nonce,
+    Some(Actors::actor_identity(id).unwrap().cycle_nonce)
+  );
+  assert!(!Actors::pending_signal(id));
+  assert!(Actors::actor_run_state(id).is_none());
+  let node = crate::ServiceNodes::<Test>::get(id).unwrap();
+  assert_eq!(node.kind, ServiceResidenceKind::Closing);
+  assert_eq!((node.last_considered, node.eligible_from), (now, now + 1));
+  assert_eq!(
+    Actors::actor_processes(id).unwrap().last_attempted,
+    Some(now)
+  );
+  assert!(!has_actor_event(
+    |e| matches!(e, Event::ActorClosed { actor_id, .. } if *actor_id == id)
+  ));
+  #[cfg(feature = "try-runtime")]
+  assert_ok!(Actors::do_try_state());
+}
+
+#[test]
+fn cycle_limit_zero_step_publishes_at_n_not_before_and_closes_without_another_trigger() {
+  new_test_ext().execute_with(|| {
+    System::set_block_number(1);
+    let id = create_user_with(ALICE, Mutability::Mutable, manual_schedule(), None, BoundedVec::default());
+    fund_native(id, 10_000_000_000);
+    assert_ok!(Actors::set_declarative_lifecycle(id, 250, cycle_limit_policy(2)));
+    assert_ok!(Actors::manual_trigger(RuntimeOrigin::signed(ALICE), id));
+    run_canonical_block_at(2, Weight::MAX);
+    assert_eq!(Actors::actor_identity(id).unwrap().cycle_nonce, 1);
+    assert_eq!(Actors::actor_declarative_lifecycle(id).unwrap().closing_intent, None);
+    System::set_block_number(3);
+    assert_ok!(Actors::manual_trigger(RuntimeOrigin::signed(ALICE), id));
+    run_canonical_block_at(4, Weight::MAX);
+    assert_cycle_limit_cleanup(id, 4);
+    let fees = fee_collections();
+    run_canonical_block_at(5, Weight::MAX);
+    assert_eq!(fee_collections(), fees);
+    assert_eq!(Actors::actor_identity(id), None);
+    assert_eq!(Actors::actor_state_hold(id), None);
+    assert!(has_actor_event(|e| matches!(e, Event::ActorClosed { actor_id, reason: CloseReason::AutoCloseNonceReached } if *actor_id == id)));
+  });
+}
+
+#[test]
+fn cycle_limit_counts_skipped_stopped_and_aborted_summaries() {
+  for (steps, expected) in [
+    (inert_contract_steps(), CycleResult::Completed),
+    (
+      contract_steps_with_step(make_step(Task::StopCycle)),
+      CycleResult::Completed,
+    ),
+    (transfer_contract_steps(BOB, 10), CycleResult::Failed),
+  ] {
+    new_test_ext().execute_with(|| {
+      System::set_block_number(1);
+      let id = create_user_with(ALICE, Mutability::Mutable, manual_schedule(), None, steps);
+      fund_native(id, 10_000_000_000);
+      assert_ok!(Actors::set_declarative_lifecycle(
+        id,
+        250,
+        cycle_limit_policy(1)
+      ));
+      assert_ok!(Actors::manual_trigger(RuntimeOrigin::signed(ALICE), id));
+      set_fail_transfer_to(Some(BOB));
+      let before = native_balance(&BOB);
+      run_canonical_block_at(2, Weight::MAX);
+      assert_eq!(native_balance(&BOB), before);
+      assert_cycle_limit_cleanup(id, 2);
+      let summaries = System::events()
+        .into_iter()
+        .filter_map(|record| match record.event {
+          RuntimeEvent::Actors(Event::CycleSummary {
+            actor_id,
+            cycle_nonce,
+            result,
+            ..
+          }) if actor_id == id => Some((cycle_nonce, result)),
+          _ => None,
+        })
+        .collect::<Vec<_>>();
+      assert_eq!(summaries, vec![(1, expected)]);
+    });
+  }
+}
+
+#[test]
+fn cycle_limit_zero_step_requires_the_complete_intent_allowance_on_both_axes() {
+  use crate::{DeclarativeLifecycleGate, ServiceRoundEncounter, ServiceRoundError, WeightInfo};
+  new_test_ext().execute_with(|| {
+    System::set_block_number(1);
+    let id = create_user_with(
+      ALICE,
+      Mutability::Mutable,
+      manual_schedule(),
+      None,
+      BoundedVec::default(),
+    );
+    fund_native(id, 10_000_000_000);
+    assert_ok!(Actors::set_declarative_lifecycle(
+      id,
+      250,
+      cycle_limit_policy(1)
+    ));
+    assert_ok!(Actors::manual_trigger(RuntimeOrigin::signed(ALICE), id));
+    let actor = Actors::load_actor_ref(id).unwrap();
+    System::set_block_number(2);
+    let suffix = TestWeightInfo::service_round_admit_eligible()
+      .max(TestWeightInfo::service_member_retire_interior())
+      .max(TestWeightInfo::service_member_retire_pair_cursor())
+      .max(TestWeightInfo::service_member_retire_singleton());
+    let complete = closing_inspection()
+      .checked_add(&TestWeightInfo::scheduler_inner_zero_step_complete())
+      .unwrap()
+      .checked_add(&suffix)
+      .unwrap()
+      .checked_add(&MockDeclarativeLifecycleGate::closing_intent_control().unwrap())
+      .unwrap();
+    let before = fixture_storage_root();
+    let fees = fee_collections();
+    for deficit in [Weight::from_parts(1, 0), Weight::from_parts(0, 1)] {
+      let mut meter = WeightMeter::with_limit(complete.checked_sub(&deficit).unwrap());
+      assert_eq!(
+        Actors::service_canonical_round_head(&mut meter, 2),
+        Err(ServiceRoundError::InsufficientWeight)
+      );
+      assert_eq!(meter.consumed(), closing_inspection());
+      assert_eq!(fixture_storage_root(), before);
+      assert_eq!(fee_collections(), fees);
+    }
+    let mut meter = WeightMeter::with_limit(complete);
+    assert_eq!(
+      Actors::service_canonical_round_head(&mut meter, 2),
+      Ok(ServiceRoundEncounter::Eligible(actor))
+    );
+    assert_eq!(meter.consumed(), complete);
+    assert_cycle_limit_cleanup(id, 2);
+  });
+}
+
+#[test]
+fn cycle_limit_late_action_fee_refusal_restores_the_paid_latch_and_summary_source() {
+  new_test_ext().execute_with(|| {
+    System::set_block_number(1);
+    let id = create_user_with(
+      ALICE,
+      Mutability::Mutable,
+      manual_schedule(),
+      None,
+      transfer_contract_steps(BOB, 10),
+    );
+    fund_native(id, 10_000_000_000);
+    assert_ok!(Actors::set_declarative_lifecycle(
+      id,
+      250,
+      cycle_limit_policy(1)
+    ));
+    assert_ok!(Actors::manual_trigger(RuntimeOrigin::signed(ALICE), id));
+    let actor = Actors::load_actor_ref(id).unwrap();
+    let bob = native_balance(&BOB);
+    System::set_block_number(2);
+    // Opening pays first; only the final Action collector refuses after provisional placement.
+    set_fee_collection_hook(|| set_fail_fee_sink_transfer(true));
+    let before = fixture_storage_root();
+    let calls = fee_collections().len();
+    let mut meter = WeightMeter::with_limit(Weight::MAX);
+    assert_eq!(
+      Actors::service_canonical_round_head(&mut meter, 2),
+      Err(crate::ServiceRoundError::FeeCollection)
+    );
+    set_fail_fee_sink_transfer(false);
+    assert_eq!(fee_collections().len(), calls + 2);
+    assert_eq!(fixture_storage_root(), before);
+    assert_eq!(native_balance(&BOB), bob);
+    assert!(Actors::pending_signal(id));
+    assert_eq!(
+      Actors::actor_declarative_lifecycle(id)
+        .unwrap()
+        .closing_intent,
+      None
+    );
+    System::set_block_number(3);
+    let mut next = WeightMeter::with_limit(Weight::MAX);
+    assert_eq!(
+      Actors::service_canonical_round_head(&mut next, 3),
+      Ok(crate::ServiceRoundEncounter::Eligible(actor))
+    );
+    assert_eq!(native_balance(&BOB), bob + 10);
+    assert_cycle_limit_cleanup(id, 3);
+  });
+}
+
 fn cycle_limit_policy(n: u64) -> DeclarativeLifecyclePolicy<Balance> {
   DeclarativeLifecyclePolicy {
     funding_threshold: None,
@@ -1618,6 +1818,7 @@ fn cycle_limit_installed_after_a_completed_cycle_still_allows_the_next_cycle() {
     run_canonical_block_at(4, Weight::MAX);
     assert_eq!(native_balance(&BOB), before + 20);
     assert_eq!(Actors::actor_identity(id).unwrap().cycle_nonce, 2);
+    assert_cycle_limit_cleanup(id, 4);
     assert!(has_actor_event(|event| {
       matches!(event, Event::CycleSummary {
         actor_id, cycle_nonce: 2, result: CycleResult::Completed, ..
@@ -1867,8 +2068,7 @@ fn check_open_cycle_sampling(low_at: u64) {
         check_open(CycleState::Running, 2, 1);
       }
     }
-    // Recover before settlement. This test checks the open nonce and summary, not
-    // whether the final Step has published a Cycle-limit intent.
+    // Recover before settlement so the target wins without a second Trigger.
     fund_native(id, 10_000_000_000);
     run_canonical_block_at(5, Weight::MAX);
     assert_eq!(native_balance(&BOB), bob + 10);
@@ -1901,6 +2101,7 @@ fn check_open_cycle_sampling(low_at: u64) {
       (1, 4, 1),
       "one Pipeline, four attempts including retry, one summary"
     );
+    assert_cycle_limit_cleanup(id, 5);
   });
 }
 

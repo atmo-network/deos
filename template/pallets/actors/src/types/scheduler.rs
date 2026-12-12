@@ -111,6 +111,8 @@ pub enum DeclarativeServiceBoundary {
   Commit(super::DeclarativeTerminalReason),
   /// No declarative terminal won; the stock Service chain keeps its own decision.
   Admit,
+  /// Reserve intent publication if this turn terminates the target Cycle.
+  AdmitAtCycleLimit(u64),
 }
 
 /// Rejected transaction-local operations on the Service-round frontier.

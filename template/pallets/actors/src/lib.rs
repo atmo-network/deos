@@ -9591,8 +9591,14 @@ pub mod pallet {
         && instance.cycle_state == CycleState::Idle
         && instance.pending_signal
         && classification.execution_phase == ActorExecutionPhase::Ready;
+      let admit = match state.cycle_limit_nonce {
+        Some(target) if instance.cycle_nonce.checked_add(1) == Some(target) => {
+          DeclarativeServiceBoundary::AdmitAtCycleLimit(target)
+        }
+        _ => DeclarativeServiceBoundary::Admit,
+      };
       if !opening && terminal_reason.is_none() {
-        return Ok(Some(DeclarativeServiceBoundary::Admit));
+        return Ok(Some(admit));
       }
       let threshold_crossed = if opening && state.policy.funding_threshold.is_some() {
         let balance = T::AssetOps::balance(&instance.sovereign_account, T::FeeNativeAssetId::get());
@@ -9627,9 +9633,15 @@ pub mod pallet {
         // only through dependency-owned timed reviews, which the profile does not own. The stock
         // chain therefore keeps its own `CycleAdmissionInsufficient` fallback.
         DeclarativeBoundaryDecision::ParkPreOpening | DeclarativeBoundaryDecision::AdmitOpening => {
-          DeclarativeServiceBoundary::Admit
+          admit
         }
       }))
+    }
+
+    fn closing_intent_control() -> Result<Weight, ServiceRoundError> {
+      T::DeclarativeLifecycleGate::closing_intent_control()
+        .filter(|weight| weight.ref_time() > 0 && weight.proof_size() > 0)
+        .ok_or(ServiceRoundError::ResourceUnavailable)
     }
 
     pub(crate) fn service_canonical_round_head_inner(
@@ -10032,15 +10044,24 @@ pub mod pallet {
             let idle_no_work = state.hot.cycle_state == CycleState::Idle
               && !state.hot.pending_signal
               && state.run_state.is_none();
+            let (cycle_limit_nonce, limit_control) = match declarative_boundary {
+              Some(DeclarativeServiceBoundary::AdmitAtCycleLimit(target))
+                if close_reason.is_none() && !execution_deferred && !idle_no_work =>
+              {
+                (Some(target), Self::closing_intent_control()?)
+              }
+              _ => (None, Weight::zero()),
+            };
+            let turn = crate::scheduler::AdmittedServiceTurn {
+              kind: service_kind,
+              cycle_limit_nonce,
+            };
             if let Some(reason) = close_reason {
               let close_envelope = match declarative_boundary {
-                Some(DeclarativeServiceBoundary::Commit(_)) => {
-                  T::DeclarativeLifecycleGate::closing_intent_control()
-                    .filter(|weight| weight.ref_time() > 0 && weight.proof_size() > 0)
-                }
-                _ => Self::close_control_weight_for_contract(&state.contract),
-              }
-              .ok_or(ServiceRoundError::ResourceUnavailable)?;
+                Some(DeclarativeServiceBoundary::Commit(_)) => Self::closing_intent_control()?,
+                _ => Self::close_control_weight_for_contract(&state.contract)
+                  .ok_or(ServiceRoundError::ResourceUnavailable)?,
+              };
               let mut reservation =
                 if let Some((resource_state, limits)) = resource_authority.as_mut() {
                   Some(
@@ -10326,6 +10347,7 @@ pub mod pallet {
                   ),
                 )
                 .checked_add(&refusal_control)
+                .and_then(|control| control.checked_add(&limit_control))
                 .ok_or(ServiceRoundError::ResourceUnavailable)?;
               #[cfg(all(feature = "runtime-benchmarks", feature = "std"))]
               let observation_head = crate::benchmark_observation::enter(
@@ -10345,10 +10367,10 @@ pub mod pallet {
                   required_effect: [resources.effect.ref_time(), resources.effect.proof_size()],
                 },
               );
-              if !can_consume(
-                inspection_envelope.saturating_add(effectful_control),
-                resources.effect,
-              ) {
+              let complete_control = inspection_envelope
+                .checked_add(&effectful_control)
+                .ok_or(ServiceRoundError::ResourceUnavailable)?;
+              if !can_consume(complete_control, resources.effect) {
                 return Err(ServiceRoundError::InsufficientWeight);
               }
               #[cfg(all(feature = "runtime-benchmarks", feature = "std"))]
@@ -10450,7 +10472,7 @@ pub mod pallet {
               drop(observation_preflight);
               let mut evidence = match Self::execute_effectful_step_on_service_with_deadline(
                 actor,
-                service_kind,
+                turn,
                 state,
                 plan,
                 &admission,
@@ -10544,6 +10566,16 @@ pub mod pallet {
                   .actual_control_weight
                   .saturating_add(suffix)
                   .saturating_add(refusal_control)
+                  .checked_add(&if evidence
+                    .attempt
+                    .as_ref()
+                    .is_some_and(|attempt| attempt.ended_cycle())
+                  {
+                    limit_control
+                  } else {
+                    Weight::zero()
+                  })
+                  .ok_or(ServiceRoundError::ResourceUnavailable)?
               };
               if evidence.attempt.is_none() {
                 encounter = ServiceRoundEncounter::NoWork(actor);
@@ -10577,11 +10609,12 @@ pub mod pallet {
               let zero_step_envelope = zero_step_base
                 .saturating_add(terminal_control)
                 .checked_add(&refusal_control)
+                .and_then(|control| control.checked_add(&limit_control))
                 .ok_or(ServiceRoundError::ResourceUnavailable)?;
-              if !can_consume(
-                inspection_envelope.saturating_add(zero_step_envelope),
-                Weight::zero(),
-              ) {
+              let complete_control = inspection_envelope
+                .checked_add(&zero_step_envelope)
+                .ok_or(ServiceRoundError::ResourceUnavailable)?;
+              if !can_consume(complete_control, Weight::zero()) {
                 return Err(ServiceRoundError::InsufficientWeight);
               }
               let mut reservation =
@@ -10607,57 +10640,52 @@ pub mod pallet {
                 effect: Weight::zero(),
               });
               let refusal_source = refusal_completion.map(|_| state.clone());
-              let evidence = match Self::execute_zero_step_on_service(
-                actor,
-                service_kind,
-                state,
-                &admission,
-                now,
-              ) {
-                Ok(evidence) => Ok(evidence),
-                Err(cause) => {
-                  if let Some(source) = refusal_source.as_ref().filter(|_| {
-                    matches!(
-                      cause,
-                      crate::scheduler::AttemptTransactionError::FeeCollection
-                    )
-                  }) {
-                    Self::complete_refused_service_turn(actor, source, &admission, process, now)?;
-                    if let (Some((resource_state, _)), Some(reservation)) =
-                      (resource_authority.as_mut(), reservation.as_mut())
-                    {
-                      resource_state
-                        .settle(
-                          reservation,
-                          if control_owned_by_caller {
-                            Weight::zero()
-                          } else {
-                            zero_step_envelope
-                          },
-                        )
-                        .map_err(|_| ServiceRoundError::ResourceUnavailable)?;
+              let evidence =
+                match Self::execute_zero_step_on_service(actor, turn, state, &admission, now) {
+                  Ok(evidence) => Ok(evidence),
+                  Err(cause) => {
+                    if let Some(source) = refusal_source.as_ref().filter(|_| {
+                      matches!(
+                        cause,
+                        crate::scheduler::AttemptTransactionError::FeeCollection
+                      )
+                    }) {
+                      Self::complete_refused_service_turn(actor, source, &admission, process, now)?;
+                      if let (Some((resource_state, _)), Some(reservation)) =
+                        (resource_authority.as_mut(), reservation.as_mut())
+                      {
+                        resource_state
+                          .settle(
+                            reservation,
+                            if control_owned_by_caller {
+                              Weight::zero()
+                            } else {
+                              zero_step_envelope
+                            },
+                          )
+                          .map_err(|_| ServiceRoundError::ResourceUnavailable)?;
+                      }
+                      return Ok((
+                        ServiceRoundEncounter::ConsumedRefusal(actor),
+                        zero_step_envelope,
+                        None,
+                      ));
                     }
-                    return Ok((
-                      ServiceRoundEncounter::ConsumedRefusal(actor),
-                      zero_step_envelope,
-                      None,
-                    ));
+                    Self::finalize_service_namespace_rollback(actor, cause, terminal_control).map(
+                      |attempt| crate::scheduler::StepCommitEvidence {
+                        actual_control_weight: zero_step_control,
+                        actual_effect_weight: Weight::zero(),
+                        attempt: Some(attempt),
+                      },
+                    )
                   }
-                  Self::finalize_service_namespace_rollback(actor, cause, terminal_control).map(
-                    |attempt| crate::scheduler::StepCommitEvidence {
-                      actual_control_weight: zero_step_control,
-                      actual_effect_weight: Weight::zero(),
-                      attempt: Some(attempt),
-                    },
-                  )
                 }
-              }
-              .map_err(|cause| match cause {
-                crate::scheduler::AttemptTransactionError::FeeCollection => {
-                  ServiceRoundError::FeeCollection
-                }
-                _ => ServiceRoundError::ProcessResidenceMismatch,
-              })?;
+                .map_err(|cause| match cause {
+                  crate::scheduler::AttemptTransactionError::FeeCollection => {
+                    ServiceRoundError::FeeCollection
+                  }
+                  _ => ServiceRoundError::ProcessResidenceMismatch,
+                })?;
               let actual_control = if evidence
                 .attempt
                 .as_ref()
@@ -10669,6 +10697,8 @@ pub mod pallet {
                   .actual_control_weight
                   .saturating_add(zero_step_suffix)
                   .saturating_add(refusal_control)
+                  .checked_add(&limit_control)
+                  .ok_or(ServiceRoundError::ResourceUnavailable)?
               };
               attempt = evidence.attempt;
               if let (Some((resource_state, _)), Some(reservation)) =

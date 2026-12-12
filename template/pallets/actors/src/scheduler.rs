@@ -284,6 +284,24 @@ pub(crate) struct StepRollback {
   pub(crate) actual_effect_weight: Option<Weight>,
 }
 
+/// A target is provisional until the current attempt actually completes the Cycle.
+/// Service admits its additional Control before entering the attempt transaction.
+#[derive(Clone, Copy)]
+pub(crate) struct AdmittedServiceTurn {
+  pub(crate) kind: ServiceResidenceKind,
+  pub(crate) cycle_limit_nonce: Option<u64>,
+}
+
+#[cfg(any(test, feature = "runtime-benchmarks"))]
+impl From<ServiceResidenceKind> for AdmittedServiceTurn {
+  fn from(kind: ServiceResidenceKind) -> Self {
+    Self {
+      kind,
+      cycle_limit_nonce: None,
+    }
+  }
+}
+
 pub(crate) struct StepCommitEvidence {
   pub(crate) actual_control_weight: Weight,
   pub(crate) actual_effect_weight: Weight,
@@ -305,6 +323,10 @@ pub(crate) struct ActorAttemptEvidence {
 impl ActorAttemptEvidence {
   pub(crate) fn is_closed(&self) -> bool {
     matches!(self.status, AttemptDisposition::Closed(_))
+  }
+
+  pub(crate) fn ended_cycle(&self) -> bool {
+    crate::attempt_disposition_qualifies_for_cycle_limit(self.status)
   }
 }
 
@@ -994,14 +1016,16 @@ impl<T: Config> Pallet<T> {
   /// FIFO authority. Refusal rolls back semantic, lifecycle, process, and ring mutations together.
   pub(crate) fn execute_zero_step_on_service(
     actor: ActorRef,
-    kind: ServiceResidenceKind,
+    turn: impl Into<AdmittedServiceTurn>,
     state: ActiveActorStateOf<T>,
     admission: &ActorAdmissionCertificateOf<T>,
     now: BlockNumberFor<T>,
   ) -> Result<StepCommitEvidence, AttemptTransactionError> {
     polkadot_sdk::frame_support::storage::with_transaction_unchecked(|| {
       let result = (|| {
-        let semantic = Self::authenticate_zero_step_service_source(actor, kind, &state, admission)?;
+        let turn = turn.into();
+        let semantic =
+          Self::authenticate_zero_step_service_source(actor, turn.kind, &state, admission)?;
         let recovery = if state.contract.on_unfunded == OnUnfunded::AwaitFunding {
           let receipt = Self::prepare_financial_service_recovery(actor, &semantic)?;
           if receipt.is_some_and(|receipt| {
@@ -1032,7 +1056,7 @@ impl<T: Config> Pallet<T> {
         }
         let (status, placement) = match next_residence {
           NextResidence::Publish { state, .. } => {
-            let placement = Self::publish_idle_cycle_completion(actor, kind, &state, now)?;
+            let placement = Self::publish_idle_cycle_completion(actor, turn, &state, now)?;
             (AttemptDisposition::Completed, placement)
           }
           NextResidence::Close { state, reason } => {
@@ -1106,12 +1130,38 @@ impl<T: Config> Pallet<T> {
   /// the encompassing attempt transaction, including any subsequent Weight-settlement refusal.
   pub(crate) fn publish_idle_cycle_completion(
     actor: ActorRef,
-    kind: ServiceResidenceKind,
+    turn: impl Into<AdmittedServiceTurn>,
     state: &ActiveActorStateOf<T>,
     now: BlockNumberFor<T>,
   ) -> Result<StepControlPlacement, AttemptTransactionError> {
-    Self::try_store_service_control_state(actor, kind, state.identity.clone(), state.hot.clone())
-      .map_err(|_| AttemptTransactionError::Invariant)?;
+    let turn = turn.into();
+    Self::try_store_service_control_state(
+      actor,
+      turn.kind,
+      state.identity.clone(),
+      state.hot.clone(),
+    )
+    .map_err(|_| AttemptTransactionError::Invariant)?;
+    if let Some(target) = turn.cycle_limit_nonce {
+      // Higher-priority terminal outcomes never enter Idle publication. Keep the original
+      // slot; late fee or authority failure rolls the summary and this intent back together.
+      if state.identity.cycle_nonce != target
+        || state.hot.cycle_state != CycleState::Idle
+        || state.run_state.is_some()
+        || state.hot.pending_signal
+        || !ActorDeclarativeLifecycles::<T>::get(actor.actor_id).is_some_and(|sidecar| {
+          sidecar.cycle_limit_nonce == Some(target) && sidecar.cycle_fee_reservation.is_zero()
+        })
+      {
+        return Err(AttemptTransactionError::Invariant);
+      }
+      Self::enter_declarative_closing(
+        actor.actor_id,
+        DeclarativeTerminalReason::AutoCloseNonceReached,
+      )?;
+      Self::advance_service_head(actor, now).map_err(|_| AttemptTransactionError::Invariant)?;
+      return Ok(StepControlPlacement::Queue);
+    }
     Self::place_idle_service_after_cycle(actor, state, now)
   }
 
@@ -2143,7 +2193,7 @@ impl<T: Config> Pallet<T> {
 
   pub(crate) fn execute_effectful_step_on_service_with_deadline(
     actor: ActorRef,
-    kind: ServiceResidenceKind,
+    turn: impl Into<AdmittedServiceTurn>,
     mut state: ActiveActorStateOf<T>,
     mut plan: CurrentStepPlanOf<T>,
     admission: &ActorAdmissionCertificateOf<T>,
@@ -2151,6 +2201,8 @@ impl<T: Config> Pallet<T> {
     deadline: Option<WakeupKey<BlockNumberFor<T>>>,
   ) -> Result<StepCommitEvidence, StepRollback> {
     let mut retained_effect_weight = None;
+    let turn = turn.into();
+    let kind = turn.kind;
     polkadot_sdk::frame_support::storage::with_transaction_unchecked(|| {
       let result = (|| {
         let semantic = Self::load_service_actor_semantic_state(actor, kind)
@@ -2353,7 +2405,7 @@ impl<T: Config> Pallet<T> {
               && state.run_state.is_none();
             if idle {
               parked_balance_completion = state.contract.parked_balance_activation.is_some();
-              Self::publish_idle_cycle_completion(actor, kind, &state, now)?
+              Self::publish_idle_cycle_completion(actor, turn, &state, now)?
             } else {
               Self::try_store_service_control_state(
                 actor,
