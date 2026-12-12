@@ -301,6 +301,8 @@ fn mixed_reward_expiry_and_ready_mq_replay_from_one_block_witness() {
   let max_body = polkadot_sdk::pallet_message_queue::MaxMessageLenOf::<Runtime>::get() as usize;
   assert_eq!(max_body, 105_467);
   let mut ready_parent_root = None;
+  let mut empty_room = None;
+  let mut ready_processing = None;
   for (label, ready, burst, width) in [
     ("empty", false, 0u32, None),
     ("ready", true, 0, None),
@@ -375,6 +377,22 @@ fn mixed_reward_expiry_and_ready_mq_replay_from_one_block_witness() {
     assert_eq!(context.downward_messages, arrivals);
     assert!(context.horizontal_messages.is_empty());
     assert_eq!(authored.block.extrinsics.len(), 3, "inherents only");
+    let metrics = &authored.metrics;
+    assert_eq!(metrics.user_dispatch, Weight::zero());
+    println!("Expiry and queue profile: {label}");
+    check_drain_headroom(metrics, metrics.pre_idle_remaining, Weight::zero());
+    // Remove Prepass work before comparing fixed charges. Only the two
+    // no-arrival cases isolate the change in starting queue occupancy.
+    let room = metrics
+      .pre_idle_remaining
+      .checked_add(&metrics.prepass_actor_control)
+      .unwrap()
+      .checked_add(&metrics.prepass_actor_effect)
+      .unwrap();
+    if !ready {
+      assert_eq!(dmp_count, 0);
+      empty_room = Some(room);
+    }
     let RuntimeCall::ParachainSystem(parachain_system::Call::set_validation_data {
       inbound_messages_data,
       ..
@@ -399,6 +417,7 @@ fn mixed_reward_expiry_and_ready_mq_replay_from_one_block_witness() {
         assert_eq!(storage::get(key).map(|value| value.len()), expected);
       }
       let mut done = Vec::new();
+      let mut processing = Weight::zero();
       let mut evictions = Vec::new();
       for record in System::events() {
         match record.event {
@@ -411,8 +430,9 @@ fn mixed_reward_expiry_and_ready_mq_replay_from_one_block_witness() {
             id,
             origin,
             success,
-            ..
+            weight_used,
           }) => {
+            processing = processing.checked_add(&weight_used).unwrap();
             assert!(success, "ready message failed: id={id:?} origin={origin:?}");
             done.push((id.0, origin));
           }
@@ -423,6 +443,20 @@ fn mixed_reward_expiry_and_ready_mq_replay_from_one_block_witness() {
         }
       }
       assert_eq!(evictions, eviction_order);
+      // Processed reports message work, not the queue's complete hook charge.
+      let cap = crate::configs::MessageQueueServiceWeight::get();
+      assert!(processing.all_lte(cap));
+      if ready {
+        assert_ne!(processing, Weight::zero());
+        assert_eq!(*ready_processing.get_or_insert(processing), processing);
+        if dmp_count == 0 {
+          let delta = empty_room.unwrap().checked_sub(&room).unwrap();
+          assert!(processing.all_lte(delta));
+          println!("Ready MQ: processed={processing:?} fixed_delta={delta:?} cap={cap:?}");
+        }
+      } else {
+        assert_eq!(processing, Weight::zero());
+      }
       let expected = [
         (blake2_256(&parent_message), AggregateMessageOrigin::Parent),
         (topic, sibling.clone()),

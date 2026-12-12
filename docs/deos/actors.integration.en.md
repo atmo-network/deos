@@ -5610,6 +5610,18 @@ The surplus plus `max(U − D, 0)` must equal the observed pre-idle FRAME remain
 
 Both signed runs complete 80 Actor Steps and reject the next remark with `Custom(44)` at 399 B of remaining Shared Economic proof. These are conservative housekeeping surpluses without signed reclaim credit, not dispatch capacity. Neither run establishes a signed history for the administrative setup or a joint bound with ready message queues.
 
+**Expiry and ready queues.** [The mixed native witness](../../template/runtime/src/tests/production_block_replay/automatic_mq/reward_expiry.rs) checks 512 expirations and three inherents, without signed demand. In the two no-arrival cases, adding ready Parent and paid sibling messages raises P by (15,011,022,000 ps, 215,218 B). The two `Processed` events sum to (12,466,360,000 ps, 48,464 B), not the full fixed-prefix delta or the configured service cap (350,000,000,000 ps, 875,000 B). The difference is not attributed solely to queue bookkeeping.
+
+| Initial queue and new DMP input | P (ps) | P (proof B) | Housekeeping surplus (proof B) |
+| --- | ---: | ---: | ---: |
+| Empty, none | 82,425,476,328 | 1,433,542 | 8,923,408 |
+| Ready, none | 97,436,498,328 | 1,648,760 | 8,708,190 |
+| Ready, 33 subscriptions | 98,271,401,892 | 1,649,402 | 8,707,548 |
+| Ready, one 256 B body | 97,461,798,436 | 1,649,136 | 8,707,814 |
+| Ready, one 105,467 B body | 97,461,798,436 | 1,754,351 | 8,602,599 |
+
+All four ready cases share a parent root and the same processed message charges. New DMP arrivals remain queued at the end of the arrival block. The test verifies eviction order, paid receipt and serialized-witness import. Do not combine these surpluses with the signed case above: neither the parent nor the Actor population is matched.
+
 **Signed suffix accounting.** The same replay checks byte-identical inherent sequences and subtracts each signed block's pre-idle FRAME room from the Actor-only control. The resulting RefTime equals settled User dispatch in both profiles. For ProofSize, subtract the sum of included signed extrinsic lengths once from each ledger. The rejected remark is not an included extrinsic.
 
 | Signed suffix | RefTime on both ledgers (ps) | Encoded bytes | FRAME residual (B) | Economic residual (B) | Difference (B) |
