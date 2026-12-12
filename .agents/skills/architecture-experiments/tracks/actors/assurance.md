@@ -67,6 +67,17 @@ Stable-source validation `007afb8154034f4d4d6007d215aea3a29279aa1e400f5c1b7179de
 
 ### Selected-lock native Actor recheck
 
+At `7645ca76a3f39e1b04c64f534dbe58d2dcbac49e` (`template` tree `bcadee4b787fa37205ca952777603c9ebb00188b`), the optional lifecycle changed Service publication and cancellation since `dc8c60f1`. The runtime added the refusing gate; the Root lock, generated Actors Weight and five Fresh-Cycle test bodies did not change. The following local native checks passed with Rust 1.94.1, offline, `SKIP_WASM_BUILD=1`, `scripts/ci-local.sh --only tests --release --package PACKAGE --test-filter FILTER`:
+
+| Package | Filter | Scope |
+| --- | --- | --- |
+| `pallet-deos-actors` | `fresh_cycle_authority_` | Five: two-axis classification, stale Idle, callbacks, paid prefixes and authorized recovery. |
+| `deos-runtime` | `zero_step_and_productive_cleanup_complete_path_matrix_is_exact` | Synthetic System Manual Drain: exact declared zero-Step and productive cleanup charges, not User hold proof. |
+| `deos-runtime` | `cleanup_reservation_reduces_canonical_proof_capacity` | Including cleanup lowers the calculated ProofSize capacity; no physical throughput claim. |
+| `deos-runtime` | `paired_drain_refusal_preserves_runtime_actors_and_recovers_next_prepass` | Add `--features benchmark-authority-scaffolding`. All eight cells below preserve custody, fees and order, charge inspection, close bookings and recover under Q1/B+1. |
+
+This checkout replay is not the isolated extraction below. It neither qualifies physical prices for the wider hold nor rebinds production Wasm or client metadata.
+
 The sealed framework log at `d1ae15ff` records all five permanent Fresh-Cycle selectors and the runtime zero-Step/productive and cleanup-reservation checks. Their Actors/fixture/shared setup sources, runtime configuration and generated Actor Weight are unchanged at `deb68b7`; no historical all-feature artifact is relabeled. The framework profile does not compile `paired_drain_refusal_preserves_runtime_actors_and_recovers_next_prepass`, which requires `benchmark-authority-scaffolding`.
 
 The missing selected-lock profile passed that exact selector on a read-only, off-Git extraction of `deb68b779bc129b92d66533390a2c3c39be47f43` / `f9c5ecddad267b01a5bb2ed0a7c3ca0495c24c15` in offline Podman on the minimized Root lock. The optimized run selects one test (eight cells: Control/effect × RefTime/ProofSize × Opening/Running), not the whole scaffolded suite. Refusal preserves order, custody and fees; inspection remains charged, reservations close and next Prepass recovers. Receipt `~/.cache/deos-source-assurance.H7CGbZ/selected-validation/actor-paired-drain-deb68b7/results/SHA256SUMS` (`663cdd6df4d1f9cbae02a8657f67c03d40a73711f58f9764782fc84521603718`). The synthetic prior-usage deficits test native declaration and state behavior, not reachable Executive starvation, physical H/booking/cleanup maxima, final artifact transfer or P0-D activation.
