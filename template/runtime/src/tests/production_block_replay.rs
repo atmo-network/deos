@@ -21673,6 +21673,62 @@ fn full_executive_governance_expiry_competes_with_actor_and_user_demand() {
   }
 }
 
+// Replay the unobserved Executive path first, then stop a separate clone at
+// each boundary before the outer extension samples proof. Never dispatch twice.
+fn first_signed_proof_boundary(authored: &AuthoredBlock, split: usize) -> (usize, Vec<usize>) {
+  use polkadot_sdk::{frame_system, sp_runtime::traits::Checkable};
+  let (inherents, signed) = authored.block.extrinsics.split_at(split);
+  let replay = |staged: bool| {
+    let mut ext = TestExternalities::new_with_code_and_state(
+      &[],
+      authored.pre_state.clone(),
+      crate::VERSION.state_version(),
+    );
+    let recorder = Recorder::<polkadot_sdk::sp_core::Blake2Hasher>::default();
+    let provider = RecordingProofSizeProvider::new(recorder.clone());
+    ext.register_extension(ProofSizeExt::new(provider.clone()));
+    ext.execute_with_recorder(recorder.clone(), || {
+      Executive::initialize_block(&authored.block.header);
+      for xt in inherents {
+        Executive::apply_extrinsic(xt.clone()).unwrap().unwrap();
+      }
+      let before = recorder.estimate_encoded_size();
+      let xt = signed[0].clone();
+      if !staged {
+        let start = provider.recorded_estimations().len();
+        Executive::apply_extrinsic(xt).unwrap().unwrap();
+        return (before, provider.recorded_estimations()[start..].to_vec());
+      }
+      let keys = || recorder.recorded_keys().into_values()
+        .flat_map(|entries| entries.into_keys().map(|k| k.as_ref().to_vec()))
+        .collect::<BTreeSet<_>>();
+      let initial = keys();
+      let encoded = xt.encode();
+      let checked = xt.check(&frame_system::ChainContext::<Runtime>::default()).unwrap();
+      let checked_size = recorder.estimate_encoded_size();
+      let added = keys().difference(&initial).cloned().collect::<Vec<_>>();
+      let _ = checked.get_dispatch_info();
+      assert!(!System::inherents_applied());
+      Executive::inherents_applied();
+      let handoff = recorder.estimate_encoded_size();
+      System::note_extrinsic(encoded);
+      let noted = recorder.estimate_encoded_size();
+      println!("First signed stages: before={before} checked={checked_size} handoff={handoff} noted={noted} new_keys={added:?}");
+      assert_eq!(added, vec![frame_system::BlockHash::<Runtime>::hashed_key_for(0u32)]);
+      assert!(checked_size > before);
+      assert_eq!(checked_size, handoff);
+      assert_eq!(handoff, noted);
+      (before, vec![noted])
+    })
+  };
+  let direct = replay(false);
+  let staged = replay(true);
+  assert_eq!(direct.1.len(), 2);
+  assert_eq!(staged.0, direct.0);
+  assert_eq!(staged.1[0], direct.1[0]);
+  direct
+}
+
 #[test]
 fn mandatory_proof_coverage_before_first_signed_remark() {
   use polkadot_sdk::frame_system;
@@ -21695,6 +21751,7 @@ fn mandatory_proof_coverage_before_first_signed_remark() {
     assert_eq!(m.prepass_steps == 0, count == 0);
     let split = authored.block.extrinsics.len() - m.user_calls as usize;
     assert_eq!(split, 3);
+    let direct = first_signed_proof_boundary(&authored, split);
     let (inherents, signed) = authored.block.extrinsics.split_at(split);
     let mut ext = TestExternalities::new_with_code_and_state(
       &[],
@@ -21743,11 +21800,13 @@ fn mandatory_proof_coverage_before_first_signed_remark() {
         }
         prior = current;
       }
+      let before_signed = recorder.estimate_encoded_size();
       let start = provider.recorded_estimations().len();
       Executive::apply_extrinsic(signed[0].clone()).unwrap().unwrap();
       let samples = provider.recorded_estimations();
       let pair = &samples[start..];
       assert_eq!(pair.len(), 2);
+      assert_eq!((before_signed, pair), (direct.0, direct.1.as_slice()));
       let margin = i128::from(prior.0) - i128::from(prior.1) - pair[0] as i128;
       println!("First signed coverage: actors={count} margin={margin}");
       let (frame, length, _) = observe("first-remark");
