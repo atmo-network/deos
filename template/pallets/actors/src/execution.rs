@@ -372,18 +372,32 @@ impl<T: Config> Pallet<T> {
       }
       Self::reconcile_actor_state_hold_with_authority(actor_id)?;
     }
+    Self::emit_cancelled_cycle(
+      actor_id,
+      run_state.cycle_nonce,
+      reason,
+      outcomes.unwrap_or(run_state.cumulative_outcomes),
+    );
+    Ok(true)
+  }
+
+  pub(crate) fn emit_cancelled_cycle(
+    actor_id: ActorId,
+    cycle_nonce: u64,
+    reason: CancellationReason,
+    outcomes: OutcomeTotals,
+  ) {
     Self::deposit_event(Event::CycleCancelled {
       actor_id,
-      cycle_nonce: run_state.cycle_nonce,
+      cycle_nonce,
       reason,
     });
     Self::deposit_event(Event::CycleSummary {
       actor_id,
-      cycle_nonce: run_state.cycle_nonce,
+      cycle_nonce,
       result: CycleResult::Cancelled,
-      outcomes: outcomes.unwrap_or(run_state.cumulative_outcomes),
+      outcomes,
     });
-    Ok(true)
   }
 
   #[cfg(any(test, feature = "runtime-benchmarks"))]

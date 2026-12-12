@@ -266,7 +266,7 @@ pub trait DeclarativeLifecycleGate {
     None
   }
 
-  /// Additional maximum for signed cancellation, explicit or during Contract replacement.
+  /// Additional maximum for explicit cancellation, Contract replacement or deactivation.
   /// Covers selection, sampling, rollback and retained or appended cleanup. No second Actor fee.
   fn cancel_run_additional_weight() -> Option<Weight> {
     None

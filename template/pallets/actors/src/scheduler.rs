@@ -6497,6 +6497,29 @@ impl<T: Config> Pallet<T> {
     })
   }
 
+  /// Inside the cancellation transaction, select cleanup before releasing the Run's residence.
+  /// A nonterminal decision leaves publication to the caller (Idle, replacement or Dormant).
+  pub(crate) fn publish_cancelled_cycle_terminal(
+    actor: ActorRef,
+    semantic: &ActorSemanticRecordOf<T>,
+    successor: &ActiveActorStateOf<T>,
+    sidecar: DeclarativeLifecycleStateOf<T>,
+  ) -> Result<bool, EnqueueOutcome> {
+    let Some(reason) = Self::settled_cycle_terminal(actor, successor, sidecar, None)
+      .map_err(|_| EnqueueOutcome::CorruptedTopology)?
+    else {
+      return Ok(false);
+    };
+    ActorRunStateStore::<T>::remove(actor.actor_id);
+    let mut closing = semantic.clone();
+    closing.identity = successor.identity.clone();
+    closing.hot = successor.hot.clone();
+    ActorSemanticStates::<T>::insert(actor.actor_id, ActorSemanticState::Active(closing));
+    Self::enter_declarative_closing(actor.actor_id, reason)
+      .map_err(|_| EnqueueOutcome::CorruptedTopology)?;
+    Ok(true)
+  }
+
   /// Atomically replaces one canonical running publication with its cancelled Idle successor.
   /// The running residence and any independent temporal Trigger deadline are released before the
   /// successor publication is planned and committed; refusal restores the complete canonical root
@@ -6596,15 +6619,9 @@ impl<T: Config> Pallet<T> {
           && T::DeclarativeLifecycleGate::enabled()
           && successor.identity.actor_class.actor_type() == ActorType::User
           && let Some(sidecar) = ActorDeclarativeLifecycles::<T>::get(actor.actor_id)
-          && let Some(reason) = Self::settled_cycle_terminal(actor, successor, sidecar, None)
-            .map_err(|_| EnqueueOutcome::CorruptedTopology)?
+          && Self::publish_cancelled_cycle_terminal(actor, &semantic, successor, sidecar)?
         {
-          ActorRunStateStore::<T>::remove(actor.actor_id);
-          semantic.identity = successor.identity.clone();
-          semantic.hot = successor.hot.clone();
-          ActorSemanticStates::<T>::insert(actor.actor_id, ActorSemanticState::Active(semantic));
-          return Self::enter_declarative_closing(actor.actor_id, reason)
-            .map_err(|_| EnqueueOutcome::CorruptedTopology);
+          return Ok(());
         }
 
         if TriggerDeadlineHandles::<T>::contains_key(actor.actor_id) {

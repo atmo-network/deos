@@ -14242,8 +14242,14 @@ pub mod pallet {
     }
 
     #[pallet::call_index(18)]
-    #[pallet::weight(T::WeightInfo::deactivate_actor())]
+    #[pallet::weight(Pallet::<T>::cancellation_dispatch_weight(T::WeightInfo::deactivate_actor(), Weight::zero()).unwrap_or(Weight::MAX))]
     pub fn deactivate_actor(origin: OriginFor<T>, actor_id: ActorId) -> DispatchResult {
+      // Deactivation may publish intent, but never executes the final destructor.
+      ensure!(
+        Self::cancellation_dispatch_weight(T::WeightInfo::deactivate_actor(), Weight::zero())
+          .is_some(),
+        Error::<T>::DeclarativeLifecycleUnavailable
+      );
       let instance = match Self::load_actor_state_for_frame_control(actor_id) {
         LoadedActorStateOf::Active(state) => {
           Self::derive_active_actor_view(state.identity, state.hot, state.contract)
@@ -16200,17 +16206,67 @@ pub mod pallet {
       })
     }
 
+    /// A terminal cancellation retains the Active epoch for Service cleanup. Otherwise
+    /// retire the policy with the epoch, without publishing an intermediate Idle Actor.
+    fn retire_declarative_epoch(
+      actor_id: ActorId,
+      now: BlockNumberFor<T>,
+    ) -> Result<bool, DispatchError> {
+      let Some(sidecar) = Self::ensure_declarative_replacement_allowed(actor_id)? else {
+        return Ok(false);
+      };
+      let record = Self::validate_declarative_lifecycle_owner(actor_id)?;
+      if record.hot.cycle_state != CycleState::Idle {
+        let LoadedActorStateOf::Active(mut successor) =
+          Self::load_active_actor_state(actor_id, record.clone())
+        else {
+          return Err(Error::<T>::ActorInvariant.into());
+        };
+        let run = successor
+          .run_state
+          .take()
+          .ok_or(Error::<T>::ActorRunInvariant)?;
+        ensure!(
+          record.identity.cycle_nonce.checked_add(1) == Some(run.cycle_nonce),
+          Error::<T>::ActorRunInvariant
+        );
+        let actor = ActorRef {
+          actor_id,
+          generation: record.generation,
+        };
+        successor.identity.cycle_nonce = run.cycle_nonce;
+        successor.identity.last_control_mutation_block = now;
+        successor.hot.cycle_state = CycleState::Idle;
+        successor.hot.queue_ticket = None;
+        successor.hot.wakeup_pointer = None;
+        if Self::publish_cancelled_cycle_terminal(actor, &record, &successor, sidecar)
+          .map_err(Self::placement_error)?
+        {
+          Self::emit_cancelled_cycle(
+            actor_id,
+            run.cycle_nonce,
+            CancellationReason::Deactivated,
+            run.cumulative_outcomes,
+          );
+          return Ok(true);
+        }
+      }
+      ActorDeclarativeLifecycles::<T>::remove(actor_id);
+      Ok(false)
+    }
+
     fn do_deactivate_actor(actor_id: ActorId, instance: ActiveActorViewOf<T>) -> DispatchResult {
       let now = frame_system::Pallet::<T>::block_number();
       polkadot_sdk::frame_support::storage::with_transaction(|| {
-        // Only the Active epoch owns the policy and its refundable hold. Removing it never
-        // refunds the Creation Fee. Unsettled Cycle backing must not disappear with the epoch.
         if T::DeclarativeLifecycleGate::enabled()
           && instance.actor_class.actor_type() == ActorType::User
-          && ActorDeclarativeLifecycles::<T>::contains_key(actor_id)
-          && let Err(error) = Self::remove_declarative_lifecycle_state(actor_id)
         {
-          return polkadot_sdk::frame_support::storage::TransactionOutcome::Rollback(Err(error));
+          use polkadot_sdk::frame_support::storage::TransactionOutcome;
+          match Self::retire_declarative_epoch(actor_id, now) {
+            Ok(true) => return TransactionOutcome::Commit(Ok(())),
+            Ok(false) => {}
+            Err(error) => return TransactionOutcome::Rollback(Err(error)),
+          }
         }
         // Canonical deactivation owns one removal transition. Publishing an intermediate Idle
         // successor before detaching it would compose two independently validated scheduler
@@ -16271,17 +16327,12 @@ pub mod pallet {
             state.hot.queue_ticket = None;
             state.hot.wakeup_pointer = None;
             state.identity.cycle_nonce = run.cycle_nonce;
-            Self::deposit_event(Event::CycleCancelled {
+            Self::emit_cancelled_cycle(
               actor_id,
-              cycle_nonce: run.cycle_nonce,
-              reason: CancellationReason::Deactivated,
-            });
-            Self::deposit_event(Event::CycleSummary {
-              actor_id,
-              cycle_nonce: run.cycle_nonce,
-              result: CycleResult::Cancelled,
-              outcomes: run.cumulative_outcomes,
-            });
+              run.cycle_nonce,
+              CancellationReason::Deactivated,
+              run.cumulative_outcomes,
+            );
           }
           state.identity.last_control_mutation_block = now;
         } else {
