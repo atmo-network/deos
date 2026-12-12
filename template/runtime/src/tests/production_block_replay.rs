@@ -22313,6 +22313,76 @@ fn check_rejected_remark(authored: &AuthoredBlock, signer: &sr25519::Pair) {
   assert_eq!(replay(false), replay(true));
 }
 
+// Alternate fresh and repeated accounts without changing the mandatory prefix.
+// Signing is outside the measurement: its implicit genesis lookup is not author work.
+fn check_alternating_signers(authored: &AuthoredBlock, split: usize) {
+  use polkadot_sdk::sp_keyring::Sr25519Keyring::{Charlie, Dave, Eve, Ferdie};
+  let mut ext = TestExternalities::new_with_code_and_state(
+    &[],
+    authored.pre_state.clone(),
+    crate::VERSION.state_version(),
+  );
+  let signed = ext.execute_with(|| {
+    [Charlie, Dave, Eve, Ferdie].map(|who| {
+      let signer = who.pair();
+      let key = polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(who.to_account_id());
+      let calls = [0, 1].map(|nonce| {
+        actors_integration_tests::signed_extrinsic_in_current_context(
+          &signer,
+          nonce,
+          RuntimeCall::System(polkadot_sdk::frame_system::Call::remark {
+            remark: nonce.encode(),
+          }),
+        )
+      });
+      (key, calls)
+    })
+  });
+  let recorder = Recorder::<polkadot_sdk::sp_core::Blake2Hasher>::default();
+  let provider = RecordingProofSizeProvider::new(recorder.clone());
+  ext.register_extension(ProofSizeExt::new(provider.clone()));
+  ext.execute_with_recorder(recorder.clone(), || {
+    Executive::initialize_block(&authored.block.header);
+    for xt in &authored.block.extrinsics[..split] {
+      Executive::apply_extrinsic(xt.clone()).unwrap().unwrap();
+    }
+    let coverage = || {
+      System::block_weight()
+        .total()
+        .proof_size()
+        .checked_sub(u64::from(System::block_size()))
+        .unwrap()
+    };
+    let mut previous = recorder.estimate_encoded_size();
+    let mut margin = coverage().checked_sub(previous as u64).unwrap();
+    for (key, calls) in signed {
+      for (repeat, xt) in calls.into_iter().enumerate() {
+        let seen = || {
+          recorder
+            .recorded_keys()
+            .into_values()
+            .any(|keys| keys.keys().any(|k| k.as_ref() == key.as_slice()))
+        };
+        assert_eq!(seen(), repeat != 0);
+        let index = provider.recorded_estimations().len();
+        Executive::apply_extrinsic(xt).unwrap().unwrap();
+        let samples = provider.recorded_estimations();
+        let [start, end] = samples[index..] else {
+          panic!("one signed provider pair expected")
+        };
+        assert!(seen());
+        let gap = start.checked_sub(previous).unwrap() as u64;
+        let growth = end.checked_sub(start).unwrap() as u64;
+        assert_eq!(growth > 0, repeat == 0);
+        margin = margin.checked_sub(gap).unwrap();
+        assert_eq!(coverage().checked_sub(end as u64), Some(margin));
+        println!("Signer coverage: repeat={repeat} gap={gap} growth={growth} margin={margin}");
+        previous = end;
+      }
+    }
+  });
+}
+
 // Counterfactual host samples isolate the SDK correction. This is not a
 // reachable proof history or a complete block under the substituted provider.
 fn check_signed_proof_shortfall(authored: &AuthoredBlock, split: usize) {
@@ -22495,6 +22565,7 @@ fn full_executive_matched_demand_isolates_busy_drain_control() {
     if demand == UserDemand::ContinuousShared {
       check_rejected_remark(&authored, &fixture.signer);
       check_host_rejected_remark(&authored);
+      check_alternating_signers(&authored, split);
       check_signed_proof_shortfall(&authored, split);
     }
     if demand == UserDemand::ActorOnly {
