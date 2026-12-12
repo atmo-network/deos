@@ -230,6 +230,7 @@
 - `Dimensional Tables`: Use a compact table when multiple peer entities repeat the same dimensions or attributes; keep cells fact-dense and short, and place rationale, exceptions, or procedural flow outside the table instead of turning cells into prose paragraphs.
 - `README Neutrality`: Entrypoint READMEs explain current purpose, setup, navigation, and validation; release history belongs in `CHANGELOG.md`.
 - `Canonical Consolidation`: Merge extension specs into stronger canonical contracts when ownership converges; delete empty redirect stubs and route readers directly through the owning README or documentation index.
+- `Portable Methods`: During consolidation, extract reusable agent decision procedures into the owning project Skill. Keep human-facing requirements, economic and protocol standards, concrete bindings, reproducibility essentials and public validation routes with their project owners. Apply the Skill Deletability rule even when the procedure and the contract originated in the same paragraph.
 - `Economic Claims`: Load-bearing architecture claims require code anchors and falsification tests that would fail if behavior regressed.
 - `Read-Model Classification`: New specs and public query surfaces state whether each client-facing datum is canonical-chain or materialized.
 - `Rename Gate`: Public domain renames must update runtime, tests, benchmarks, docs, wiki, context, and stale-alias audits in one pass.

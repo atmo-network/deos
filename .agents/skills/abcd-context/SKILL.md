@@ -68,7 +68,7 @@ Run one proportional reconciliation pass:
    - Remaining executable work → canonical backlog.
    - Meaningful completed outcome → `CHANGELOG.md` or established equivalent.
    - Product/subsystem/architecture contract → indexed `/docs` document.
-5. `Consolidate and connect`: Merge duplicates, remove stale statements, preserve one authoritative home, update navigation, and keep docs index coverage honest.
+5. `Consolidate and connect`: Merge duplicates, remove stale statements, [extract portable methods](./docs/protocols.md#portable-method-extraction), repair navigation and keep docs index coverage honest.
 6. `Validate`: When context files changed, run the project convention first, otherwise run `validate-context`. Review warnings rather than treating exit code alone as proof.
 7. `Report`: Name changed context files, validation result, and any unresolved drift. If no update passed the Farmville guard, report that no context mutation was needed.
 
