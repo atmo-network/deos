@@ -336,8 +336,11 @@ impl<T: Config> Pallet<T> {
               || state.contract.on_unfunded == OnUnfunded::AwaitFunding)
           {
             crate::scheduler::CancellationPublicationAuthority::Retiring(resources)
-          } else if reason == CancellationReason::Explicit {
-            crate::scheduler::CancellationPublicationAuthority::Explicit(resources)
+          } else if matches!(
+            reason,
+            CancellationReason::Explicit | CancellationReason::ContractReplaced
+          ) {
+            crate::scheduler::CancellationPublicationAuthority::Settled(resources)
           } else {
             crate::scheduler::CancellationPublicationAuthority::Current(resources)
           },

@@ -64,6 +64,15 @@ pub enum DeclarativeLifecycleError {
 }
 
 impl<Balance: Copy + PartialOrd + Zero> DeclarativeLifecyclePolicy<Balance> {
+  /// Installation and later Contract replacement must enforce the same exclusivity.
+  pub(crate) fn accepts_contract(
+    on_unfunded: OnUnfunded,
+    has_close_when: bool,
+    has_parked_balance_activation: bool,
+  ) -> bool {
+    !has_close_when && !has_parked_balance_activation && on_unfunded == OnUnfunded::Close
+  }
+
   /// Validates policy bounds and exclusivity against actor class, mutability, and legacy fields.
   pub fn validate(
     self,
@@ -78,10 +87,7 @@ impl<Balance: Copy + PartialOrd + Zero> DeclarativeLifecyclePolicy<Balance> {
     if actor_type != ActorType::User || mutability != Mutability::Mutable {
       return Err(DeclarativeLifecycleError::MutableUserRequired);
     }
-    if has_close_when
-      || has_parked_balance_activation
-      || matches!(on_unfunded, OnUnfunded::AwaitFunding)
-    {
+    if !Self::accepts_contract(on_unfunded, has_close_when, has_parked_balance_activation) {
       return Err(DeclarativeLifecycleError::LegacyPolicyConflict);
     }
     if let Some(threshold) = self.funding_threshold

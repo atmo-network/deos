@@ -92,8 +92,8 @@ struct PlannedActorPublication<BlockNumber> {
 
 pub(crate) enum CancellationPublicationAuthority {
   Current(ActorStepResourceEnvelope),
-  /// Signed cancellation owns the cancelled Cycle boundary, not a replacement epoch.
-  Explicit(ActorStepResourceEnvelope),
+  /// Explicit cancellation and replacement settle the source Cycle before any successor.
+  Settled(ActorStepResourceEnvelope),
   /// The enclosing Contract replacement supersedes this carrier before another Attempt.
   Retiring(ActorStepResourceEnvelope),
 }
@@ -6511,14 +6511,14 @@ impl<T: Config> Pallet<T> {
     now: BlockNumberFor<T>,
     cutoff: ServiceCutoff,
   ) -> Result<(), EnqueueOutcome> {
-    let explicit = matches!(authority, CancellationPublicationAuthority::Explicit(_));
+    let settle_boundary = matches!(authority, CancellationPublicationAuthority::Settled(_));
     let retiring = matches!(authority, CancellationPublicationAuthority::Retiring(_));
     if retiring && !polkadot_sdk::frame_support::storage::transactional::is_transactional() {
       return Err(EnqueueOutcome::CorruptedTopology);
     }
     let resources = match authority {
       CancellationPublicationAuthority::Current(resources)
-      | CancellationPublicationAuthority::Explicit(resources)
+      | CancellationPublicationAuthority::Settled(resources)
       | CancellationPublicationAuthority::Retiring(resources) => resources,
     };
     with_transaction_opaque_err(|| {
@@ -6592,7 +6592,7 @@ impl<T: Config> Pallet<T> {
 
         // Decide before unlinking the Run's residence. A terminal cancellation keeps a
         // live ring position or atomically replaces its retry Deadline with a B+1 slot.
-        if explicit
+        if settle_boundary
           && T::DeclarativeLifecycleGate::enabled()
           && successor.identity.actor_class.actor_type() == ActorType::User
           && let Some(sidecar) = ActorDeclarativeLifecycles::<T>::get(actor.actor_id)

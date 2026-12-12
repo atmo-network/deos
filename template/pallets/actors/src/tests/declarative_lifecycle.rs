@@ -1992,7 +1992,7 @@ fn cycle_limit_refuses_invalid_installation_and_replacement_atomically() {
   });
 }
 
-fn prepare_explicit_cancellation(
+fn prepare_cancellation_source(
   last_step_block: u64,
   policy: DeclarativeLifecyclePolicy<Balance>,
 ) -> ActorId {
@@ -2032,12 +2032,188 @@ fn prepare_explicit_cancellation(
 }
 
 #[test]
+fn replacement_cancellation_keeps_the_old_generation_only_when_the_cycle_is_terminal() {
+  for block in [2, 3, 4] {
+    for limit in [1, 2] {
+      new_test_ext().execute_with(|| {
+        let bob = native_balance(&BOB);
+        let id = prepare_cancellation_source(block, cycle_limit_policy(limit));
+        let now = System::block_number();
+        let actor = Actors::load_actor_ref(id).unwrap();
+        let original = Actors::actor_contract(id).unwrap();
+        let run = Actors::actor_run_state(id).unwrap();
+        let source = crate::ServiceNodes::<Test>::get(id);
+        let held = hold_breakdown(id);
+        let fees = fee_collections();
+        let payer = sovereign_account(id);
+        let custody = native_balance(&payer);
+        let replacement =
+          user_active_contract(timer_schedule(20), None, inert_contract_steps()).unwrap();
+        assert_noop!(
+          Actors::update_contract(RuntimeOrigin::signed(BOB), id, replacement.clone()),
+          Error::<Test>::NotOwner
+        );
+        let root = fixture_storage_root();
+        assert_ok!(Actors::update_contract(
+          RuntimeOrigin::signed(ALICE),
+          id,
+          original.clone()
+        ));
+        assert_eq!(
+          fixture_storage_root(),
+          root,
+          "a no-op cannot cancel the Run"
+        );
+        assert_ok!(Actors::update_contract(
+          RuntimeOrigin::signed(ALICE),
+          id,
+          replacement.clone()
+        ));
+        let identity = Actors::actor_identity(id).unwrap();
+        assert_eq!(
+          (identity.cycle_nonce, identity.last_control_mutation_block),
+          (1, now)
+        );
+        assert!(Actors::actor_run_state(id).is_none());
+        let lifecycle = Actors::actor_declarative_lifecycle(id).unwrap();
+        assert_eq!(lifecycle.cycle_limit_nonce, Some(limit));
+        assert_eq!(
+          lifecycle.closing_intent,
+          (limit == 1).then_some(DeclarativeTerminalReason::AutoCloseNonceReached)
+        );
+        let mut expected = vec![
+          Event::CycleCancelled {
+            actor_id: id,
+            cycle_nonce: 1,
+            reason: CancellationReason::ContractReplaced,
+          },
+          Event::CycleSummary {
+            actor_id: id,
+            cycle_nonce: 1,
+            result: CycleResult::Cancelled,
+            outcomes: run.cumulative_outcomes,
+          },
+        ];
+        if limit == 1 {
+          assert_eq!(Actors::actor_contract(id), Some(original));
+          assert_eq!(Actors::load_actor_ref(id), Some(actor));
+          let node = crate::ServiceNodes::<Test>::get(id).unwrap();
+          assert_eq!(
+            (node.kind, node.eligible_from),
+            (ServiceResidenceKind::Closing, now + 1)
+          );
+          if let Some(old) = source {
+            assert_eq!(
+              (node.previous, node.next, node.last_considered),
+              (old.previous, old.next, old.last_considered)
+            );
+          }
+          assert_eq!(scheduled_wakeup_block(id), None);
+          assert_eq!(hold_breakdown(id), held);
+        } else {
+          assert_eq!(Actors::actor_contract(id), Some(replacement));
+          assert_eq!(
+            Actors::load_actor_ref(id).unwrap().generation,
+            actor.generation + 1
+          );
+          assert!(crate::TriggerDeadlineHandles::<Test>::contains_key(id));
+          expected.push(Event::ContractUpdated { actor_id: id });
+        }
+        let events = System::events()
+          .into_iter()
+          .filter_map(|record| match record.event {
+            RuntimeEvent::Actors(
+              event @ (Event::CycleCancelled { .. }
+              | Event::CycleSummary { .. }
+              | Event::ContractUpdated { .. }
+              | Event::ActorClosed { .. }),
+            ) => Some(event),
+            _ => None,
+          })
+          .collect::<Vec<_>>();
+        assert_eq!(events, expected);
+        #[cfg(feature = "try-runtime")]
+        assert_ok!(Actors::do_try_state());
+        run_canonical_block_at(now + 1, Weight::MAX);
+        assert_eq!(Actors::actor_identity(id).is_none(), limit == 1);
+        assert_eq!(native_balance(&payer), custody);
+        assert_eq!(native_balance(&BOB), bob + 10);
+        assert_eq!(fee_collections(), fees);
+      });
+    }
+  }
+}
+
+#[test]
+fn replacement_cancellation_cannot_erase_a_funding_crossing() {
+  new_test_ext().execute_with(|| {
+    let id = prepare_cancellation_source(
+      4,
+      DeclarativeLifecyclePolicy {
+        funding_threshold: Some(5_000_000_000),
+        max_cycles: None,
+      },
+    );
+    let payer = sovereign_account(id);
+    deplete_user_sovereign(id, native_balance(&payer) - 1_000_000_000);
+    let original = Actors::actor_contract(id).unwrap();
+    let replacement =
+      user_active_contract(manual_schedule(), None, inert_contract_steps()).unwrap();
+    assert_ok!(Actors::update_contract(
+      RuntimeOrigin::signed(ALICE),
+      id,
+      replacement
+    ));
+    assert_eq!(
+      Actors::actor_declarative_lifecycle(id)
+        .unwrap()
+        .closing_intent,
+      Some(DeclarativeTerminalReason::FundingThresholdCrossed)
+    );
+    assert_eq!(Actors::actor_contract(id), Some(original));
+    assert_eq!(scheduled_wakeup_block(id), None);
+  });
+}
+
+#[test]
+fn replacement_cancellation_refuses_conflicts_and_restores_the_run_on_late_failure() {
+  new_test_ext().execute_with(|| {
+    let id = prepare_cancellation_source(4, cycle_limit_policy(2));
+    let before = fixture_storage_root();
+    let mut contract =
+      user_active_contract(manual_schedule(), None, inert_contract_steps()).unwrap();
+    contract.close_when = Some(close_when_action_and_normal_cycle());
+    assert_noop!(
+      Actors::update_contract(RuntimeOrigin::signed(ALICE), id, contract.clone()),
+      Error::<Test>::DeclarativeLifecycleInvariant
+    );
+    contract.close_when = None;
+    set_fail_create_checkpoint(true);
+    assert_noop!(
+      Actors::update_contract(RuntimeOrigin::signed(ALICE), id, contract.clone()),
+      DispatchError::Other("AtomicityCreateCheckpointFailed")
+    );
+    set_fail_create_checkpoint(false);
+    assert_eq!(fixture_storage_root(), before);
+    assert_eq!(scheduled_wakeup_block(id), Some(6));
+    assert_eq!(Actors::actor_run_state(id).unwrap().cursor, 1);
+    crate::ActorDeclarativeLifecycles::<Test>::mutate(id, |slot| {
+      slot.as_mut().unwrap().cycle_fee_reservation = 100;
+    });
+    assert_noop!(
+      Actors::update_contract(RuntimeOrigin::signed(ALICE), id, contract),
+      Error::<Test>::DeclarativeLifecycleInvariant
+    );
+  });
+}
+
+#[test]
 fn explicit_cancellation_counts_once_and_preserves_the_paid_prefix_and_source_order() {
   for block in [2, 3, 4] {
     for limit in [1, 2] {
       new_test_ext().execute_with(|| {
         let bob = native_balance(&BOB);
-        let id = prepare_explicit_cancellation(block, cycle_limit_policy(limit));
+        let id = prepare_cancellation_source(block, cycle_limit_policy(limit));
         let now = System::block_number();
         let actor = Actors::load_actor_ref(id).unwrap();
         let source = crate::ServiceNodes::<Test>::get(id);
@@ -2127,7 +2303,7 @@ fn explicit_cancellation_counts_once_and_preserves_the_paid_prefix_and_source_or
 fn explicit_cancellation_samples_current_funding_and_gives_the_limit_precedence() {
   for limit in [None, Some(1)] {
     new_test_ext().execute_with(|| {
-      let id = prepare_explicit_cancellation(
+      let id = prepare_cancellation_source(
         4,
         DeclarativeLifecyclePolicy {
           funding_threshold: Some(5_000_000_000),
@@ -2163,7 +2339,7 @@ fn explicit_cancellation_samples_current_funding_and_gives_the_limit_precedence(
 #[test]
 fn explicit_cancellation_refuses_unsettled_backing_before_run_removal() {
   new_test_ext().execute_with(|| {
-    let id = prepare_explicit_cancellation(2, cycle_limit_policy(1));
+    let id = prepare_cancellation_source(2, cycle_limit_policy(1));
     crate::ActorDeclarativeLifecycles::<Test>::mutate(id, |slot| {
       slot.as_mut().unwrap().cycle_fee_reservation = 100;
     });
@@ -2176,22 +2352,34 @@ fn explicit_cancellation_refuses_unsettled_backing_before_run_removal() {
 }
 
 #[test]
-fn explicit_cancellation_supplement_is_host_gated_and_two_dimensional() {
+fn signed_cancellation_supplement_is_host_gated_and_two_dimensional() {
   use crate::{DeclarativeLifecycleGate, WeightInfo};
   use polkadot_sdk::frame_support::dispatch::GetDispatchInfo;
   new_test_ext().execute_with(|| {
-    let weight = || {
-      crate::Call::<Test>::cancel_run { actor_id: 0 }
-        .get_dispatch_info()
-        .call_weight
-    };
-    let base = TestWeightInfo::run_cancel() + Actors::close_dispatch_weight_upper();
-    set_declarative_lifecycle_gate(false);
-    assert_eq!(weight(), base);
-    set_declarative_lifecycle_gate(true);
     let additional = MockDeclarativeLifecycleGate::cancel_run_additional_weight().unwrap();
     assert!(additional.ref_time() > 0 && additional.proof_size() > 0);
-    assert_eq!(weight(), base.checked_add(&additional).unwrap());
+    for (call, control) in [
+      (
+        crate::Call::<Test>::cancel_run { actor_id: 0 },
+        TestWeightInfo::run_cancel(),
+      ),
+      (
+        crate::Call::<Test>::update_contract {
+          actor_id: 0,
+          contract: user_active_contract(manual_schedule(), None, inert_contract_steps()).unwrap(),
+        },
+        TestWeightInfo::update_contract(),
+      ),
+    ] {
+      let base = control + Actors::close_dispatch_weight_upper();
+      set_declarative_lifecycle_gate(false);
+      assert_eq!(call.get_dispatch_info().call_weight, base);
+      set_declarative_lifecycle_gate(true);
+      assert_eq!(
+        call.get_dispatch_info().call_weight,
+        base.checked_add(&additional).unwrap()
+      );
+    }
     assert_eq!(
       <() as DeclarativeLifecycleGate>::cancel_run_additional_weight(),
       None
@@ -2202,7 +2390,7 @@ fn explicit_cancellation_supplement_is_host_gated_and_two_dimensional() {
 #[test]
 fn explicit_cancellation_late_placement_failure_restores_suspended_deadline() {
   new_test_ext().execute_with(|| {
-    let id = prepare_explicit_cancellation(4, cycle_limit_policy(1));
+    let id = prepare_cancellation_source(4, cycle_limit_policy(1));
     let run = Actors::actor_run_state(id).unwrap();
     System::set_block_number(u64::MAX);
     let before = fixture_storage_root();

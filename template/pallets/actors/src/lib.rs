@@ -13931,13 +13931,21 @@ pub mod pallet {
     }
 
     #[pallet::call_index(9)]
-    #[pallet::weight(T::WeightInfo::update_contract().saturating_add(Pallet::<T>::close_dispatch_weight_upper()))]
+    #[pallet::weight(Pallet::<T>::cancellation_dispatch_weight(T::WeightInfo::update_contract(), Pallet::<T>::close_dispatch_weight_upper()).unwrap_or(Weight::MAX))]
     pub fn update_contract(
       origin: OriginFor<T>,
       actor_id: ActorId,
       mut contract: ActorContractOf<T>,
     ) -> DispatchResult {
       Self::ensure_machine_unfrozen()?;
+      ensure!(
+        Self::cancellation_dispatch_weight(
+          T::WeightInfo::update_contract(),
+          Self::close_dispatch_weight_upper()
+        )
+        .is_some(),
+        Error::<T>::DeclarativeLifecycleUnavailable
+      );
       Self::canonicalize_preconditions(&mut contract.steps)?;
       Self::validate_trigger(&contract.trigger, contract.cooldown_blocks)?;
       if let Some(ref window) = contract.window {
@@ -13997,9 +14005,20 @@ pub mod pallet {
         Self::ensure_auto_close_target(snapshot.cycle_nonce, target_nonce)?;
       }
       Self::build_admission_certificate(&contract).ok_or(Error::<T>::AdmissionBoundOverflow)?;
-      // Every non-no-op Contract update rotates semantic and admission authority, so an open run
-      // cannot remain bound to the replaced Contract even when only completion policy changes.
-      let cancellation_reason = Some(CancellationReason::ContractReplaced);
+      // Reject incompatible successors before installation payments or Run cancellation.
+      let declarative = T::DeclarativeLifecycleGate::enabled()
+        && snapshot.actor_class.actor_type() == ActorType::User
+        && Self::ensure_declarative_replacement_allowed(actor_id)?.is_some();
+      if declarative {
+        ensure!(
+          DeclarativeLifecyclePolicy::<T::Balance>::accepts_contract(
+            contract.on_unfunded,
+            contract.close_when.is_some(),
+            contract.parked_balance_activation.is_some()
+          ),
+          Error::<T>::DeclarativeLifecycleInvariant
+        );
+      }
       let schedule_anchor = Self::schedule_anchor_at(contract.window, now);
       let temporal_anchor_tick =
         Self::temporal_anchor_tick(&contract.trigger).map_err(Self::placement_error)?;
@@ -14029,21 +14048,31 @@ pub mod pallet {
             &contract,
           )?;
         }
-        if let Some(reason) = cancellation_reason {
-          if let Some(state) = stored_cancellation_state {
-            let admission =
-              Self::load_control_admission(actor_id).ok_or(Error::<T>::ActorRunInvariant)?;
-            let identity = state.identity.clone();
-            Self::cancel_run_internal_loaded(
-              actor_id,
-              &identity,
-              reason,
-              None,
-              crate::execution::LoadedCancellationContext::RetainedFrame { admission, state },
-            )?;
-          } else {
-            Self::cancel_run_internal(actor_id, reason, None)?;
-          }
+        let reason = CancellationReason::ContractReplaced;
+        let cancelled = if let Some(state) = stored_cancellation_state {
+          let admission =
+            Self::load_control_admission(actor_id).ok_or(Error::<T>::ActorRunInvariant)?;
+          let identity = state.identity.clone();
+          Self::cancel_run_internal_loaded(
+            actor_id,
+            &identity,
+            reason,
+            None,
+            crate::execution::LoadedCancellationContext::RetainedFrame { admission, state },
+          )?
+        } else {
+          Self::cancel_run_internal(actor_id, reason, None)?
+        };
+        // A terminal summary owns the original generation. Do not rotate its authority,
+        // re-arm the proposed Trigger or announce a Contract that was never installed.
+        if declarative
+          && cancelled
+          && ActorDeclarativeLifecycles::<T>::get(actor_id)
+            .ok_or(Error::<T>::DeclarativeLifecycleInvariant)?
+            .closing_intent
+            .is_some()
+        {
+          return Self::record_control_mutation_with_authority(actor_id, now);
         }
         let legacy_authority = ActorControlLocators::<T>::contains_key(actor_id)
           || ActorUnsignaledControlCells::<T>::contains_key(actor_id);
@@ -14238,10 +14267,14 @@ pub mod pallet {
     }
 
     #[pallet::call_index(19)]
-    #[pallet::weight(Pallet::<T>::cancel_run_dispatch_weight(Pallet::<T>::close_dispatch_weight_upper()).unwrap_or(Weight::MAX))]
+    #[pallet::weight(Pallet::<T>::cancellation_dispatch_weight(T::WeightInfo::run_cancel(), Pallet::<T>::close_dispatch_weight_upper()).unwrap_or(Weight::MAX))]
     pub fn cancel_run(origin: OriginFor<T>, actor_id: ActorId) -> DispatchResult {
       ensure!(
-        Self::cancel_run_dispatch_weight(Self::close_dispatch_weight_upper()).is_some(),
+        Self::cancellation_dispatch_weight(
+          T::WeightInfo::run_cancel(),
+          Self::close_dispatch_weight_upper()
+        )
+        .is_some(),
         Error::<T>::DeclarativeLifecycleUnavailable
       );
       let state = Self::active_actor_state_for_frame_control(actor_id)?;
@@ -14356,8 +14389,8 @@ pub mod pallet {
       }
     }
 
-    fn cancel_run_dispatch_weight(cleanup: Weight) -> Option<Weight> {
-      let base = T::WeightInfo::run_cancel().saturating_add(cleanup);
+    fn cancellation_dispatch_weight(control: Weight, cleanup: Weight) -> Option<Weight> {
+      let base = control.saturating_add(cleanup);
       if !T::DeclarativeLifecycleGate::enabled() {
         return Some(base);
       }
