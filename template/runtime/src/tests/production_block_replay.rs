@@ -21563,6 +21563,9 @@ fn full_executive_native_proof_owner_partition() {
 
 #[test]
 fn full_executive_governance_expiry_competes_with_actor_and_user_demand() {
+  use pallet_governance::WeightInfo as _;
+  type G = <Runtime as pallet_governance::Config>::WeightInfo;
+  let mut quiet_room = None;
   for participants in [0u32, 512] {
     // Four block-sized cohorts keep eligible work live through the expiry block.
     let mut fixture =
@@ -21619,6 +21622,44 @@ fn full_executive_governance_expiry_competes_with_actor_and_user_demand() {
         assert_successful_transfer_outcomes(&authored.metrics);
         assert!(authored.metrics.actor_steps > 0);
         assert!(authored.metrics.user_calls > 0);
+        // Isolate the signed suffix against the same parent and mandatory work.
+        let control = author_complete_block_after(
+          fixture.storage.clone(),
+          &[],
+          &parent,
+          block,
+          UserDemand::ActorOnly,
+          &fixture.signer,
+          0,
+          &fixture.actor_profiles,
+        );
+        assert_complete_block_replays_natively(&control, &[]);
+        let split = authored.block.extrinsics.len() - authored.metrics.user_calls as usize;
+        assert_eq!(
+          authored.block.extrinsics[..split].encode(),
+          control.block.extrinsics.encode()
+        );
+        let m = &authored.metrics;
+        let base = &control.metrics;
+        assert_eq!(m.prepass_actor_control, base.prepass_actor_control);
+        assert_eq!(m.prepass_actor_effect, base.prepass_actor_effect);
+        let room = base.pre_idle_remaining;
+        let signed_frame = room.checked_sub(&m.pre_idle_remaining).unwrap();
+        check_drain_headroom(base, room, Weight::zero());
+        check_drain_headroom(m, room, signed_frame);
+        let mandatory = room
+          .checked_add(&base.prepass_actor_control)
+          .unwrap()
+          .checked_add(&base.prepass_actor_effect)
+          .unwrap();
+        if participants == 0 {
+          quiet_room = Some(mandatory);
+        } else {
+          assert_eq!(
+            quiet_room.unwrap().checked_sub(&mandatory),
+            Some(G::service_expiring_accounts(participants))
+          );
+        }
         // Custom(44) is the runtime economic meter's reservation-rejected code, not FRAME.
         assert_eq!(
           authored.metrics.user_admission_refusal,

@@ -5601,6 +5601,15 @@ The Router case stops at its base-turn boundary, not the first shared rejection.
 
 The surplus plus `max(U − D, 0)` must equal the observed pre-idle FRAME remainder less Q and H. This is an accounting check, not a second reservation. The positive term is the net signed suffix excess on each axis, not a sum of individual corrections. Here P is 10,183,489,976 ps / 60,347 B. Without credit for smaller signed FRAME charges, the three surpluses in table order are 7,433,571, 2,913,505 and 4,970,435 proof bytes, each with positive RefTime. Other mandatory prefixes and positive net corrections still require independent bounds. The check neither restores the normative system quarter nor guarantees another Step.
 
+**Governance expiry contrast.** `full_executive_governance_expiry_competes_with_actor_and_user_demand` prepares 512 Manual System Actors and either zero or 512 reward expirations via administrative setup. Each block-5 signed run has its own Actor-only control with the same parent, encoded inherents and Prepass charges. After removing Actor charges, P increases from (10,933,489,976 ps, 60,455 B) to (82,425,476,328 ps, 1,433,542 B). The difference exactly matches the generated `service_expiring_accounts(512)` declaration. It does not measure CPU time or physical proof.
+
+| Expirations | Actor-only surplus (proof B) | With 508 signed remarks (proof B) | Signed RefTime surplus (ps) |
+| --- | ---: | ---: | ---: |
+| 0 | 7,396,544 | 2,894,204 | 1,357,130,242,144 |
+| 512 | 6,023,457 | 1,521,117 | 1,285,638,255,792 |
+
+Both signed runs complete 80 Actor Steps and reject the next remark with `Custom(44)` at 399 B of remaining Shared Economic proof. These are conservative housekeeping surpluses without signed reclaim credit, not dispatch capacity. Neither run establishes a signed history for the administrative setup or a joint bound with ready message queues.
+
 **Signed suffix accounting.** The same replay checks byte-identical inherent sequences and subtracts each signed block's pre-idle FRAME room from the Actor-only control. The resulting RefTime equals settled User dispatch in both profiles. For ProofSize, subtract the sum of included signed extrinsic lengths once from each ledger. The rejected remark is not an included extrinsic.
 
 | Signed suffix | RefTime on both ledgers (ps) | Encoded bytes | FRAME residual (B) | Economic residual (B) | Difference (B) |
