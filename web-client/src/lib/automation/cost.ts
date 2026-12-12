@@ -218,6 +218,20 @@ function projectStateHold(value: unknown): ActorStateHoldView {
     throw new Error('Actor state hold exemption must be boolean');
   }
   const breakdown = asRecord(hold.breakdown, 'Actor state hold breakdown');
+  // A zero-valued extra component can leave the sum unchanged despite ABI drift.
+  const keys = [
+    'identity',
+    'contract_head',
+    'contract_body',
+    'detector',
+    'run',
+  ];
+  if (
+    Object.keys(breakdown).length !== keys.length ||
+    keys.some((key) => !Object.hasOwn(breakdown, key))
+  ) {
+    throw new Error('Unsupported Actor state hold component layout');
+  }
   const components = {
     identity: asUnsigned(breakdown.identity, 'identity hold'),
     contractHead: asUnsigned(breakdown.contract_head, 'Contract head hold'),

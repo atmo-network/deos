@@ -5,6 +5,10 @@ Excludes: Metadata generation, chain transport, fee policy, and historical event
 Zone: Web-client validation entrypoint; imports only the automation cost contract.
 */
 import {
+  getDynamicBuilder,
+  getLookupFn,
+} from '@polkadot-api/metadata-builders';
+import {
   decAnyMetadata,
   unifyMetadata,
 } from '@polkadot-api/substrate-bindings';
@@ -12,6 +16,8 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
+
+import { readActorsTestMetadata } from './actors-test-metadata.mjs';
 
 import { readActorCost } from '../src/lib/adapters/blockchain/actor-cost.ts';
 import {
@@ -98,6 +104,103 @@ test('metadata exposes one versioned Actor cost quote with canonical input', () 
     methods[0].inputs.map((input) => input.name),
     ['actor_id'],
   );
+});
+
+function holdSchema(bytes) {
+  const metadata = unifyMetadata(decAnyMetadata(bytes));
+  const api = metadata.apis.find((entry) => entry.name === 'ActorCostApi');
+  const method = api.methods.find((entry) => entry.name === 'actor_cost_quote');
+  const ok = metadata.lookup[method.output].def.value.find(
+    (v) => v.name === 'Ok',
+  );
+  const field = (id, name) =>
+    metadata.lookup[id].def.value.find((f) => f.name === name).type;
+  const hold = field(ok.fields[0].type, 'actor_state_hold');
+  const breakdown = field(hold, 'breakdown');
+  const storage = metadata.pallets
+    .find((p) => p.name === 'Actors')
+    .storage.items.find((item) => item.name === 'ActorStateHolds');
+  assert.equal(storage.type.tag, 'map');
+  assert.equal(field(storage.type.value.value, 'breakdown'), breakdown);
+  const fields = metadata.lookup[breakdown].def.value;
+  for (const component of fields) {
+    assert.equal(metadata.lookup[component.type].def.value.tag, 'u128');
+  }
+  return {
+    names: fields.map((f) => f.name),
+    codec: getDynamicBuilder(getLookupFn(metadata)).buildDefinition(hold),
+  };
+}
+
+test('hold storage and quote share a type; a stale decoder can mistake a component for the total', async () => {
+  const manifest = JSON.parse(
+    await readFile(
+      new URL(
+        '../src/lib/automation/actors-abi-manifest.json',
+        import.meta.url,
+      ),
+      'utf8',
+    ),
+  );
+  const pinned = holdSchema(metadataBytes);
+  const entry = manifest.types.find(
+    (node) => node.path.at(-1) === 'ActorStateHoldBreakdown',
+  );
+  assert.deepEqual(
+    pinned.names,
+    entry.def.value.map((f) => f.name),
+  );
+  const selected = holdSchema(await readActorsTestMetadata());
+  assert.deepEqual(
+    pinned.names,
+    Object.keys(activeUserQuote().value.actor_state_hold.breakdown),
+  );
+  const changed = selected.names.length !== pinned.names.length;
+  assert.deepEqual(
+    selected.names,
+    changed ? [...pinned.names, 'declarative_lifecycle'] : pinned.names,
+  );
+  // Equal amounts show why the arithmetic check alone cannot certify the codec.
+  for (const amount of changed ? [0n, 7n, 36n] : [0n]) {
+    const quote = activeUserQuote();
+    const hold = quote.value.actor_state_hold;
+    if (changed) hold.breakdown.declarative_lifecycle = amount;
+    hold.total += amount;
+    const encoded = selected.codec.enc(hold);
+    const decoded = selected.codec.dec(encoded);
+    assert.deepEqual(selected.codec.enc(decoded), encoded);
+    assert.deepEqual(decoded, hold);
+    quote.value.actor_state_hold = decoded;
+    if (changed) {
+      assert.throws(
+        () => projectActorCostQuote(quote),
+        /Unsupported Actor state hold component/,
+      );
+      const stale = pinned.codec.dec(encoded);
+      assert.equal(stale.total, amount);
+      assert.equal(encoded.length - pinned.codec.enc(stale).length, 16);
+      quote.value.actor_state_hold = stale;
+      if (amount === 36n) {
+        assert.equal(projectActorCostQuote(quote).stateHold.total, 36n);
+        assert.equal(decoded.total, 72n);
+      } else {
+        assert.throws(() => projectActorCostQuote(quote), /named components/);
+      }
+    } else {
+      assert.equal(projectActorCostQuote(quote).stateHold.total, 36n);
+    }
+  }
+});
+
+test('cost projection refuses unbound hold components even when totals appear consistent', () => {
+  for (const amount of [0n, 7n]) {
+    const quote = activeUserQuote();
+    quote.value.actor_state_hold.breakdown.declarative_lifecycle = amount;
+    assert.throws(
+      () => projectActorCostQuote(quote),
+      /Unsupported Actor state hold component/,
+    );
+  }
 });
 
 test('cost projection keeps every economic owner and provenance separate', () => {
@@ -210,6 +313,18 @@ test('finalized cost transport invokes the typed API once at the requested block
   assert.deepEqual(calls, [[7n, { at: '0x1234' }]]);
   assert.equal(result.projection?.actorType, 'User');
   assert.equal(result.unavailableReason, null);
+
+  typedApi.apis.ActorCostApi.actor_cost_quote = async () => {
+    const quote = activeUserQuote();
+    quote.value.actor_state_hold.breakdown.declarative_lifecycle = 0n;
+    return quote;
+  };
+  const drift = await readActorCost(typedApi, '0x1234', 7);
+  assert.equal(drift.projection, null);
+  assert.match(
+    drift.unavailableReason,
+    /Unsupported Actor state hold component/,
+  );
 
   typedApi.apis.ActorCostApi.actor_cost_quote = async () => {
     throw new Error('unavailable');
@@ -346,6 +461,13 @@ test('generated cost vector parser fails closed on drift and malformed ownership
   const unsupported = structuredClone(costVectorArtifact);
   unsupported.formatVersion = 1;
   assert.throws(() => parseActorCostVectors(unsupported), /unsupported/);
+
+  const unknownHold = structuredClone(costVectorArtifact);
+  unknownHold.vectors[0].quote.stateHold.components.declarativeLifecycle = '0';
+  assert.throws(
+    () => parseActorCostVectors(unknownHold),
+    /unsupported hold component/,
+  );
 
   const malformedTotal = structuredClone(costVectorArtifact);
   malformedTotal.vectors.find(

@@ -180,6 +180,14 @@ function quote(value: unknown, label: string): ActorCostView {
     detector: decimal(componentsSource.detector, `${label}.stateHold.detector`),
     run: decimal(componentsSource.run, `${label}.stateHold.run`),
   };
+  if (
+    Object.keys(componentsSource).length !== Object.keys(components).length ||
+    Object.keys(components).some((key) => !Object.hasOwn(componentsSource, key))
+  ) {
+    throw new Error(
+      `${label}.stateHold contains an unsupported hold component`,
+    );
+  }
   const holdTotal = decimal(holdSource.total, `${label}.stateHold.total`);
   if (
     Object.values(components).reduce(

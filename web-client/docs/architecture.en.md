@@ -102,6 +102,8 @@ Prepared Park projection accepts only `ParkedBalanceBelowThreshold`; retired obs
 
 `automation/cost.ts` owns the independent browser contract for `ActorCostApi` and `ActionFeeCharged`: Creation-backed lifetime cleanup, family-specific Trigger, Pipeline Machine, maximum next Action, actual Action receipt, and state hold retain named fields and identities without an activation total or remaining machine budget. `adapters/blockchain/actor-cost.ts` pins the typed API call to the caller's finalized block; unknown variants, malformed identities, inconsistent Pipeline/hold totals, retired cleanup-fee fields (including zero), and transport failure remain explicit unavailability. Pipeline total equals its machine fee; final Actor destruction is not a repeated surcharge.
 
+The [hold codec boundary](#actor-hold-codec-boundary) distinguishes a decoded object from an authenticated schema.
+
 `automation/cost-vectors.ts` validates runtime-generated `actors-cost-vectors.json` against exact metadata and Actors Weight hashes. Format 2 requires `native-model-capacity` provenance with both production-admission and physical-price qualification false; ordinary/default or benchmark-mode production of this fixture is refused. The retained fixture matrix covers Manual `0/1/4/8/12` geometry, all four one-Step Trigger families, dormant User absence, explicit System exemption, Pipeline/hold totals, current Action locality, and cold-tail state-hold growth. No visible cost panel is shipped yet.
 
 The automation domain validates metadata-bound Actor Contract artifacts. It discovers `ActorContract`, `ActorType`, and `Mutability` from exact runtime metadata, requires SCALE decode/re-encode equality, derives deterministic `contractId`, produces lossless JSON-safe projections, and classifies cross-genesis or cross-metadata diffs as incompatible until explicit rebinding.
@@ -171,6 +173,14 @@ Actors call composition discovers the pallet and outer `RuntimeCall` from the ar
 The matching-Wasm trust gate hashes supplied runtime code and binds it to artifact metadata, runtime versions, finalized block/state identity, `ActorSimulationApi` v2 identity, explicit synthetic Actor Control/Shared Economic budget, actor id, mode, and `contractId`. Its metadata-discovered codec requires the exact six-input signature, canonical SCALE round trips, typed success including `Continued` and `Closed(CloseReason)`, at most one ordered Step record including `Stopped`, cursor-local unsuccessful-attempt projection, and equality between provider summary and runtime bytes.
 
 The DEOS simulation adapter selects the current finalized hash or accepts an explicitly identified finalized fixture block, reads its header state root, V16 metadata, runtime version, genesis identity, and `:code`, and calls the typed simulation API at that same hash without submission. The caller supplies explicit synthetic Actor Control and Shared Economic Weight components; the request/response pin preserves them and never presents them as production capacity. Local Omni Node evidence covers exact-plan rejection, successful fresh execution, and a stored Continuation attempt. The remote node remains a trusted provider: pin equality prevents drift but does not independently verify Wasm execution or state correctness.
+
+### Actor Hold Codec Boundary
+
+The committed `deos.scale` snapshot (`2a16a1fc…`) and Actors ABI manifest expose five `u128` components. `projectStateHold` and the format-2 vector reader require precisely those fields. A decoded sixth field, even zero, yields explicit unavailability for the quote or rejection of the vector. The runtime example `actor_cost_vectors.rs::hold_breakdown_value` still emits five names. Passing the committed checks establishes internal agreement only.
+
+[Cost projection tests](../scripts/test-actors-cost-projection.mjs) follow the storage map and `ActorCostApi::actor_cost_quote` result to the same breakdown type within each registry. With `DEOS_ACTORS_TEST_METADATA_PATH` set to the isolated native v16 export at `0cd01ed8` (`48e413bd…`), `declarative_lifecycle` precedes `total`. Re-encoding the nested hold with the pinned codec loses 16 bytes. For a five-component subtotal of 36, a sixth value of 0 or 7 fails the stale sum check; 36 passes as a false total of 36 instead of 72.
+
+These are constructed codec inputs, not evidence that the refusing reference host produces a nonzero component or that the typed transport accepts stale metadata. Once the decoder has dropped bytes, checking object keys cannot detect the loss. Keep the native fixture separate from the committed vector hash and Wasm qualification.
 
 ## 4. Domain Ownership
 
