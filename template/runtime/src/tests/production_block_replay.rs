@@ -21683,6 +21683,7 @@ fn full_executive_matched_demand_isolates_busy_drain_control() {
   );
   let limits = BlockResourceBudgetValue::get().limits();
   let mut baseline = None;
+  let mut actor_only_room = None;
   for demand in [
     UserDemand::ActorOnly,
     UserDemand::ContinuousShared,
@@ -21709,6 +21710,30 @@ fn full_executive_matched_demand_isolates_busy_drain_control() {
       m.prepass_actor_effect,
     );
     assert_eq!(baseline.get_or_insert_with(|| prefix.clone()), &prefix);
+    // Compare only the signed suffix. The outer SDK reclaim can replace dispatch
+    // proof and top up FRAME, but never refunds the frozen economic ledger.
+    let split = authored.block.extrinsics.len() - m.user_calls as usize;
+    let (inherents, signed) = authored.block.extrinsics.split_at(split);
+    let (mandatory, room) =
+      actor_only_room.get_or_insert_with(|| (inherents.encode(), m.pre_idle_remaining));
+    assert_eq!(*mandatory, inherents.encode());
+    let charged = room.checked_sub(&m.pre_idle_remaining).unwrap();
+    let bytes = signed
+      .iter()
+      .map(|xt| xt.encoded_size() as u64)
+      .sum::<u64>();
+    assert_eq!(charged.ref_time(), m.user_dispatch.ref_time());
+    let frame_residual = charged.proof_size().checked_sub(bytes).unwrap();
+    let economic_residual = m.user_dispatch.proof_size().checked_sub(bytes).unwrap();
+    if demand == UserDemand::ActorOnly {
+      assert_eq!((charged, m.user_dispatch), (Weight::zero(), Weight::zero()));
+    } else {
+      assert!(bytes > 0 && frame_residual < economic_residual);
+    }
+    println!(
+      "Signed suffix {}: bytes={bytes} frame_residual={frame_residual} economic_residual={economic_residual} charged={charged:?}",
+      demand.label()
+    );
     let control = limits
       .actor_control()
       .checked_sub(&m.actor_control)

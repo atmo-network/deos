@@ -5595,6 +5595,15 @@ Drain charges 1,186,541,000 ps and 15,750 B of Control against 90,762 B of remai
 
 The Router case stops at its base-turn boundary, not the first shared rejection. Neither additional FRAME room nor unused effect capacity expands frozen Control. The result concerns declared admission for this parent, not physical proof consumption or all workloads.
 
+**Signed suffix accounting.** The same replay checks byte-identical inherent sequences and subtracts each signed block's pre-idle FRAME room from the Actor-only control. The resulting RefTime equals settled User dispatch in both profiles. For ProofSize, subtract the sum of included signed extrinsic lengths once from each ledger. The rejected remark is not an included extrinsic.
+
+| Signed suffix | RefTime on both ledgers (ps) | Encoded bytes | FRAME residual (B) | Economic residual (B) | Difference (B) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 510 remarks | 317,474,673,600 | 59,606 | 494 | 4,460,460 | 4,459,966 |
+| 80 Router swaps | 299,517,120,000 | 14,496 | 4,227 | 2,448,640 | 2,444,413 |
+
+The [economic meter](../../template/runtime/src/configs/resource_meter.rs) settles before the outer `StorageWeightReclaim` correction. FRAME can replace dispatch proof with a recorder increment and add a shortfall against observed proof plus block size. The residuals above are net ledger differences, not independent samples of those two operations, compact PoV sizes or transferable credits. These fixtures do not prove that FRAME always charges less.
+
 The current `scheduler_on_initialize_cutoff` benchmark constructs a zero-reservation state, reads fixture `ActorReadyTail` and writes legacy `PrepassExecutionCutoff`; it does not invoke `actor_prepass` or `execute_mandatory_prepass`. Actual entry checks `PrepassContext`, duplicate state, the host budget/frozen minima and scheduler time, then coordinates independent children and phase publication. The reference context reads Timestamp and ValidationData existence. This is a source-coverage defect, not proof of numerical undercoverage or a measured CPU saving. No legacy fixture observation qualifies a new optional-entry check.
 
 The new extra/raw-only `mandatory_prepass_control(c)` calls the actual public parent for frozen (`0`), ordinary current-preset (`1`) and duplicate-after-prefix (`2`) sources. Native real-SDK checks cover verify-off/on against synthetic-capacity and unpatched development-preset parents, with empty CODE only a native placeholder. Recorded body keys include canonical resource state, while legacy ReadyTail/Cutoff are verifier-only; saved body proof is unchanged by verification. The duplicate refuses with the exact successful prefix preserved: FRAME's public storage layer rolls back its inner halt. No coefficient is selected. The ordinary complete control includes children and cannot become a surcharge alongside them.
