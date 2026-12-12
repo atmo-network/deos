@@ -16793,6 +16793,18 @@ pub mod pallet {
         state.contract.clone(),
       );
       ensure!(current == *instance, Error::<T>::ActorNotFound);
+      // Once committed, only the admitted Service turn may consume the intent. Neither an
+      // owner Close nor a sweep may skip the ring, even after the intent block has ended.
+      if T::DeclarativeLifecycleGate::enabled()
+        && instance.actor_class.actor_type() == ActorType::User
+        && instance.mutability == Mutability::Mutable
+      {
+        ensure!(
+          !ActorDeclarativeLifecycles::<T>::get(actor_id)
+            .is_some_and(|state| state.closing_intent.is_some()),
+          Error::<T>::DeclarativeLifecycleInvariant
+        );
+      }
       // Canonical publication is generation-bound; a legacy primary uses its retained owner.
       if !ActorControlLocators::<T>::contains_key(actor_id)
         && !ActorUnsignaledControlCells::<T>::contains_key(actor_id)

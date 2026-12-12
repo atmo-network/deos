@@ -1097,6 +1097,7 @@ fn final_close_releases_the_sidecar_and_its_hold_exactly_once() {
       inert_contract_steps(),
     );
     let baseline = hold_total(&hold_breakdown(actor_id));
+    publish_live_service(actor_id);
     assert_ok!(Actors::set_declarative_lifecycle(
       actor_id,
       250,
@@ -1113,7 +1114,18 @@ fn final_close_releases_the_sidecar_and_its_hold_exactly_once() {
       "the sidecar survives until final cleanup"
     );
 
-    assert_ok!(Actors::close_actor(RuntimeOrigin::signed(ALICE), actor_id));
+    assert_noop!(
+      Actors::close_actor(RuntimeOrigin::signed(ALICE), actor_id),
+      Error::<Test>::DeclarativeLifecycleInvariant
+    );
+    System::set_block_number(2);
+    let mut meter = WeightMeter::with_limit(Weight::MAX);
+    assert_eq!(
+      Actors::service_canonical_round_head(&mut meter, 2),
+      Ok(crate::ServiceRoundEncounter::TerminallyClosed(
+        CloseReason::OwnerInitiated
+      ))
+    );
     assert_eq!(
       Actors::actor_declarative_lifecycle(actor_id),
       None,
@@ -1475,6 +1487,78 @@ fn commit_declarative_closing(actor_id: ActorId) -> crate::ActorRef {
     Some(DeclarativeTerminalReason::FundingThresholdCrossed)
   );
   actor
+}
+
+#[test]
+fn owner_close_cannot_replace_a_service_intent_or_bypass_its_turn() {
+  new_test_ext().execute_with(|| {
+    let (id, _, held) = arm_declarative_boundary_fixture(Some(1_000_000));
+    commit_declarative_closing(id);
+    let fees = fee_collections();
+    for block in [2, 3] {
+      System::set_block_number(block);
+      assert_noop!(
+        Actors::close_actor(RuntimeOrigin::signed(BOB), id),
+        Error::<Test>::NotOwner
+      );
+      assert_noop!(
+        Actors::close_actor(RuntimeOrigin::signed(ALICE), id),
+        Error::<Test>::DeclarativeLifecycleInvariant
+      );
+      assert_eq!(hold_breakdown(id), held);
+      assert_eq!(fee_collections(), fees);
+    }
+    let mut meter = WeightMeter::with_limit(Weight::MAX);
+    assert_eq!(
+      Actors::service_canonical_round_head(&mut meter, 3),
+      Ok(crate::ServiceRoundEncounter::TerminallyClosed(
+        CloseReason::FundingThresholdCrossed
+      ))
+    );
+    assert_eq!(Actors::actor_state_hold(id), None);
+    assert_eq!(fee_collections(), fees);
+  });
+}
+
+#[test]
+fn sweep_cannot_consume_a_committed_safety_terminal_even_with_the_same_reason() {
+  new_test_ext().execute_with(|| {
+    let (id, actor, _) = arm_declarative_boundary_fixture(Some(1_000_000));
+    // Unlike a crossing, this terminal remains visible to both ordinary sweep classifiers.
+    set_actor_cycle_nonce_coherent(id, u64::MAX);
+    System::set_block_number(2);
+    let mut meter = WeightMeter::with_limit(Weight::MAX);
+    assert_eq!(
+      Actors::service_canonical_round_head(&mut meter, 2),
+      Ok(crate::ServiceRoundEncounter::DeclarativeClosingCommitted(
+        actor
+      ))
+    );
+    assert_eq!(
+      Actors::actor_declarative_lifecycle(id)
+        .unwrap()
+        .closing_intent,
+      Some(DeclarativeTerminalReason::Safety(
+        CloseReason::CycleNonceExhausted
+      ))
+    );
+    assert_noop!(
+      Actors::permissionless_sweep(RuntimeOrigin::signed(BOB), id),
+      Error::<Test>::DeclarativeLifecycleInvariant
+    );
+    System::set_block_number(3);
+    assert_noop!(
+      Actors::permissionless_sweep_many(RuntimeOrigin::signed(BOB), vec![id].try_into().unwrap()),
+      Error::<Test>::DeclarativeLifecycleInvariant
+    );
+    let mut meter = WeightMeter::with_limit(Weight::MAX);
+    assert_eq!(
+      Actors::service_canonical_round_head(&mut meter, 3),
+      Ok(crate::ServiceRoundEncounter::TerminallyClosed(
+        CloseReason::CycleNonceExhausted
+      ))
+    );
+  });
 }
 
 #[test]
