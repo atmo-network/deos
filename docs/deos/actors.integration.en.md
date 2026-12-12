@@ -6355,11 +6355,13 @@ Bind the full execution parameter set as well as code/artifact identity. polkado
 
 **Selected source/native graph:** The workspace selects [Polkadot SDK `polkadot-stable2609-2`](https://github.com/paritytech/polkadot-sdk/releases/tag/polkadot-stable2609-2), annotated tag `e8161a399c97802e696ff3563aa0efa7b0583696` targeting `9448fe4f252936d241b8d2663506813b884f94f3`; GitHub reports a valid tag signature. Exact umbrella `2609.3.0` has archive SHA-256 `ea1073a50fd3604247fd8dc6c66c74d23ca5b319e6f98e6cb037a15c0e138fef`; the source-update `template/Cargo.lock` SHA-256 was `e25b2caff7a13b589dbc5529568b4a05c12d1aacd56dfdf845d2cd5b2bf5bbc9`.
 
-**Package/source identity:** The current lock SHA-256 is `a7a8c3de43214076ca0a76808b4f7c29b2e1bce5274eacd845333e5863c8c278`. Relative to `b7b92cfb4a263ff5abb92b6ca35e8bf677943572c80149b80b2684d070c08f60`, it changes only [Assets 54.1.0](../../template/vendor/pallet-assets/DEOS-BACKPORT.md) from registry to local source. All package versions and dependency edges are preserved. The earlier crypto change (`6b987ead…`, from the `75f20fad…` security/PVF baseline) retains local crypto-bigint0.5.5 with ctutils0.4.8 and cmov0.5.4 as its only additions. Workspace version, SDK line, prior patches and executable pins are unchanged. Root source-role approval is hash-bound and must be renewed for the Assets source delta; this is not a transfer of the earlier security verdict.
+**Workspace selection.** The [runtime lock](../../template/Cargo.lock) at `d1ae15ff` and `ba99e072` has SHA-256 `6cee5857f3c142e34845fc431af21c72f015b4e068f1ae2b0bc94489161af614` (1,601 package entries). It selects Wasmtime 36.0.21, Cranelift codegen 0.123.21 and `url` 2.5.9. The independent PVF Host, corrected Node builds and published executables have separate identities. Read the following receipts against their own inputs: “current” within a diagnostic means its captured cohort, not a renewed source, producer, worker or deployment approval.
+
+**Assets source checkpoint.** At `7cf52668` the lock SHA-256 was `a7a8c3de43214076ca0a76808b4f7c29b2e1bce5274eacd845333e5863c8c278`. Its recorded comparison with `b7b92cfb4a263ff5abb92b6ca35e8bf677943572c80149b80b2684d070c08f60` changed only [Assets 54.1.0](../../template/vendor/pallet-assets/DEOS-BACKPORT.md) from registry to local source, preserving versions, edges, prior patches and executable pins. The earlier crypto change (`6b987ead…`, from the `75f20fad…` security/PVF baseline) retained local crypto-bigint 0.5.5 with only ctutils 0.4.8 and cmov 0.5.4 added. Hash-bound Root review cannot transfer across a source delta.
 
 **Cryptographic source boundary:** [The package security note](../../template/vendor/crypto-bigint/SECURITY-BACKPORT.md) owns the compatible maintained-primitive backport, MSRV1.87, upstream provenance and representation limits. Shared Choice, subtraction, counting and division-support primitives delegate to unmodified ctutils; the old negation-only local barrier is not selected. This is not an upstream-maintained0.5 release or advisory-wide clearance. Supported native WebRTC certificate derivation is a secret P256 caller; public runtime verification and package presence are different boundaries. Root changes do not patch the published relay/Omni/workers or isolated SDK checkout. The selected composed diagnostic below has finite exact-artifact P256/current std-ECDSA and entrypoint acceptance; broader native, source-wide and published-role coverage remains separate. The accepted exact-tag diagnostic below retains its original inputs and acceptance; no result transfers automatically to a changed-root Wasm or future corrected native binary.
 
-**Native dependency preparation:** Compatible security updates cover Wasmtime36.0.20 and its compiler family, Rustls/WebPKI, Tokio, rustix and zstd. Unchanged parents retain baseline dependency selections; complete locked metadata accepts the minimized graph. Optional resolved entries do not enable their subsystems. The prior native-preparation lock `96e55953…` remains a separate evidence coordinate; compiled native/worker/cost evidence is not rebound by this lock update.
+**Earlier native preparation:** Compatible security updates covered Wasmtime 36.0.20 and its compiler family, Rustls/WebPKI, Tokio, rustix and zstd. Unchanged parents retain baseline dependency selections; complete locked metadata accepts the minimized graph. Optional resolved entries do not enable their subsystems. The prior native-preparation lock `96e55953…` remains a separate evidence coordinate; compiled native/worker/cost evidence is not rebound by this lock update.
 
 **Selected composed diagnostic:** The [build owner](../../scripts/build-corrected-node.sh) supports independent source preflight, composed source-only freeze and guarded production build. The selected isolated SDK keeps stable2609-2, macro15 checked decrement, Wasmtime36.0.20/Cranelift0.123.20 and the Root/runtime boundary. Its actual1,134-package normal/build closure and 2,126-package workspace consume all reviewed selected source remedies, including the local provider Read-count correction, LRU/mmap and Hickory backports. Technical freeze is not artifact/security acceptance; no canonical selector or Root lock is changed.
 
@@ -6383,9 +6385,9 @@ Bind the full execution parameter set as well as code/artifact identity. polkado
 
 **Source-only import boundary:** Independent reviewbd9bfbad… accepts exclusion of only known package-root Cargo output/VCS during import. Prospective vendor32c3c37d… contains461 unchanged source rows; historical raw048b9ec8… retains2505 rows, including2044 unconsumed Hickory/webpki build-output entries. SDK9653, graphs and 841 external consumer inventories agree. Fresh cache-free export acquisition/preflight passes without Skills or historical graph imports; complete imported/frozen inventories still reject later output additions. Historical prepared/build/artifact authority remains raw, not relabelled as the prospective layout. Native source renewal requires an explicit historical-root/current-private-verifier bridge; current public preflight intentionally refuses the old raw layout.
 
-**Reference correction acceptance:** Independent reviewe0270366… accepts the 45-case bundle boundary, actual Script05 positive terminal-exec stub and 20 refusals, including hydrated shadow-Node and nonregular receipts. Reference fresh/restart commands retain the finite whitelist and exact startup opt-outs. The historical relay result above transfers only because executable/source/build, guest, CLI and normalized command predicates agree; it was not rerun or relabelled. Root/Native source-policy renewal is independently accepted and installed; actual source gates retain Root50 and Native79 enforcement with sole Native0387 refusal. That does not qualify the isolated host or builder. Operator-supplied bundle availability, broader producer/security/platform and resource/final-cohort gates remain separate. No private Skill is a required public dependency.
+**Reference correction acceptance:** Independent reviewe0270366… accepts the 45-case bundle boundary, actual Script05 positive terminal-exec stub and 20 refusals, including hydrated shadow-Node and nonregular receipts. Reference fresh/restart commands retain the finite whitelist and exact startup opt-outs. The historical relay result above transfers only because executable/source/build, guest, CLI and normalized command predicates agree; it was not rerun or relabelled. That review recorded installed Root and Native source decisions (Root 50, Native 79, sole Native 0387 refusal). That does not qualify the isolated host or builder. Operator-supplied bundle availability, broader producer/security/platform and resource/final-cohort gates remain separate. No private Skill is a required public dependency.
 
-**Maintained Builder19:** Separate source81 acceptance and artifact review33881895… bind image `cec1014c3d5ac247feea6d25cc6f3ee372ac5bed15254bcc5c0033fd1679bc77`, receiptb22903b6… and construction31ef2644… to the exact guarded Script04 route. Its585 compiled package IDs/84 build scripts are actual producer evidence, not the original589 or SDK Builder21. Installed acceptanceeee992db… retains exact caller/Node bindings and exclusive2026-12-12 expiry; the global Builder is unchanged. Two inherited Hickory compiler warnings remain disclosed. Public producer0 and the broader concurrent-repository-preservation wrapper1 are distinct outcomes.
+**Historical Builder19 acceptance:** The `source81` acceptance and artifact review 33881895… bound image `cec1014c3d5ac247feea6d25cc6f3ee372ac5bed15254bcc5c0033fd1679bc77`, receipt b22903b6… and construction 31ef2644… to the guarded Script04 route. The producer used 585 compiled package IDs and 84 build scripts, not the original 589 packages or SDK Builder21. Acceptance eee992db… was caller/Node-specific and expired at the exclusive 2026-12-12 UTC boundary. The global Builder was unchanged. Two inherited Hickory compiler warnings remain disclosed. The public producer exited 0; the broader concurrent-repository-preservation wrapper exited 1.
 
 **Builder finite execution:** Independent review403f5f8b… accepts one public Script04 call per Development/Local preset: both provenance checks, raw validation and publication succeed. Each173-TOP/empty-child result equals its applicable recovered genesis baseline and selected diagnostic CODEea099c55…. This is actual Genesis API execution, not final production-Wasm, block/import, general CLI, portable ABI or resource qualification. Per-call protected checks do not include the e0 executable; its separate current digest agrees with retained identity, not a fabricated per-call preservation check.
 
@@ -6401,9 +6403,9 @@ Bind the full execution parameter set as well as code/artifact identity. polkado
 
 **Retained pre-maintenance canonical secure-PVF execution:** The corrected public wrapper built and executed native-qualified ELF `4eee5818a90a5d16219643e0e4d8602cc984d442defe24cb4ad2865435e3a22b` offline under Rust1.94.1. Both complete genesis positives and six typed `WorkerReportedInvalid` negatives pass with secure mode required, both version checks and unchanged pinned workers. Full trace and all eight result rows are retained; independent correction review8eb452af… closes the stale-target HIGH-1. The old unqualified image remains unchanged. This accepts only that artifact's finite synthetic-relay pairing. Subsequent dependency maintenance invalidates its attribution to current source; it supplies no current-image, external worker-producer, lifecycle, physical or final-cohort qualification.
 
-**Current host source qualification:** Compatible dependency maintenance and the tool owner's documented local backports retain the exact SDK revision, five host Rust files and wrapper. Independent source/enforcement reviews8d7f1bce…/814eb1ba… accept51 current Rust instances across47 advisory IDs; the installed gate passes with strict source, consumer, cfg/compiler, role and expiry checks. All113 original findings remain linked, and eleven previously omitted nested-source files are separately sealed. This is finite Source A, not exhaustive package semantic review or future-ELF approval.
+**Historical host source qualification:** Compatible dependency maintenance and the tool owner's documented local backports retain the exact SDK revision, five host Rust files and wrapper. Independent source and enforcement reviews 8d7f1bce… and 814eb1ba… accepted 51 Rust instances across 47 advisory IDs; the installed gate passed with strict source, consumer, cfg/compiler, role and expiry checks. All 113 original findings remain linked, and eleven previously omitted nested-source files are separately sealed. This is finite Source A, not exhaustive package semantic review or future-ELF approval.
 
-**Current host artifact/package acceptance:** Independent artifact review74296b96… accepts new native-qualified ELF `17788dc07554e1975dbc2b3d9ed21eccca0c55582940a91e94c5c64fcc615552`, built once offline with unchanged source gates before/after. Both complete positives and six typed negatives pass securely on the existing genesis fixtures;24 package tests and all-target/all-feature Clippy, docs/check/fmt also pass. Old4eee…/0dd… images remain unchanged. Neither pairing nor package validation qualifies lifecycle, external worker producers, portable ABI or physical/resource prices.
+**Paired historical host artifact:** Independent artifact review 74296b96… accepted the native-qualified ELF `17788dc07554e1975dbc2b3d9ed21eccca0c55582940a91e94c5c64fcc615552`, built once offline with unchanged source gates before/after. Both complete positives and six typed negatives pass securely on the existing genesis fixtures; 24 package tests and all-target/all-feature Clippy, docs/check/fmt also pass. The earlier 4eee… and 0dd… images were unchanged. Neither pairing nor package validation qualifies lifecycle, external worker producers, portable ABI or physical/resource prices.
 
 **Historical isolated secure-PVF diagnostic:** Exact-tag source above, original five host source files and unchanged host features form an independent one-member workspace with its own lock/target. Rust1.94.1 builds dev/unoptimized with debug0, incremental=false and two jobs. Canonical selected-worker checksum checks pass before/after; the existing direct-host interface executes the diagnostic Wasm and both genesis fixtures. No source/version/security patch, insecure mode, positive-only selection or CPU trace is used.
 
@@ -6598,11 +6600,8 @@ The canonical production-profile build completes in 569 seconds and publishes a 
 The canonical `actors-assurance.sh --production-reference-replay` and `--integrated-funded-user-action` routes pass on that pinned default Wasm. Each ignored Wasm profile resolves exactly once and is explicitly executed. Native-authored blocks and independent proof-only Wasm execution agree on complete post-state/root and runtime version. Both routes preserve source identity `93ced8d5f4b313bc4db96123e8d6124e7197fb2cb9bb867dc3c6aaee370922b2`, Actors Weight identity `e9c9d072697883e94236b48070784a7f9956e2e1e2e93de22de5ff703b841b5a`, Wasm and retained metadata digest `16e5d2e03a54c29acb8334a00ad7dbbc22fa4d7d2a6c7d89cd2a65000f57cb35`. Preservation does not establish metadata freshness for the changed SDK.
 
 | Selected block | StorageProof bytes | Compact proof bytes | Trie nodes |
-
 | --- | --- | --- | --- |
-
 | Reference first block | 6,166 | 4,209 | 62 |
-
 | Funded User Action | 9,173 | 6,321 | 90 |
 
 The funded witness passes native and exact-Wasm cases with one ED credited to the recipient and exact useful-readiness, Pipeline and Action collections of 10,384,024 / 57,061,144 / 11,708,264 native units. Its declared Control/effect vectors remain `(8,692,247,000 ps, 107,147 bytes)` / `(1,463,533,000 ps, 6,196 bytes)`. These are declaration and monetary-ledger checks, not measured maxima or tariff sufficiency. Proof figures are execution StorageProof/compact encodings, not generated ProofSize or per-Step marginals; verification proofs additionally bind runtime code. Proof-size observation arrays are empty in these cases, so no recording-provider/counter acceptance follows. Wide lifecycle, full machine/resource, wide SDK builder/PVF/worker, metadata/client and corrected-node qualification remain separate owners.
@@ -6614,11 +6613,8 @@ The same caller covers plain and recording builder providers plus recording/repl
 The same current default-Wasm host exports fresh PVF inputs through `actor_finalization_close --pvf-fixture` to `template/target/sdk2609-pvf-finalization`. Both presets independently verify the Aura seal, compare complete native TOP/root and construct the complete expected ValidationResult from sealed native execution before export; create-new output rejects overwrites. CODE is bound in prepared parent storage, unlike the preceding external-code SDK caller. Each ValidationParams is 81,423 bytes with 81,283 block-data bytes, below the declared 10 MiB cap. The code-bound SDK builder/provider/error checks also pass, with 598 changed keys and 115,724 recorded proof bytes; those bytes are not the compact candidate size. These are newly exported candidates, not actual ValidationHost/worker acceptance or relay-authenticated history.
 
 | Preset | ValidationParams SHA-256 | Expected ValidationResult SHA-256 |
-
 | --- | --- | --- |
-
 | Development | `e282778f22ddda58083b3b01c2f0eac3ec8e29de003bd3da32fe9c186b2dfaea` | `b47e7d7e708a496e8fa54ec69ee4be730c0b2dab372d3d1db7e2276e50152eeb` |
-
 | Local | `790d1d9c43f8f56acfd299d6fe0630003595835624ab82050376607011339dca` | `dc392786514d746ff577049e6df3b05f290c71c9b6f571e11593411689296296` |
 
 Captured pre-patch prepare/execute worker checksum verification passed against the then-selected `01-download-binaries.sh`: `385dc434a42611e01db36735fa993c219c96e285ab1d47a9c21ff85aae7af731` / `1e2eaf7984315937a9fcdb91f1ce0bdf04c5c796fa170a9f75369141ca710721`. The earlier isolated ValidationHost probe and its ignored qualification files are absent in this checkout; their recorded SDK2606 results are not replayable current evidence. Stable2609 exposes ValidationHost 34 and its receipt/PVD/PoV ValidationContext. The current project-owned caller below closes the finite worker seam; captured external probes remain historical. Wide lifecycle, live corrected-node and complete host/resource acceptance stay open.
@@ -6632,11 +6628,8 @@ The earlier source-bound [`actor_wide_close`](../../template/runtime/examples/ac
 The code-bound wide candidates under `template/target/sdk2609-pvf-wide-close` independently verify Aura seals and complete native state. Each ValidationParams is 14,244 bytes; block data is 14,106 bytes. The unchanged secure `pvf-assurance.sh` route accepts both complete expected results and all six typed corrupt-seal/parent-root/compact-proof refusals through current pinned workers. These are finite current-schema/caller/worker points, not complete Close, header/body/population, Running/Suspended/policy/wait, physical/tariff, relay/setup history or live-node maxima. The old fixed four-watch corpus remains unchanged and structurally rejected by current watch/population guards.
 
 | Current wide candidate | ValidationParams SHA-256 | Expected ValidationResult SHA-256 |
-
 | --- | --- | --- |
-
 | Development | `127be71d3d54385c2dbc1a0802d5f1603c660ab0879afb6d7d54983c3dbaf4e6` | `cd3c6b527db798293ad275a41530119f1004caeedbf5f4c2d5ba06ba4dec54b2` |
-
 | Local | `1c17f86fb16a51b1972a1e966244017efc60207d23b374e21219b22f41df5383` | `f24ef9f30ef2c495c8edc73555e1abeee2fd11e78d879827c51ebeea226238ed` |
 
 The host-tool addition changes the workspace lock to SHA-256 `92a263a06c719d82b01062beeb2d2b9a7d59085fb92872c9950bf8b032c61c61`, but the normal deos-runtime package/version graph remains exact: the sorted `cargo tree --locked -p deos-runtime --edges normal --prefix none` digest is `e3be2117a1f6c490b79772922ff2b5724a613805c94c78b1d7cb844e0c133569` before and after. Runtime sources, numeric Weight and selected Wasm are unchanged; off-chain dependencies do not requalify unrelated resources. Native build prerequisites include Perl core modules, protoc and C/C++/OpenSSL support. This host supplies missing prerequisites through signed Fedora RPMs extracted only into ignored local cache with standard PERL5LIB/PROTOC/LD_LIBRARY_PATH overrides; system packages are not installed. CI declares native prerequisites explicitly. Insecure-local mode exists only as an explicit narrower trusted-code option and was not used in this acceptance.
@@ -6666,15 +6659,10 @@ This finite development liveness/participation point does not certify txpool adm
 Source-bound review of that same smoke distinguishes compiled capability from the selected path. Recorded commands supply no authoring/pool/protocol override. Final-tag `cumulus/polkadot-omni-node/lib/src/cli.rs` defaults to Lookahead; `nodes/aura.rs::new_aura_node_spec` selects Lookahead consensus and ordinary client block import. The DEOS Aura slot is 6,000 ms, independent of its 500-ms Actor cadence tick. Slot-based authoring is an explicit CLI enablement, not a smoke result. The absent `TargetBlockRate` API has an SDK per-core fallback in `slot_based/block_builder_task.rs`, but that unexecuted fallback is not DEOS acceptance or a reason to fabricate a target-rate policy.
 
 | Caller boundary | Current selector and evidence | Remaining authority |
-
 | --- | --- | --- |
-
 | Transaction pool | CLI `TransactionPoolParams` defaults to ForkAware; both collator logs confirm parachain/embedded-relay construction. Offline default `TransactionPoolOptions` is SingleState. | Admission, revalidation, competing views, failure and resource bounds are unqualified. |
-
 | Collation transport | Standalone Rococo validators without the experimental flag select V3 in `polkadot/node/service/src/builder/mod.rs`; embedded relays permit newest V4 with V3/V2 fallbacks. | Negotiated wire version is not observed; compiled V4 support does not qualify V4 transport. |
-
 | Validator sandbox | Recorded Zombienet validator commands include `--insecure-validator-i-know-what-i-do`. | This local smoke does not certify live-validator security or replace the separate secure offline ValidationHost point. |
-
 | Failure handling | Essential `txpool-background` shutdown messages occur at the owned-termination boundary. | These logs are not independent fault injection, recovery or concurrency evidence. |
 
 The existing network receipt's `callerReview` binds final-tag selector-source digests, recorded commands, startup logs and those exclusions. Lookahead/ForkAware construction is the current migration path; slot-based authoring and V4 require separate explicit enablement profiles and acceptance, not silent canonical-topology changes. Current node-host, transaction/provider, resource and release gates remain independent.
@@ -6688,17 +6676,11 @@ This no-signing point adds neither general crash/concurrency/failure-provider cl
 The unfiltered default-feature package regression `run:run-1791836873333` uses `SKIP_WASM_BUILD=1 DEOS_VERBOSE=1 scripts/ci-local.sh --only tests --package deos-runtime --default-features`. The canonical 900-second limit returns exit 124, not an outer Run kill. Of 664 declared library cases, output records 611 passes, seven failures and 45 ignored; signed-L2 admission/churn remains unfinished. No complete harness summary or later package-target acceptance exists. Seven focused public filters independently recover all failure causes, each returning 101. Source, lock and accepted Wasm remain unchanged. `template/target/sdk2609-runtime-regressions/classification.json` and retained logs own these partial results; they are not a green runtime/package certificate.
 
 | Failure owner | Evidence-selected classification | Required correction or gate |
-
 | --- | --- | --- |
-
 | Productive Close, cleanup matrix, W5 | Creation/preparation refuses `BehaviorPolicyUnavailable`. | Qualify positive-behavior resources; do not bypass refusal or weaken positive semantics. |
-
 | SwapOut retry read roles | Exact invoked-only set contains the Asset Conversion 32 `PoolFees` lookup. | Corrected typed key inventory passes default/all-features; fees and resource assertions are unchanged. |
-
 | Cadenced Mint scan count | One-watch fixture formerly expected 4 scan sources. | Declared input cardinality now passes both presets in default/all-features; historical fanout is not reused. |
-
 | W6/W7 future windows | Paid known-window readiness belongs to primary Block Deadline, not initial Service. | Corrected setup/end-state carriers and W6 B+1 return pass both feature modes; populations/FIFO/lifecycle stay exact. |
-
 | Signed-L2 admission/churn | The original full debug route and isolated optimized scans timed out. | Complete optimized two-preset chronology now passes with a root-bound namespace witness; full package acceptance remains separate. |
 
 The two narrow fixture corrections retain exact assertions rather than admit observed output generically. SwapOut derives `PoolFees` with the typed `PoolLocator::pool_id`, preserving complete set differences, fee/effect totals, rollback and independent resource checks. Cadenced Mint uses its declared `watches`, already asserted equal to one; both presets author/import blocks 2–160 plus terminal Close at 161 with unchanged source/revision/custody/timing checks. All-features additionally executes `try_state`. Each focused filter runs one test in each feature mode. Workspace/all-target/all-feature Clippy with warnings denied and formatting pass. `template/target/sdk2609-runtime-regressions/fixture-corrections.json` binds current test sources and limits; tests-only edits leave production Wasm/metadata/Actors weights exact. The old timeout point is not a refreshed full-suite result; subsequent W6/W7 and chronology qualification is recorded below, while behavior and physical/host/binding gates remain.
@@ -6718,15 +6700,10 @@ Focused differential and real signed-preparation tests, default-runtime/workspac
 The three positive-policy integration failures share the deliberate unconditional `validate_close_when` admission refusal; the reference host also lacks qualified policy Service inspection, Step/zero-Step and optional Close resource ports. Removing only that refusal supplies no complete physical/economic authority. Current-SDK native snapshot, candidate-publication and optional-cleanup benchmark tests pass. Fresh benchmark Wasm SHA-256 `094e93c5799f9474f28f8b4d7a953b98e543c7535f5b2427df771d90bd292c6a` now has 54 timing and 18 DB observations through pinned SDK2609 bencher 0.25.0. `template/target/sdk2609-behavior-components/pinned/qualification.json` binds sources, executable, raw files and finite scope. Earlier 0.26.0 observations remain separate; explicit `DEOS_BINARY_DIR` selects the verified bundle, while the script's default minimum-version check is not SDK identity.
 
 | Raw component | Observed geometry | Proof bytes | DB reads/writes |
-
 | --- | --- | --- | --- |
-
 | Policy source snapshot | Absent / maximum prepared Suspended | 0 / 2,493 | 0/0 / 4/0 |
-
 | Candidate publication | Maximum prepared policy, commit | 2,221 | 3/1 |
-
 | Candidate publication | Same geometry, rollback | 2,221 | 3/0 |
-
 | Loaded geometry removal | Policy/monitor/financial plus ordinary head/tails | 628 | 1/7 |
 
 These component observations retain the package-owned exclusions: snapshot receives a loaded header, candidate publication excludes snapshot/Task/fee/Close, and loaded removal excludes complete destructor/caller composition but includes ordinary Contract head/tails. The historical `sdk2609-behavior-components/pinned/qualification.json` and its containing component directory are absent at their documented local paths during the current owner review. Those past observations are not retroactively invalidated, but their raw bytes cannot presently be rechecked or reused as current price evidence.
@@ -6742,17 +6719,11 @@ The additional-only cleanup boundary now shares `load_behavior_cleanup_source` a
 `sdk2609-policy-cleanup-profile/qualification.json` binds native preparation and source-identical Clippy/routing evidence, not a coefficient. Benchmark compilation passes; full `benchmarks.sh --check` still exits1 on the retained stale generated-storage audit. The finite raw collection uses fresh benchmark Wasm `74307d07ffaaf09b0648b1a544c58ccd66df6f99830f8673d07a996e93f9ff47` with the pinned bencher0.25.0, after preserving f9369fe2. `sdk2609-policy-cleanup-measurement/{preparation,observed,qualification}.json` binds five unique coordinates, fifteen timing and five DB rows; all samples are retained.
 
 | Cleanup class | Raw fragment time (ns) | Separate root time (ns) | Observed proof bytes | Unique DB R/W |
-
 | --- | --- | --- | --- | --- |
-
 | P0 absent | 1,397 | 1,956–2,374 | 0 | 0/0 |
-
 | P1 CurrentOutcome/no monitor | 11,733–12,292 | 2,444–2,794 | 541 | 1/1 |
-
 | P2 zero-counter clean | 12,432–12,920 | 2,374–2,864 | 541 | 1/2 |
-
 | P3 Accumulated/no clean | 12,991–13,480 | 2,794–2,934 | 541 | 1/2 |
-
 | P4 maximum policy/monitor | 27,169–39,740 | 3,771–4,261 | 665 | 1/2 |
 
 Each class has three timing and one DB row; repeated DB accesses are zero. Timing-mode counters are not tracked: the table uses separate DB results. The SDK's ns unit and raw observed PoV classification are retained; root timings are neither added to nor subtracted from fragment timings. P0 has no I/O but nonzero work. Staged P4's real prefix ran before optional policy binding, not as an admitted policy Cycle. These finite points establish no portable coefficient, physical maximum, complete caller/lifecycle union or Creation backing; no broader cleanup subtraction or cross-artifact ranking is valid. Production Wasm, metadata, numerical weights, six Close-only prices, complete tariff and public policy gate are unchanged.
@@ -6784,19 +6755,12 @@ Its six User classes include three paid Running prefixes, verification on/off, e
 `sdk2609-policy-geometry-authentication-measurement/qualification.json` binds six categorical reference-runtime observations under freshly built benchmark Wasm `fb6d0a78…`, pinned bencher0.25.0 and unchanged tracked-template/script inputs. The selected `--steps 6 --repeat 3 --min-duration 0` raw-only run yields18 timing and 6 DB rows. No optional price was enabled. Production Wasm, metadata and numerical Weight bindings remain unchanged; benchmark compilation does not certify production-Wasm or no-std parser execution agreement. The archive preserves benchmark74307d07 rather than relabelling its old points as current.
 
 | Authentication class | Unique / repeat reads | Writes | Observed proof bytes |
-
 | --- | --- | --- | --- |
-
 | Absent Idle | 0 / 0 | 0 | 0 |
-
 | CurrentOutcome/no monitor Idle | 2 / 0 | 0 | 1306 |
-
 | Zero-counter clean Idle | 3 / 1 | 0 | 1458 |
-
 | Zero-counter clean Running | 4 / 1 | 0 | 1736 |
-
 | Accumulated/no clean Running | 3 / 0 | 0 | 1466 |
-
 | Maximum accumulated-clean Running | 4 / 1 | 0 | 1900 |
 
 The table reports DB observations; timing-mode zero access counters are not no-read evidence. Clean classes repeat a Semantic read, which is not another unique DB charge. The finite measured proof values are not encoded-size coefficients or configured-population maxima. Header loading, returned-expression destruction, full-body context, Closing reset, repeated caller occurrences and enclosing transactions remain excluded. No historical timing subtraction, overlapping-proof addition, whole-Close estimate or tariff sufficiency is inferred from this collection.
@@ -6804,13 +6768,9 @@ The table reports DB observations; timing-mode zero access counters are not no-r
 `sdk2609-policy-closing-reset/qualification.json` binds one fresh benchmark Wasm `0f810f71…` to the reset and supplied full-body context collections. Pre-Opening paid sources retain their real process/Run. A rollback-only invocation of actual inner Closing cancellation captures the clean successor; it does not retain detached topology, rebind the source Run or prove whole-finalizer admission. The measured reset is only `clear_behavior_cycle_for_cancellation`, including its own head lookup; Run removal, cancellation events, enclosing transaction and later geometry retirement remain excluded. The measured output is an intermediate Closing phase, not standalone terminal state.
 
 | Reset source | Unique / repeat reads | Writes | Observed proof bytes |
-
 | --- | --- | --- | --- |
-
 | Accumulated/no clean | 3 / 0 | 0 | 2160 |
-
 | Zero-counter clean | 5 / 2 | 2 | 2586 |
-
 | Maximum accumulated-clean | 5 / 2 | 2 | 2750 |
 
 Reset collection has9 timing/3 DB rows. Exact native key/write and matched-depth phase/root oracles preserve paid custody, Fee Sink, process/Run and all unrelated records; malformed inputs refuse before writes and enclosing rollback restores the entire source. Full-body context collection has18 timing/6 DB rows over only three `c8` policy points. All have zero DB accesses/proof; policy-bearing timings are nonzero CPU observations, not free execution. SDK sampling repeats the maximum point four times in DB rows; this is not six independent points. Bencher0.25.0 and 247 protected paths match across checked artifact reuse. Production Wasm, metadata and numerical bindings stay unchanged.
@@ -6824,11 +6784,8 @@ Retirement after a live maximum-clean reset authenticates an accumulated-clean I
 `sdk2609-policy-retained-service-finalizer/qualification.json` binds the retained-Service bridge and one new `close_finalize_policy` case `c9`. Native commit/rollback witnesses authenticate the actual post-cancellation maximum accumulated-clean Idle/None Contract, restore the entire paid source, then finalize and retire Service in caller order. All40 profile verification contexts pass. Retirement must stay in the same transaction: `c9` therefore records a finalizer+Service-retirement joint, not the detached `c0..8` fragment. It includes consumed-source checks, view construction, intrinsic destruction and caller retirement/transaction, excluding source preparation, optional price selection, ordinary detachment and terminal Step control.
 
 | Retained-Service joint | Timing / DB rows | Unique / repeat reads | Committed writes | Observed proof bytes |
-
 | --- | --- | --- | --- | --- |
-
 | Commit | 3 / 1 | 21 / 21 | 18 | 5024 |
-
 | Outer rollback | 9 / 3 | 21 / 21 | 0 | 5024 |
 
 One fresh benchmark Wasm `6c53a69f…` and pinned bencher0.25.0 collect only `c9/r0..1`;247 protected input paths remain unchanged. SDK repeats the rollback corner, not three independent cases. Rollback's zero backend writes and the final raw storage summary do not mean no provisional mutation, event or cleanup work. Earlier benchmark `0f810f71…` is archived byte-identically as `sdk2609-policy-retained-service-finalizer/issued-0f810f71.wasm`. Production Wasm, metadata and numerical bindings remain unchanged; no old detached point is relabelled and no component/suffix observation is added to this overlapping joint. Complete public/ordinary Close and caller/input/topology/population maxima remain open.
@@ -6836,17 +6793,11 @@ One fresh benchmark Wasm `6c53a69f…` and pinned bencher0.25.0 collect only `c9
 `sdk2609-public-close-current/qualification.json` binds the current whole-public no-policy bridge: standard Manual-retry `close_actor`, six wide prefix class/slot/phase cases, three Idle/Parked cases and six deliberate late-hold refusals. Four existing native tests pass thirty verification-on/off scenes, checking complete destruction, custody/committed credit, hold/slot repair and exact refusal-root restoration. The reference bound is twelve Steps and one watched asset, not the retired four-watch geometry. No new benchmark family or Runtime Rust change is made. All five raw profiles reuse identified Wasm `6c53a69f…` after bounded code/Cargo/vendor/tool equivalence checks;247 protected paths remain unchanged through collection.
 
 | Current complete public no-policy source | Timing / DB rows | Observed proof bytes by case | Distinct reads / committed writes |
-
 | --- | --- | --- | --- |
-
 | Manual-retry User baseline | 3 / 1 | 10519 | 29 / 20 |
-
 | Wide prefix, User peers/last and System, Running/Suspended | 18 / 6 | 10852/11204/8156/8508/7602/7955 | User 23/16 or 29/20; System 21/13 or 27/17 |
-
 | Wide prefix late hold, four User cases | 12 / 4 | 10852/11204/8156/8508 | 23/0 or 29/0 |
-
 | Wide Idle/Parked, User peers/last and System | 9 / 3 | 11833/9137/8581 | User 73/35; System 71/32 |
-
 | Wide Idle late hold, two User cases | 6 / 2 | 11833/9137 | 73/0 |
 
 These 48 timing/16 DB rows are sixteen distinct cases, not linear slopes or accepted uppers. DB rows own access counts; the raw proof field is not a generated production ProofSize. The standard baseline keeps default FRAME `MaxEncodedLen` storage-info mode while extras use `Measured`; neither replaces qualified whole-domain model selection. Late-hold setup deliberately corrupts host currency coverage by one unit; its zero committed writes prove rollback, not no attempted mutation. CPU ranges and repeated reads remain in the manifest, without subtraction/comparison against older Wasm or addition to overlapping finalizer fragments.
@@ -6856,19 +6807,12 @@ The four categorical public extras now refuse generation, candidate merge and mi
 `sdk2609-close-domain-reconciliation/qualification.json` reconciles existing whole-call families rather than selecting another microprofile. The reference active, identity and System-sovereign ceilings are each 10,000, owner slots 255, Contract Steps 12 and watches 1. Each clock index independently caps at 10,000 keys; `deadline_index_height_bound` is 14 and pages contain 32 keys. Structural ceilings do not promise Cartesian admission. The current native address-model test independently rechecks the 1024/10000-key path sets and bounds index-page addresses by 18 read/11 written pages at 10,000; these are neither whole-Close keys nor measured Weight/ProofSize.
 
 | Ordinary Close domain | Existing complete source | Exact acceptance boundary |
-
 | --- | --- | --- |
-
 | Body / class / owner slots | Current 16-case bridge; last-slot setup closes ordinary Dormant peers | Prefix Tasks are narrower; no global class/CPU/trie dominance follows |
-
 | Surviving Deadline bucket | `close_public_wide_deadline_page` plus late-hold companion | Nine-page unlink/five-page retention at index 47; not last-key repair |
-
 | Last-key repair | `close_public_wide_deadline_key` / `_late_hold`, Root/RootWide/InteriorWide/Upward, tails 1/32 | Uses remaining admitted population and configured depth/address checks, not merely four index pages; current applicable native/raw coverage still required |
-
 | Parked two clocks | `close_actor_user_parked_two_clock_both_deep` and Suspended counterpart | Shared live C32 page and split clock population; not empty-page history, all body widths or a proven joint maximum |
-
 | Parked page reclamation | Wide Idle fresh `a0..2`, last-source `a3..5`, interior `a6..8` | Both history domains have native/reference observations; active-scan/clock/population/host and complete bounds remain open |
-
 | Currency / Dormant | `close_actor_user_shared_hold`, `close_dormant_user_shared_hold`, ordinary Dormant User/System calls | Preimage/Actor pair and peer/last slot are explicit sources, not every host hold reason/order; late-hold failure is not the positive multi-hold source |
 
 A source-bound red/green witness first rejects `(count, free_count) = (1,0)` as the claimed 31-hole domain. Using only ordinary authored replacement and 31 completed/closed System peers then reaches `(1,31)` with one authored watch and the original twelve-Step wide body. Complete public User Close removes the sole page and both dense-hole mappings; native commit and outer rollback preserve custody/hold/slot/counters and restore the complete root on rollback. The generic mock still permits four watches, so authored cardinality one is explicit; this is not reference-Wasm cost or capacity qualification. No Run/clock rewrite, price port or forced detachment is used.
@@ -6878,13 +6822,9 @@ The existing raw-only `close_public_wide_idle` now preserves fresh `a0..2` and a
 `sdk2609-wide-idle-hole-history/qualification.json` binds the history-only collection on fresh benchmark Wasm `f59e1837…`, bencher0.25.0, three repeats and zero minimum duration. The previous `6c53a69f…` artifact is archived byte-identically before the 181-second build; 248 protected input/archive paths stay unchanged through collection. Production Wasm, metadata, weights and numerical ports remain unchanged. The selected range contains only `a3..5`; previous fresh points keep their original `6c53a69f…` domain, not the new producer's identity.
 
 | Complete public 31-hole source | Timing / DB rows | Distinct / repeat reads | Committed writes | Observed proof bytes |
-
 | --- | --- | --- | --- | --- |
-
 | User peers, `a3` | 3 / 1 | 104 / 117 | 97 | 14287 |
-
 | User last slot, `a4` | 3 / 1 | 104 / 115 | 97 | 11591 |
-
 | System, `a5` | 3 / 1 | 102 / 109 | 94 | 11266 |
 
 These nine timing/three DB rows qualify three categorical complete-call sources, not regression slopes, a host-wide upper or a tariff. DB rows own access counts; zero timing-mode counters do not mean no storage work. Both dense free mappings have 32 distinct read/write keys in this history, while surviving/fresh/interior/active-scan cases remain separate. Raw RefTime and ProofSize observations are not subtracted from older samples or summed with pure reclamation. SDK extras and the shared source do not enable policy pricing/admission. The shared interior source below has its own whole-call observations; active-scan applicability remains native-only, never a pure-fragment proxy.
@@ -6898,13 +6838,9 @@ Only `cfg(test)` code is added in this cohort. There is no new profile, raw coll
 `sdk2609-wide-idle-interior-profile/qualification.json` binds the existing profile extension to `a0..8`, preserving fresh `a0..2`, last-source `a3..5` and late-hold `a0..1`. `prepare_wide_idle_interior_close` and `assert_wide_idle_interior_close` are shared by native commit/outer rollback and the SDK profile, so setup and checked whole-call source cannot drift. Six focused native tests pass metadata plus 34 source/outcome/verification contexts. Only complete public signed-owner Close is recorded; signed lifecycle, peer history, body/generation/page/hole validation, snapshots and verification stay outside.
 
 | Complete public interior source | Timing / DB rows | Distinct / repeat reads | Committed writes | Observed proof bytes |
-
 | --- | --- | --- | --- | --- |
-
 | User peers, `a6` | 3 / 1 | 168 / 129 | 159 | 23958 |
-
 | User last slot, `a7` | 3 / 1 | 168 / 127 | 159 | 21924 |
-
 | System, `a8` | 3 / 1 | 166 / 121 | 156 | 21854 |
 
 One 178-second fresh build issues benchmark Wasm `285a1e67…`; archived `issued-f59e1837.wasm` matches the preceding producer byte-for-byte. Pinned bencher0.25.0 samples only `a6..8` with three repeats/zero minimum duration; 248 protected input/archive paths remain unchanged through collection. Both dense free mappings report 63 distinct read/write keys per selected source. These nine timing/three DB rows remain categorical complete-call observations, not slopes, generated RefTime/ProofSize, a host-wide upper or a tariff. Zero timing counters do not erase DB work; repeated reads are not new proof keys. No subtraction from older artifacts or addition of pure fragments is used.
@@ -6914,11 +6850,8 @@ Earlier fresh/last-source samples keep their own compiled domains. Production Wa
 `sdk2609-wide-idle-active-scan-native/qualification.json` binds two new `cfg(test)` complete signed-owner public Close witnesses across User peers/User last-slot/System. `publish_close_scan_balance_transition` mints into an unrelated non-Actor mock account, then invokes the actual typed `BalanceTransitionIngress` boundary in the same transaction. The watched sovereign balances do not change. This is native host-boundary conformance, not reference asset-hook/Executive chronology or paid readiness; no cursor, process, registration, scan membership or model price is written directly.
 
 | Native active-scan whole-Close source | Source and transition | Class/outcome contexts |
-
 | --- | --- | --- |
-
 | Interior page, source event absent/present | Actual bounded dispatch reaches cursor32/33; a second transition coalesces a newer revision. Close removes page1, repairs to 64, preserves fixed target/newer revision/carrier and 64 exact peer snapshots/owed checks. | 3 roles × 2 event states × commit/rollback = 12 |
-
 | Last registration with 31 holes | Public one-watch peers and typed transitions create rings of 1/2/3 sources. Close deletes source/reverse identity/revision/node, repairs selector links/cursor and preserves other exact Actor/source state. | 3 roles × 5 selector cases × commit/rollback = 30 |
 
 The five selector cases are singleton, two/three sources with target cursor selected, and two/three sources with another cursor. Both tests pass pre/post try-state and exact-root outer rollback; committed interior Close permits the next ordinary scan unit at 64. The final focused run passes four tests/54 contexts, including the previous twelve no-scan history contexts, with zero failures/ignores. Format, fresh workspace Clippy and scoped completion pass; benchmark compilation/routing guards pass but the stale generated-storage audit still fails. That native-only evidence introduced no profile extension, raw collection, Wasm issuance, production code/API/metadata or numerical binding changes; benchmark `285a1e67…` and older sample identities stay in their original domains. Complete scan/input/topology/population/caller uppers and independent economic backing remain open.
@@ -6926,21 +6859,13 @@ The five selector cases are singleton, two/three sources with target cursor sele
 `sdk2609-wide-idle-active-scan-profile/qualification.json` binds shared generic preparation/verification in existing `close_public_wide_idle(a0..29)`, not a new family. Old `a0..8` and fresh late-hold `a0..1` mappings stay fixed. Native caller commit/outer rollback and SDK verification use the same active-scan helpers and checks; the recorded block remains only complete public signed-owner Close. Mint/publication, bounded scan traversal, peer setup, snapshots and verifiers are outside recording.
 
 | Source/native profile range | Complete Close source | Role order |
-
 | --- | --- | --- |
-
 | `a9..11` | Active interior at cursor32, no target Pending event | User peers / User last slot / System |
-
 | `a12..14` | Active interior at cursor33, target Pending event | User peers / User last slot / System |
-
 | `a15..17` | Active last source, singleton selector | User peers / User last slot / System |
-
 | `a18..20` | Two-source selector, target cursor | User peers / User last slot / System |
-
 | `a21..23` | Two-source selector, other cursor | User peers / User last slot / System |
-
 | `a24..26` | Three-source selector, target cursor | User peers / User last slot / System |
-
 | `a27..29` | Three-source selector, other cursor | User peers / User last slot / System |
 
 The reference `TmctolAssetOps::mint` already invokes typed balance-transition ingress; the native mock does not. The generic setup mints a nonzero minimum to an unrelated non-Actor account, adds typed publication only when the revision is unchanged, then requires exactly one revision. This prevents a double event while preserving actual ledger causality; it is benchmark setup, not new runtime callback logic. Adapter source inspection does not replace reference execution of the new source.
@@ -6952,15 +6877,10 @@ That source-only cohort performed no archive/build/raw collection. Its stored be
 `sdk2609-wide-idle-active-scan-measurement/qualification.json` binds reference whole-call `a9..29`:21 distinct categorical sources,63 timing/21 DB rows with steps21/repeat3/min-duration0 under benchmark Wasm `0583f1ab…`. Actual host mint/typed ingress, source cursor32/33, fixed/newer revisions, ring1/2/3 and full peer/target guards pass. Setup and verification remain outside the unchanged complete signed-owner Close block. Rows below order each triplet User peers/User last slot/System; individual timings and all21 selectors remain in `observations.json`.
 
 | Reference active-scan complete source | Timing / DB rows | Distinct / repeat reads | Committed writes | Observed proof bytes |
-
 | --- | --- | --- | --- | --- |
-
 | Interior no-event/event, `a9..14` | 18 / 6 | 168/129; 168/127; 166/121 | 160 / 160 / 157 | 24143 / 22109 / 22043 |
-
 | Last source singleton, `a15..17` | 9 / 3 | 105/118; 105/116; 103/110 | 99 / 99 / 96 | 14462 / 11766 / 11445 |
-
 | Last source two-node target/other cursor, `a18..23` | 18 / 6 | 107/117; 107/115; 105/109 | 101 / 101 / 98 | 15150 / 12454 / 12133 |
-
 | Last source three-node target/other cursor, `a24..29` | 18 / 6 | 108/117; 108/115; 106/109 | 102 / 102 / 99 | 15684 / 13055 / 12650 |
 
 Initial fresh issue `ac5a0cbe…` built successfully but raw collection and exact `a15` refused `AlreadyExists` before Close, producing no accepted samples. The peer-choice setup repeated `prepare_max_encoded_asset_accounts`/`Assets::touch_other` for the wide target's existing accounts. Only that caller switches to ordinary asset setup; target maximum-width geometry, runtime helper and all Close/ingress checks remain unchanged. The native mock's maximum helper delegates ordinary setup, so the limitation was reference-specific; fresh affected native30 contexts and workspace Clippy pass. No error suppression, artificial reset or model-price repair is used.
@@ -6972,13 +6892,9 @@ These finite no-policy observations are neither a complete host/configured/co-re
 `sdk2609-two-clock-domain-reconciliation/qualification.json` reconciles the existing public two-clock family with current wide/one-watch/scan evidence. `prepare_at_time_parked_balance_occurrence` uses User authority, an actual preliminary StopCycle, configured Step count but a deliberately narrow predicate-free Step0, potentially thinned unprotected tails, and the host watch ceiling (mock4/reference1). It prepares Block review plus unconsumed AtTime Tick without active scanning. The both-deep profile adds31 real peers to fill each source page, so its target Close retains those pages; this does not price last/interior history reclamation or every class/slot.
 
 | Conditional authored shape | Required/excluded fields | Native or source consequence |
-
 | --- | --- | --- |
-
 | AddressEvent/Manual with ParkedBalance | Nonempty Steps; no behavior/nonce close; permitted bounded cooldown/window | Wide Idle sources have no independent temporal Tick. |
-
 | AtTime with ParkedBalance | Zero cooldown; no ScheduleWindow; nonempty Steps; no behavior/nonce close | Block review and unconsumed Tick can coexist with one-watch scan/Pending and all12 wide Steps. |
-
 | Cadenced with ParkedBalance | Forbidden even after zeroing cooldown/removing window | Typed InvalidParkedBalanceActivation; ordinary Cadenced has no Parked plan. |
 
 In `close_actor_user_parked_two_clock_both_deep`, remaining room is the minimum of effective active, identity and System-sovereign capacities after target/peers. Tick guards use rounded half-room; Block guards use actual remaining room and round independently to a one-entry tail. Both target keys are index0, with each index above64 and its last page reclaimed on complete Close. This is one co-reachable prepared population, not 10000×10000 keys or global joint maximality. Other legal Actors may own both clock keys, so this constructor's split is not a universal sum-of-lengths bound; per-clock10000/H14 ceilings remain separate from witness geometry.
@@ -6994,13 +6910,9 @@ A history-bearing temporal source must choose zero cooldown/no window before ord
 The generic hole source checks that actual31-peer creation/completion/Close preserves the exact source, Actor generation and Steps. Interior preparation retains ordinary signed deactivate/reactivate around real freed-slot occupation and authenticates the surviving shared source/full body. No configuration replacement occurs after hole history. Native mock still admits four watches, but this branch authors one from the start; reference one-watch applicability is not replaced by the mock ceiling.
 
 | Native complete temporal/history source | Pre-Close source | Checked complete transition | Class/outcome contexts |
-
 | --- | --- | --- | --- |
-
 | Last source | One registration/31 holes; actual source publication and target Pending scan | Retire source/header/free maps/revision/ring/Pending, Block review and independent Tick; preserve custody/hold/slots/counters | 3 roles × commit/rollback = 6 |
-
 | Interior before target scan | 65 registrations/63 holes, cursor32, no target event | Remove page1/repair cursor64, retain newer revision/carrier/64 peers and their owed checks, retire independent Tick | 3 roles × commit/rollback = 6 |
-
 | Interior after target scan | Same history, cursor33 and target Pending | Same reclamation/repair and target event removal; peer obligations preserved | 3 roles × commit/rollback = 6 |
 
 All18 native complete signed-owner contexts pass with pre/post try-state and exact-root caller rollback. Restored header/plan and both handles compare to the actual Close source after committed scan work. The first corrected fixture captured an earlier unacknowledged plan and wrongly expected revision0 after rollback; moving only that observer after actual dispatch preserves revision1 instead of resetting or rebinding committed progress. No consensus code or causal chronology was changed to make the check pass.
@@ -7010,13 +6922,9 @@ Final validation passes five focused tests:18 new native contexts,54 old SDK ver
 `sdk2609-temporal-history-profile/qualification.json` binds the existing profile extension to `a0..38`, preserving all prior `a0..29` and fresh late-hold `a0..1`. `prepare_temporal_wide_history_close` and `assert_wide_idle_close_checks` are shared by native commit/outer rollback and the SDK profile; the singleton's actual target scan is now part of their preparation, before every caller snapshot. Shared guards retain the legal full-width conditional header/body, one watch, historical holes, source/peer obligations and unique independent Tick. Only complete public signed-owner Close is recorded; creation/history/ledger/publication/scan, captures and verification remain outside.
 
 | New source/native selector | Temporal complete Close source | Role order |
-
 | --- | --- | --- |
-
 | `a30..32` | Last31-hole source, active cursor1/target Pending, Block review and unconsumed Tick | User peers / User last slot / System |
-
 | `a33..35` | Interior63-hole source, cursor32/no target event, newer coalesced revision and 64 peers, both clocks | User peers / User last slot / System |
-
 | `a36..38` | Same interior history, cursor33/target Pending, both clocks | User peers / User last slot / System |
 
 Metadata red rejects actual `a0..29` against expected `a0..38`; final focused validation passes five tests/100 contexts:72 SDK verification-on/off (including18 new),18 shared temporal native commit/rollback and 10 unchanged fresh/late-hold contexts, plus metadata as an assertion rather than a physical case. All zero failed/ignored. Format, fresh workspace Clippy, benchmark compilation/output guards and scoped completion pass; the stale generated-storage audit still fails.
@@ -7026,11 +6934,8 @@ No archive/build/raw collection occurs in this profile cohort. Stored benchmark0
 `sdk2609-temporal-history-measurement/qualification.json` adds finite reference evidence for exactly `a30..38` under the existing whole-call family. Benchmark0583 was copied byte-for-byte, expected-hash/cmp checked and chmod0444 before the fresh182s build; issued335f5aed then completed nine sources/27 timing/nine DB points. Guarded352 source/tool/Cargo/vendor/artifact paths stayed unchanged through build/collection except the expected benchmark Wasm. The actual reference host passed legal conditional header/full12-Step/one-watch, genuine31/63-hole history, single-publication/scan/Pending, Tick removal and peer/source guards without a setup correction or reset/rebinding.
 
 | Temporal source, role triplets as above | Timing / DB points | Distinct / repeat reads | Writes | Raw proof bytes |
-
 | --- | --- | --- | --- | --- |
-
 | Last31-hole target Pending, `a30..32` | 9 / 3 | 112/124;112/122;110/116 | 105/105/102 | 14181/11485/11164 |
-
 | Interior63-hole cursor32/33, `a33..38` | 18 / 6 | 175/135;175/133;173/127 | 166/166/163 | 23825/21791/21725 |
 
 Timing samples span1342511–2994913ns, retained without trimming as observations rather than a stable upper or improvement. Proof uses `Measured`; DB facts use dedicated DB rows, not the timing rows' disabled counters. Header/record/source differences forbid monotonic proof inference or timing subtraction against earlier artifacts, including apparently smaller proof despite Tick ownership. No coefficients, generated Weight, tariff, independent backing, configured/co-reachable upper or complete Executive/payment proof follow. Old `a0..29` points keep their original producers, not a current-Wasm relabel.
@@ -7040,19 +6945,12 @@ This collection changes only benchmark artifact/evidence and synchronized contex
 `sdk2609-temporal-deep-history-native/qualification.json` supplies one native legal full-body/history/two-deep-index join: `temporal_wide_close_repairs_both_deep_indices_with_history_and_rollback` covers User peers/User last-slot/System, each caller commit/outer rollback. `prepare_temporal_wide_history_close_with_delay` authors half the permitted temporal horizon before creation/history; the existing wrapper/profile keeps its maximum-horizon default. The original maximum-horizon source fails the explicit legal guard-headroom check. No Contract replacement or clock/index/cursor reset bridges that boundary.
 
 | Native source dimension | Observed join | Limit of the claim |
-
 | --- | --- | --- |
-
 | Contract/source | Full12 identical wide Steps/funding, one watch, AtTime/cooldown0/no window | Half-horizon selected before creation, not reconfiguration |
-
 | History/scan | 65 registrations/63 holes, interior page1, active cursor33/Pending/newer revision,64 peers | Only interior target-event history in this deep join |
-
 | Population | Effective admission1024;65 active source Actors leave959 room;936 guards added,1001 active before Close | One remaining active/identity/allocated-System-slot budget, not two10k maxima |
-
 | Tick index | 449 keys, actual target position0, one-entry final C32 page | Native finite geometry, not configured height14 |
-
 | Block index | 513 keys, actual target position12, one-entry final C32 page | Real interior index repair, never forced root0 |
-
 | Close/caller | Both unique keys retire; lengths448/512 and singleton tail pages removed; exact outer rollback | Pallet signed-owner call, not full Executive/payment/backing |
 
 All64 source peers retain their parked-state/custody snapshots; all936 guards additionally retain exact identity/semantic/process/bucket snapshots. Canonical heap inverses and authority pass try-state before/after. Rollback restores the entire post-guard/post-scan root, original handles/positions, acknowledged plan, historical header and Contract. The first attempt compared current population with pre-guard observer counts; those expected counters now capture completed setup. A separate test-defect correction preserves `SystemSovereignCount` because it counts allocated occupied/Vacant slots, matching `do_try_state`, rather than subtracting a System close. No production semantics changed.
@@ -7070,13 +6968,9 @@ This source/profile cohort makes no archive/build/raw or production code/ABI/met
 `sdk2609-temporal-deep-history-measurement/qualification.json` closes the shared-source-to-reference collection gap for exactly `a39..41`. Benchmark335f was archived byte-for-byte, expected-hash/cmp checked and chmod0444 before the fresh182s runtime-benchmarks build; issued5a479e64 then completed three sources/nine timing/three DB points in 100s of collection including setup. Guarded395 source/tool/Cargo/vendor/artifact paths stayed unchanged during build/collection except the expected benchmark Wasm. Actual reference full12-Step/funding/one-watch/half-horizon, genuine63-hole/cursor33/Pending, shared capacity, two key/tail retirements and peer/guard snapshot checks passed without fixture correction, reset or rebinding.
 
 | Whole-public deep source | Timing / DB points | Distinct / repeat reads | Writes | Raw proof bytes |
-
 | --- | --- | --- | --- | --- |
-
 | User peers, `a39` | 3 / 1 | 226 / 178 | 204 | 64486 |
-
 | User last slot, `a40` | 3 / 1 | 226 / 176 | 204 | 63441 |
-
 | System, `a41` | 3 / 1 | 224 / 170 | 201 | 63830 |
 
 Untrimmed measured timing spans3789441–4683493ns. `Measured` proof and dedicated DB rows remain independent of RefTime; disabled timing-row DB counters are not no-storage evidence. Actual reference key lengths/positions/guard population are checked by the source but not exported in this raw output, so native449@0/513@12,936guards or1024capacity cannot label these points. Storage info reports31 distinct DeadlineIndexPages reads/18 writes and 25 DeadlineIndexPositions reads/writes for this executed collection; these are observed address facts, not independent H14 ceilings or a global maximum.
@@ -7088,19 +6982,12 @@ This collection changes benchmark artifact/evidence and synchronized context onl
 The prefix preserves the exact target parked/custody/plan snapshot and complete65-registration/63-hole source header, with no scan active. Shared source-based scan setup then performs real publication/33 scan units/newer coalesced revision, taking64 peer observations after their committed reviews. Existing deep guard preparation uses the actual remaining budget and refreshes only local observer counters after setup. `assert_wide_idle_deep_temporal_caller` now owns complete destruction/source/guard checks and exact outer rollback for both native index geometries; it captures the full root only after all review/scan/guard prefixes.
 
 | Native root source dimension | Verified result | Boundary |
-
 | --- | --- | --- |
-
 | Class/slot/caller | User peers/User last slot/System, each commit/outer rollback | Six complete native cases |
-
 | Review prefix | 32 negative same-generation B+1 re-arms, target unchanged | One real frontier quantum per prepared block, not full Executive |
-
 | Budget | 959 remaining admission slots,948 guards,1013 active before Close | One remaining effective active/identity/allocated-System-slot budget |
-
 | Both minima | Tick449@0 and Block545@0, unique target buckets, one-entry C32 tails | Native finite geometry, not reference coordinates or H14 maximum |
-
 | Complete Close | Lengths448/544, both singleton tail pages retired;64 source peers and 948 guard snapshots preserved | Public signed-owner Pallet call, no policy/tariff/backing qualification |
-
 | Rollback | Full root, Contract, source header, acknowledged plan, handles and positions restored | Committed earlier reviews/publication/scan/guards remain outside caller rollback |
 
 Fresh seven focused tests/118 contexts pass:6 new roots,6 prior deep interiors,18 original temporal native,78 SDK on/off and 10 fresh/late-hold; metadata remains an assertion. Format, workspace all-target/all-feature Clippy, benchmark compilation/routing guards and scoped completion pass; stale generated-storage audit remains red. This cohort adds only benchmark-preparation composition and native evidence, not selectors, archive/build/raw, production code/API/prices or admission. `a0..41`/late0..1 stay unchanged. Benchmark5a479e64 and older observations keep their own producer/source domains, not current-file compiled equivalence. That native-only cohort leaves shared generic root-prefix/profile/SDK qualification and reference issuance unqualified; all complete owner/root/full-height/input/topology/population/host/caller/backing gates remain explicit.
@@ -7120,15 +7007,10 @@ Fixeda42 diagnostic Wasms3e01eb73 and 827c30b2 use benchmark-only bounded read/l
 The actual reference target is Actor269/gen2/User owner-slot254 with full AtTime Contract. At every observed boundary the host is Block38/Tick2. Root6 is the target's singleton Block key throughout, so there is no observed Block displacement. Tick315576002 is already at position1 at the first boundary; singleton Tick122 remains Actor1/gen1/System sovereign1. Its process is protocol-disabled with protocol revival authority, Idle basis and no residence, and its Contract is Cadenced/no window. Actor1 maps to the genesis-defined Fee Sink through `template/primitives/src/ecosystem.rs::actor_ids::FEE_SINK_ACTORS_ID` and `TmctolGenesisSystemActors::system_actors` in `template/runtime/src/configs/actor_config.rs`; cadence is120 ticks. The exact installation turn/disable cause is not exported, and no need to remove that authority follows.
 
 | Observed boundary | NextActorId | Block target position / minimum | Tick target position / minimum |
-
 | --- | --- | --- | --- |
-
 | After review prefix | 428 | 0 / 6 | 1 / 122 |
-
 | After publication/scan | 428 | 0 / 6 | 1 / 122 |
-
 | After Tick guards | 5259 | 0 / 6 | 1 / 122 |
-
 | After Block guards | 10090 | 0 / 6 | 1 / 122 |
 
 The diagnosis identifies a fixture premise defect, not heap corruption or global root impossibility; originala42 logs establish no independenta43/a44 outcome. `sdk2609-temporal-root-history-correction/qualification.json` now owns native/SDK correction: only the root source authors `AtTime(80)` before first creation and history, preserving the same full Contract across natural gen2 reactivation. Olda0..41/late0..1 mappings and their original producer domains remain unchanged; a39..41 keeps half-MaxTemporalDelay. Eighty is one finite workload input, not an economic constant, global bound, codec-derived coefficient or proof of reference applicability.
@@ -7138,11 +7020,8 @@ The chosen source must own a unique minimal Tick key before review prefix. Unsup
 Native seeded-Cadenced120 regression was red against the old source. Trial64 expires at the actual gen2Tick89 during the ordinary prefix; trial112 is not minimal, so neither is accepted. Accepted80 finishes32 real negative reviews at nativeBlock/Tick89 with targetTick105 still future. Initial reasoning that reused referenceBlock38/Tick2 or the initial generation's time anchor is explicitly superseded in `observations.json`; the first-row history was not a measured native timing baseline. The seeded peer retains native custody77, authority and clock membership; commit makes its key the Tick minimum, caller rollback restores the complete post-prefix root. No Actor Contract, clock, cursor or heap position is rebound after history.
 
 | Native source | Remaining room | New guards | Tick / Block keys before Close | Current tick / target tick |
-
 | --- | --- | --- | --- | --- |
-
 | No pre-existing Tick peer | 959 | 948 | 449@0 / 545@0 | 89 / 105 |
-
 | Existing Cadenced120 peer | 958 | 947 | 481@0 / 513@0 | 89 / 105 |
 
 Nine retained focused tests cover115 native caller/SDK/source contexts plus metadata:6default+6seeded complete callers,84retained+6seeded SDK verify±,10fresh/late-hold,2earlier/shared and 1expiry refusal. The shared refusal verifies bucketcount2; expiry refuses before temporal mutation while preserving target/Contract and already-committed peer reviews. Seeded positive evidence remains applicable after test-only refusal expansion and is not credited as a rerun. Current workspace all-target/all-feature Clippy, format and benchmark compilation/routing pass; the overall stale generated-storage audit still fails. Scoped completion remains supplemental, not full release acceptance.
@@ -7154,11 +7033,8 @@ No archive overwrite, Wasm issue, raw collection or production code/API/metadata
 Thef3d trace alone does not distinguish physical minimum, target inverse position and target bucket count. `sdk2609-temporal-root-initial-diagnosis/qualification.json` resolves those facts with readonly benchmark-only fields before the unchanged predicate. Fixeda42/e329a950 exports `physical_matches=false`, `inverse_matches=false`, `singleton=true`: targetActor269/gen2 has singletonTick82 atposition1, while singletonTick0 belongs to Fee SinkActor1/gen1. Its process is protocol-disabled/Protocol revival/Idle basis/no residence, ContractCadenced/no window, temporal anchorNone and deadline due at actualTick2. This is owed unanchored genesis work before prefix, not a shared target or demonstrated inverse corruption; nothing authorizes clearing that carrier.
 
 | Initial clock | Current | Target key / position / count | Minimum key / count / first member |
-
 | --- | --- | --- | --- |
-
 | Block | 6 | 6 / 2 / 1 | 4 / 31 / Actor301 gen1 |
-
 | Tick | 2 | 82 / 1 / 1 | 0 / 1 / Actor1 gen1 |
 
 Block's older31-member Manual/Parked group is expected review-prefix work, not an independent corruption finding. The existing trigger-deadline authority fixture classifies an actually unanchoredTick0, runs one ordinary `process_next_due_tick_deadline` quantum at the actual tick, then verifies identity/full Contract preserved, temporal anchor established and no pendingSignal/Run. That owner supplies a concrete correction route; the diagnostic itself performs no bootstrap. Next qualify genuine owed anchoring with the production Live/frontier/B+1 composition and place future-peer authority/custody snapshots after the committed startup transition. Keep strict finalbothroot0, per-quantum future checks and all target/history/paid-prefix/custody invariants. Do not execute arbitrary earlier actors, whitelist Fee Sink, rewrite clocks/Contract/carriers, raise the peer bound or rewind prefixes to fit the source.
@@ -7180,13 +7056,9 @@ The native-bootstrap cohort issues no Wasm or price binding. Its separate actual
 All3 requested sources,9timing and 3DB points complete under the extra/raw-only JSON contract, without generation/merge or partial failed-point acceptance. Only public Pallet Close is recorded; bootstrap, history,32paired Live Block-then-Tick/B+1 reviews, publication/scan, deep guards and readonly diagnostics are outside the measured call. Actual source guards preserve the owed Actor's identity/generation/full Contract/custody/holds/allocated slots, anchor once at actualTick2, leave Idle/noSignal/noRun and reject further due Tick work. Future-peer authority/custody follows committed startup/prefixes; both root0 and final key/tail/peer preservation checks pass. This is the benchmark caller's public Close, not full Executive/payment/current-block or reference rollback evidence.
 
 | Selector / reference role | Extrinsic time ns, min–max / n | Unique / repeated reads | Writes | Measured proof bytes |
-
 | --- | --- | --- | --- | --- |
-
 | a42 / User, retained owner peers | 3875976–4274566 / 3 | 227 / 179 | 206 | 66001 |
-
 | a43 / User, last owner slot | 3786926–4647664 / 3 | 227 / 177 | 206 | 65597 |
-
 | a44 / Mutable System | 3771770–4631530 / 3 | 225 / 171 | 203 | 65986 |
 
 The120 exported clock queries cover review-prefix, publication/scan, Tick guards and Block guards at actualBlock38/Tick2. Every query shows singleton target minima Block6@0 and Tick82@0; the Tick target remains future. There are20 distinct exported field tuples because the User variants share pre-guard target/NextActorID fields; do not invent independently distinguished pre-guard coordinates. NextActorID is exported, but key lengths, guard counts and active population are not. Native481/513/947 or449/545 cannot label these reference points. The bootstrap Actor's post-anchor identity is checked by executable guards, not a newly exported per-peer dump; the previous e329 record owns the actual Actor1 genesis diagnosis.
@@ -7214,13 +7086,9 @@ No Wasm issue or raw cost occurs in that native profile cohort. Its separate act
 All3 requested sources/9timing/3DB points complete without generation/merge or partial acceptance. Actual compiled guards establish creation-armed peers without extra Manual Cycles, targetpage1/slot31 and full SCALE Contract equality,65registrations/63holes before public Close,64/32 afterward, removed page1/repaired0↔2 links, reciprocal outside holes,64 peers and fixture custody/holds/slots/counters/destruction. Only signed-owner Pallet Close is recorded, not setup/verification, SignedExtra/Executive/payment, complete block or reference caller rollback. Slot31 is non-temporal and not a root/deep/active-scan join; structural branch counts remain source-derived, not a runtime measurement counter.
 
 | Selector / reference role | Extrinsic time ns, min–max / n | Unique / repeated reads | Writes | Measured proof bytes |
-
 | --- | --- | --- | --- | --- |
-
 | a45 / User, retained owner peers | 1936172–2164975 / 3 | 169 / 128 | 157 | 24582 |
-
 | a46 / User, last owner slot | 1883650–1901529 / 3 | 169 / 126 | 157 | 22548 |
-
 | a47 / Mutable System | 1749064–1848100 / 3 | 167 / 120 | 154 | 22478 |
 
 The CLI storage summary again reports63reads/63writes per free-position/index table, not a per-coordinate address list or physical trie maximum. JSON omits the key-address field entirely: treating missing `.keys | length` as0 does not prove an empty known set. Earlier sealed raws retain their exact timing/I/O/proof observations; the current interpretation is non-export, not zero addresses. No position/header/guard geometry is newly logged here, so actual source legality rests on executed assertions rather than native labels. Storage-root times stay separate; ns→RefTime1000 is only unit conversion. Do not subtract other producers, sum overlapping complete calls/fragments or promote the largest finite point to a coefficient/upper.
@@ -7238,11 +7106,8 @@ The following cohort qualifies one native pre-history following-birth boundary t
 `sdk2609-slot31-birth-boundary/qualification.json` qualifies one User source without deep guards or new selectors. `scheduler.rs::plan_actor_publication` gives each new Idle Parked generation a review at its birth block+1. The opt-in constructor checks that target review equals the actual current block's successor, advances only that prepared FRAME successor before following64 public births and verifies target peer state/full Contract/review/trigger handles unchanged. Every new peer's ordinary review is strictly later than the target, whose bucket is singleton before final63-hole history. Existing0..47/late0..1 wrappers keep the opt-in false. No stored deadline, scheduler-clock carrier, authority, source or index is rewritten; no extra Actor execution clears a shared bucket.
 
 | Native source chronology | Genesis anchor tick | Final Block | Authored target due tick | Review bucket before Close | Key result |
-
 | --- | --- | --- | --- | --- | --- |
-
 | Original same-block births | 26 | 57 | 105 | 33 | Block retained32; Tick removed |
-
 | Checked successor before following births | 27 | 58 | 105 | 1 | Both keys removed |
 
 This is a matched semantic chronology witness, not a timing/optimization comparison. Fixed80, the same naturally reactivated full Contract and 32 ordinary paired Live Block-then-Tick/B+1 reviews remain unchanged. Genuine genesis anchors once in the first existing quantum; actual future ticks are checked, with no unsupported seed-timing inference. First scan epoch still separates63/noPending/cursor repair from 64/Pending/noRepair. All4 opt-in complete signed-Pallet Close/outer-rollback cases pass exact dense32 successor/inverse/page links,64 refreshed peers, scan/newer-revision authority and fixture custody/holds/slots/counters/destruction. Genesis identity/full Contract/noSignal/noRun/native77 and the entire post-bootstrap/post-scan rollback root remain intact.
@@ -7254,19 +7119,12 @@ The subsequent shared compositor qualifies the three-role/deep/native/SDK source
 `sdk2609-slot31-deep-profile/qualification.json` qualifies shared fullwide-slot31/both-deep-root/first-epoch sources across all three roles. `prepare_wide_idle_root_temporal_close_with_slot` keeps the old0/Pending wrapper for 42..44 and selects the qualified pre-history birth boundary only for 31. Fixed80/natural generation/full Contract, one actual owed genesis anchor in the first paired Live Block-then-Tick/B+1 quantum,32 ordinary negative reviews and per-quantum actual future ticks remain unchanged. It does not relocate handles, clear a bucket by extra Actor execution, rewrite authority, retune time or reset progress. Existing0..47/late0..1 producers remain unchanged; the family extends to 53 only after native source/deep qualification.
 
 | New selector | Role | First captured epoch before Close |
-
 | --- | --- | --- |
-
 | 48 | User retained-owner peers | Cursor63; no Pending; page-cursor repair |
-
 | 49 | User last owner slot | Cursor63; no Pending; page-cursor repair |
-
 | 50 | Mutable System | Cursor63; no Pending; page-cursor repair |
-
 | 51 | User retained-owner peers | Cursor64; captured-epoch Pending; no page-cursor repair |
-
 | 52 | User last owner slot | Cursor64; captured-epoch Pending; no page-cursor repair |
-
 | 53 | Mutable System | Cursor64; captured-epoch Pending; no page-cursor repair |
 
 All six share singleton target buckets at both root0 positions and complete key removal. The shared scan owner derives frontier from actual registration position, not slot0's32/33. It requires no older target Pending before first publication and exact captured-epoch event revision after scan plus one coalesced newer revision. Initial native failure63!=33 exposed a stale slot0-only deep-setup assertion. The correction preserves the entire captured source revision and exact target Pending across guard construction instead of asserting literal33/Some. This is benchmark setup correction, not consensus mutation, discarded events, re-acknowledgment or an extra transaction. The failed attempt contributes no accepted case.
@@ -7282,19 +7140,12 @@ The source cohort issued no Wasm/raw cost; its2d122ab2 predecessor owns old0..47
 `sdk2609-slot31-deep-measurement/qualification.json` closes the finite actual-reference48..53 gate. Expected2d122ab2 hash, existing0444 archive and byte equality were checked before the fresh174-second benchmark build. New Wasm SHA-256 is `2f723949b2975e418aa36cd69683fc32c8b11cf63111298be982241e042a1a00`,6,644,776 bytes; its issued copy is0444 and independently hash/cmp-verified. The canonical extra/raw-only command uses low48/high53/steps6/repeat3/min-duration0 and records all six coordinates in 190 seconds:18 timing/6 DB rows, no partial acceptance, generated Weight, candidate merge or production binding. Total command time is365 seconds; this is not a comparison with 2d or9baa.
 
 | Selector | Execution ns, three samples | Unique/repeat reads | Writes | Proof bytes |
-
 | --- | --- | --- | --- | --- |
-
 | 48 | 3634879, 3661489, 3828692 | 227/179 | 206 | 66006 |
-
 | 49 | 4307183, 4649480, 3820311 | 227/177 | 206 | 65602 |
-
 | 50 | 3693966, 3799498, 3840565 | 225/171 | 203 | 65991 |
-
 | 51 | 3746906, 3933106, 3843568 | 227/179 | 205 | 66006 |
-
 | 52 | 3980879, 3781408, 5178885 | 227/177 | 205 | 65602 |
-
 | 53 | 3767929, 3765904, 4140049 | 225/171 | 202 | 65991 |
 
 All repeat-write counts are zero. Separate storage-root timings remain in the manifest and are not added as another execution owner. Raw rows expose eight component/numeric fields and omit a key-address field; absence is not an empty known key set. CLI aggregate storage summaries report DeadlineIndexPages30 reads/18 writes, positions27/27 and both dense-hole maps63/63 with metadata max_values310000. These are neither per-coordinate address lists nor maximal physical tries, and repeated reads are not automatically distinct keys. Samples, unit conversion and byte widths establish no generated RefTime/ProofSize coefficient.
@@ -7310,11 +7161,8 @@ Before knowledge sync, the bounded636-input guard finds exactly one execution de
 The new cfg(test) caller witness uses one User/fullwide-slot31/AtTime80 source with the qualified pre-history birth boundary, legitimate Cadenced120 genesis and 32 paired Live Block-then-Tick/B+1 reviews. First publication/capture1 scans64 member units to create target Pending1/ack1; publication2 coalesces,64 more actual member units finish end128 and one real worker unit returns `HandedOff(2)`. Captured2/start0/end128 and the same source ring/node/Pending1/ack1 are checked. Epoch2 then reaches63 or64; publication3 coalesces without changing that fixed target. No direct completion helper, cursor/event writes, source reset, extra Actor execution, Contract rewrite or time retune is used.
 
 | Native epoch2 frontier | Captured/newest revision | Retained Pending revision | Registration acknowledgment | Close frontier |
-
 | --- | --- | --- | --- | --- |
-
 | 63, target unvisited | 2/3 | 1, complete original event | 1 | 64, page-cursor repair |
-
 | 64, target visited | 2/3 | 1, complete original event | 2 | 64, no page-cursor repair |
 
 Both rows pass signed-Pallet Close commit and outer rollback: one new test/four cases. Pre-Close full try-state admits the coalesced state. Exact SCALE Contract/review/trigger handles, future target due105, Block58/genesis anchor27, both singleton root0 keys/deletion, dense32 non-tail successor/inverses/page1 unlink/0↔2 links,64 peer states, captured source/newer revision, holds/custody/owner slots/counters/destruction and genesis identity/full Contract/noSignal/noRun/native77 remain checked. Peer and caller snapshots follow all committed bootstrap/review/publication/member/handoff/ack prefixes; rollback never restores pre-handoff handles. Actual current tick is checked below105, not separately printed as a numeric sample.
@@ -7336,13 +7184,9 @@ Five focused tests cover28 native/caller contexts plus structural metadata: new 
 `sdk2609-slot31-carry-profile/qualification.json` qualifies SDK/profile exposure of the unchanged native carry63 builder. Metadata first fails53vs56, then the existing extra/raw-only categorical `close_public_wide_idle` family expands to 0..56. Original0..53/late0..1 mappings and measured boundary remain unchanged. New54..56 alone select old-Pending/cursor63/page-repair in User retained-owner peers/User last-slot/Mutable System order. No carry64 coordinate or physical bridge is added. This changes benchmark components, not production runtime/client API metadata.
 
 | Selector | Role | Authored source before Close |
-
 | --- | --- | --- |
-
 | 54 | User retained-owner peers | Captured2/newest3; old Pending1; ack1; cursor63 |
-
 | 55 | User last owner slot | Captured2/newest3; old Pending1; ack1; cursor63 |
-
 | 56 | Mutable System | Captured2/newest3; old Pending1; ack1; cursor63 |
 
 Six new generated FRAME SDK verify± executions use the default empty-genesis mock, distinct from parent six genuine-genesis native caller cases. The original builders,128-member/one-worker-HandedOff history, root/guard budget, full authored80 Contract and cleanup code do not change, so native source proof is reused without rerun credit. Post-Close SDK assertions require source header64 live/32 holes/next-index128, fixed captured scan/newer revision and cursor64; all64 remaining Pending events reference the same source/live generation and captured−1 revision, with acknowledgment offsets split32/32. Both verification modes also check heads/active counts, no Run, clock-tail shape and full try-state. This does not prove actual reference-host or full Executive/payment/budget/rollback behavior.
@@ -7354,13 +7198,9 @@ That SDK cohort changed only profile dispatch/component limit, cfg checks and kn
 `sdk2609-slot31-carry-measurement/qualification.json` closes the all-three actual-reference54..56 gate. Expected2f hash, existing0444 archive and byte equality were verified before a fresh187-second build. New benchmark Wasm SHA-256 is `d40a05346d9d7a3b113052b152bd371bfb4c1b56173a543205576298e35ded2c`,6,645,791 bytes; its issued copy is0444 and independently hash/cmp-verified. The unchanged canonical extra/raw-only command selects only 54..56/steps3/repeat3/min-duration0. It records all three sources,9 timing/3 DB rows in 99 seconds; total command time285.8 seconds. No partial acceptance, generated Weight, candidate merge or production binding occurs, and this is not a timing comparison with 2f.
 
 | Selector | Execution ns, three samples | Unique/repeat reads | Writes | Proof bytes |
-
 | --- | --- | --- | --- | --- |
-
 | 54 | 3891131, 4820105, 3727979 | 227/179 | 206 | 66006 |
-
 | 55 | 3617628, 3599958, 3853626 | 227/177 | 206 | 65602 |
-
 | 56 | 3893994, 4081941, 3869200 | 225/171 | 203 | 65991 |
 
 All repeat-write counts are zero; separate storage-root samples remain in the manifest and are not automatically another execution owner. Raw rows expose eight numeric/component fields and omit a key-address field: absence is not a known empty set. CLI aggregate storage reports DeadlineIndexPages30 reads/18 writes, positions27/27 and each dense-hole map63/63 with metadata max_values310000. PendingDependencyEvents/Reviews each report0 reads/1 write, and DependencyRevisions1/1. These summaries do not identify every per-coordinate physical address or prove maximal namespace/trie/PoV containment. Equal observed proof sizes or encoded widths provide no coefficient or cross-artifact resource bridge.
@@ -7406,17 +7246,11 @@ The supplied-certificate Active installer now additionally checks full policy Cl
 Focused green passes; `run:run-1791970523681` passes 21 policy and 80 financial-wait cases in each feature context plus workspace all-target/all-feature Clippy. Existing caller rollback was not disproved. This changes caller prevalidation, not public policy enablement or qualified physical/Creation costs.
 
 | Required reference resource owner | Fail-closed port or source owner | Retained selected evidence | Unclosed reference contract |
-
 | --- | --- | --- | --- |
-
 | Outer policy Service inspection | Step provider: `maximum_behavior_service_inspection_weight` | Cold policy context, ordinary and wide-header probes; native refusal-before-read. | Complete caller/host union and configured-domain admission upper; bounded Pipeline visits back its fee. |
-
 | Policy-bearing Step control | Step provider: `maximum_behavior_control_weight` / `actual_behavior_control_weight` | Opening/Running StopCycle and Transfer, full-header progression/completion/Close, corrected Running predicate and joined liquidity failure/recovery/later Deadline/exhaustion. | Remaining branch/domain bounds, distinct complete control/effect pricing, maximum/actual containment and backing. |
-
 | Policy-bearing zero-Step control | Step provider: `maximum_behavior_zero_step_control_weight` / `actual_behavior_zero_step_control_weight` | Intrinsic control plus joined terminal/publication collections; family-relative full headers and native late settlement/repair. | Remaining policy/state/topology union, reference maximum/actual pricing and settlement; no Action fee. |
-
 | Optional policy destruction | Admission provider: `behavior_close_additional_weight` | Shared additional-only native key/rollback witness; loaded finalizer, joined zero-Step/StopCycle/Transfer/retry-exhausted Close and public Close geometry. | Complete caller/lifecycle/hold/refusal union and Creation backing; no overlapping charge. |
-
 | Lifecycle certificate and installation | Admission provider: `current`; `ensure_current_contract_admission` and public validation | Installed-source/resource collection; native certificate authentication and dimension-wise containment. | Applicable public installation/reconfiguration bounds and tariffs, independent cleanup backing. |
 
 The resource-provider contracts live in the package embedding guide and `adapters.rs`; these rows identify the still-unqualified reference composition, not new protocol semantics. `RuntimeStepControlWeight` implements only the no-policy maximum/actual methods, leaving the five ordinary policy inspection/control methods at their default `None`. `RuntimeAdmissionCertificateAuthority` implements `current`, not the additional policy Close port. The public `validate_close_when` refusal remains independent of those six missing prices. AwaitFunding's configured zero-Step Service upper is a separate financial gate, not another Close-only owner. Retained collections below are source/Wasm-specific witnesses, not a proof that each configured domain is exhausted.
@@ -7424,19 +7258,12 @@ The resource-provider contracts live in the package embedding guide and `adapter
 `sdk2609-policy-independent-fee-backing/qualification.json` binds the source-level economic-owner review against specification §§4.4 and 8. No fee is stored future block capacity or a per-Actor escrow; escrow absence is not a defect. System exemption removes Actors fees, not physical admission. Ordinary transaction payment and Task-native mechanism fees remain separate.
 
 | Obligation | Executable/configuration owner | Retained falsifier | Remaining qualification |
-
 | --- | --- | --- | --- |
-
 | Creation: nonrefundable process admission and eventual complete destruction | `lib.rs::charge_creation_fee`; runtime `ActorCreationFee = 2 * ExistentialDeposit`; lifecycle certificate/Close admission | `creation_payment_survives_activation_replacement_and_unfunded_removal`; creation-collector rollback | Fixed fee is not an independently qualified lifetime-cleanup upper; replacement/activation, complete optional state and host costs must fit without later Pipeline or refundable-hold funding |
-
 | Trigger: useful `false -> true` occurrence, with dedicated wait work only where qualified | `trigger_fee_for_weight/head`, `commit_canonical_trigger_occurrence_with_authority`, ledger-only `TmctolFeeCollector` | `manual_trigger_collection_failure_rolls_back_readiness_and_fee_movement`; repeated/busy Manual and AddressEvent cases | Complete family/source/residence/producer/refusal bounds; future payment cannot back an unpaid occurrence's wait |
-
 | Pipeline: one complete reachable control envelope, no final destruction or Task effect | `derive_pipeline_machine_envelope`, stored header, `collect_pipeline_fee` | `user_pipeline_machine_envelope_prices_control_retries_without_destruction`; reachable StopCycle and zero-Step models | Single conversion, shared retry budget and checked arithmetic pass; phase-disjoint Opening/retry/completion composition is not established |
-
 | Action: each invocation's valid actual effect fee | `maximum_current_action_fee`, scheduler actual containment, `collect_user_step_fee` | `action_collection_revalidates_protected_floor_after_auxiliary_native_debit`; invoked-failure and collector rollback | Complete Task/class/account/failure maxima and collection/suffix coverage; local fee reservation is not a refundable state hold |
-
 | Refundable retained-state capacity | `derive_actor_state_hold_with_authority`, `apply_actor_state_hold`; reference base/per-byte hold | Active Run/temporal capacity and reconfiguration/Close hold-release tests | Hold geometry and solvency cannot pay work or prove Creation sufficiency; custody remains outside the hold |
-
 | Current-block physical capacity and optional wait backing | `ensure_current_contract_admission`, lifecycle/control/effect admission; `secure_at_time_installation_backing` | Dimension-wise lifecycle and actual guards; prepared wait-entry/recovery/expiry models | Certificate containment is not a tariff; AwaitFunding ports, finite producer/episode backing and `FinancialWaitBacking = ()` remain separately gated |
 
 At the review source point, the producer checked-summed `WeightToFee(control + policy inspection + common Service)` for each counted attempt into a Balance. With existing `TestWeightToFee` returning 100, the two-Transfer/four-attempt test passed with 400, while a nonzero complete aggregate converts once to 100. These are mock units, not candidate tariffs. The source and former passing assertion exposed an implementation/test mismatch with §8.4; neither linear reference conversion nor raw timing could ratify it.
@@ -7468,15 +7295,10 @@ The live compiler caller audit finds no per-Service reprice: `ensure_current_con
 `sdk2609-policy-pipeline-compiler-caller/qualification.json` retains the source map and native/routing domain. Collection for the preceding benchmark signature succeeded for automatic/exact-slot Mutable creation and both User installation cells on benchmark Wasm `dac66dc5931d8a6a65b7c906454b6d0f8e75e99ed45210a29fb55f4d248d9bfb`. Historical `a0546caa…` was archived byte-for-byte before rebuilding. Each command pins one categorical coordinate yet returns six timing and two database rows: four unique cells, 24 timing/8 DB observations, not eight independent coordinates. Exact source/tool/fresh-artifact checks surround reuse; `sdk2609-policy-pipeline-compiler-measurement/qualification.json` owns identities and raw receipts.
 
 | Selected full caller | Raw extrinsic time, ns | Raw PoV bytes | Unique reads/writes |
-
 | --- | --- | --- | --- |
-
 | Automatic creation | 753810–787962 | 5984 | 32/22 |
-
 | Exact-slot creation | 735161–950206 | 5984 | 32/22 |
-
 | User activation | 693535–792712 | 4863 | 26/17 |
-
 | Idle-source replacement | 777207–1584375 | 5141 | 22/15 |
 
 FRAME records `extrinsic_time` in ns and `proof_size` as the recording's PoV difference; database rows separately expose repeated accesses. Its later storage-root timing is separate, not subtracted from or added to this table. Raw proof fields are observations, not metadata-estimated/generated proof coefficients. The same-Wasm replacement sample has substantial spread; no timing ranking, universal maximum or portable RefTime bound follows. Successful recorded calls establish only these reference source cells. Other Task/order/header/source classes, funding-heavy replacement, financial renewal, nested/Executive callers and independent backing remain open; full-caller results must not be added as Pipeline Control tariffs.
@@ -7484,15 +7306,10 @@ FRAME records `extrinsic_time` in ns and `proof_size` as the recording's PoV dif
 Production Weight, production Wasm and client metadata identities are unchanged. The new artifact is benchmark-only, and neither raw collection nor fresh compilation repairs the known generated-storage-name audit or explains the earlier compiler/artifact discrepancy. The dispatch review resolves installed `SubstrateWeight<Runtime>` plus the actual `RocksDbWeight` binding: 25000000 ps/read and 100000000 ps/write. `create_user_actor`, exact-slot creation and activation use their respective generated method directly; `update_contract` additionally declares `close_actor` through `close_dispatch_weight_upper`. Generated intercepts or historical measured-proof comments are not these complete declarations. Native `actor_caller_dispatch_owners_match_reference_bindings` checks all four call weights, DB binding, Normal/PaysYes class and zero RuntimeCall extension weight without dispatching a fabricated source.
 
 | Caller | Retained call RefTime, ps | Same-coordinate configured-DB projection max, ps | Declared ProofSize / raw PoV, B |
-
 | --- | --- | --- | --- |
-
 | Auto creation | 7571447000 | 3787962000 | 81886 / 5984 |
-
 | Exact-slot creation | 7575428000 | 3950206000 | 81886 / 5984 |
-
 | User activation | 6509078000 | 3142712000 | 81886 / 4863 |
-
 | Idle replacement | 21338318000 | 3634375000 | 242140 / 5141 |
 
 The projection is derived accounting, not another observation or accepted Weight: raw ns × 1000 plus configured DB charges for the fixed unique read/write counts in each coordinate. Repeat accesses are not additional DB charges; proof uses raw PoV directly. No unrelated caller/Task/destruction timing or proof fragments are joined/subtracted. These samples give no numerical falsifier of the complete retained declarations in either dimension, but cannot renew stale generated provenance, prove maxima, authorize reclaiming apparent budget or price a Pipeline. `sdk2609-policy-caller-envelope-review/comparison.json` preserves exact checked source expressions and classification.
@@ -7504,11 +7321,8 @@ The traversal counterexample is concrete: the reference has 12 choices and `G−
 The two retry-two cells now pass on fresh benchmark Wasm `f9369fe2de9654372b761157ff964f10045efccb46305c4dddd74aded8f2f263`, after byte-exact archival of dac66dc5. Each fixes one `(c,r)` coordinate yet emits 12 timing/four DB rows: two unique cells, 24 timing/eight DB observations. The extra component changes observed multiplicity; CLI steps/repeat alone do not count unique sources. Frozen source/tool/artifact checks surround reuse. `sdk2609-policy-traversal-caller-measurement/qualification.json` owns the finite receipts and unchanged-input proof, not release acceptance.
 
 | Retry-two caller | Raw execution, ns | Raw PoV, B | Reads / repeats | Writes / repeats |
-
 | --- | --- | --- | --- | --- |
-
 | User activation | 693326–847677 | 4863 | 26 / 36 | 17 / 0 |
-
 | Idle replacement | 760025–924364 | 5141 | 22 / 62 | 15 / 0 |
 
 These end-to-end observations do not isolate greedy cost or compare timing with historical r0/artifacts. All samples and spread remain retained; separate storage-root time is neither added nor subtracted. At unchanged configured DB rates, the same-coordinate accounting projection maxima are 3197677000 ps and 2974364000 ps, below complete retained call declarations 6509078000 ps and 21338318000 ps; observed proof also gives no selected numeric falsifier. This derived probe is not actual/admitted Weight, a maximum, spare budget or tariff evidence. Other maximum-payload signed callers, sort/Task ordering, live-Run/financial/failure domains and independent fee backing remain separate gates. No production coefficient, tariff, admission, Wasm or metadata binding is promoted.
@@ -7540,21 +7354,13 @@ Source-level composition review does not establish a numerical policy Control bo
 The no-policy zero-Step fallback also names the System-only `scheduler_inner_zero_step_complete`; its benchmark explicitly excludes User Pipeline collection and holds, which have a separate User profile. A conservative cross-class bound needs explicit coverage, not inference from the method name. Likewise, snapshot and candidate-publication measurements cannot be added on top of `zero_step_policy_control`: that intrinsic body already loads the policy source and commits its reduced candidate. Task/destruction joins, observed proof bytes and differences between independent timing samples supply no missing effects-free coefficient.
 
 | Physical fragment | Executable owner | Composition boundary |
-
 | --- | --- | --- |
-
 | Outer discovery/inspection | `service_canonical_round_head_inner`, current-Step probe and cold policy loader | Separate from inner execution; existing cold components exclude complete caller/price guards |
-
 | Inner source authentication/preparation | `authenticate_zero_step_service_source`; `load_effectful_step_source` / `prepare_effectful_step_control` | Semantic/admission/body checks and policy-bearing carrier work need applicable owners |
-
 | Task effects | `execute_prepared_task`; `task_*` profiles | Effect port owns prepared invocation; task resolution/preparation and NotInvoked work still need Control coverage |
-
 | Policy control/reduction | `execute_zero_step_control` / `execute_effectful_step_control`, candidate commit | Intrinsic joins already include snapshot/reduction/publication components; do not add them again |
-
 | Residence and cursor changes | `publish_idle_cycle_completion`, `advance_service_head`, Deadline transfer/retirement | Whole inner joins include these calls; `service_round_admit_eligible` measures the same advance, not another physical operation |
-
 | Final destruction | Consumed/loaded finalizer and Service retirement | Separately admitted and Creation-backed; a terminal join is not a Pipeline tariff |
-
 | Price selection, evidence and fee suffix | Maximum/actual provider calls, dimension checks, `step_simulation_evidence`, collection/receipts | Native guards prove behavior; omitted facade work still needs physical coverage; monetary Action payment is not Control work ownership |
 
 The remaining-owner decision selects `AdmissionCertificateAuthorityProvider::behavior_close_additional_weight`, economically Creation-owned, as the next safely preparable boundary. Its contract excludes ordinary cleanup. However, `contract_optional_cleanup(c=1)` calls `remove_loaded_contract_geometry`: that helper first reads policy, then removes the ordinary head, conditionally removes policy/monitor, optionally removes financial state and finally removes ordinary tails. The existing native category/verification test passes all eight contexts and asserts head/tails gone. Even the policy-only selector is therefore a loaded-geometry join, not the additional policy price. Neither old c0/c1 timing differences nor their proof bytes isolate that price.
@@ -7566,45 +7372,27 @@ Existing admission may conservatively retain overlapping allowances, but that is
 Zero-Step qualification has three distinct evidence classes: source/Wasm-bound physical observations, native semantic/rollback witnesses and release acceptance. A component collection closes only its declared observation domain. It neither qualifies all configured inputs nor authorizes reference prices. All local evidence paths below are under `template/target`; each retained manifest owns full identities, commands, raw files and validation receipts. Observation identity remains permanent; applicability to a later artifact is separate.
 
 | Zero-Step physical owner | Retained evidence owner | Artifact and finite scope | Missing acceptance or overlap |
-
 | --- | --- | --- | --- |
-
 | Caller semantic/admission/full-Contract authentication | `sdk2609-policy-zero-step-source-authentication/measurement.qualification.json` | `6c1b7e2d…`; eight wide-false full-header class/family sources | Historical artifact; complete wrapper already includes this prelude |
-
 | Shape/policy load, Opening/rearm/payment, reduction and candidate commit | `sdk2609-policy-zero-step-control/measurement.qualification.json`; `sdk2609-policy-zero-step-class-sources/measurement.qualification.json` | Earlier wide-policy collection; `c276dd3f…` adds 96 selected P1/P2/P3 commit/rollback coordinates | Omits preflight price qualification and final residence/settlement; includes policy snapshot/publication work |
-
 | Semantic publication and User detector-hold reconciliation | `sdk2609-policy-zero-step-semantic-publication/measurement.qualification.json` | `3ca5db25…`; eight genuine post-control sources | Writer local transaction, no enclosing attempt transaction; excludes placement/stamp |
-
 | Read-only Idle placement preparation | `sdk2609-policy-residual-placement-control/measurement.qualification.json` | `dfc38220…`; eight post-control/publication sources | One process read; wrapper transaction guard and physical transfer excluded |
-
 | Window destination planning and physical transfer | `sdk2609-window-placement-candidate/` manifests | Existing new-key/singleton/peers and append/vacancy observations | Already includes Service unlink; exact policy caller/domain dominance remains unproved |
-
 | Disabled unlink/publication or successor stamp | `sdk2609-policy-placement-finish/measurement.qualification.json`; `sdk2609-policy-zero-step-finish-topology/measurement.qualification.json` | `2d10b660…` three-member; `a0546caa…` adds 32 singleton/pair coordinates | Explicit caller transaction and prepared phase; no general population/caller maximum |
-
 | Complete-Contract policy-context compilation | `sdk2609-policy-contract-context/measurement.qualification.json` | `df62d10a…`; 24 zero-Step class/family/policy coordinates | One pure invocation, no storage/proof; repeated preflight calls and nonempty hashing are not priced |
-
 | Consumed destruction and terminal joins | `sdk2609-policy-loaded-finalizer/`, `sdk2609-policy-zero-step-terminal/` manifests | Earlier source-bound cleanup and joined control/terminal observations | Separate Creation-backed owner; terminal join cannot become an extra Pipeline tariff |
-
 | Complete nonterminal publication join | `sdk2609-policy-zero-step-publication/measurement.qualification.json` | Earlier intrinsic-control plus publisher/placement join | Includes multiple rows above; never add it again or subtract independent timings |
 
 The singleton/pair finishing collection matched its listed inputs at issuance; the subsequent generic Pipeline producer corrections change `lib.rs`. Its observations retain their original artifact scope, not current-source authority. Neither bounded hash list is a full-tree release attestation. Earlier observations retain their original finite artifact authority; current helper/source similarity does not establish a same-Wasm comparison or complete-current-wrapper bound. No cross-artifact timing ranking, additive measured-proof coefficient or successful reference admission is asserted. The current benchmark Wasm is not a production Wasm, and a changed measurement graph requires renewed identities rather than relabeling old samples.
 
 | Native obligation | Executable witness | Proves, not prices |
-
 | --- | --- | --- |
-
 | Caller source refusal/repair | `behavior_runtime_zero_step_source_authentication_is_read_only` | Seven supplied-argument mismatch classes, exact roots and same-readiness completion |
-
 | Host-only maximum/actual settlement | `behavior_runtime_zero_step_uses_policy_pipeline_price_and_atomic_actual_settlement` | Twenty User sources, sixteen refusals; host excess cannot borrow window reserve; one eventual Pipeline and no Action |
-
 | Semantic phase and enclosing rollback | `zero_step_semantic_publication_preserves_phase_and_outer_rollback` | Independent one-key oracle, eight phase/outer rollbacks and four late User-hold refusals |
-
 | Destination preparation and finishing | `zero_step_idle_placement_parts_preserve_destinations_and_rollback`, `idle_placement_park_preparation_and_finish_preserve_successor` | Read-only planning, borrowed Park data, fresh successor stamp, exact phase/outer rollback |
-
 | Whole placement refusal and prefix preservation | `passive_window_placement_refusal_restores_paid_source_and_committed_prefix`, `effectful_placement_rollback_preserves_namespace_cause_and_committed_prefix` | Zero/nonzero-Step, User/System, window and Park/namespace behavior; no compensation or duplicate payment |
-
 | Contract-side compiler parity/refusal/body domain | `contract_behavior_context_matches_installed_policy_without_prices` | Sixteen installed-policy contexts, eight absent-policy sources, 64 malformed refusals and four pure zero/full-body inputs; no stored corruption or physical maximum |
-
 | Geometry optional authentication | `behavior_runtime_geometry_policy_authentication_preserves_source_and_prefix` | Six sources, four paid prefixes, supplied-header/missing-record refusals and rollback; exact0/2/3/4 unique keys, zero writes; no raw price or access-multiplicity bound |
 
 Zero-Step has no Task, Action fee, tail or Run. Its semantic-publication source is an intra-attempt carrier, not a separately committed on-chain prefix: outer rollback restores readiness and Pipeline payment. Cadenced control may already have rearmed its independent Trigger pointer before semantic publication. For unpaused unlatched Idle, the planner chooses Protocol Disabled without a window or the independent window-expiry Block deadline; it does not advance a retained Service head. Policy-bearing zero-Step cannot author Parked Balance.
@@ -7614,19 +7402,12 @@ Zero-Step has no Task, Action fee, tail or Run. Its semantic-publication source 
 FRAME flushes setup before recording (`frame-benchmarking::v1::on_before_start`); a prepared component image therefore does not preserve a live production attempt transaction across that boundary. The semantic writer profile includes its local transaction but no enclosing attempt; finishing includes one explicit caller commit/rollback envelope. The locked procedural parser recognizes `#[block]` only at top-level statements, not inside a transaction closure. These envelopes are explicit partial costs, not complete or nested-caller equivalence; no benchmark-only production transaction or bookkeeping bypass is justified.
 
 | Remaining zero-Step acceptance gate | Source owner | Evidence required before numerical binding |
-
 | --- | --- | --- |
-
 | Reachable complete input domain | Zero-Step specification, policy reducer, header/source constructors, Service/Deadline geometry | Partition policy modes, monitor presence, terminal precedence, window/header and singleton/pair/peer/Deadline states; show coverage or named exclusions, not a Cartesian sweep |
-
 | Successful preflight and actual lookup | `execute_zero_step_transition`, `zero_step_resource_envelope`, `close_control_weight_for_contract`, actual provider call | Real reference implementations and qualified successful full-path containment; ports still default unavailable |
-
 | Repeated context/assembly and evidence | Contract-side compiler, loaded-policy context, `step_simulation_evidence`, branch/result assembly | Applicable conservative coverage for actual invocations without repaying snapshot/publication or inventing zero CPU costs |
-
 | Complete transactional caller/terminal union | `execute_zero_step_on_service`, canonical Service, finalizer and physical window placement | Matching source/artifact/domain and independent RefTime/ProofSize bound including guards, nested calls, refusals and terminal branches |
-
 | Economic sufficiency | Creation, Trigger, Pipeline and Action owners; reference configuration | Finite independent backing and fresh-turn fit; fixed Creation fee, refundable holds and successful collection are not sufficiency proof |
-
 | Coordinated integration and release | Provider/certificate/public validation, generated Weight, production Wasm/metadata/client | Visible pre-promotion checkpoint, qualified binding, positive-policy acceptance and refreshed exact artifacts; stale generated-storage audit still fails |
 
 On a successful Close-only transition preflight, the resource-envelope and Close helpers each rebuild context from the complete Contract; the transition also derives loaded-policy context and calls the zero-Step maximum again. Those counts exclude outer Service and downstream destruction checks. After publication/Close, actual settlement subtracts window reserve, checks each host Weight dimension, adds only used placement and checks the combined reserve. An unimplemented reference success path cannot be qualified by enabling mock ports, borrowing a no-policy coefficient or counting methods. AwaitFunding receipt/recovery, resource ports and finite backing retain their separate gate.
@@ -7634,51 +7415,30 @@ On a successful Close-only transition preflight, the resource-envelope and Close
 The zero-Step reachable domain is a conditional partition, not a product of enum values. Public reference `validate_close_when` still rejects every present policy; P1–P4 below describe coherent checked-installation semantics, not currently public-admissible reference Actors. `ValidatedCloseWhen::compile` selects `CurrentOutcome` only when every clause is a singleton with threshold one; all other canonical expressions select `Accumulated`. `requires_clean_cycle` follows the presence of `CycleCleanTotal`, independently of mode. `behavior_monitor_required` requires a monitor for either accumulated tracking or clean qualification. Valid Idle monitor state has no busy clean-Cycle carrier; current-outcome clean tracking has zero counter slots, while accumulated tracking has one capped slot per planned metric.
 
 | Policy class | Required healthy monitor | Existing semantic or physical owner | Remaining distinction |
-
 | --- | --- | --- | --- |
-
 | P0 absent | None; no policy reduction | Ordinary zero-Step tests; absent compiler category | Compiler absence is not complete User/System wrapper pricing |
-
 | P1 CurrentOutcome without clean | No required monitor | `behavior_runtime_canonical_zero_step_and_clean_completion_use_policy_authority` closes User zero-Step on Completed threshold one | Surviving/terminal User/System paths now pass the zero-Step policy-class oracle; wide accumulated physical samples still do not prove dominance |
-
 | P2 CurrentOutcome with clean | Monitor with zero counters and `clean_cycle = None` | Generic clean/reducer semantics; not the dedicated nonempty clean-success fixture | Native zero-slot/no-clean-success, surviving and Completed-OR-Clean terminals now pass; physical source/control coverage remains distinct |
-
 | P3 Accumulated without clean | Capped counters; no clean carrier | Completed threshold-two branch in zero-Step actual-settlement tests | Native selected counters are not an all-shape or repeated-Cycle physical maximum |
-
 | P4 Accumulated with clean | Capped counters and absent Idle clean carrier | Wide false/late-completion zero-Step sources and component collections | Selected maximum-width sources do not establish all terminal/topology/caller bounds |
 
 `execute_zero_step_control` supplies no precondition or Action observation, `CleanCycleStep::Neutral`, and `NormalCycleCompletion::PlanEnd`. `CleanCycleCandidate::default().observe(Neutral)` has no economic success, so completion is observed but not clean. In a healthy fresh zero-Step policy episode, only `CycleCompletedTotal` can increase; other counters start at zero and remain zero. A canonical DNF can therefore become satisfied only through a singleton Completed clause at its threshold. Expressions containing other metrics remain valid even when permanently false. This is reachability, not permission to simplify authored policy or replace its exhaustive evaluation. Corrupt/upgraded/imported history is not this fresh-episode claim.
 
 | Control/terminal class | Source order and smallest existing witness | Acceptance consequence |
-
 | --- | --- | --- |
-
 | Pre-Opening terminal | `classify_actor_loaded_with_unpaid_trigger` orders window expiry, Idle nonce exhaustion and reached authored nonce; its generic failure/retry frontiers supply no healthy zero-Step cells; Service tests terminal before solvency | Outside intrinsic completion; ordinary window/nonce tests are not complete policy-bearing early-terminal prices |
-
 | Unfunded User readiness | `service_canonical_round_head_inner` chooses Close-only minimal apoptosis before Opening when no prior terminal applies | No zero-Step Cycle or Action result; preserve Creation-backed cleanup and final useful Trigger fee |
-
 | Policy and newly reached nonce both true | `execute_zero_step_control` checks satisfied policy before the post-increment nonce target | Policy wins at completion; User/System native collision witness passes, independently of already-reached pre-Opening targets |
-
 | Unsatisfied policy and newly reached nonce | Same shared transition selects authored nonce Close | Distinct terminal reason; no synthetic failed/suspended zero-Step path |
-
 | Surviving completion | Policy false and future/absent nonce target; one Pipeline payment, no Action | Only Idle/no-Run survives; later Trigger can open another complete atomic Cycle |
-
 | AwaitFunding recovery | Separate financial validation/receipt/resource/backing path | Excluded from Close-only qualification; System financial admission is rejected |
-
 | Geometry/lifecycle partition | Executable boundary or retained witness | Missing bound, not an automatic new benchmark |
-
 | --- | --- | --- |
-
 | Manual/AddressEvent, with or without legal window/cooldown | `validate_future_schedule_targets`, `validate_schedule_window`; header fixtures and native windowed/windowless settlement | Max encoded header does not prove every narrower CPU/placement branch or window-expiry precedence |
-
 | AtTime/Cadenced | Trigger validation requires zero cooldown; future-target validation forbids a window | Family-relative headers and temporal rearm/consumption are separate from non-temporal window placement |
-
 | User/System; Mutable/Immutable | Class controls Pipeline/hold work; `do_create_actor` rejects System Immutable with Manual source | Existing User/System component sources are Mutable; immutable authored nonce tests do not qualify every policy terminal/cleanup branch |
-
 | Service singleton, pair or distinct neighbors | `remove_service_member` has count-one, same-neighbor pair and distinct-neighbor branches | Selected singleton/pair/three-member observations exist on their respective artifacts; no full-ring/population/peer-proof dominance is asserted |
-
 | Deadline new key, append page or vacancy | `plan_deadline_destination` and existing placement profiles; actual key/header/slot state selects branch | Window transfer owns unlink once; proof topology and complete caller/population fit remain unproved |
-
 | User cleanup slot/hold geometry | Loaded/public finalizer fixtures distinguish owner-last and retained peers | Independent Creation-backed destruction domain; surviving Idle hold work is not cleanup sufficiency |
 
 `validate_parked_balance_activation` requires a nonempty Step plan, so zero-Step Park is impossible. `zero_step_resource_envelope`, empty-Cycle shape checks and canonical classification exclude Step effects, body/tails, retained Run, Running/Suspended and retry-cursor states; fabricated carriers do not supply missing cells. Windowless zero-Step has no Action, but still performs resource-accounted Opening/rearm/publication. Immutable authored/behavior terminals and mandatory apoptosis follow their lifecycle contracts, not owner-close authority; this does not bypass public policy admission.
@@ -7694,17 +7454,11 @@ The existing `zero_step_policy_control` owner now has native-verified P1/P2/P3 s
 The missing-class intrinsic collection is now bound by `sdk2609-policy-zero-step-class-sources/measurement.qualification.json`: fresh benchmark Wasm `c276dd3f…`, 96 unique coordinates, 864 timing/288 database rows. Twelve commands pin `q=2..7` and commit/rollback; `q=0/1` were not repeated. Before each reuse and after collection, listed source/tool inputs and the Wasm identity match. The pinned sweep repeats System Cadenced at each pair, so sampling is unequal. The preceding `df62d10a…` artifact is archived with Contract-context evidence.
 
 | Class/category | Observed proof bytes across selected class/family sources | Reads | Commit writes |
-
 | --- | --- | --- | --- |
-
 | P1 no monitor, `q=2/3` false/true | 2,074–3,197 | 4–18 | 0–10 |
-
 | P2 zero-slot clean, `q=4` false | 2,226–3,310 | 5–19 | 0–10 |
-
 | P2 zero-slot clean, `q=5` true | 2,238–3,322 | 5–19 | 0–10 |
-
 | P3 no clean, `q=6` false | 2,230–3,314 | 5–19 | 1–11 |
-
 | P3 no clean, `q=7` true | 2,246–3,330 | 5–19 | 1–11 |
 
 All rollback rows have zero committed writes but retain their executed reads/proof/CPU. Some non-rearm System/current-outcome commit rows also have zero counted writes: the intrinsic owner returns semantic state and performs no final Service publication. Native guards/economics are reused by unchanged generic input identity; the scoped completion gate is separate from the still-failing stale generated-storage audit. These are finite policy-class observations, not physical dominance of all policies/headers/topologies, complete current-wrapper or reference-price/backing acceptance. The singleton/pair finishing sources are now native-qualified separately below; their raw branch coverage remains a named gap, not an invitation to repeat these policy-class collections.
@@ -7716,15 +7470,10 @@ All 96 class/family/topology/outcome/verification contexts pass with optional pr
 The singleton/pair collection is now bound by `sdk2609-policy-zero-step-finish-topology/measurement.qualification.json` on benchmark Wasm `a0546caa…`: four pinned commit/rollback/topology commands, 32 coordinates, 288 timing/96 database rows. Exact listed source/tool inputs and the issued artifact match before reuse and afterward; the pinned sweeps repeat System Cadenced. Only `t=0/1` were collected, not historical `t=2`. The preceding `c276dd3f…` Wasm is archived with policy-class evidence.
 
 | Selected finishing topology/branch | Proof bytes | Reads | Commit writes | Rollback committed writes |
-
 | --- | --- | --- | --- | --- |
-
 | Singleton, existing Deadline successor stamp | 606 | 1 | 1 | 0 |
-
 | Singleton, Disabled unlink/publication/stamp | 714 | 5 | 3 | 0 |
-
 | Pair, existing Deadline successor stamp | 615 | 1 | 1 | 0 |
-
 | Pair, Disabled unlink/publication/stamp | 797 | 6 | 4 | 0 |
 
 These observations retain the explicit caller transaction, independent matched-depth root oracle, custody/holds/authority and phase rollback. Preparation and actual Deadline transfer are excluded; no unlink is charged twice. Unchanged input identities reuse the native/Clippy/compiler checks rather than rerun them; stale generated-storage audit remains failed. Zero committed rollback writes does not erase execution/proof work. Small-topology samples do not establish general population, complete/nested caller, successful reference price lookup or independent economic backing. No coefficient, admission or production-Wasm binding was promoted.
@@ -7732,13 +7481,9 @@ These observations retain the explicit caller transaction, independent matched-d
 `policy_source_header_geometry_is_family_bounded` checks the stored header after policy staging, not merely the constructor's name. Sixteen native zero-Step sources span User/System, four Trigger families and satisfied/unsatisfied expressions; two Transfer sources check User/System funding-wide profiles. These are encoded-width witnesses, not physical costs or policy-priced admission. `sdk2609-policy-header-domain/classification.json` binds source hashes and validation receipts; no raw collection is repeated.
 
 | Selected source | Proven header geometry | Excluded interpretation |
-
 | --- | --- | --- |
-
 | Zero-Step Manual/AddressEvent | Maximum funding, present window/nonce; family-relative Trigger width | No ParkedBalance payload; policy forbids it |
-
 | Zero-Step AtTime/Cadenced | Maximum funding, present nonce; temporal Trigger width | No window/cooldown combination; temporal validation forbids it |
-
 | Transfer `UserTransferHeaderMax` / `SystemTransferHeaderMax` | Maximum funding and full Step count; Manual Trigger, absent window/nonce | Not a full feasible header or complete policy-priced Step envelope |
 
 The zero-Step equality subtracts only impossible ParkedBalance payload, the difference from the selected Trigger width, and the forbidden temporal window payload from the header codec ceiling; Option tags remain. Transfer sources additionally omit the window and nonce payloads. `validate_parked_balance_activation` and `validate_future_schedule_targets` own these compatibility constraints. This identifies policy-bearing nonzero-Step full-header composition as a distinct owner; it does not exhaust policy monitor, current-Step body, phase, account or population domains. Existing full-header Close fixtures with ParkedBalance cannot supply that owner because ParkedBalance and `close_when` are incompatible.
@@ -7778,11 +7523,8 @@ Extra/raw-only `running_policy_predicate(c,p,r)` now reuses the protected source
 `sdk2609-policy-running-predicate/measurement.qualification.json` binds full combined command captures, JSON samples, source/tool/Wasm identities and range coverage. No managed Run ID is asserted for these direct script executions.
 
 | Predicate-account state | User observed proof bytes | System observed proof bytes | Committed writes: commit / rollback |
-
 | --- | --- | --- | --- |
-
 | Absent | 5,157 | 4,964 | 6 / 0 |
-
 | Present at threshold | 5,951 | 5,758 | 6 / 0 |
 
 These paired observations use the same Wasm; rollback retains execution/read/proof costs despite zero committed writes. The collection measures selected ordinary-width accounts and does not establish universal configured-domain bounds, generated ProofSize, actual-control settlement or independent Creation/Pipeline backing. Do not add this joined profile to overlapping component/Opening measurements.
@@ -7834,11 +7576,8 @@ The terminal path follows `execute_effectful_step_on_service_with_deadline`: whe
 Extra/raw-only `running_policy_stop_cycle(c,t,r)` records the verified Running completion/publication or destruction join. Fresh benchmark Wasm `580168de…` passes all four commands/eight reference coordinates with 72 timing and 24 DB rows; source/tool/Wasm identities are checked before each reuse and after collection. `sdk2609-policy-running-stopcycle/measurement.qualification.json` binds complete captures and samples. Prefix, B+1, source authentication and observations are outside timing; no additional Pipeline or Action payment occurs. The preceding Wasm is archived and unrelated collections are not repeated.
 
 | Running StopCycle outcome | User observed proof bytes | System observed proof bytes | User/System commit writes |
-
 | --- | --- | --- | --- |
-
 | Surviving Idle | 4,078 | 3,884 | 12 / 12 |
-
 | Policy Close | 5,724 | 5,484 | 18 / 15 |
 
 All rollback rows have zero committed writes while retaining execution/read/proof work. Sixteen native verification executions, workspace Clippy and benchmark compiler/routing/refusal checks pass; the stale generated-storage audit remains failed. These selected full-header joins do not establish universal phase/body/topology bounds, actual-control price selection/containment or independent fee backing. Destruction-inclusive costs cannot become an additional Pipeline tariff. Production numerical bindings, production Wasm and public admission gates remain unchanged.
@@ -7846,23 +7585,14 @@ All rollback rows have zero committed writes while retaining execution/read/proo
 The specification's `ST-01..ST-13` table, not a Cartesian product of resource enums, owns the semantic coverage inventory. `execute_loaded_single_step_core` derives Action observations only for `Invoked`; preparation errors and funding/resolution skips therefore cannot inherit the liquidity-failure proof. The following classification concerns selected policy-bearing collections, not all existing no-policy benchmarks or universal configured reachability.
 
 | Semantic family | Selected policy-bearing evidence | Remaining distinction |
-
 | --- | --- | --- |
-
 | `ST-01` precondition false | Running predicate with absent/present records | Other phases, completion boundaries and predicate domains |
-
 | `ST-02..ST-03` resolution/funding skip | User/System Opening resolution and Task-input advancing skip | No Task invocation or Action receipt; advance versus completion |
-
 | `ST-04..ST-05` funding retry/terminal | User/System initial retry, reference local exhaustion and native global Close | Funding is not invoked failure; preserve source and local/global bounds |
-
 | `ST-06` effect success | Opening/Running Transfer and Suspended liquidity recovery | Other phase/completion/Task domains; effects remain separately owned |
-
 | `ST-07` StopCycle | Opening/Running publication and terminal joins | Remaining reachable phase/header/body/topology bounds |
-
 | `ST-08..ST-09` temporary continue/abort | User/System Continue/Abort reference joins | Distinct control/effect pricing and phase/domain/placement maxima |
-
 | `ST-10..ST-11` temporary retry/terminal | First failure, later Deadline, exhausted Close | Local bound 3 and finite topology do not cover global-bound, window or population unions |
-
 | `ST-12..ST-13` permanent/preparation/predicate error | User/System Opening preparation Continue/Abort; invoked Permanent Continue/RetryLater | Predicate errors excluded for healthy reference state below; remaining phases/header/configured domains |
 
 For a healthy Close-only Contract progressing from valid Idle authority, the same StopCycle Step cannot enter Suspended. `maximum_current_action_fee` supplies zero reserved liability; `prepare_task` resolves StopCycle directly without Task inputs, and `execute_prepared_task` has no fallible host operation for it. The suspension writer is reached only from funding/Temporary failure; predicate errors are Permanent, while false predicates advance or complete. A successful StopCycle produces `Stopped` and immediate completion. Authored `RetryLater` therefore does not create a StopCycle retry path; the Pipeline envelope correctly backs one visit.
@@ -7919,29 +7649,28 @@ Predicate-error reachability has a narrow reference exclusion (`sdk2609-policy-p
 
 This exclusion does not cover storage corruption, clock rewind, malicious Root/runtime changes or another host's misclassification. The generic guard remains: native `current_step_behavior_observations_follow_whole_checks_and_logical_actions` uses a future-Fresh negative host witness, not admitted reference reachability. That test, exhaustive-DNF/first-error handling, runtime provider mapping and Oracle revision/freshness checks pass. Reopen on changed provider/time/publication semantics or a valid reference trace reaching InvalidPredicate. False predicates and their physical read widths remain in scope; the exclusion supplies neither resource coefficients nor public admission evidence.
 
-The native pre-effect witness now covers eight User/System × Continue/Abort × commit/rollback contexts. `UserFailedMin` selects User class and error policy before creation, retaining genuine empty-receipt retirement. User Opening collects exactly one nonzero Pipeline fee, with matching native custody debit/sink credit, and no Action receipt; System collects none. Holds, position/other balances, full Contract/certificate, Continue Run/cursor 1/B+1 and Abort surviving Failed Idle are checked; rollback restores the exact root. Opening-family tests and Clippy pass (`sdk2609-policy-user-pre-effect/qualification.json`). The native witness alone does not establish reference resources; the User collection below supplies selected observations without repeating System samples or changing public pricing/admission.
+**User policy controls: evidence boundaries.** The first three native fixtures each cover eight contexts: User/System × the two listed outcomes × commit/rollback. Their raw User profiles pin `c=0`; both commands per profile exited 0 without repeating historical System samples. The Running ServiceFee fixture covers four User contexts. Each raw row below covers four outcome/transaction coordinates, with zero committed rollback writes. The counts describe separate collections, not additive proof costs.
 
-The pre-effect raw profiles now accept `(r,c)`; pinned User `c=0` adds Abort/Continue × commit/rollback on Wasm `5a0d43e5…`. Both commands exit 0: four coordinates, 24 timing/eight DB rows and 3,700 observed proof bytes, with zero committed rollback writes. Nonzero Pipeline fee, custody debit/sink credit/receipt, preserved shares/holds/full Contract/certificate and exact rollback pass; Continue retains cursor 1/B+1 and Abort leaves Failed Idle. `sdk2609-policy-user-pre-effect/measurement.qualification.json` binds source/tool/artifact/captures. Native/raw smoke, Clippy and compiler/routing pass; stale generated-storage audit still fails. These minimal-header observations exclude Task/Action/destruction, actual-price containment, independent backing and universal bounds. Old System artifacts remain historical and were not rerun.
+| Raw profile | Wasm | Timing / DB rows | Observed proof bytes | Measurement receipt |
+| --- | --- | ---: | ---: | --- |
+| `opening_policy_pre_effect_control` and `opening_policy_pre_effect_continue` `(r,c)` | `5a0d43e5…` | 24 / 8 | 3,700 | `sdk2609-policy-user-pre-effect/measurement.qualification.json` |
+| `opening_policy_no_action_control(f,r,c)`, skip/retry | `e62f7265…` | 36 / 12 | 4,255–4,437 | `sdk2609-policy-user-no-action/measurement.qualification.json` |
+| `funding_policy_control(t,r,c)`, skip/terminal | `89f89d6e…` | 36 / 12 | 4,267–6,068 | `sdk2609-policy-user-funding/measurement.qualification.json` |
+| `running_policy_service_fee(f,r)`, Continue/RetryLater | `d0926444…` | 24 / 8 | 3,358 | `sdk2609-policy-service-fee-source/measurement.qualification.json` |
 
-Native `opening_policy_no_action_preserves_resolution_funding_and_rollback` now covers eight User/System × resolution skip/TaskInput retry × commit/rollback contexts. `UserNoActionMin` authors User class and the non-native head input before creation; naturally unfunded input is not erased after admission. Exactly one nonzero User Pipeline receipt/debit/sink credit is checked, with no Action/Close, unchanged recipient/input, retained holds/body/certificate and exact root rollback. Skip publishes Running cursor 1/B+1; TaskInput retry publishes Suspended cursor 0/cooldown 2 Deadline. Opening-family tests, Clippy and compiler/routing pass (`sdk2609-policy-user-no-action/qualification.json`); stale generated-storage audit still fails. The User raw collection below now extends this native evidence.
+The User checks reconcile a single nonzero Pipeline receipt with custody debit and sink credit, holds, full Contract/certificate and exact root rollback. Native/raw smoke, Clippy and compiler/routing passed; the stale generated-storage audit failed. None establishes actual-price containment, independent backing, universal bounds or admission of financial waiting. Public pricing and admission are unchanged.
 
-`execute_opening_single_step_core` routes only ServiceFee + User + AwaitFunding to the unpaid-Action wait plan. TaskInput is not that financial-wait reason and follows ordinary skip/retry handling. The shared no-Action facade now permits both classes while requiring the exact selected TaskInput/resolution outcome, NotInvoked, zero effect and no Action observation/financial wait. This extends neither ServiceFee/wait qualification nor User funding-skip/exhaustion, actual-price containment or independent backing.
+**Pre-effect.** `UserFailedMin` selects class and error policy before creation and retains genuine empty-receipt retirement. User Opening issues no Action receipt; System pays nothing. The minimal-header fixture checks shares, position and other balances. Continue publishes Running cursor 1 at B+1; Abort leaves the surviving Actor Failed/Idle. Opening-family checks passed (`sdk2609-policy-user-pre-effect/qualification.json`). No Task, Action or destruction is measured.
 
-The three-axis `opening_policy_no_action_control(f,r,c)` pins User `c=0` for four skip/retry × commit/rollback coordinates on Wasm `e62f7265…`. Both commands exit 0: 36 timing/12 DB rows, 4,255–4,437 observed proof bytes and zero committed rollback writes. Actual TaskInput/resolution outcome, no invocation/Action observation/wait, nonzero Pipeline fee with custody/sink/receipt agreement, unchanged input/recipient, holds/body/certificate and exact rollback are checked. `sdk2609-policy-user-no-action/measurement.qualification.json` binds source/tool/artifact/captures. Native/raw smoke, Clippy and compiler/routing pass; stale generated-storage audit remains failed. Old System samples were not repeated. This does not cover User funding-skip/exhaustion, ServiceFee/wait, independent backing, actual-price containment or universal bounds.
+**Opening without Action.** `opening_policy_no_action_preserves_resolution_funding_and_rollback` uses `UserNoActionMin` to author class and non-native head input before creation, without erasing funds afterward. Resolution skip publishes Running cursor 1/B+1; TaskInput retry publishes Suspended cursor 0 with a cooldown-2 Deadline. Both classes require the selected outcome, NotInvoked, zero effect, no Action observation, wait or Close, and unchanged input and recipient. Opening-family checks passed (`sdk2609-policy-user-no-action/qualification.json`). Neither funding skip/exhaustion nor ServiceFee is covered here.
 
-Native funding skip/terminal coverage now spans eight User/System × skip/Close × commit/rollback contexts (`sdk2609-policy-user-funding/qualification.json`). User skip authors Fixed(1)/AbortCycle before creation; User retry reuses the authenticated no-Action source. The native fixture requires the global failure bound before the local retry ceiling, without changing either. Prior retries and due-return/B+1 commit before the final snapshot. Exactly one User Pipeline payment, one CycleStarted and no Action/replay are checked. User Close releases the state hold to its distinct owner and removes the sole owner-slot bitmap, while sovereign custody reflects only the once-paid Pipeline fee. Final-attempt rollback restores hold, slot, Run, Service and exact post-return root. Funding/no-Action tests, Clippy and compiler/routing pass; stale generated-storage audit remains failed. The User reference collection below extends selected local-bound evidence; independent backing and price containment remain open.
+**Funding skip or terminal.** User skip authors Fixed(1)/AbortCycle before creation; retry reuses the authenticated no-Action source. The native terminal fixture selects the global failure bound before the local retry ceiling; funding and no-Action tests passed (`sdk2609-policy-user-funding/qualification.json`). The reference raw profile instead reaches tenth-attempt `RetryAttemptsExhausted` at unchanged 10/10 limits. Earlier failures, Pipeline payment and due return/B+1 precede the terminal snapshot and timing. One CycleStarted, no Action or replay, unchanged recipient and custody net of the Pipeline fee are checked. Close releases the distinct owner's hold and removes the sole slot bitmap. Rollback restores the post-return root, hold, slot, Run and Service. Do not count this Close-inclusive observation as another Pipeline tariff.
 
-The three-axis `funding_policy_control(t,r,c)` pins User `c=0` for four skip/terminal × commit/rollback coordinates on Wasm `89f89d6e…`. Both commands exit 0: 36 timing/12 DB rows, 4,267–6,068 observed proof bytes and zero committed rollback writes. Unchanged 10/10 limits select tenth-attempt `RetryAttemptsExhausted`. Prior failures/Pipeline payment and due-return/B+1 stay outside terminal timing. One Pipeline receipt/debit/sink credit, owner hold release/slot cleanup, custody/recipient, body/certificate and post-return root rollback pass (`sdk2609-policy-user-funding/measurement.qualification.json`). Native/raw smoke, Clippy and compiler/routing pass; stale generated-storage audit remains failed. Old System samples were not repeated. The Close-inclusive join is not an additional Pipeline tariff and does not supply actual-price containment, independent backing, ServiceFee/wait or universal bounds.
+**Financial boundary.** `execute_opening_single_step_core` routes only ServiceFee + User + AwaitFunding to unpaid-Action wait, not TaskInput. `validate_unfunded_policy` refuses User AwaitFunding and forbids System waiting; ordinary reference entry/close/due ports inherit None and `FinancialWaitBacking = ()`. The public certificate/create/update/activate refusals and unqualified-repark preservation passed (`sdk2609-policy-financial-boundary/classification.json`). Prepared Contract/Run substitutions or native locks give component or negative evidence only. Checked Dormant-to-Active model installations do not prove reference entry, successful repark or finite backing. Keep entry, recovery, repark and expiry separate; Close-only samples cannot supply placeholder prices.
 
-Financial waiting remains a separate admission/economic gate, not another Close-only sample (`sdk2609-policy-financial-boundary/classification.json`). `validate_unfunded_policy` rejects User AwaitFunding unconditionally and forbids System waiting; reference financial entry/close/due ports inherit None and `FinancialWaitBacking = ()`. The public certificate/create/update/activate refusal test and unqualified-repark source-preservation test pass. Prepared wait/combined fixtures that substitute Contract/Run authority or apply native locks retain component/negative scope; checked Dormant-to-Active installation tests also exist with explicitly enabled model ports. Neither supplies admitted reference wait entry, successful repark or finite backing.
+**Running ServiceFee.** `service_fee_policy_uses_authored_native_spend_and_preserves_paid_prefix` authors a native Percent(100%) Transfer before creation. Its Action is paid and leaves MinUserBalance without a post-admission lock, overwrite or fabricated lifecycle. The funded non-native Fixed(1) successor has positive Action liability but returns ServiceFee/NotInvoked with zero effect and no Action observation. Continue skips to cursor 2; retry suspends at cursor 1/attempt 1. Both preserve identity nonce 0, Run nonce 1, prefix, recipients and B+1 Service without another payment, wait, Deadline or Close. Raw and native share the control/publication body; focused checks, the prior 24-context liquidity outcomes and small-input source passed (`sdk2609-policy-service-fee-source/qualification.json`). Other raw domains were not repeated.
 
-The current `on_unfunded=Close` binding cohort must not remove that gate, install placeholder financial prices or relabel staged waits as complete resource evidence. Financial entry/recovery/repark/expiry stay with the separate AwaitFunding owner. Close-only ServiceFee shortage still needs its own reachable-source classification, distinct from TaskInput. A pre-authored native-spend prefix is a candidate for leaving only the protected floor after its paid Action; its successor must be proved through real native execution before any new measurement, without post-admission balance/lifecycle overwrites.
-
-`service_fee_policy_uses_authored_native_spend_and_preserves_paid_prefix` now proves four native Close-only User Continue/RetryLater × commit/rollback contexts. The constructor accepts an optional authored prefix before creation: native Percent(100%) Transfer pays its Action and leaves exactly MinUserBalance after the one Pipeline fee. A funded non-native Fixed(1) successor has positive Action liability but yields real ServiceFee/NotInvoked/zero effect/no Action observation. Continue advances to cursor 2 with a funding skip; retry suspends cursor 1/attempt 1. Both retain identity 0/Run 1, committed prefix and B+1 Service, without wait/Deadline/Close or another payment. Custody/recipients/sink/holds/body/certificate and rollback pass (`sdk2609-policy-service-fee-source/qualification.json`).
-
-The native source/facade evidence alone does not establish reference resources. Focused cases, prior 24-context liquidity outcomes, small-input source, Clippy and compiler/routing pass; stale generated-storage audit remains failed. No post-admission balance lock/overwrite or lifecycle fabrication creates the shortage. The raw collection below now supplies selected reference fee-depletion observations. This is only the first Running shortfall: specification §§8.5/10.4 separately require pre-invocation CycleAdmissionInsufficient Close for an unfunded Suspended User retry. Repeating this component instead of that outer boundary would be invalid; AwaitFunding remains independently gated.
-
-Raw-only `running_policy_service_fee(f,r)` shares the native control/publication body and passes four User Continue/RetryLater × commit/rollback coordinates on Wasm `d0926444…`: 24 timing/eight DB rows, 3,358 observed proof bytes and zero committed rollback writes. Real native-spend setup pays Pipeline/Action and leaves MinUserBalance; the funded successor incurs ServiceFee without invocation, additional fee, wait or Close. Paid prefix, custody/recipients/sink/receipts, holds/full Contract/certificate and exact rollback pass (`sdk2609-policy-service-fee-source/measurement.qualification.json`). Native/raw smoke, Clippy and compiler/routing pass; stale generated-storage audit remains failed. These observations exclude the subsequent Suspended retry's outer insolvency Close, actual-control pricing/containment, independent backing and universal bounds. Other raw domains were not repeated.
+This is the first Running shortage only. Specification §§8.5/10.4 require a separate pre-invocation `CycleAdmissionInsufficient` Close on an unfunded Suspended User retry. Repeating the inner component cannot qualify the outer transition.
 
 The next Suspended insolvency encounter exposed two distinct boundaries (`sdk2609-policy-suspended-solvency/qualification.json`). Intrinsic component sources keep ordinary cached Step envelopes; merely making model policy ports available does not make those declarations sufficient. `service_fee_suspended_component_source_preserves_outer_price_refusals` retains exact roots across four availability contexts and explicitly proves the available model maximum exceeds the stored declaration. This narrows source applicability; it does not invalidate the original inner-control observations or authorize envelope inflation.
 
@@ -8024,13 +7753,9 @@ Runs `run:run-1792012106404` and `run:run-1792012332574` collect singleton and p
 Window placement charges `WeightInfo::service_member_to_deadline_new_key` through `idle_window_placement_weight`, but `plan_deadline_destination` selects three destination families. The existing-key branches of `insert_deadline_member_for_owner` perform page-link work absent from the measured new-key pair. The following is a coverage boundary, not a claim that an unmeasured branch exceeds the retained coefficient.
 
 | Planner destination | Complete-placement evidence | Remaining obligation |
-
 | --- | --- | --- |
-
 | Absent key: page 0, slot 0 | Same-Wasm singleton and distinct-peer observations | Retain as alternatives, not additive components |
-
 | Existing bucket without vacancies: append `next_page` | Native and reference-Wasm singleton/peer witnesses | Qualify the envelope; no universal dominance inferred |
-
 | Existing vacancy head: first empty slot | Native and reference-Wasm singleton/peer last-slot-fill witnesses | Qualify the envelope; late refusals remain separate |
 
 The extra raw-only `service_member_to_deadline_existing` uses four categorical sources: append-page and vacancy-head-fill, each singleton or with real Service peers. Setup reuses `prepare_deadline_destination_vacancy`, canonical B+1 consideration and remaining-capacity fill. Assertions compare full prior page entries, physical/vacancy links, destination headers, heap key count and Service peer processes. Native Run `run:run-1792013235895` passes three smoke tests and all four categories with verification disabled/enabled. `existing.native.qualification.json` records Clippy and benchmark compilation passing in `run:run-1792013446246`, followed by the unchanged generated-storage audit failure. These are selected successful branch witnesses, not universal maxima or refusal prices.
@@ -8038,15 +7763,10 @@ The extra raw-only `service_member_to_deadline_existing` uses four categorical s
 Run `run:run-1792013729498` builds benchmark Wasm `dc4d45d1…` in 164 seconds and collects all four existing-key coordinates in 116 seconds, command exit zero. `existing.measurement.qualification.json` binds unchanged source/tool/production identities, sample hashes and byte-matched captures: 12 timing rows and four DB rows. The retained new-key pair belongs to Wasm `a4826f75…`; no matched cross-Wasm timing ranking or new coefficient is inferred.
 
 | Existing-key case | Observed proof bytes | Reads | Writes |
-
 | --- | ---: | ---: | ---: |
-
 | Append / singleton | 10,743 | 14 | 7 |
-
 | Append / peers | 10,905 | 16 | 9 |
-
 | Vacancy fill / singleton | 10,856 | 14 | 7 |
-
 | Vacancy fill / peers | 11,018 | 16 | 9 |
 
 The planner rejects a vacancy head with a predecessor; arbitrary interior-vacancy insertion is not a reachable substitute for this boundary. `prepare_deadline_destination_vacancy` already constructs a 31-entry vacancy head and linked successor through public creation/readiness and Close. Reuse that fixture contract before introducing new geometry. Generated estimates also remain distinct from observed proof: the retained `service_member_to_deadline_new_key` Weight records 26,194 measured bytes but prices 61,834 estimated bytes plus its RefTime/DB terms. Neither that historical estimate nor the new raw proof maximum is a newly qualified coefficient.
@@ -8128,19 +7848,12 @@ The fresh stable2606-3 `runtime-benchmarks` Wasm build passes in 271.43 seconds 
 These raw coordinates use two timing repetitions and fixed component endpoints, without regression or Weight output. The complete Manual-retry `close_actor` succeeds; wide Idle User/System cells measure authority loading only, with closure checked outside measurement. Active Manual/temporal and Dormant last-slot late-hold cells return `StateHoldInvariant` and restore the whole root, custody and committed credit. Zero DB writes in those error rows describes restored storage, not absence of attempted cleanup. The original benchmark cache/Wasm and production Weight inputs remain unchanged; production Wasm remains absent. `target/sdk-stable2606-3-benchmark-evidence/qualification.json` binds commands, build inputs/artifacts and raw JSON. This is current-SDK branch compatibility preparation, not a class slope, complete Close bound, first baseline, production artifact or corrected bencher-host qualification.
 
 | Fixed raw cell | Timing samples, ns (min–max) | DB reads/repeated | DB writes | Recorded proof bytes |
-
 | --- | --- | --- | --- | --- |
-
 | Complete Manual-retry Close | 766,940–775,111 | 29/78 | 20 | 11,673 |
-
 | Wide Idle User loading (`c=0`) | 410,324–433,861 | 16/55 | 0 | 9,905 |
-
 | Wide Idle System loading (`c=1`) | 332,730–805,004 | 16/55 | 0 | 8,671 |
-
 | Active Manual last-slot late hold (`a=1,r=1`) | 730,761–1,136,406 | 29/71 | 0 | 9,596 |
-
 | Active temporal last-slot late hold (`a=5,r=1`) | 685,713–825,607 | 30/70 | 0 | 8,625 |
-
 | Dormant last-slot late hold (`r=1`) | 136,472–160,847 | 14/7 | 0 | 2,839 |
 
 `scripts/01-download-binaries.sh` selects the stable2606-3 Linux x86_64 bundle: relay/Omni node report version 1.24.3, bencher reports 0.26.0, and workers come from the same pinned release. Repository pins match upstream release asset digests and downloaded bytes. The release currently has no complete macOS arm64 node/worker/bencher bundle; that host fails explicitly. This unmodified upstream Omni still lacks the transaction-depth correction. Workspace backports cannot change its compiled client. The separate corrected source artifact and reference selection are qualified below; complete provider/backend and published-profile acceptance remain open. The isolated corrected stable2606-3 source artifact is qualified below.
