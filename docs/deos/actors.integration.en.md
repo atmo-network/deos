@@ -5606,6 +5606,18 @@ The [economic meter](../../template/runtime/src/configs/resource_meter.rs) settl
 
 A second replay checks each reconstructed prefix against FRAME before the next signed extrinsic. The full provider sample stream must match the first replay, and the final pre-idle remainder must match the author. Across 510 included remarks and 80 included swaps, the smallest observed difference between FRAME proof already charged and (starting provider estimate + prior block size) was 2,847,765 B in each run, first attained at signed index zero. This is coverage of work already observed, not remaining block capacity. The check excludes rejected candidates, other mandatory prefixes and later finalization work; it does not bound proof growth within a new call.
 
+**Mandatory prefix comparison.** `mandatory_proof_coverage_before_first_signed_remark` replays two Router-funded block-2 fixtures with zero or 128 additional Manual System Actors. Coverage below is FRAME proof charged minus stored block size and the recorder estimate, in bytes. The parent tries differ: even initialization estimates differ by 132 B. The parachain inherent increases the stored size by 959 B (920 encoded plus 39 from the relay-root digest); digest growth is checked from appended log items, not charged as extrinsic bytes.
+
+| Boundary | No additional Actors | 128 additional Actors |
+| --- | ---: | ---: |
+| Initialization | 47,163 | 47,031 |
+| Parachain context | 55,036 | 54,904 |
+| Timestamp | 56,389 | 56,257 |
+| Actor Prepass | 177,672 | 2,847,883 |
+| First signed provider sample | 177,554 | 2,847,765 |
+
+Excluding the four encoded Prepass bytes, Control plus effect charges are 124,016 and 2,879,343 B; recorder growth is 2,733 and 87,717 B respectively. Thus Prepass adds 121,283 and 2,791,626 B of coverage. Both runs lose 118 B between Prepass return and the first signed sample, before measuring that call's provider increment. The observation does not assign those bytes to a particular read or establish a minimum across parents.
+
 **Positive correction control.** `check_signed_proof_shortfall` substitutes a replay provider after the inherent prefix and applies the first two signed remarks. The four (initial deficit, first-call growth) pairs in bytes are (0, 0), (1, 0), (0, 17) and (16,384, 17). With no further growth, cumulative FRAME proof increases by the two encoded extrinsics (232 B) plus each term once: 232, 233, 249 and 16,633 B respectively. User economic proof stays at 8,862 B after one call and 17,724 B after two. In the last case the first FRAME charge exceeds its economic counterpart even though the two-call total is lower. A block total alone can hide this prefix difference. These substituted estimates test the correction rule, not reachability, a maximum shortfall or a complete block.
 
 The current `scheduler_on_initialize_cutoff` benchmark constructs a zero-reservation state, reads fixture `ActorReadyTail` and writes legacy `PrepassExecutionCutoff`; it does not invoke `actor_prepass` or `execute_mandatory_prepass`. Actual entry checks `PrepassContext`, duplicate state, the host budget/frozen minima and scheduler time, then coordinates independent children and phase publication. The reference context reads Timestamp and ValidationData existence. This is a source-coverage defect, not proof of numerical undercoverage or a measured CPU saving. No legacy fixture observation qualifies a new optional-entry check.

@@ -21673,6 +21673,90 @@ fn full_executive_governance_expiry_competes_with_actor_and_user_demand() {
   }
 }
 
+#[test]
+fn mandatory_proof_coverage_before_first_signed_remark() {
+  use polkadot_sdk::frame_system;
+  for count in [0, PREPARED_W1_ACTORS] {
+    let fixture = with_router_demand(
+      &[],
+      prepare_actor_fixture(&[], count, WorkloadSchedule::ManualOnly),
+    );
+    let authored = author_complete_block(
+      fixture.storage,
+      &[],
+      2,
+      UserDemand::ContinuousShared,
+      &fixture.signer,
+      &fixture.actor_profiles,
+    );
+    assert_complete_block_replays_natively(&authored, &[]);
+    let m = &authored.metrics;
+    assert!(m.user_calls > 0);
+    assert_eq!(m.prepass_steps == 0, count == 0);
+    let split = authored.block.extrinsics.len() - m.user_calls as usize;
+    assert_eq!(split, 3);
+    let (inherents, signed) = authored.block.extrinsics.split_at(split);
+    let mut ext = TestExternalities::new_with_code_and_state(
+      &[],
+      authored.pre_state.clone(),
+      crate::VERSION.state_version(),
+    );
+    let recorder = Recorder::<polkadot_sdk::sp_core::Blake2Hasher>::default();
+    let provider = RecordingProofSizeProvider::new(recorder.clone());
+    ext.register_extension(ProofSizeExt::new(provider.clone()));
+    ext.execute_with_recorder(recorder.clone(), || {
+      let observe = |phase: &str| {
+        let estimate = recorder.estimate_encoded_size() as u64;
+        let frame = System::block_weight().total().proof_size();
+        let length = u64::from(frame_system::BlockSize::<Runtime>::get().unwrap_or_default());
+        let digest = System::digest();
+        assert_eq!(recorder.estimate_encoded_size() as u64, estimate);
+        let margin = i128::from(frame) - i128::from(length) - i128::from(estimate);
+        println!("Mandatory coverage: actors={count} phase={phase} frame={frame} length={length} estimate={estimate} margin={margin}");
+        (frame, length, digest)
+      };
+      Executive::initialize_block(&authored.block.header);
+      let mut prior = observe("initialize");
+      for (index, xt) in inherents.iter().enumerate() {
+        let phase = match xt.function {
+          RuntimeCall::ParachainSystem(_) => "parachain",
+          RuntimeCall::Timestamp(_) => "timestamp",
+          RuntimeCall::Actors(pallet_deos_actors::Call::actor_prepass {}) => "prepass",
+          _ => panic!("unexpected mandatory call"),
+        };
+        assert_eq!(index == 2, phase == "prepass");
+        Executive::apply_extrinsic(xt.clone()).unwrap().unwrap();
+        let current = observe(phase);
+        // deposit_log grows BlockSize, not the extrinsic's FRAME proof charge.
+        assert!(current.2.logs.starts_with(&prior.2.logs));
+        let added_digest = current.2.logs[prior.2.logs.len()..]
+          .iter()
+          .map(|item| item.encoded_size() as u64)
+          .sum::<u64>();
+        assert_eq!(added_digest > 0, phase == "parachain");
+        assert_eq!(current.1 - prior.1, xt.encoded_size() as u64 + added_digest);
+        if index == 2 {
+          assert_eq!(
+            current.0 - prior.0 - xt.encoded_size() as u64,
+            m.prepass_actor_control.proof_size() + m.prepass_actor_effect.proof_size()
+          );
+        }
+        prior = current;
+      }
+      let start = provider.recorded_estimations().len();
+      Executive::apply_extrinsic(signed[0].clone()).unwrap().unwrap();
+      let samples = provider.recorded_estimations();
+      let pair = &samples[start..];
+      assert_eq!(pair.len(), 2);
+      let margin = i128::from(prior.0) - i128::from(prior.1) - pair[0] as i128;
+      println!("First signed coverage: actors={count} margin={margin}");
+      let (frame, length, _) = observe("first-remark");
+      let increment = pair[1].saturating_sub(pair[0]) as u64;
+      assert_eq!(frame - prior.0, length - prior.1 + increment + (-margin).max(0) as u64);
+    });
+  }
+}
+
 // Reapply only included extrinsics on a disposable recorder. No diagnostic
 // storage reads between signed calls: they would change the next proof delta.
 fn check_signed_proof_corrections(authored: &AuthoredBlock, split: usize, residual: u64) {
