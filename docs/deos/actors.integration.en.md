@@ -5610,7 +5610,7 @@ The surplus plus `max(U − D, 0)` must equal the observed pre-idle FRAME remain
 
 Both signed runs complete 80 Actor Steps and reject the next remark with `Custom(44)` at 399 B of remaining Shared Economic proof. These are conservative housekeeping surpluses without signed reclaim credit, not dispatch capacity. Neither run establishes a signed history for the administrative setup or a joint bound with ready message queues.
 
-**Expiry and ready queues.** [The mixed native witness](../../template/runtime/src/tests/production_block_replay/automatic_mq/reward_expiry.rs) checks 512 expirations and three inherents, without signed demand. In the two no-arrival cases, adding ready Parent and paid sibling messages raises P by (15,011,022,000 ps, 215,218 B). The two `Processed` events sum to (12,466,360,000 ps, 48,464 B), not the full fixed-prefix delta or the configured service cap (350,000,000,000 ps, 875,000 B). The difference is not attributed solely to queue bookkeeping.
+**Expiry and ready queues.** [The mixed native witness](../../template/runtime/src/tests/production_block_replay/automatic_mq/reward_expiry.rs) uses five controls with 512 expirations, three inherents and no signed demand. In the two no-arrival cases, adding ready Parent and paid sibling messages raises P by (15,011,022,000 ps, 215,218 B). The two `Processed` events sum to (12,466,360,000 ps, 48,464 B), not the full fixed-prefix delta or the configured service cap (350,000,000,000 ps, 875,000 B). The difference is not attributed solely to queue bookkeeping.
 
 | Initial queue and new DMP input | P (ps) | P (proof B) | Housekeeping surplus (proof B) |
 | --- | ---: | ---: | ---: |
@@ -5621,6 +5621,15 @@ Both signed runs complete 80 Actor Steps and reject the next remark with `Custom
 | Ready, one 105,467 B body | 97,461,798,436 | 1,754,351 | 8,602,599 |
 
 All four ready cases share a parent root and the same processed message charges. New DMP arrivals remain queued at the end of the arrival block. The test verifies eviction order, paid receipt and serialized-witness import. Do not combine these surpluses with the signed case above: neither the parent nor the Actor population is matched.
+
+**Matched signed variants.** For ready queues with no arrivals and with one 105,467 B DMP body, the witness also authors block 4 with signed remarks from the same parent as each control. Each pair preserves the encoded inherents, Prepass charges, 512 evictions in order, processed identities and charges, recipient balance and remaining queue footprint. Both signed runs admit 563 remarks, then refuse with `Custom(44)`, leaving 8,614 B of Shared Economic proof and no positive net signed FRAME excess. Both import from the serialized state witness alone with the block and its context.
+
+| Signed case | Conservative surplus (ps) | Conservative surplus (proof B) | Sealed block (B) | Compact state proof (B) |
+| --- | ---: | ---: | ---: | ---: |
+| Ready, none | 1,549,833,304,992 | 3,718,385 | 67,069 | 76,716 |
+| Ready, maximum body | 1,549,808,004,884 | 3,612,794 | 172,660 | 76,716 |
+
+Equal compact proof lengths do not imply equal proof contents or equal total PoV. The incoming body is queued, not serviced in block 4. The subsequent FIFO checks start from the inherent-only controls, not the signed successors. These native observations do not qualify a production cap.
 
 **Signed suffix accounting.** The same replay checks byte-identical inherent sequences and subtracts each signed block's pre-idle FRAME room from the Actor-only control. The resulting RefTime equals settled User dispatch in both profiles. For ProofSize, subtract the sum of included signed extrinsic lengths once from each ledger. The rejected remark is not an included extrinsic.
 

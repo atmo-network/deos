@@ -403,96 +403,135 @@ fn mixed_reward_expiry_and_ready_mq_replay_from_one_block_witness() {
     let (bodies, hashes) = inbound_messages_data.downward_messages.messages();
     assert_eq!(bodies, arrivals.as_slice());
     assert!(hashes.is_empty());
-    TestExternalities::new(authored.post_state.clone()).execute_with(|| {
-      assert_eq!(Governance::last_processed_epoch(), due);
-      assert!(Governance::expiry_bucket(due).is_empty());
-      assert_eq!([due + 1, due + 2].map(Governance::expiry_bucket), future);
-      for key in &keys {
-        let expected = match authored.pre_state.top[key].len() {
-          60 => Some(44),
-          44 => Some(28),
-          28 => None,
-          width => panic!("unexpected original width: {width}"),
-        };
-        assert_eq!(storage::get(key).map(|value| value.len()), expected);
-      }
-      let mut done = Vec::new();
-      let mut processing = Weight::zero();
-      let mut evictions = Vec::new();
-      for record in System::events() {
-        match record.event {
-          RuntimeEvent::Governance(pallet_governance::Event::WinningVoteWindowEvicted {
-            domain,
-            account,
-            epoch,
-          }) => evictions.push((domain, account, epoch)),
-          RuntimeEvent::MessageQueue(MqEvent::Processed {
-            id,
-            origin,
-            success,
-            weight_used,
-          }) => {
-            processing = processing.checked_add(&weight_used).unwrap();
-            assert!(success, "ready message failed: id={id:?} origin={origin:?}");
-            done.push((id.0, origin));
+    let mut verify_outcomes = |candidate: &AuthoredBlock| {
+      TestExternalities::new(candidate.post_state.clone()).execute_with(|| {
+        assert_eq!(Governance::last_processed_epoch(), due);
+        assert!(Governance::expiry_bucket(due).is_empty());
+        assert_eq!([due + 1, due + 2].map(Governance::expiry_bucket), future);
+        for key in &keys {
+          let expected = match candidate.pre_state.top[key].len() {
+            60 => Some(44),
+            44 => Some(28),
+            28 => None,
+            width => panic!("unexpected original width: {width}"),
+          };
+          assert_eq!(storage::get(key).map(|value| value.len()), expected);
+        }
+        let mut done = Vec::new();
+        let mut processing = Weight::zero();
+        let mut evictions = Vec::new();
+        for record in System::events() {
+          match record.event {
+            RuntimeEvent::Governance(pallet_governance::Event::WinningVoteWindowEvicted {
+              domain,
+              account,
+              epoch,
+            }) => evictions.push((domain, account, epoch)),
+            RuntimeEvent::MessageQueue(MqEvent::Processed {
+              id,
+              origin,
+              success,
+              weight_used,
+            }) => {
+              processing = processing.checked_add(&weight_used).unwrap();
+              assert!(success, "ready message failed: id={id:?} origin={origin:?}");
+              done.push((id.0, origin));
+            }
+            RuntimeEvent::MessageQueue(
+              MqEvent::OverweightEnqueued { .. } | MqEvent::ProcessingFailed { .. },
+            ) => panic!("expected ordinary ready service"),
+            _ => (),
           }
-          RuntimeEvent::MessageQueue(
-            MqEvent::OverweightEnqueued { .. } | MqEvent::ProcessingFailed { .. },
-          ) => panic!("expected ordinary ready service"),
-          _ => (),
         }
-      }
-      assert_eq!(evictions, eviction_order);
-      // Processed reports message work, not the queue's complete hook charge.
-      let cap = crate::configs::MessageQueueServiceWeight::get();
-      assert!(processing.all_lte(cap));
-      if ready {
-        assert_ne!(processing, Weight::zero());
-        assert_eq!(*ready_processing.get_or_insert(processing), processing);
-        if dmp_count == 0 {
-          let delta = empty_room.unwrap().checked_sub(&room).unwrap();
-          assert!(processing.all_lte(delta));
-          println!("Ready MQ: processed={processing:?} fixed_delta={delta:?} cap={cap:?}");
+        assert_eq!(evictions, eviction_order);
+        // Processed reports message work, not the queue's complete hook charge.
+        let cap = crate::configs::MessageQueueServiceWeight::get();
+        assert!(processing.all_lte(cap));
+        if ready {
+          assert_ne!(processing, Weight::zero());
+          assert_eq!(*ready_processing.get_or_insert(processing), processing);
+          if dmp_count == 0 {
+            let delta = empty_room.unwrap().checked_sub(&room).unwrap();
+            assert!(processing.all_lte(delta));
+            println!("Ready MQ: processed={processing:?} fixed_delta={delta:?} cap={cap:?}");
+          }
+        } else {
+          assert_eq!(processing, Weight::zero());
         }
-      } else {
-        assert_eq!(processing, Weight::zero());
-      }
-      let expected = [
-        (blake2_256(&parent_message), AggregateMessageOrigin::Parent),
-        (topic, sibling.clone()),
-      ];
-      assert_eq!(done.len(), if ready { expected.len() } else { 0 });
-      for (id, origin) in expected {
-        assert_eq!(done.contains(&(id, origin)), ready);
-      }
-      assert_eq!(
-        crate::MessageQueue::footprint(sibling.clone())
-          .storage
-          .count,
-        0
-      );
-      let parent = crate::MessageQueue::footprint(AggregateMessageOrigin::Parent);
-      assert_eq!(parent.storage.count, u64::from(dmp_count));
-      assert_eq!(
-        parent.storage.size,
-        arrivals.iter().map(|m| m.msg.len() as u64).sum::<u64>()
-      );
-      assert_eq!(
-        parachain_system::ProcessedDownwardMessages::<Runtime>::get(),
-        dmp_count
-      );
-      assert_eq!(
-        parachain_system::LastDmqMqcHead::<Runtime>::get().head(),
-        head.head()
-      );
-      let after = Balances::free_balance(&bob);
-      if ready {
-        assert!(after > before);
-      } else {
-        assert_eq!(after, before);
-      }
-    });
+        let expected = [
+          (blake2_256(&parent_message), AggregateMessageOrigin::Parent),
+          (topic, sibling.clone()),
+        ];
+        assert_eq!(done.len(), if ready { expected.len() } else { 0 });
+        for (id, origin) in expected {
+          assert_eq!(done.contains(&(id, origin)), ready);
+        }
+        assert_eq!(
+          crate::MessageQueue::footprint(sibling.clone())
+            .storage
+            .count,
+          0
+        );
+        let parent = crate::MessageQueue::footprint(AggregateMessageOrigin::Parent);
+        assert_eq!(parent.storage.count, u64::from(dmp_count));
+        assert_eq!(
+          parent.storage.size,
+          arrivals.iter().map(|m| m.msg.len() as u64).sum::<u64>()
+        );
+        assert_eq!(
+          parachain_system::ProcessedDownwardMessages::<Runtime>::get(),
+          dmp_count
+        );
+        assert_eq!(
+          parachain_system::LastDmqMqcHead::<Runtime>::get().head(),
+          head.head()
+        );
+        let after = Balances::free_balance(&bob);
+        if ready {
+          assert!(after > before);
+        } else {
+          assert_eq!(after, before);
+        }
+        after
+      })
+    };
+    let received = verify_outcomes(&authored);
     assert_import_from_serialized_witness(&authored, &parent, &keys, label);
+    if ready && (dmp_count == 0 || width == Some(max_body)) {
+      let signed = author_complete_block_after_with_context(
+        authored.pre_state.clone(),
+        &[],
+        &parent,
+        due,
+        UserDemand::ContinuousShared,
+        &signer,
+        0,
+        &BTreeMap::new(),
+        &[],
+        authored.inherent_data.clone(),
+      );
+      let m = &signed.metrics;
+      assert!(m.user_calls > 0);
+      assert_eq!(
+        m.user_admission_refusal,
+        Some(InvalidTransaction::Custom(44).into())
+      );
+      let split = signed.block.extrinsics.len() - m.user_calls as usize;
+      assert_eq!(
+        signed.block.extrinsics[..split].encode(),
+        authored.block.extrinsics.encode()
+      );
+      assert_eq!(m.prepass_actor_control, metrics.prepass_actor_control);
+      assert_eq!(m.prepass_actor_effect, metrics.prepass_actor_effect);
+      let charged = metrics
+        .pre_idle_remaining
+        .checked_sub(&m.pre_idle_remaining)
+        .unwrap();
+      assert_eq!(charged.ref_time(), m.user_dispatch.ref_time());
+      check_drain_headroom(m, metrics.pre_idle_remaining, charged);
+      assert_eq!(verify_outcomes(&signed), received);
+      assert_import_from_serialized_witness(&signed, &parent, &keys, &format!("{label}-signed"));
+    }
     if !arrivals.is_empty() {
       // Sized bodies share a trailing topic; subscriptions leave the MQ body hash as the ID.
       let expected = arrivals.iter().map(|message| {
