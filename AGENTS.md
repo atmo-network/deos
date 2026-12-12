@@ -290,6 +290,7 @@
 - `Locate Truth`: Read the owning specification, architecture doc, README, code, and tests before editing.
 - `Check Boundary`: Identify framework versus instance policy, trigger, storage/weight bound, truth surface, and rejected shortcut for non-trivial changes.
 - `Inspect and Scope`: Read implementation, call sites, tests, and git diff before mutation; make targeted changes and exclude unrelated cleanup unless the task explicitly includes consolidation.
+- `Implementation Handoff`: Use the [Vision brief](docs/deos/vision.strategy.en.md#small-implementation-brief) for delegated work. The coordinator owns architecture, decisions, shared surfaces and integrated validation. Give each implementer one bounded outcome, its relevant source anchors and a focused falsifier; return a small diff and decisive evidence, not the full project history. Stop on overlapping ownership or a required policy decision. Provider selection belongs to the operator, never to project build or acceptance.
 - `Sync Backlog`: Close, narrow, split, retarget, or gate the canonical open-work item as reality changes.
 - `Validate Locally`: Run focused checks through the owning route; Rust completion needs targeted checks/tests plus workspace Clippy with `-D warnings`.
 - `Surface Validation`: Run simulator tests for math/invariant changes, relevant client checks for browser contracts, syntax/help/smoke checks for scripts, and trust/sync/consolidation checks for wiki changes.

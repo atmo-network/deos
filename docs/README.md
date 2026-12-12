@@ -4,7 +4,7 @@ This directory contains independently owned documentation spaces. A namespace id
 
 ## Shipped Documentation
 
-- [DEOS documentation](./deos/README.md): Framework contracts, cross-system architecture and the DEOS reference composition.
+- [DEOS documentation](./deos/README.md): Framework contracts, cross-system architecture and the DEOS reference composition. For design priorities, start with [DEOS Vision](./deos/vision.strategy.en.md).
 
 ## Ownership and Extension
 
