@@ -129,6 +129,14 @@ Protocol semantics, storage topology, counters, ProofSize and database shapes ma
 - `Production Weight`: An existing owner stays authoritative only when the executed branch, storage access, input domain, maximum geometry and mandatory work are unchanged; any new selector or control flow needs its own conservative owner, because no storage access is not zero RefTime. A changed path needs a new sound owner. An environmentally unstable generation is inadmissible evidence, not a reason to keep a stale owner. Freshness is not evidence; applicability, ownership and soundness are.
 - `Anti-cherry-picking`: Declare the method before the decision run, apply one inclusion rule to baseline and candidate, record invalid-run reasons, and stop when evidence is sufficient or Inconclusive.
 
+## Reconciling Benchmark Executions
+
+When a runner separates verification, tracking or timing, reconcile each selector, category and pass before comparing results. Read the pinned runner's loop and the saved rows. For each phase distinguish requested invocations, source-expected bodies, independently observed executions and persisted samples. Mark missing observations unknown. A verification flag on a command need not cover its timing bodies.
+
+- Derive expected multiplicity from actual endpoint expansion, repeats and mode switches. Check ordered cell identities and counts, not just totals; a duplicated endpoint can hide a missing category. Keep warmup and qualification outside measured statistics when the plan excludes them.
+- Compare channel-specific fields against their own controls. A disabled counter is not a measured zero. Never count a tracking row as another timing sample or infer an unreturned verification body from a timing file.
+- Retain the plan and raw deviations. Reject affected comparisons on unexplained gaps, wrong modes or reordered cells; do not repair by pooling or selective reruns. Report the valid subset, exclusions and the smallest missing observation. For a single channel with one returned row per body, the ordinary count and identity check suffices.
+
 ## Experiment Protocol
 
 1. `Lock the question`: One decision, governing specification sections, finite obligations and materiality declared before measurement.
