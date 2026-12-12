@@ -1325,6 +1325,22 @@ mod try_state_closing_agreement {
   }
 
   #[test]
+  fn try_state_rejects_relatched_cleanup() {
+    new_test_ext().execute_with(|| {
+      let (id, _, _) = arm_declarative_boundary_fixture(Some(1_000_000));
+      commit_declarative_closing(id);
+      assert_ok!(Actors::do_try_state());
+      crate::ActorSemanticStates::<Test>::mutate(id, |state| {
+        let Some(crate::ActorSemanticState::Active(record)) = state else {
+          panic!("active")
+        };
+        record.hot.pending_signal = true;
+      });
+      assert!(Actors::do_try_state().is_err());
+    });
+  }
+
+  #[test]
   fn try_state_ties_cleanup_only_membership_to_the_committed_intent() {
     new_test_ext().execute_with(|| {
       let actor_id = create_user_with(
@@ -1622,6 +1638,156 @@ fn a_retained_closing_head_does_not_starve_the_next_ring_member() {
     );
     assert_eq!(Actors::actor_declarative_lifecycle(actor_id), None);
     assert_eq!(crate::ServiceHeader::<Test>::get().count, ring_before - 1);
+  });
+}
+
+#[test]
+fn retained_intent_outside_service_defers_only_cleanup_not_the_following_turn() {
+  new_test_ext().execute_with(|| {
+    let (id, actor, held) = arm_declarative_boundary_fixture(Some(1_000_000));
+    let peer = create_user_with(
+      BOB,
+      Mutability::Mutable,
+      manual_schedule(),
+      None,
+      inert_contract_steps(),
+    );
+    publish_live_service(peer);
+    let original = crate::ServiceNodes::<Test>::get(id).unwrap();
+    assert_eq!(original.next.actor_id, peer);
+    System::set_block_number(2);
+    let header = crate::ServiceHeader::<Test>::get();
+    assert_ok!(Actors::enter_declarative_closing(
+      id,
+      DeclarativeTerminalReason::OwnerInitiated
+    ));
+    assert_eq!(crate::ServiceHeader::<Test>::get(), header);
+    let mut meter = WeightMeter::with_limit(Weight::MAX);
+    assert_eq!(
+      Actors::service_canonical_round_head(&mut meter, 2),
+      Ok(crate::ServiceRoundEncounter::NoWork(actor))
+    );
+    assert_eq!(
+      Actors::service_canonical_round_head(&mut meter, 2),
+      Ok(crate::ServiceRoundEncounter::NoWork(original.next))
+    );
+    assert_eq!(
+      Actors::service_canonical_round_head(&mut meter, 2),
+      Ok(crate::ServiceRoundEncounter::Closed)
+    );
+    let node = crate::ServiceNodes::<Test>::get(id).unwrap();
+    assert_eq!(
+      (node.previous, node.next),
+      (original.previous, original.next)
+    );
+    assert_eq!(node.eligible_from, 3);
+    assert_eq!(Actors::actor_processes(id).unwrap().last_attempted, None);
+    assert_eq!(hold_breakdown(id), held);
+    let ActorEligibility::Active(view) = Actors::actor_eligibility(id).unwrap() else {
+      panic!("retained cleanup")
+    };
+    assert_eq!(
+      view.eligibility.execution_phase,
+      ActorExecutionPhase::WaitingBlock(3)
+    );
+    System::set_block_number(3);
+    assert_eq!(
+      Actors::service_canonical_round_head(&mut meter, 3),
+      Ok(crate::ServiceRoundEncounter::TerminallyClosed(
+        CloseReason::OwnerInitiated
+      ))
+    );
+  });
+}
+
+#[test]
+fn retained_publication_refuses_freeze_and_block_overflow_without_consuming_readiness() {
+  new_test_ext().execute_with(|| {
+    let (id, _, _) = arm_declarative_boundary_fixture(Some(1_000_000));
+    let publish =
+      || Actors::enter_declarative_closing(id, DeclarativeTerminalReason::OwnerInitiated);
+    assert_ok!(Actors::set_global_circuit_breaker(
+      RuntimeOrigin::root(),
+      true
+    ));
+    assert_noop!(publish(), Error::<Test>::GlobalCircuitBreakerActive);
+    assert_ok!(Actors::set_global_circuit_breaker(
+      RuntimeOrigin::root(),
+      false
+    ));
+    System::set_block_number(u64::MAX);
+    assert_noop!(publish(), Error::<Test>::ActorInvariant);
+    assert!(Actors::pending_signal(id));
+  });
+}
+
+#[test]
+fn closing_retires_paid_readiness_and_manual_reactivation_is_refused() {
+  new_test_ext().execute_with(|| {
+    let (id, _, _) = arm_declarative_boundary_fixture(Some(1_000_000));
+    assert!(Actors::actor_hot(id).unwrap().pending_signal);
+    let fees = fee_collections();
+    commit_declarative_closing(id);
+    assert!(!Actors::actor_hot(id).unwrap().pending_signal);
+    assert_eq!(
+      crate::plan_canonical_occurrence(
+        CycleState::Idle,
+        false,
+        Actors::actor_processes(id).unwrap(),
+        2
+      ),
+      Err(crate::CanonicalOccurrenceError::InvalidResidence)
+    );
+    assert_ok!(MockAssetOps::mint(
+      &sovereign_account(id),
+      TestAsset::Native,
+      10_000_000_000
+    ));
+    assert_noop!(
+      Actors::manual_trigger(RuntimeOrigin::signed(ALICE), id),
+      Error::<Test>::DeclarativeLifecycleInvariant
+    );
+    assert_eq!(fee_collections(), fees);
+  });
+}
+
+#[test]
+fn closing_address_event_is_balance_only_without_republishing_pending() {
+  new_test_ext().execute_with(|| {
+    let id = create_user_with(
+      ALICE,
+      Mutability::Mutable,
+      percentage_trigger_schedule(),
+      None,
+      inert_contract_steps(),
+    );
+    assert_ok!(Actors::set_declarative_lifecycle(
+      id,
+      250,
+      declarative_policy()
+    ));
+    assert_ok!(Actors::enter_declarative_closing(
+      id,
+      DeclarativeTerminalReason::OwnerInitiated
+    ));
+    let sovereign = sovereign_account(id);
+    assert_ok!(MockAssetOps::mint(
+      &sovereign,
+      TestAsset::Native,
+      10_000_000_000
+    ));
+    let fees = fee_collections();
+    let root = fixture_storage_root();
+    signal_percentage_trigger(id, TestAsset::Native);
+    assert_eq!(fixture_storage_root(), root);
+    assert_eq!(fee_collections(), fees);
+    assert!(!Actors::actor_hot(id).unwrap().pending_signal);
+    assert!(
+      crate::ServiceNodes::<Test>::get(id)
+        .unwrap()
+        .kind
+        .is_cleanup_only()
+    );
   });
 }
 

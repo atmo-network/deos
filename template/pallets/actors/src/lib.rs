@@ -5039,7 +5039,13 @@ pub mod pallet {
       if node.last_considered == now {
         return Ok(ServiceRoundEncounter::Closed);
       }
-      if node.eligible_from > now {
+      // An existing slot converted outside Service is still due for consideration in
+      // this round. Only its new cleanup work is deferred; closing the round here would
+      // skip the unvisited suffix. Fresh appends already stopped at last_considered.
+      if node.eligible_from > now
+        && !(node.kind.is_cleanup_only()
+          && now.checked_add(&One::one()) == Some(node.eligible_from))
+      {
         return Err(ServiceRoundError::FutureMemberUnmarked);
       }
       match process.last_attempted {
@@ -9530,7 +9536,7 @@ pub mod pallet {
     /// Cleanup has no Trigger to classify. Authenticate its reason before selecting the
     /// ordinary terminal Control path, preserving the same machine Freeze as live Service.
     pub(crate) fn classify_declarative_cleanup(
-      actor_id: ActorId,
+      actor: ActorRef,
     ) -> Result<
       (
         DeclarativeTerminalReason,
@@ -9541,11 +9547,16 @@ pub mod pallet {
       if !T::DeclarativeLifecycleGate::enabled() {
         return Err(ActorClassificationError::ActorInvariant);
       }
-      let intent = ActorDeclarativeLifecycles::<T>::get(actor_id)
+      let intent = ActorDeclarativeLifecycles::<T>::get(actor.actor_id)
         .and_then(|state| state.closing_intent)
+        .ok_or(ActorClassificationError::ActorInvariant)?;
+      let node = ServiceNodes::<T>::get(actor.actor_id)
+        .filter(|node| node.generation == actor.generation && node.kind.is_cleanup_only())
         .ok_or(ActorClassificationError::ActorInvariant)?;
       let execution_phase = if GlobalCircuitBreaker::<T>::get() {
         ActorExecutionPhase::GlobalCircuitBreaker
+      } else if node.eligible_from > frame_system::Pallet::<T>::block_number() {
+        ActorExecutionPhase::WaitingBlock(node.eligible_from)
       } else {
         ActorExecutionPhase::Ready
       };
@@ -9887,7 +9898,7 @@ pub mod pallet {
                   _ => None,
                 });
             let (committed, classification) = if service_kind.is_cleanup_only() {
-              let (intent, classification) = Self::classify_declarative_cleanup(actor.actor_id)
+              let (intent, classification) = Self::classify_declarative_cleanup(actor)
                 .map_err(|_| ServiceRoundError::ProcessResidenceMismatch)?;
               (Some(intent), classification)
             } else {
@@ -9914,7 +9925,7 @@ pub mod pallet {
             // Service would only advance the ring cursor and leave the Actor active past its
             // window. Close through the same atomic owner used by authored entry points.
             let terminal_reason = classification.terminal_reason;
-            let execution_deferred = terminal_reason.is_none()
+            let execution_deferred = (terminal_reason.is_none() || committed.is_some())
               && classification.execution_phase != crate::types::ActorExecutionPhase::Ready;
             // A latched User Idle opening must own the same admission-time insolvency decision as
             // the legacy admission path: when the sovereign balance cannot cover the ledger floor
@@ -9997,6 +10008,7 @@ pub mod pallet {
               )?,
             };
             let close_reason = match declarative_boundary {
+              Some(DeclarativeServiceBoundary::Committed(_)) if execution_deferred => None,
               Some(
                 DeclarativeServiceBoundary::Commit(reason)
                 | DeclarativeServiceBoundary::Committed(reason),
@@ -15039,6 +15051,10 @@ pub mod pallet {
           let process = ActorProcesses::<T>::get(actor.actor_id)
             .filter(|process| process.generation == actor.generation)
             .ok_or(Error::<T>::ActorInvariant)?;
+          ensure!(
+            process.residence != Some(ProcessResidence::Service(ServiceResidenceKind::Closing)),
+            Error::<T>::DeclarativeLifecycleInvariant
+          );
           let plan = plan_canonical_occurrence(
             state.hot.cycle_state,
             state.hot.pending_signal,
@@ -17455,6 +17471,7 @@ pub mod pallet {
       reason: DeclarativeTerminalReason,
     ) -> DispatchResult {
       let generation = Self::validate_declarative_lifecycle_owner(actor_id)?;
+      Self::ensure_machine_unfrozen()?;
       polkadot_sdk::frame_support::storage::with_transaction(|| {
         let result = (|| -> DispatchResult {
           let mut state = ActorDeclarativeLifecycles::<T>::get(actor_id)
@@ -17551,6 +17568,30 @@ pub mod pallet {
       {
         return Err(ServiceRingMutationError::ProcessResidenceMismatch);
       }
+      // Do not touch the cursor or the round marker here. A Service caller advances its
+      // own admitted turn; an external publication leaves the existing slot to that round.
+      let now = frame_system::Pallet::<T>::block_number();
+      let cleanup_from = now
+        .checked_add(&One::one())
+        .ok_or(ServiceRingMutationError::BlockNumberOverflow)?;
+      if node.last_considered > now || node.eligible_from > cleanup_from {
+        return Err(ServiceRingMutationError::CorruptRing);
+      }
+      let mut record = Self::load_service_actor_semantic_state(actor, node.kind)
+        .map_err(|_| ServiceRingMutationError::ProcessResidenceMismatch)?;
+      if record.hot.trigger_wakeup_pointer.is_some()
+        != TriggerDeadlineHandles::<T>::contains_key(actor.actor_id)
+      {
+        return Err(ServiceRingMutationError::ProcessResidenceMismatch);
+      }
+      if record.hot.trigger_wakeup_pointer.is_some() {
+        Self::remove_trigger_deadline_member(actor)
+          .map_err(|_| ServiceRingMutationError::ProcessResidenceMismatch)?;
+        record.hot.trigger_wakeup_pointer = None;
+      }
+      record.hot.pending_signal = false;
+      ActorSemanticStates::<T>::insert(actor.actor_id, ActorSemanticState::Active(record));
+      node.eligible_from = cleanup_from;
       node.kind = ServiceResidenceKind::Closing;
       process.residence = Some(ProcessResidence::Service(ServiceResidenceKind::Closing));
       ServiceNodes::<T>::insert(actor.actor_id, node);
@@ -17575,6 +17616,14 @@ pub mod pallet {
             "declarative lifecycle sidecar has no Active Mutable User owner or overlaps lifecycle authority",
           )
         })?;
+        if state.closing_intent.is_some()
+          && Self::actor_hot(actor_id)
+            .is_none_or(|hot| hot.pending_signal || hot.trigger_wakeup_pointer.is_some())
+        {
+          return Err(TryRuntimeError::Other(
+            "declarative cleanup retains Trigger authority",
+          ));
+        }
         // A committed intent and the Service membership must agree on cleanup-only authority.
         if ServiceNodes::<T>::get(actor_id).is_some_and(|node| node.kind.is_cleanup_only())
           != state.closing_intent.is_some()

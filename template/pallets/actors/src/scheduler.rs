@@ -7156,7 +7156,11 @@ impl<T: Config> Pallet<T> {
       behavior_episode: Self::project_behavior_episode(actor_id, &state.contract)?,
       eligibility: if residence == ActorActivationResidence::Service(ServiceResidenceKind::Closing)
       {
-        Self::classify_declarative_cleanup(actor_id)?.1
+        Self::classify_declarative_cleanup(ActorRef {
+          actor_id,
+          generation: process.generation,
+        })?
+        .1
       } else {
         Self::classify_actor_lifecycle_loaded(actor_id, &instance, state.run_state.as_ref())?
       },
@@ -7528,11 +7532,14 @@ impl<T: Config> Pallet<T> {
     actor_id: ActorId,
     source: Option<&T::AccountId>,
   ) -> Result<Option<FinancialIngressState<T>>, DispatchError> {
-    let Some(process) = ActorProcesses::<T>::get(actor_id)
-      .filter(|process| process.status == ProcessStatus::AwaitingFunding)
-    else {
+    let Some(process) = ActorProcesses::<T>::get(actor_id) else {
       return Ok(None);
     };
+    let closing =
+      process.residence == Some(ProcessResidence::Service(ServiceResidenceKind::Closing));
+    if !closing && process.status != ProcessStatus::AwaitingFunding {
+      return Ok(None);
+    }
     let Some(ActorSemanticState::Active(semantic)) = ActorSemanticStates::<T>::get(actor_id) else {
       return Err(Error::<T>::ActorInvariant.into());
     };
@@ -7543,6 +7550,20 @@ impl<T: Config> Pallet<T> {
       return Ok(Some(FinancialIngressState::BalanceOnly));
     }
     Self::ensure_machine_unfrozen()?;
+    if closing {
+      // The certified movement still owns custody. Neither preflight nor consequence
+      // can re-arm a Trigger or substitute terminal cleanup for the Service turn.
+      ensure!(
+        process.status == ProcessStatus::Serving,
+        Error::<T>::ActorInvariant
+      );
+      Self::classify_declarative_cleanup(ActorRef {
+        actor_id,
+        generation: process.generation,
+      })
+      .map_err(Self::classification_dispatch_error)?;
+      return Ok(Some(FinancialIngressState::BalanceOnly));
+    }
     if !Self::admission_matches_current_authority(&semantic.admission) {
       return Err(Error::<T>::ActorInvariant.into());
     }

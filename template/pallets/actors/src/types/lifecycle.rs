@@ -392,7 +392,9 @@ where
             Some(
               ProcessResidence::Deadline { .. }
                 | ProcessResidence::Parked(_)
-                | ProcessResidence::Service(_)
+                | ProcessResidence::Service(
+                  ServiceResidenceKind::Live | ServiceResidenceKind::Pending
+                )
             ),
           )
       ) {
