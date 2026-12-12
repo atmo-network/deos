@@ -19,22 +19,31 @@ Use this guide with the normative [DEOS Actors Specification](./specification.en
 
 ## Executable Portability Evidence
 
-The repository's [`embedding-runtime`](https://github.com/atmo-network/deos/tree/main/template/pallets/actors/embedding-runtime) package is a minimal external-consumer runtime fixture owned by this pallet boundary. It uses local account and asset types, local Weight bindings, zero genesis System Actors, smaller Service/Deadline bounds, native balance ingress through its own transaction extension, and no DEOS/TMCTOL primitives or topology.
+The separate, unpublished [fixture crate](https://github.com/atmo-network/deos/tree/main/template/pallets/actors/embedding-runtime) exercises the public pallet as an external consumer. It uses the canonical Service ring and Deadline carrier without importing DEOS primitives, TMCTOL topology, governance, Router, TMC, staking or runtime helpers. Its choices illustrate portability, not a required economy or production price.
 
-The default profile proves deterministic unsupported optional adapters and all three error policies, including that Permanent adapter failures never create suspended run state. The opt-in `dex-fixture` profile adds User `SwapOut` with an absolute cap and an explicitly Temporary `SwapIn` fixture for Mutable User/System suspended run state. This package is executable portability evidence, not a second product or a normative actor topology.
-
-| Portable capability | Independent evidence |
+| Boundary | Fixture and check |
 | --- | --- |
-| Actor topology | Zero genesis System actors; local `u64` accounts and `u32` assets |
-| Error policy | Abort, continue, and Temporary-only retry paths |
-| Actor run state | Mutable User/System suspension persists the open nonce separately from finalized identity, the sole cursor, exact retry eligibility, bounded current-cycle authority, cumulative plus last-Step outcomes, typed suspension, cancel, and pure close |
-| Busy ingress | Executive transfer during Running/Suspended changes ordinary custody but creates no latch, fee, deferred Cycle, or second residence |
-| Permissions | Immutable rejects `RetryLater { max_attempts }`; User rejects `Mint`; User accepts `SwapOut` |
-| Optional capability | Default DEX/staking/donation fail Permanent; DEX fixture supplies only local pairs |
-| State and weights | Canonical Trigger runtime state, dedicated refundable Actor-state hold, coordinator cursor, fresh storage version, try-state reconciliation, and nonzero production-derived classes |
-| Host-qualified geometry | Every local Step count, current-read amount and predicate surfaces, over-cap admission rejection, and coherent reevaluation at each execution attempt |
+| Host | Local `u64` accounts, `u32` assets, two User slots and zero genesis System Actors. Native asset operations and fee collection use `pallet-balances`; funding authority defaults to deny. |
+| Geometry | Zero through eight Steps, two predicates per Step, four tracked funding assets, up to 16 executions and 16 wakeups per block. Check over-cap rejection, bounded policies and current-state resolution through every nonterminal Step. |
+| Default adapters | Unsupported DEX, liquidity, staking and donation operations fail deterministically. Exercise all three error policies; a Permanent failure cannot suspend a Run. |
+| Permissions | Immutable rejects `RetryLater`; User rejects `Mint` and accepts `SwapOut`. |
+| Ingress | A local transaction extension checks successful and failed Executive transfers without scanning events. Busy ingress updates custody without another latch, fee, Cycle or residence. |
+| Progress | Mutable User and System Runs separate open and finalized nonces. Check cursor, cooldown, eligibility, current-attempt amounts, cumulative and last-Step outcomes, suffix resumption, cancellation and pure Close. |
+| Integrity | Check metadata, fresh storage version, coordinator cursor, refundable holds, nonzero weight bindings and `try_state` reconciliation. |
 
-Both profiles use the pallet's canonical Service ring and Deadline carrier. The fixture defines no DEOS primitive, TMCTOL helper, System Actor catalog, custom scheduler, or product topology.
+The opt-in `dex-fixture` supplies a fixed-rate exact-output pair and a Temporary exact-input failure through block 2. Readiness in block 1 cannot execute a Task until block 2; the adapter recovers in block 3. Exercise retry without replaying the prefix. Suspended ingress preserves the Run and Deadline. Cancellation creates no future Cycle; fresh Idle ingress can open one no earlier than B+1.
+
+Run these individual checks from the repository's `template/` workspace. The fixture is not bundled in the published pallet. The native no-default-features check does not replace the [guest check](#8-package-portability-and-external-runtime-tests).
+
+```bash
+export SKIP_WASM_BUILD=1
+cargo test -p pallet-deos-actors-embedding-fixture
+cargo test -p pallet-deos-actors-embedding-fixture --features dex-fixture
+cargo test -p pallet-deos-actors-embedding-fixture --features try-runtime
+cargo test -p pallet-deos-actors-embedding-fixture --features dex-fixture,try-runtime
+cargo check -p pallet-deos-actors-embedding-fixture --no-default-features
+cargo clippy -p pallet-deos-actors-embedding-fixture --all-targets --all-features -- -D warnings
+```
 
 ## 1. Minimal Host Runtime Obligations
 

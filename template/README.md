@@ -406,9 +406,9 @@ Custom DEOS runtime pallets in the current reference configuration:
 
 See [`pallets/README.md`](./pallets/README.md) for the pallet index.
 
-### [`pallets/actors/embedding-runtime/`](./pallets/actors/embedding-runtime/README.md)
+### Independent Actors host
 
-External-consumer Cargo fixture owned by the `pallet-deos-actors` package boundary. It proves the portable host contract in default, DEX, try-runtime, and no-std profiles while starting with zero System actors and using no DEOS helper or topology dependencies.
+The [fixture crate](./pallets/actors/embedding-runtime/Cargo.toml) exercises the public pallet without the reference runtime. See [portable host evidence and individual Cargo checks](./pallets/actors/docs/embedding.md#executable-portability-evidence). In a full checkout, run `timeout 25m env CARGO_PROFILE=release ./scripts/actors-assurance.sh --embedding-only` from the repository root for the [bounded native matrix](../scripts/README.md#deterministic-compositions). The source archive includes the fixture, not that wrapper.
 
 ### `primitives/`
 
