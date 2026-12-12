@@ -2280,13 +2280,23 @@ pub(super) fn signed_extrinsic_in_current_context(
   nonce: crate::Nonce,
   call: RuntimeCall,
 ) -> UncheckedExtrinsic {
+  signed_extrinsic_with_era(signer, nonce, call, generic::Era::Immortal)
+}
+
+/// Sign the same call under an explicit era so mortality checkpoints can vary.
+pub(super) fn signed_extrinsic_with_era(
+  signer: &sr25519::Pair,
+  nonce: crate::Nonce,
+  call: RuntimeCall,
+  era: generic::Era,
+) -> UncheckedExtrinsic {
   let tx_ext = TxExtension::new((
     polkadot_sdk::frame_system::AuthorizeCall::<Runtime>::new(),
     polkadot_sdk::frame_system::CheckNonZeroSender::<Runtime>::new(),
     polkadot_sdk::frame_system::CheckSpecVersion::<Runtime>::new(),
     polkadot_sdk::frame_system::CheckTxVersion::<Runtime>::new(),
     polkadot_sdk::frame_system::CheckGenesis::<Runtime>::new(),
-    polkadot_sdk::frame_system::CheckEra::<Runtime>::from(generic::Era::Immortal),
+    polkadot_sdk::frame_system::CheckEra::<Runtime>::from(era),
     polkadot_sdk::frame_system::CheckNonce::<Runtime>::from(nonce),
     polkadot_sdk::frame_system::CheckWeight::<Runtime>::new(),
     (BlockResourceMeterExtension, AddressEventIngressExtension),

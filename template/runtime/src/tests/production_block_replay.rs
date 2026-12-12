@@ -22383,6 +22383,128 @@ fn check_alternating_signers(authored: &AuthoredBlock, split: usize) {
   });
 }
 
+// Mortal eras read the hash of their birth block before the provider baseline.
+// Distinct checkpoints therefore move the pre-dispatch gap, not measured growth.
+fn check_mortal_birth_checkpoints(authored: &AuthoredBlock, split: usize) {
+  use polkadot_sdk::{
+    frame_system::BlockHash,
+    sp_keyring::Sr25519Keyring::{Charlie, Dave, Eve, Ferdie},
+    sp_runtime::generic::Era,
+  };
+  let mut ext = TestExternalities::new_with_code_and_state(
+    &[],
+    authored.pre_state.clone(),
+    crate::VERSION.state_version(),
+  );
+  let number = u32::from(*authored.block.header.number());
+  // Period 8 keeps each birth block a distinct phase of the authored height.
+  assert!(number < 8, "fixture height must sit in one era period");
+  let births = (0..=number.min(3)).rev().collect::<Vec<_>>();
+  assert!(births.windows(2).all(|pair| pair[0] > pair[1]));
+  // Missing checkpoints are fixture hashes committed as originals; a live chain
+  // retains its own ancestry. Reads must reach the trie to be recorded at all.
+  ext.execute_with(|| {
+    for birth in births.iter().copied() {
+      if !BlockHash::<Runtime>::contains_key(birth) {
+        BlockHash::<Runtime>::insert(birth, H256::repeat_byte(birth as u8 + 1));
+      }
+    }
+  });
+  ext
+    .commit_all()
+    .expect("fixture checkpoints commit as originals");
+  // Sign in a detached instance raised to the authored height: the era check
+  // reads the birth hash of the current block, and this replay must not move.
+  let staged = ext.execute_with(current_top_storage);
+  let signed =
+    TestExternalities::new_with_code_and_state(&[], staged, crate::VERSION.state_version())
+      .execute_with(|| {
+        // Initialize the same header first: it rewrites the parent birth checkpoint.
+        Executive::initialize_block(&authored.block.header);
+        assert_eq!(
+          polkadot_sdk::frame_system::Pallet::<Runtime>::block_number(),
+          number
+        );
+        [Charlie, Dave, Eve, Ferdie]
+          .into_iter()
+          .zip(births)
+          .collect::<Vec<_>>()
+          .into_iter()
+          .map(|(who, birth)| {
+            assert_eq!(
+              Era::Mortal(8, u64::from(birth)).birth(u64::from(number)),
+              u64::from(birth)
+            );
+            let key = BlockHash::<Runtime>::hashed_key_for(birth);
+            let xt = actors_integration_tests::signed_extrinsic_with_era(
+              &who.pair(),
+              0,
+              RuntimeCall::System(polkadot_sdk::frame_system::Call::remark {
+                remark: birth.encode(),
+              }),
+              Era::Mortal(8, u64::from(birth)),
+            );
+            (birth, key, xt)
+          })
+          .collect::<Vec<_>>()
+      });
+  let recorder = Recorder::<polkadot_sdk::sp_core::Blake2Hasher>::default();
+  let provider = RecordingProofSizeProvider::new(recorder.clone());
+  ext.register_extension(ProofSizeExt::new(provider.clone()));
+  ext.execute_with_recorder(recorder.clone(), || {
+    Executive::initialize_block(&authored.block.header);
+    for xt in &authored.block.extrinsics[..split] {
+      Executive::apply_extrinsic(xt.clone()).unwrap().unwrap();
+    }
+    let coverage = || {
+      System::block_weight()
+        .total()
+        .proof_size()
+        .checked_sub(u64::from(System::block_size()))
+        .unwrap()
+    };
+    let mut previous = recorder.estimate_encoded_size() as u64;
+    let mut margin = coverage().checked_sub(previous).unwrap();
+    let mut trie_served = 0u32;
+    for (birth, key, xt) in signed {
+      let _ = &key;
+      let recorded = || {
+        recorder
+          .recorded_keys()
+          .into_values()
+          .any(|keys| keys.keys().any(|k| k.as_ref() == key.as_slice()))
+      };
+      let index = provider.recorded_estimations().len();
+      let frame = coverage();
+      Executive::apply_extrinsic(xt).unwrap().unwrap();
+      // A checkpoint equal to the parent is already an overlay insert, so only
+      // trie-served ancestries advance the estimate.
+      let served = recorded();
+      let samples = provider.recorded_estimations();
+      let [start, end] = samples[index..] else {
+        panic!("one signed provider pair expected")
+      };
+      let (start, end) = (start as u64, end as u64);
+      let gap = start.checked_sub(previous).unwrap();
+      let growth = end.checked_sub(start).unwrap();
+      trie_served += u32::from(gap > 0);
+      let charged = coverage() - frame;
+      let after = coverage().checked_sub(end).unwrap();
+      // Exact identity: the checkpoint gap and any charge shortfall both leave margin.
+      assert_eq!(after, margin - gap + charged - growth);
+      assert!(after > 0, "checkpoints must not exhaust coverage");
+      println!(
+        "Mortal checkpoint: birth={birth} served={served} gap={gap} growth={growth} charged={charged} margin={margin} after={after}"
+      );
+      margin = after;
+      previous = end;
+    }
+    // A trie-served birth checkpoint must exist for the gap to be measurable.
+    assert!(trie_served >= 1, "expected a checkpoint outside the overlay");
+    println!("Mortal checkpoints: trie_served={trie_served} final_margin={margin}");
+  });
+}
+
 // Counterfactual host samples isolate the SDK correction. This is not a
 // reachable proof history or a complete block under the substituted provider.
 fn check_signed_proof_shortfall(authored: &AuthoredBlock, split: usize) {
@@ -22566,6 +22688,7 @@ fn full_executive_matched_demand_isolates_busy_drain_control() {
       check_rejected_remark(&authored, &fixture.signer);
       check_host_rejected_remark(&authored);
       check_alternating_signers(&authored, split);
+      check_mortal_birth_checkpoints(&authored, split);
       check_signed_proof_shortfall(&authored, split);
     }
     if demand == UserDemand::ActorOnly {
