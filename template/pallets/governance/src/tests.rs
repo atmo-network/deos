@@ -3736,6 +3736,11 @@ fn urgent_authorization_schedules_finalization_at_the_urgent_close() {
     let timing = Governance::proposal_timing(42, 100).expect("active timing");
     assert_eq!(timing.effective_primary_close_epoch, 2);
     assert!(timing.effective_primary_close_epoch < timing.ordinary_primary_close_epoch);
+    assert_eq!(
+      Governance::proposal_scheduled_maturity_epoch(42, 100),
+      Some(2)
+    );
+    assert!(Governance::proposal_maturity_bucket(timing.ordinary_primary_close_epoch).is_empty());
     assert_ok!(Governance::cast_vote(
       RuntimeOrigin::signed(11),
       42,
@@ -3759,6 +3764,8 @@ fn urgent_authorization_schedules_finalization_at_the_urgent_close() {
       !ActiveProposals::<Test>::contains_key(42, 100),
       "the proposal finalizes when its urgent window closes, not at the ordinary close"
     );
+    assert_eq!(Governance::proposal_scheduled_maturity_epoch(42, 100), None);
+    assert!(Governance::proposal_maturity_bucket(2).is_empty());
     assert!(Governance::finalized_proposal_outcome(42, 100).is_some());
   });
 }
@@ -3824,6 +3831,10 @@ fn full_urgent_close_bucket_leaves_the_vote_and_ordinary_maturity_intact() {
       1,
       "ordinary maturity still owns the proposal"
     );
+    assert_eq!(
+      Governance::proposal_scheduled_maturity_epoch(42, 100),
+      Some(9)
+    );
     for voter in [11, 12] {
       assert_ok!(Governance::cast_vote(
         RuntimeOrigin::signed(voter),
@@ -3861,6 +3872,7 @@ fn full_urgent_close_bucket_leaves_the_vote_and_ordinary_maturity_intact() {
     System::set_block_number(9);
     service_governance_through(9);
     assert!(Governance::proposal_maturity_bucket(9).is_empty());
+    assert_eq!(Governance::proposal_scheduled_maturity_epoch(42, 100), None);
     assert!(!ActiveProposals::<Test>::contains_key(42, 100));
     assert!(!ProposalVotesByItem::<Test>::contains_key(42, 100));
     assert!(!ProposalUrgentAuthorizedAt::<Test>::contains_key(42, 100));

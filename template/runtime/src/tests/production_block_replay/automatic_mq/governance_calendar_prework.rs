@@ -1510,6 +1510,10 @@ fn stock_immediate_urgent_pass_leaks_stale_maturity_touch_and_requeue_collides_w
     ));
     let vote_block = submit_u + 1;
     let urgent_close = vote_block + urgent_period;
+    assert_eq!(
+      Governance::proposal_scheduled_maturity_epoch(DOMAIN, 91),
+      Some(due_u)
+    );
     assert_eq!(urgent_close % 5, 1);
     System::set_block_number(vote_block);
     assert_ok!(Governance::cast_vote(
@@ -1530,10 +1534,13 @@ fn stock_immediate_urgent_pass_leaks_stale_maturity_touch_and_requeue_collides_w
       1
     );
     assert_eq!(
-      ProposalMaturityBuckets::<Runtime>::get(urgent_close).len(),
-      1,
-      "stock immediate unanimous Pass leaks 1 stale touch onto urgent_close (%5==1)"
+      Governance::proposal_scheduled_maturity_epoch(DOMAIN, 91),
+      None
     );
+    assert!(ProposalMaturityBuckets::<Runtime>::get(due_u).is_empty());
+    let stale = ProposalMaturityBuckets::<Runtime>::get(urgent_close);
+    assert_eq!(stale.len(), 1);
+    assert_eq!((stale[0].domain, stale[0].item_id), (DOMAIN, 91));
 
     // 2) Reverse-order & manual bypass in stock 0.7.29:
     //    admin record accepted into ExpiryBuckets[200_007], then requeue moves maturity directly onto 200_007!
@@ -1574,10 +1581,14 @@ fn stock_immediate_urgent_pass_leaks_stale_maturity_touch_and_requeue_collides_w
       92,
     ));
     assert_eq!(
-      ProposalMaturityBuckets::<Runtime>::get(200_007).len(),
-      1,
-      "stock requeue moves maturity directly onto an epoch already holding ExpiryBuckets[200_007]"
+      Governance::proposal_scheduled_maturity_epoch(DOMAIN, 92),
+      Some(200_007)
     );
+    assert!(ProposalMaturityBuckets::<Runtime>::get(200_005).is_empty());
+    let moved = ProposalMaturityBuckets::<Runtime>::get(200_007);
+    assert_eq!(moved.len(), 1);
+    assert_eq!((moved[0].domain, moved[0].item_id), (DOMAIN, 92));
+    assert_eq!(ExpiryBuckets::<Runtime>::get(200_007).len(), 1);
   });
 }
 

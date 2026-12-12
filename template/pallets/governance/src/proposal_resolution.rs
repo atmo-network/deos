@@ -901,10 +901,9 @@ impl<T: Config> Pallet<T> {
     }
   }
 
-  /// The urgent primary window closes before the ordinary maturity, so the proposal owns a second
-  /// maturity touch at the urgent close and finalizes when that window ends. The ordinary touch stays
-  /// as the fallback: a full urgent-close bucket must not fail the vote that authorized urgency, and
-  /// service skips a touch whose proposal has already finalized.
+  /// Move the ordinary reservation only after securing the earlier service epoch.
+  /// A full destination preserves the ordinary touch without rejecting the authorizing vote.
+  /// Immediate resolution can leave a stale bucket entry, not a live reservation.
   fn schedule_urgent_maturity(
     domain: T::DomainId,
     item_id: T::WinningVoteItemId,
