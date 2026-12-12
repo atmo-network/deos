@@ -6,6 +6,10 @@ Zone: Blockchain adapter capability; missing canonical metadata is explicitly un
 */
 import type { HexString } from 'polkadot-api';
 
+import {
+  projectActorParkReason,
+  projectActorServiceKind,
+} from '../../automation/eligibility.ts';
 import type { AutomationActorResidence } from '../../automation/types.ts';
 
 type Identity = {
@@ -94,11 +98,7 @@ function residence(value: unknown): AutomationActorResidence {
   const item = record(value, 'Actor process residence');
   switch (item.type) {
     case 'Service': {
-      const kind = record(item.value, 'Actor Service residence');
-      if (kind.type !== 'Live' && kind.type !== 'Pending') {
-        throw new Error('Actor Service residence is unsupported');
-      }
-      return { type: 'Service', kind: kind.type };
+      return { type: 'Service', kind: projectActorServiceKind(item.value) };
     }
     case 'Deadline': {
       const deadline = record(item.value, 'Actor Deadline residence');
@@ -122,11 +122,7 @@ function residence(value: unknown): AutomationActorResidence {
     }
     case 'Parked': {
       const parked = record(item.value, 'Actor Park residence');
-      const reason = record(parked.reason, 'Actor Park reason');
-      if (!['ParkedBalanceBelowThreshold'].includes(String(reason.type))) {
-        throw new Error('Actor Park reason is unsupported');
-      }
-      return { type: 'Parked', reason: String(reason.type) };
+      return { type: 'Parked', reason: projectActorParkReason(parked.reason) };
     }
     default:
       throw new Error('Actor process residence is unsupported');

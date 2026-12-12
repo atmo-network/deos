@@ -45,13 +45,36 @@ export type ActorExecutionPhase =
   | { type: 'WaitingCadenceTick'; tick: number };
 
 export type ActorActivationResidence =
-  | { type: 'Service'; kind: 'Live' | 'Pending' }
+  | { type: 'Service'; kind: ActorServiceKind }
   | { type: 'DeadlineBlock'; block: number }
   | { type: 'DeadlineTick'; tick: bigint }
   | { type: 'Parked'; reason: ActorParkReason; reviewAt: number | null }
   | { type: 'Disabled' };
 
+export type ActorServiceKind = 'Live' | 'Pending';
 export type ActorParkReason = 'ParkedBalanceBelowThreshold';
+
+export function projectActorServiceKind(value: unknown): ActorServiceKind {
+  const kind = asVariant(value, 'Service residence kind');
+  if (
+    kind.value !== undefined ||
+    (kind.type !== 'Live' && kind.type !== 'Pending')
+  ) {
+    throw new Error('Unsupported runtime Service residence');
+  }
+  return kind.type;
+}
+
+export function projectActorParkReason(value: unknown): ActorParkReason {
+  const reason = asVariant(value, 'Parked reason');
+  if (
+    reason.value !== undefined ||
+    reason.type !== 'ParkedBalanceBelowThreshold'
+  ) {
+    throw new Error('Unsupported runtime Parked reason');
+  }
+  return reason.type;
+}
 
 export type ActorTriggerActivation =
   | { type: 'Manual' }
@@ -157,11 +180,7 @@ function projectResidence(value: unknown): ActorActivationResidence {
   const residence = asVariant(value, 'ActiveActorActivation.residence');
   if (residence.type === 'Disabled') return { type: 'Disabled' };
   if (residence.type === 'Service') {
-    const kind = asVariant(residence.value, 'Service residence kind').type;
-    if (kind !== 'Live' && kind !== 'Pending') {
-      throw new Error(`Unsupported runtime Service residence ${kind}`);
-    }
-    return { type: 'Service', kind };
+    return { type: 'Service', kind: projectActorServiceKind(residence.value) };
   }
   if (residence.type === 'Deadline') {
     const key = asVariant(residence.value, 'activation Deadline');
@@ -181,13 +200,9 @@ function projectResidence(value: unknown): ActorActivationResidence {
   }
   if (residence.type === 'Parked') {
     const fields = asRecord(residence.value, 'Parked residence');
-    const reason = asVariant(fields.reason, 'Parked reason').type;
-    if (!['ParkedBalanceBelowThreshold'].includes(reason)) {
-      throw new Error(`Unsupported runtime Parked reason ${reason}`);
-    }
     return {
       type: 'Parked',
-      reason: reason as ActorParkReason,
+      reason: projectActorParkReason(fields.reason),
       reviewAt:
         fields.review_at === undefined
           ? null
