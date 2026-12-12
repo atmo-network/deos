@@ -21685,7 +21685,7 @@ fn check_signed_proof_corrections(authored: &AuthoredBlock, split: usize, residu
   let recorder = Recorder::<polkadot_sdk::sp_core::Blake2Hasher>::default();
   let provider = RecordingProofSizeProvider::new(recorder.clone());
   ext.register_extension(ProofSizeExt::new(provider.clone()));
-  ext.execute_with_recorder(recorder.clone(), || {
+  let (prefixes, samples, increments, topups) = ext.execute_with_recorder(recorder.clone(), || {
     Executive::initialize_block(&authored.block.header);
     let (inherents, signed) = authored.block.extrinsics.split_at(split);
     for xt in inherents {
@@ -21702,9 +21702,11 @@ fn check_signed_proof_corrections(authored: &AuthoredBlock, split: usize, residu
     let samples = provider.recorded_estimations();
     let pairs = &samples[start..];
     assert_eq!(pairs.len(), 2 * signed.len());
+    let mut prefixes = Vec::with_capacity(signed.len());
     let mut increments = 0u64;
     let mut topups = 0u64;
     for (xt, pair) in signed.iter().zip(pairs.chunks_exact(2)) {
+      prefixes.push((frame, length));
       let bytes = xt.encoded_size() as u64;
       length += bytes;
       let delta = pair[1].saturating_sub(pair[0]) as u64;
@@ -21720,8 +21722,60 @@ fn check_signed_proof_corrections(authored: &AuthoredBlock, split: usize, residu
       u64::from(frame_system::BlockSize::<Runtime>::get().unwrap())
     );
     assert_eq!(increments + topups, residual);
+    (prefixes, samples, increments, topups)
+  });
+  println!(
+    "Signed proof corrections: calls={} increments={increments} topups={topups}",
+    prefixes.len()
+  );
+  if prefixes.is_empty() {
+    return;
+  }
+
+  // Check each reconstructed prefix on a second replay. Reject observer interference
+  // by comparing the complete provider stream against the unobserved signed suffix.
+  let mut observed = TestExternalities::new_with_code_and_state(
+    &[],
+    authored.pre_state.clone(),
+    crate::VERSION.state_version(),
+  );
+  let recorder = Recorder::<polkadot_sdk::sp_core::Blake2Hasher>::default();
+  let provider = RecordingProofSizeProvider::new(recorder.clone());
+  observed.register_extension(ProofSizeExt::new(provider.clone()));
+  observed.execute_with_recorder(recorder, || {
+    Executive::initialize_block(&authored.block.header);
+    let (inherents, signed) = authored.block.extrinsics.split_at(split);
+    for xt in inherents {
+      Executive::apply_extrinsic(xt.clone()).unwrap().unwrap();
+    }
+    let start = provider.recorded_estimations().len();
+    let mut minimum = u64::MAX;
+    let mut minimum_index = 0;
+    for (index, (xt, (frame, length))) in signed.iter().zip(prefixes).enumerate() {
+      assert_eq!(System::block_weight().total().proof_size(), frame);
+      assert_eq!(
+        u64::from(frame_system::BlockSize::<Runtime>::get().unwrap()),
+        length
+      );
+      let estimate = samples[start + 2 * index] as u64;
+      let margin = frame
+        .checked_sub(estimate + length)
+        .unwrap_or_else(|| panic!("uncovered proof before signed call {index}"));
+      if margin < minimum {
+        minimum = margin;
+        minimum_index = index;
+      }
+      Executive::apply_extrinsic(xt.clone()).unwrap().unwrap();
+    }
+    assert_eq!(provider.recorded_estimations(), samples);
+    assert_eq!(
+      crate::configs::RuntimeBlockWeights::get()
+        .max_block
+        .checked_sub(&System::block_weight().total()),
+      Some(authored.metrics.pre_idle_remaining)
+    );
     println!(
-      "Signed proof corrections: calls={} increments={increments} topups={topups}",
+      "Signed prefix coverage: calls={} minimum={minimum} index={minimum_index}",
       signed.len()
     );
   });
