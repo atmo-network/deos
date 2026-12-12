@@ -22384,6 +22384,44 @@ fn check_alternating_signers(authored: &AuthoredBlock, split: usize) {
   });
 }
 
+#[test]
+fn mortal_checkpoint_domain_respects_pruning_and_wire_quantization() {
+  use codec::DecodeAll;
+  use polkadot_sdk::sp_runtime::generic::Era;
+  let count = <Runtime as polkadot_sdk::frame_system::Config>::BlockHashCount::get();
+  assert_eq!(count, 4096);
+  // Decode the entire two-byte domain; the one-byte immortal era uses genesis.
+  let eras: Vec<_> = (0..=u16::MAX)
+    .filter_map(|raw| Era::decode_all(&mut &raw.to_le_bytes()[..]).ok())
+    .collect();
+  for number in [1u32, 2, 4096, 4097, 4098, 4099, 65536, 65537, u32::MAX] {
+    // At dispatch the previous block has pruned, the current block has not.
+    let parent = number - 1;
+    let oldest = parent.saturating_sub(count).max(1);
+    // At block 1 even the CheckGenesis lookup is served by the parent insert.
+    let mut originals = BTreeSet::new();
+    if parent != 0 {
+      originals.insert(0);
+    }
+    for era in &eras {
+      let birth = u32::try_from(era.birth(number.into())).unwrap();
+      if (oldest..parent).contains(&birth) {
+        originals.insert(birth);
+      }
+    }
+    // Ages 2..4095 are all selectable. Of ages 4096 and 4097 only
+    // the even height survives phase quantization for periods above 4096.
+    let expected = (0..parent.min(1))
+      .chain((oldest..parent).filter(|birth| number - birth < count || birth % 2 == 0))
+      .collect::<BTreeSet<_>>();
+    assert_eq!(originals, expected, "height {number}");
+    assert!(originals.len() <= count as usize);
+    if number >= 4098 {
+      assert_eq!(originals.len(), count as usize);
+    }
+  }
+}
+
 // Block 5 follows three authored successors of the fixture parent. No synthetic
 // hashes: initialization supplies hash 4 in the overlay, hashes 1..3 are original.
 fn check_mortal_birth_checkpoints(authored: &AuthoredBlock, split: usize) {
