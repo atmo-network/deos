@@ -3669,41 +3669,30 @@ NextFeeMultiplier starts at one and is updated after every block. Current SlowAd
 
 ## Observed original Actor phase relations
 
-`target/parked-actors-observed-phase-evidence/qualification.json` joins the remaining 21 original Actor owners on the exact current source. Fourteen production pallet modules contain 136 named mutation sites; 77 bound definitions and 24 whole local-source owner transfers retain the selected lifecycle, registration, scalar and Service component scopes. Physical prefix ActorContractHead maps to Rust alias ActorContractHeads. The source review also includes the two one-time Dormant temporary births in the ledger setup phase; repeated activation/deactivation adds no provider pin. All 158 source/lock, 153 SDK and fifteen Weight inputs remain exact. No compiled change, native repeat or literal history was introduced.
+**Scope.** These phase relations describe a selected construction. “Current” in a captured comparison refers to its own source and configuration. Four- and twelve-watch cases are historical: the [reference limit](#actor-state-holds-and-capacity) is one watched asset per Actor. Counts across Actors are not per-Actor permissions.
+
+`target/parked-actors-observed-phase-evidence/qualification.json` covers the remaining 21 original Actor owners. Fourteen production pallet modules contain 136 named mutation sites; 77 bound definitions and 24 whole local-source owner transfers cover lifecycle, registration, scalar and Service components. Physical prefix `ActorContractHead` maps to Rust alias `ActorContractHeads`. The two temporary Dormant births belong to ledger setup; reactivation adds no provider pin. All 158 source/lock, 153 SDK and fifteen Weight inputs remain exact. No compilation change, native repeat or literal history was introduced.
 
 | Original observed Actor owner group | Count | Selected phase/successor relation |
-
 | --- | --- | --- |
-
 | UserCreationEnabled and ActiveActorLimit | 2 | Explicit false/10000 genesis, qualified User-admission enable, then fixed selected scalar controls |
-
 | ActiveActorCount and ActorIdentityCount | 2 | Genesis 3/15, bounded fresh births, Active-only activation/deactivation deltas and exact Close decrements |
-
 | NextActorId | 1 | Genesis 15 plus four producers, two reusable temporary identities and 9968 permanents gives 9989 |
-
 | ActorIdentities and ActorSemanticStates | 2 | Current Active/Dormant partition; deactivation retains identity/generation, Close removes it |
-
 | ActorContractHead | 1 | Current admitted header/Step-0 per Active Actor; exact geometry removed on deactivation/Close |
-
 | ActorProcesses | 1 | One current generation-bound primary residence per Active Actor, absent for Dormant identities |
-
 | ServiceHeader and ServiceNodes | 2 | Three genesis System members plus four producers; current seven-member immutable block rounds |
-
 | DeadlineHeaders and DeadlinePages | 2 | Changing Block reviews/Tick obligations; exact page/header retirement and selected single-page buckets |
-
 | DeadlineIndexPages, Positions and Len | 3 | Clock-local heap/inverse repairs; delete empty pages/positions, retain stored zero length when empty |
-
 | TriggerDeadlineHandles | 1 | At most five independent temporal Trigger obligations; due extraction and one future rearm |
-
 | SovereignIndex, SystemSovereigns and Count | 3 | Fixed fifteen System locators plus derived User slots; deactivate preserves binding, Close releases process identity |
-
 | FinalizedBlockResourceTelemetry | 1 | Replace one variable current-block snapshot; successful finalization validates its block and removes transient authority |
 
-The selected recipe creates fifteen System identities, four producer identities, two reusable Dormant temporary identities and 9968 permanent identities. Its Actor ID frontier is 9989; activate/deactivate never allocates a new ID. Temporary generation can reach 510,456,657 and producer cycle nonce 2,552,333,534 under their independent scalar relations. Deactivation preserves identity, owner slot, sovereign, custody and generation while removing process/Contract geometry; reactivation increments generation and publishes new admitted geometry. Full Close is a separate destruction transition that releases identity/slot/index, leaves the monotone ID frontier and moves no custody. The conditional 9976 Active/9989 identity/250-per-owner maxima leave 24/11/5 capacity respectively; actual coherent initial state and successful admission are still required.
+The ID frontier calculation above counts births, not activations. Temporary generation can reach 510,456,657 and producer Cycle nonce 2,552,333,534 under independent scalar relations. Deactivation retains the owner slot, sovereign and custody; reactivation increments generation and publishes fresh admitted geometry. Close releases identity, slot and index without moving custody or rewinding IDs. The conditional maxima of 9976 Active Actors, 9989 identities and 250 per owner leave 24, 11 and 5 places respectively. They require a coherent initial state and successful admission.
 
-Canonical process residence and the independent temporal Trigger handle are different owners. Negative Parked actors have no Service node or Run; four funded one-Step producers, Fee Sink and two unlatched Idle System members form the selected seven-member ring. Current eligible/considered/attempt blocks, generations, links and cursor evolve. One immutable round prevents reconsideration in that block, and new/reentered membership is B+1. Service counts do not equal all Active actors. Complete current resource, currency, source-publication and Task/skip success conditions remain necessary; none is proved merely by the ring's finite cardinality.
+Service membership differs from Active population and from independent temporal Trigger handles. The selected ring contains four funded one-Step producers, the Fee Sink and two unlatched Idle System members. Negative Parked Actors have neither a Service node nor a Run. Eligibility, consideration and attempt blocks, generations, links and cursor evolve within the immutable round: no reconsideration in the same block, and B+1 for new or returning members. Cardinality alone proves neither resource and currency sufficiency nor source publication or Task/skip success.
 
-The selected Deadline geometry bounds Block keys at 9969 and temporal members at five. At most three members share a repeated Block bucket, so each selected bucket fits one retained C32 page at page ID zero. Removing its last page deletes the header and heap entry; a later absent bucket begins fresh. Arbitrary larger/generic buckets are not certified by that page-zero result. Clock-local index geometry requires at most 312 Block pages plus one Tick page. Removal updates swapped inverse positions, deletes empty pages and the removed key, but writes length zero rather than killing the length key. Actual ordered bucket/process/trigger coherence, bounded clock successors and admitted extraction/rearm remain prerequisites.
+The selected recipe has at most 9969 Block keys and five temporal members, requiring at most 312 Block index pages and one Tick index page. Each repeated Block bucket has at most three members. The selected placement retains them together on C32 page zero; the count alone would not exclude fragmentation. Last-page removal deletes the header and heap entry, repairs swapped inverse positions and removes empty pages while retaining a stored zero length for an empty index. A later absent bucket starts fresh. This does not cover arbitrary buckets. The single-page argument requires ordered bucket, process and Trigger coherence, bounded clock successors and admitted extraction and rearm.
 
 FinalizedBlockResourceTelemetry retains one latest accounting snapshot, whose usage can vary with current work. on_idle must finish Drain and write it; on_finalize takes CurrentBlockResourceState and requires the current block, Finalizable phase, zero outstanding reservations and matching telemetry block. A stale snapshot cannot substitute for successful completion. Scalar overwrite and invariant guards certify neither actual CPU/ProofSize nor complete host/PVF execution. Legacy carriers remain present in source until their separate post-baseline removal gate.
 
@@ -3762,19 +3751,12 @@ Wallet reference capacity has its own current-source qualification. Both named p
 Treat every one of those eight classes as consumer-backed, although sufficient or deposit-backed accounts are cheaper. Assets acquires one consumer only on creation of an `(asset, wallet)` account and releases it on destruction. Balances needs at most one for the wallet's aggregate reserved/frozen state; multiple Actor records or reserve reasons add none. Session has at most one genesis key reference per wallet under the unchanged Alice/Bob roster and no key-registration recipe. Selected staking/voting, pool/touch, producer, fee and Dormant-recipient flows use the same bounded owners. Thus the following conservative bound includes the first Actor hold and Assets' spare-reference check throughout the closed recipe.
 
 | Wallet consumer owner | Conditional upper |
-
 | --- | --- |
-
 | Asset accounts across all selected classes | 8 |
-
 | Aggregate Native reserved/frozen state | 1 |
-
 | Fixed Session key registration | 1 |
-
 | Total | 10 |
-
 | Configured limit | 16 |
-
 | Spare after the complete bound | 6 |
 
 Hold-list capacity follows independently from the typed representation. The locked runtime macro sums all fieldless inner HoldReason alternatives into `RuntimeHoldReason::VARIANT_COUNT`; `VariantCountOf` supplies the Holds length bound. Empty genesis Holds and SDK match-existing/append-missing/remove-zero updates preserve distinct reasons. A coherent full list therefore already contains ActorState, while a missing ActorState always has room. With the Native provider and consumer bound, `hold_available` and the initial balances consumer bump follow without a separate first-hold capacity assumption. This uses the closed class/key/flow domain and coherent typed state, not a universal wallet or arbitrary host limit.
@@ -3844,19 +3826,12 @@ Suppose the first scan loss occurred after the qualified full-page bootstrap. Be
 The unchanged ordered projection bounds current capacities without iterating its 510,456,656 temporary epochs. The source frontier `320,000,128` uses u64; generation/revision/cadence counters also remain within u64. Endpoint `2,552,520,738` and operator nonce `510,466,698` fit u32. Fresh B+1 Block buckets receive at most one review rearm plus two recipe publications; Tick has at most five temporal owners. Recipe buckets therefore retain one C32 page, and both clock indexes stay below 10,000 keys. These are closed-recipe bounds, not universal Deadline or Actor geometry claims.
 
 | Current recipe population | Conditional upper | Current limit |
-
 | --- | --- | --- |
-
 | Identities | 9,989 | 10,000 |
-
 | Active Actors | 9,976 | 10,000 |
-
 | Registrations per source | 9,969 | 10,000 |
-
 | Transient holes per source | 309,009 | 320,000 |
-
 | Four-source transient hole rows | 1,236,036 | 1,240,000 |
-
 | Identities per owner | 250 | 255 |
 
 Local `target/parked-registration-preservation-evidence/qualification.json` binds the exact function transfer, source relations, corpus, capacity arithmetic and conditional no-first-loss induction. No runtime/test source, native replay or production binding changed. This narrows logical source-topology preservation; complete public predecessor/setup, signed mutation admission/collection, closed currency/runtime-hook/backend/host composition and physical Close/RefTime/tariffs remain required.
@@ -3864,13 +3839,9 @@ Local `target/parked-registration-preservation-evidence/qualification.json` bind
 The selected signed mutation blocks now have a conditional declared Idle caller bound. Reuse the current Governance bridge, monotone native recorder recurrence and sealed-parent length upper of 16,941 bytes. Settled FRAME after the pair is at most `P0 + H + len1 + len2`; retain the possible preceding XCMP declaration before computing the minimum of FRAME remaining, Actor reserve and `C - Ucontrol`. Signed UserDispatch settlement changes neither Actor Control nor the existing immutable round. Under successful full Prepass and custody-zero temporary/birth transitions, no new Service resident is eligible and Drain needs housekeeping plus one closed-round selector: `(852,940,000 ps, 8,181 bytes)`.
 
 | Selected signed block | FRAME proof remaining before Actors, lower bytes | Idle proof spare after housekeeping/selector, lower bytes |
-
 | --- | ---: | ---: |
-
 | Ordinary deactivate/activate epoch | 513,459 | 505,278 |
-
 | Repeated permanent birth | 176,559 | 168,378 |
-
 | First-source permanent birth | 172,009 | 163,828 |
 
 Both non-Mandatory classes use the common FRAME ceiling with zero reserved overrun allowance. Their single-extrinsic and Normal length bounds also fit; the largest selected encoded block-length upper is 27,925 bytes against 2,621,440. With complete extensions and the configured runtime base, the first-source pair reserves `(16,506,568,000 ps, 192,248 bytes)` in UserDispatch, below its frozen base turn `(303,230,282,388 ps, 2,499,209 bytes)`. The outer recorder substitution follows inner User settlement and grants no second economic credit. The existing stronger joint Service/cleanup-admission proof margins remain 74,471/79,021 bytes for sealed first/repeated births; these retain their original closed input and successful-transition premises.
@@ -3910,31 +3881,20 @@ The historical `signed_l2_actor_admission_then_parked_churn_imports_complete_blo
 Local `target/parked-four-full-close-evidence/governance-attempt-2/qualification.json` binds nine unchanged source/lock owners, the retained native binary and terminal journal. The first attempt's stale fixture-offset failure remains preserved under `governance-attempt-1`. Test-only corrections leave the governance prefix and canary helpers byte-identical to their collected sources; the retained-source equivalence record is in `target/parked-four-full-close-evidence/execution.json`.
 
 | Full signed governance/churn identity | SHA-256 |
-
 | --- | --- |
-
 | Replay source | `139c70ddbb6f31787481ae50640b65f91b62c4afbff6e067070c290cdd0e98c2` |
-
 | Governance test source | `748c624cd8b6e172b21360995c4761187bfb49422d8cecfb4d642405d08e657a` |
-
 | Retained native binary | `2fa37fb4e057bc4701ea006dad77c2ef71f1bb4d8cfe639b4072d6dc48a12ea9` |
-
 | Terminal journal | `6b3338dcea68c78d73949d472fac336ebdc630a55f3fbb895545e678856bb18b` |
 
 `signed_dormant_close_preserves_event_prefix_through_complete_native_block` separately passes default-native `try-runtime` on both presets (exit 0, `2.96 s`). Each complete block contains 64 signed `remark_with_event` calls followed by signed User Dormant Close and finishes with 329 events. Native import checks the authored root; post-state assertions retain every remark hash, order and extrinsic phase, delete the identity/hold record, release the exact state hold and preserve sovereign custody. User admission and Dormant creation use public Root/signed preparation outside the encoded block. Local `target/close-event-prefix-evidence/qualification.json` binds the source, binary and journal. This finite prefix case supplies no maximum Events length/capacity, physical Close coefficient or production Wasm acceptance.
 
 | Prepared internal-review metric, identical on both presets | Value |
-
 | --- | ---: |
-
 | Required previously unrecorded node bytes | 878,292 |
-
 | Prepass raw recording increment | 945,881 |
-
 | Charged generated Control ProofSize | 111,332 |
-
 | Charged generated Control RefTime, ps | 11,168,571,000 |
-
 | Current Control proof allowance, bytes | 2,504,736 |
 
 The numerical raw-byte comparison is not a complete physical Control certificate. Required nodes, raw recording, generated Weight and compact/compressed PoV have separate owners; construction reachability/repeatability, maximum-state containment, complete RefTime and tariffs remain open. Native source SHA-256 is `c549a75d206f17510a060b07cdf326aa3b24053f85013853e6b6c38215e5df4c`, shared fixture `fd68d21bd0ac61857e0495df7217085d88e569cc428e5c864b516f26680f3a92`, binary `7ffdaec39a738cb17fbd3651849783c8dfb5c235fbad210a270c30805b3d9335` and log `62e88e693db015c148ea05411bce78218eb6b2fca60ec201dbc3738fb8531186`. Local `target/parked-four-full-close-evidence/admission-qualification.json` retains commands, compiler, source snapshots and scope. This selected native qualification accepts no production Wasm, coefficient, baseline or performance gain over the historical twelve-watch domain.
@@ -3942,17 +3902,11 @@ The numerical raw-byte comparison is not a complete physical Control certificate
 The matching current `actor_retention_close` passes default-native `try-runtime` on both presets (exit 0). Its signed User target retains twelve maximum-width SplitTransfer Tasks with four canonical maximum-width predicates each, sixteen-entry AddressEvent/funding allowlists, a window, maximum cooldown, four watches and three tails. Both complete blocks pass independent import, root/post-state reconciliation, destruction, hold release and unchanged custody/peer/paired-map checks. Shared observed values are `877,427` required previously unrecorded bytes, `902,715` raw Close increment, Normal Weight `(9,315,798,000 ps, 902,712 bytes)`, declared/actual fee `1,224,526,384` and released hold `10,515,000,000` native base units. These selected source/coded-fee observations are not maxima or tariff certification.
 
 | Current wide Close native elapsed diagnostic, ms | Development | Local testnet |
-
 | --- | ---: | ---: |
-
 | Signed Close call | 115.510 | 118.005 |
-
 | Finalization | 225.351 | 222.551 |
-
 | Author memory commit | 7.939 | 7.861 |
-
 | Complete block import | 348.325 | 366.682 |
-
 | Import memory commit | 7.992 | 8.805 |
 
 These are unoptimized native Rust 1.94.1 stopwatch samples with independent jobs running concurrently. Complete import is an alternative whole-block execution, not additive Close overhead. Preparation/proof diagnostics remain outside timing; optional-policy resource-envelope maxima, construction reachability/repeatability, physical RefTime, production-node persistence, tariffs, coefficients and a first baseline remain open. The changed watch domain permits no same-semantics performance comparison with twelve-watch measurements.
@@ -3992,15 +3946,10 @@ That test notes a Preimage before creating User Actors, then closes Active and o
 The preceding raw collection refreshes the same four existing shared-hold cases on one freshly built reference benchmark Wasm, SHA-256 `7d1fbe1558ba8d93038762dd86e2cb6f3f934e26f9795d1ae6f152a303556f94`. Actor source `8646414ac8e1afb44b9eda8353d41027e7d293d0ef16407db53d92511d5e3172`, benchmark source `6f5cffadc7316f31ec8ec4ac76a9cb43596ddf64a00ca709384d729e2ed8f7ef` and reference binding `80a9f862cee6d3aa065331ea11d994071cbb531d8145c78719c2838b284d6517` identify this collection; the locked SDK and runner below remain selected. Both exact benchmark commands pass (exit 0), with `steps=2`, `repeat=3`, `min-duration=0`. Each case has three timing rows and one DB row. Source/binding/lock/script and Wasm identities agree before and after explicit reuse for Active Close.
 
 | Shared-hold case | Extrinsic timing observations, ns | DB reads/writes/repeated reads/repeated writes | Measured proof bytes |
-
 | --- | --- | --- | ---: |
-
 | Dormant, retained peer (`r=0`) | 191,508 / 219,794 / 191,996 | 14/8/14/0 | 5,554 |
-
 | Dormant, last slot (`r=1`) | 260,163 / 203,730 / 184,035 | 14/8/14/0 | 2,859 |
-
 | Active, retained peer (`r=0`) | 666,297 / 639,547 / 673,769 | 29/20/78/0 | 9,628 |
-
 | Active, last slot (`r=1`) | 690,532 / 669,440 / 665,459 | 29/20/78/0 | 6,932 |
 
 Dormant JSON has SHA-256 `bd65094e28d6c9a1f0ad485940dedab1d465ee75f59347bfc05a5d645764b322`, Active JSON `f9b0c37775886bc2703740dd94874c8969b34fa033950b5c36564dc3c5b4760e`. Exact component vectors, row counts and matching proof observations are checked. These are complete public-call observations including currency release, with producer setup, deactivation, peer removal and verification outside measurement. Pure currency cost must not be obtained by subtraction; host event initialization and post-timer commit retain the [benchmark boundary](#benchmark-host). Other shapes, zero-free restoration, failure, construction/repetition and physical/tariff uppers and production bindings remain open. The historical shared-hold collection retains its original source authority; no RefTime comparison is selected.
@@ -4015,15 +3964,10 @@ env -u SKIP_WASM_BUILD ./scripts/benchmarks.sh --skip-build --extra --extrinsic 
 The existing late-hold refusal profiles now also pass on that unchanged benchmark Wasm, with the same source/binding/lock/script/runner identities checked before and after explicit reuse. Active selects only the existing Manual retry shape (`a=0`); both profiles select retained-peer and last-slot branches. Setup leaves the Actor reason one unit short of exact release. Verification requires `StateHoldInvariant`, the exact pre-call root, unchanged custody, committed credit and Fee Sink, then repairs the hold and completes ordinary Close outside measurement. This measures complete public refusal and nested rollback, rather than a pure currency or overlay coefficient.
 
 | Late-hold refusal case | Extrinsic timing observations, ns | DB reads/writes/repeated reads/repeated writes | Measured proof bytes |
-
 | --- | --- | --- | ---: |
-
 | Dormant, retained peer (`r=0`) | 151,697 / 159,589 / 217,070 | 14/0/7/0 | 5,534 |
-
 | Dormant, last slot (`r=1`) | 142,269 / 148,205 / 155,190 | 14/0/7/0 | 2,839 |
-
 | Active, retained peer (`a=0,r=0`) | 622,645 / 753,390 / 652,747 | 29/0/71/0 | 9,608 |
-
 | Active, last slot (`a=0,r=1`) | 869,049 / 614,962 / 616,429 / 666,855 / 570,612 / 582,625 / 606,581 / 605,883 / 592,473 | 29/0/71/0 | 6,912 |
 
 Active JSON has SHA-256 `9f57a2ee535f04150c3d4cf5afbb85419895ecdf4f2d75e30580a301fe2e9b82`, Dormant JSON `808e03dc9ea707ebb152cfe0b2651fdc033ac2d71a4a800423d3accf8d8b9d3b`. Active has twelve timing and four DB rows; Dormant has six timing and two DB rows. The CLI samples each component separately at the other components' maxima: the fixed `a` produces two extra `a=0,r=1` batches. Their nine timing and three DB observations are retained, with matching component/proof/count checks. All DB rows report zero committed writes; provisional Run cancellation, body/slot deletion, events and transaction rollback still execute. Current-block Append authority, backend commit, other Active shapes, internal terminals and complete physical/tariff maxima retain separate owners. No matched success/failure subtraction, coefficient, baseline or binding is accepted.
@@ -4038,19 +3982,12 @@ Retained benchmark source `9e63865c329c30af52112d92d6f179f86af8ed37e09ed267cf614
 Fresh reference benchmark Wasm `178f98d4089b01c3860a74f79ed8d262ef9fd4c0fe8ae50d6e60468c76f89481` passes the existing `close_finalize_user` Running/Suspended shapes with both owner-slot branches and `close_finalize_system` with both phases. All three commands exit 0; source, binding, lock, script, runner and Wasm identities agree across explicit reuse. The preceding Actor/binding/lock/runner identities remain selected. Loading and publication detachment occur before measurement; the measured consumed-state finalizer cancels the retained Run, destroys body/class state, releases the User hold and emits its suffix. Verification checks custody, committed prefix, holds and complete destruction afterward. These are raw component observations, not public Close, physical maxima, production coefficients, exact production Wasm or a baseline.
 
 | Retained Run finalization case | Extrinsic observations, ns | DB reads/writes/repeated reads/repeated writes | Measured proof bytes |
-
 | --- | --- | --- | ---: |
-
 | User Running, retained peer (`a=4,r=0`) | 342,019 / 298,576 / 311,497 | 15/13/17/0 | 7,460 |
-
 | User Suspended, retained peer (`a=5,r=0`) | 307,656 / 287,891 / 296,341 / 341,250 / 319,179 / 277,414 / 286,982 / 286,005 / 300,113 | 15/13/17/0 | 7,464 |
-
 | User Running, last slot (`a=4,r=1`) | 266,448 / 268,474 / 304,723 | 15/13/15/0 | 5,430 |
-
 | User Suspended, last slot (`a=5,r=1`) | 273,922 / 306,468 / 290,335 / 337,827 / 279,230 / 275,110 / 348,723 / 260,722 / 303,745 | 15/13/15/0 | 5,434 |
-
 | System Running (`a=4`) | 145,482 / 143,038 / 145,342 | 13/10/9/0 | 4,884 |
-
 | System Suspended (`a=5`) | 143,805 / 172,371 / 146,040 | 13/10/9/0 | 4,888 |
 
 User retained-peer JSON has SHA-256 `b35d05a9b5d64ab7f84427688ec7aff9f3db954d1010e64f47ff43e6b368c82d`, last-slot JSON `e986872882f09e7fa3d8c7aa9648d7049ec2462084674f0c1a1f531c675c9ce9`, and System JSON `433e8eda4a38e066f23a69d807f6a04245a6957c990f2cda52eaa48f6f1c2814`. Each User file has twelve timing/four DB rows: CLI component sampling repeats the fixed-slot Suspended corner, retaining nine timing/three DB rows there. System has six timing/two DB rows. Exact component multiplicities and all per-case proof/DB values reconcile. No selector slope, class dominance or subtraction into other Close owners follows.
@@ -4066,15 +4003,10 @@ The current temporal body cohort supersedes those earlier samples only for the w
 Fresh benchmark Wasm SHA-256 `dd5bdb5866700fe363e9ec425ce5bd87a93223227a5d84a7865e3831a0981dc3` passes `close_finalize_user`, `close_finalize_system`, `close_load_user` and `close_load_system` over all four temporal shapes. All commands use `steps=4`, `repeat=1`, `min-duration=0`, one fresh build and explicit subsequent reuse. The User finalizer retains eight timing/eight DB rows: component sampling produces three `a=5,r=0` rows and two `a=5,r=1` rows. Each other profile has four of each, giving twenty timing/twenty DB rows total; component, proof and access records reconcile. Source, bindings, lock, script, runner and artifact identities agree across reuse.
 
 | Current raw profile | JSON SHA-256 | Observed proof bytes | DB reads/writes/repeated reads/repeated writes |
-
 | --- | --- | --- | --- |
-
 | `close_finalize_user` | `d58c53a56d0213aaaed57262acca71faa0fd65bf16f607f667f1e2cea1b1fb43` | 7,364–9,494 | 15/13/12–17/0 |
-
 | `close_finalize_system` | `5ab2e9c7b084477be564d717bb3478a6088561d135d794c30f178f3567b10056` | 6,818–6,918 | 13/10/6–9/0 |
-
 | `close_load_user` | `067a10dc0b1cb90d8b3887e38e5758fcfa5e4e04eab9415291be5bf1f1ba6771` | 7,849–8,204 | 13/0/38/0 |
-
 | `close_load_system` | `f00d5c207d7d5b119c264fefbdb426e715d813d52c1ca72fbc1617db10399d59` | 6,472–6,938 | 13/0/38/0 |
 
 These ranges are selected raw observations, not physical uppers or a comparison against a matched baseline. The loading owners measure read-only authority/reload; complete verification Close is outside their timer. Finalizers measure consumed-state destruction after public loading/detachment, including cancellation, body/class cleanup, hold release and events. Raw setup uses the [benchmark host boundary](#benchmark-host); current-block Append work, ordinary history, maximum resource envelopes, full public/internal Close and tariffs remain open. The [package partition](../../template/pallets/actors/docs/architecture.en.md#close-cost-partition) owns the shared constructor and acceptance guards.
@@ -4093,27 +4025,16 @@ The reference helper creates sufficient Local asset `0x3008_0000` with deposit m
 All ten raw profiles use that one frozen Wasm, `steps=2`, `repeat=3`, `min-duration=0`, with explicit cached reuse. Active profiles select only `a=4,5`; User finalization and late-hold refusal fix last owner slot `r=1`. CLI sampling repeats their Suspended corner, giving twelve timing/four DB rows apiece. The other active profiles have six/two and the three componentless helper profiles three/one, totaling 63 timing/21 DB rows. DB values are distinct reads/writes/repeated reads/repeated writes.
 
 | Current active-Step or helper profile | Timing/DB rows | Observed proof bytes | DB reads/writes/repeated reads/repeated writes |
-
 | --- | --- | --- | --- |
-
 | `close_load_user` | 6/2 | 8435–8440 | 13/0/38/0 |
-
 | `close_load_system` | 6/2 | 7169–7174 | 13/0/38/0 |
-
 | `close_detach_user` | 6/2 | 2862–2863 | 15/10/11/0 |
-
 | `close_detach_system` | 6/2 | 2266–2267 | 15/10/11/0 |
-
 | `close_finalize_user` | 12/4 | 7696–7700 | 15/13/15/0 |
-
 | `close_finalize_system` | 6/2 | 7150–7154 | 13/10/9/0 |
-
 | `close_public_user_late_hold` | 12/4 | 8856–8861 | 30/0/70/0 |
-
 | `close_deadline_retry_authority` | 3/1 | 7367 | 11/6/3/0 |
-
 | `close_deadline_attempted_authority` | 3/1 | 8398 | 20/7/0/0 |
-
 | `scheduler_inner_opening_user_split_late_failure` | 3/1 | 3705 | 17/7/63/0 |
 
 These selected benchmark-host observations do not establish physical uppers, matched performance improvement, full public/internal Close, optional-policy/financial-wait admission, current-block Append/commit maxima or tariff/production binding. Loading is read-only; detachment includes residence work; finalization starts from consumed state; public late-hold refusal measures rollback. Generated coefficients and default production artifacts retain their preceding identities. The [package partition](../../template/pallets/actors/docs/architecture.en.md#close-cost-partition) owns constructor and measurement boundaries.
@@ -4129,76 +4050,59 @@ Eight nonempty native tests pass: the new wide-header loading/finalization test 
 All eight raw profiles reuse the one frozen Wasm with `repeat=3`, `min-duration=0` and no generation. The four wide-header/temporal maximum-prefix selectors use `a=0..3`, `steps=4`: User Running, User Suspended, System Running, System Suspended. Original Native-prefix loading/finalization select `a=4,5`, `steps=2`; User finalization fixes last-slot `r=1`, with CLI sampling repeating its Suspended corner. These retain 78 timing and 26 DB rows. Access fields below are distinct reads/writes/repeated reads/repeated writes.
 
 | Captured wide-header, temporal or Native-prefix profile | Timing/DB rows | Observed proof bytes | DB reads/writes/repeated reads/repeated writes |
-
 | --- | --- | --- | --- |
-
 | `close_load_wide_header_prefix` | 12/4 | 9374/9492/8108/8226 by `a=0..3` | Running 13/0/38/0; Suspended 14/0/41/0 |
-
 | `close_finalize_wide_header_prefix` | 12/4 | 10685/10689/8109/8113 by `a=0..3` | User 15/13/17/0; System 13/10/9/0 |
-
 | `close_load_maximum_prefix` | 12/4 | 8716/8721/7450/7455 by `a=0..3` | 13/0/38/0 |
-
 | `close_finalize_maximum_prefix` | 12/4 | 10007/10011/7431/7435 by `a=0..3` | User 15/13/17/0; System 13/10/9/0 |
-
 | `close_load_user` | 6/2 | 8435–8440 | 13/0/38/0 |
-
 | `close_load_system` | 6/2 | 7169–7174 | 13/0/38/0 |
-
 | `close_finalize_user` | 12/4 | 7696–7700 | 15/13/15/0 |
-
 | `close_finalize_system` | 6/2 | 7150–7154 | 13/10/9/0 |
 
 These categorical benchmark-host points qualify retained header/body/Run geometry, not complete physical uppers, comparison slopes, joint resource/certificate or optional-policy/financial-wait public maxima, maximum current-block Append/commit work, tariff backing or production binding. Unrelated preceding collections keep their own identities. Default API8 Wasm, SDK/backports, Cargo graph, corrected Omni and generated Weight remain byte-unchanged. The [package partition](../../template/pallets/actors/docs/architecture.en.md#close-cost-partition) owns the shared constructors and measurement boundaries.
 
-The preceding full-public wide-header cohort retains the same admitted constructor and adds only one private mapping, two raw extras and two native tests. Exact removal of the 95 added lines restores preceding benchmark source `9c320120608052d16b4b83136a84d22c15c33d86169145d85738ec8312b76158`; all prior definitions and selected resource-codec ports remain unchanged. `target/close-wide-header-public-evidence/qualification.json` binds captured benchmark source `92a01db498f3a1df816c489afca4b2263d1185f5891b67e4285cb31829d8d97f` and fresh reference benchmark Wasm `ad51b575af0a66876ec746e6d4a2bb9a86abb813662469c199f589adbd367120` (6,462,628 bytes).
+**Public Close measurement boundary.** Both cohorts below time authority loading, detachment, finalization, currency release, events and FRAME transaction return for the public Pallet call. SignedExtra, full Executive, ingress, source/guard admission, prefix and failing Step execution, peer retirement, capture and verification are outside that measurement. Pure helper rows retain their own [package partition](../../template/pallets/actors/docs/architecture.en.md#close-cost-partition).
 
-`close_public_wide_header_prefix` uses categorical `a=0..5`: User Running/Suspended with peers, User Running/Suspended in the last owner slot, then System Running/Suspended. The measured public Pallet call includes authority loading, detachment, finalization, actual currency release/events and FRAME transaction completion. It does not include SignedExtra or full Executive. `close_public_wide_header_prefix_late_hold` uses the four User cases; actual currency setup leaves a nonzero hold one unit below target release. This deliberate diagnostic host inconsistency is not an ordinary admitted history. Verification checks `StateHoldInvariant`, exact storage-root rollback, unchanged custody/Fee Sink/committed prefix credit, then repairs and closes outside measurement. Source ingress, admission, Step prefix/failure and owner-peer retirement are also unmeasured.
+The late-hold controls leave a nonzero currency hold one unit short. This deliberate host inconsistency is not an admitted history. Verification requires `StateHoldInvariant`, exact root rollback and unchanged custody, Fee Sink and committed prefix credit. Repair and successful Close are outside timing. Each cohort uses its own frozen benchmark Wasm with `repeat=3`, `min-duration=0` and no generation. Tables show distinct reads/writes; the raw rows retain repeats. Matching proof and access numbers do not merge observations across artifacts.
 
-Two nonempty native tests pass twenty verification-on/off scenes; successful calls and repaired failures pass global try-state. Default/all-feature package Clippy and format pass. The four raw profiles share one frozen Wasm with `repeat=3`, `min-duration=0`, no generation and categorical steps 6/4/4/4. They retain 54 timing and 18 DB rows. Access counts below are distinct reads/writes; repeated accesses remain in the qualified raw rows.
+**Wide header.** This cohort retains the same admitted constructor and adds only one private mapping, two raw extras and two native tests. Exact removal of the 95 added lines restores preceding benchmark source `9c320120608052d16b4b83136a84d22c15c33d86169145d85738ec8312b76158`; all prior definitions and selected resource-codec ports remain unchanged. `target/close-wide-header-public-evidence/qualification.json` binds captured benchmark source `92a01db498f3a1df816c489afca4b2263d1185f5891b67e4285cb31829d8d97f` and fresh reference benchmark Wasm `ad51b575af0a66876ec746e6d4a2bb9a86abb813662469c199f589adbd367120` (6,462,628 bytes).
+
+`close_public_wide_header_prefix` selects `a=0..5`: User Running/Suspended with peers, User Running/Suspended in the last owner slot, then System Running/Suspended. `close_public_wide_header_prefix_late_hold` selects the four User cases.
+
+Two native tests passed twenty verification-on/off scenes, with global try-state after success and repaired failure. The four profiles used 6/4/4/4 categorical steps, yielding 54 timing and 18 DB rows.
 
 | Full-public or refreshed pure wide-header profile | Timing/DB rows | Observed proof bytes by categorical `a` | Distinct DB reads/writes |
-
 | --- | --- | --- | --- |
-
 | `close_public_wide_header_prefix` | 18/6 | 12119/12471/9423/9775/8872/9225 | User Running 23/16; User Suspended 29/20; System Running 21/13; System Suspended 27/17 |
-
 | `close_public_wide_header_prefix_late_hold` | 12/4 | 12119/12471/9423/9775 | Running 23/0; Suspended 29/0 |
-
 | `close_load_wide_header_prefix` | 12/4 | 9374/9492/8108/8226 | Running 13/0; Suspended 14/0 |
-
 | `close_finalize_wide_header_prefix` | 12/4 | 10685/10689/8109/8113 | User 15/13; System 13/10 |
 
-These are full-Pallet public success/failure observations for the retained no-policy header/body/Run geometry, not complete physical uppers, performance slopes, tariffs or a baseline. The source inverse preserves the preceding conditional codec join and captured native/raw scopes. Benchmark compilation and protected-output self-tests pass; stale generated-storage names remain the known open audit. Default API8 Wasm, Cargo/SDK/backports, corrected Omni and generated Weight/metadata remain unchanged. Signed/full-Executive and production-host acceptance, Deadline page/index extrema, Parked/financial/optional-policy and other caller/population/resource maxima remain open; the [package partition](../../template/pallets/actors/docs/architecture.en.md#close-cost-partition) owns construction and measurement boundaries.
+The 95-line inverse preserves the preceding conditional codec join and native/raw scopes. Wide-header observations alone do not cover Deadline page/index extrema or Parked populations.
 
-The current full-public residence cohort joins wide retained state with the preceding Deadline unlink/retention and Idle/Parked alternatives. `target/close-wide-residence-public-evidence/qualification.json` binds benchmark source `c788b8ee712acbf77b83dca4572284686b8f33053c97ae800b18020f8e17ec6e` and fresh reference benchmark Wasm `091fa88c12aca5cebc15ef79c0cbeaf8e1e851144b728c6c1d3fd4a1940faedc` (6,472,545 bytes). Core/runtime/Cargo/SDK/backports, default API8 Wasm, corrected Omni and generated Weight/metadata remain unchanged. The authored creation/admission/ingress and post-execution width/custody spans are byte-identical to both preceding public and conditional resource-codec constructors. The new header mode only inserts actual guard/page preparation around the second Step; original selections perform no added guard work.
+**Wide residence.** This cohort combines wide retained state with Deadline unlink/retention and Idle/Parked alternatives. `target/close-wide-residence-public-evidence/qualification.json` binds benchmark source `c788b8ee712acbf77b83dca4572284686b8f33053c97ae800b18020f8e17ec6e` and fresh reference benchmark Wasm `091fa88c12aca5cebc15ef79c0cbeaf8e1e851144b728c6c1d3fd4a1940faedc` (6,472,545 bytes). Core and runtime were unchanged. The authored creation/admission/ingress and post-execution width/custody spans are byte-identical to both preceding public and conditional resource-codec constructors. The new header mode only inserts actual guard/page preparation around the second Step; original selections perform no added guard work.
 
 The Suspended join retains the real successful maximum-width prefix, twelve wide Steps and full Run, plus branch-legal attempted Serving Process. Before its actual four-leg failure, ordinary guards establish the target insertion; afterward the existing constructor completes nine-page unlink or five-page full-page retention, role-width checks, four full index pages and position 47. Every measured-clock key remains future-dated. Categorical `close_public_wide_deadline_page(a=0..5)` selects User peer-slot, User last-slot, System under unlink, then the same three under retention. Its late-hold companion `a=0..3` selects unlink peer/last then retained peer/last. Shared neighbor verification checks exact header/page/index results and every surviving peer; complete public destruction has no target Run/process afterward. Neither join maximizes last-key index repair or every clock/residence alternative.
 
-The Idle companion reuses public wide-header/twelve-Step/four-watch creation. `close_public_wide_idle(a=0..2)` selects User peer-slot, User last-slot and System; its late-hold companion selects the two User cases. Actual Parked registrations and their Block review are removed, with no Run or independent Tick. This fixture does not maximize source/page/hole populations or qualify the historical construction. Both failure companions retain the actual one-unit currency shortfall, exact storage-root/custody/Fee Sink and committed-credit rollback; repair and successful Close remain outside measurement. Source/guard admission, Step execution, peer retirement and all capture/verification are also unmeasured. The measured public calls include loading, detachment, finalization, real currency/events and FRAME transaction return, without SignedExtra/full Executive.
+The Idle companion reuses public wide-header/twelve-Step/four-watch creation. `close_public_wide_idle(a=0..2)` selects User peer-slot, User last-slot and System; its late-hold companion selects the two User cases. Actual Parked registrations and their Block review are removed, with no Run or independent Tick. This fixture does not maximize source/page/hole populations or qualify the historical construction.
 
-Four nonempty new native tests pass thirty verification-on/off scenes; twelve affected prior families, including both pure-page verifiers, pass on the same retained source. Default/all-feature package Clippy, format and scoped completion pass. Eight raw profiles share one frozen Wasm with three repeats, zero minimum duration and no generation, retaining 81 timing and 27 DB rows. Distinct access counts and categorical proofs are below; repeated access rows remain in the qualification owner.
+Four new native tests passed thirty verification-on/off scenes. Twelve affected prior families, including both pure-page verifiers, passed on the same source. The eight profiles yielded 81 timing and 27 DB rows; scoped completion passed.
 
 | Current joined or refreshed profile | Timing/DB rows | Observed proof bytes by categorical input | Distinct DB reads/writes |
-
 | --- | --- | --- | --- |
-
 | `close_public_wide_deadline_page` | 18/6 | 21125/19426/19260/19404/17606/17538 | User unlink 38/21; System unlink 36/18; User retained 35/18; System retained 33/15 |
-
 | `close_public_wide_deadline_page_late_hold` | 12/4 | 21125/19426/19404/17606 | Unlink 38/0; retained 35/0 |
-
 | `close_public_wide_idle` | 9/3 | 14639/11943/11390 | User 196/62; System 194/59 |
-
 | `close_public_wide_idle_late_hold` | 6/2 | 14639/11943 | 196/0 |
-
 | `close_public_wide_header_prefix` | 18/6 | 12119/12471/9423/9775/8872/9225 | User Running 23/16; User Suspended 29/20; System Running 21/13; System Suspended 27/17 |
-
 | `close_public_wide_header_prefix_late_hold` | 12/4 | 12119/12471/9423/9775 | Running 23/0; Suspended 29/0 |
-
 | `close_deadline_attempted_authority` | 3/1 | 8398 | 20/7 |
-
 | `close_deadline_page_retain` | 3/1 | 6908 | 17/4 |
 
-These categorical points qualify the declared full-Pallet residence joins and rollback boundary, not complete physical Close/RefTime uppers, performance comparisons, tariffs or a first baseline. The deliberate currency fault is not ordinary admitted history. The source bridge retains the conditional no-policy resource/body/Run codec join; no metadata or hold-capacity maximum is narrowed. Compilation and protected-output self-tests pass; the stale generated-storage-name audit remains open. Complete Parked populations/repetition, Deadline last-key repair, optional/financial companions, configuration/currency/event/transaction host context, signed/Executive and production backend/host acceptance remain independent gates. The [package partition](../../template/pallets/actors/docs/architecture.en.md#close-cost-partition) owns constructor and measurement boundaries.
+Both cohorts passed default/all-feature package Clippy, formatting, benchmark compilation and protected-output self-tests. The stale generated-storage-name audit remained open. Default API8 Wasm, Cargo, SDK/backports, corrected Omni and generated Weight/metadata did not change. The [package partition](../../template/pallets/actors/docs/architecture.en.md#close-cost-partition) retains the conditional no-policy resource/header/body/Run geometry without narrowing metadata or hold-capacity maxima.
+
+These categorical public success and rollback points establish neither physical Close/RefTime uppers, performance slopes or comparisons, tariffs nor a baseline. Complete Parked populations and repetition, Deadline last-key repair, optional-policy and financial companions, other caller and resource maxima, configuration, currency, event and transaction context, signed/Executive execution and production backend/host acceptance remain separate.
 
 The full-public Block last-key cohort joins the wide no-policy header/twelve-Step body/committed prefix/Suspended Run with four retained heap-repair branches. `target/close-wide-key-public-evidence/qualification.json` binds benchmark source `34c76a259a6b515552f721d61b166f1726f7678e127d69b754193be480eacb55` and fresh reference benchmark Wasm `8446d30282b7a041b3bb1ba95ab051d231580fe8e687ad6f158afa2f611eeec7` (6,471,779 bytes). Core/runtime/Cargo/SDK/backports, default API8 Wasm, corrected Omni and generated Weight/metadata remain unchanged. The constructor transfer retains exact authored-Step/resource/reserve, public creation/ingress, post-execution width/custody and key-repair algorithm spans; the qualification also binds the native-source spelling equivalence.
 
@@ -4207,15 +4111,10 @@ The staged target executes its successful wide first Step; existing public guard
 Two nonempty native tests pass fifty-seven success/refusal/verification-boundary scenes; eight affected prior tests pass. Final all-feature Clippy, unchanged default-feature Clippy inputs and format pass. Four raw profiles share one frozen Wasm with three repeats, zero minimum duration and no generation: 150 timing and 50 DB rows, including 72/24 successful key-repair and 48/16 late-refusal rows. The two refreshed wide-header profiles retain the preceding proofs/access counts. Exact failed-call storage-root/custody/Fee Sink/prefix restoration and unmeasured repaired Close pass; observed zero committed DB writes does not imply zero attempted work. Setup, peer retirement, capture and verification remain outside the complete public Pallet measurement, which has no SignedExtra/full Executive.
 
 | Block last-key geometry | Observed proof bytes, success/refusal range | Successful distinct DB reads/writes, User; System | Late-refusal User reads/writes |
-
 | --- | --- | --- | --- |
-
 | Root descent | 41378–43334 | 60/43; 58/40 | 60/0 |
-
 | Widest root descent | 39904–41558 | 59/44; 57/41 | 59/0 |
-
 | Interior descent | 39092–40708 | 58/43; 56/40 | 58/0 |
-
 | Upward repair | 36688–38133 | 50/41; 48/38 | 50/0 |
 
 These categorical observations and native source relations qualify the declared full-Pallet Block joins, not complete physical Close/RefTime bounds, performance slopes, certified tariffs or a first baseline. The deliberate hold fault is not ordinary admitted history. Complete Parked source/page/hole populations and repetition, other clock/residence and optional/financial branches, configuration/currency/events/transaction input maxima, signed/Executive and production backend/host acceptance remain open. Guard preparation does not certify the current-block event prefix or whole-block resource admission. Benchmark compilation and protected-output self-tests pass; the stale generated-storage-name audit remains an open binding gate. The [package partition](../../template/pallets/actors/docs/architecture.en.md#close-cost-partition) owns construction and measurement boundaries.
@@ -4225,15 +4124,10 @@ Canonical no-policy Close has a joint Step-payload/Run byte bound. The productio
 Let `N=12`, canonical Step ceiling `C=331` and [reference Run schema](../../template/pallets/actors/src/types/lifecycle.rs#L926) ceiling `M=192`. Running omits the one-byte suspension payload. Failed is the eight-byte widest StepOutcome and needs a one-byte ContinueNextStep policy instead of five-byte RetryLater, so its Step sum is at most `NC−4`. Every other StepOutcome is at most three bytes even allowing the full schema's nested skipped-funding variant; thus its Run saves at least five additional bytes. All fixed Run fields and optional committed block retain their upper widths in these expressions. The Failed branch dominates the other joint upper by one byte.
 
 | Conditional reference payload case | Sum of Step bytes | Run bytes | Joint bytes | Qualification |
-
 | --- | --- | --- | --- | --- |
-
 | Running, Failed | ≤3968 | ≤191 | ≤4159 | Attained by preceding maximum-prefix benchmark-host fixture |
-
 | Running, other schema outcome | ≤3972 | ≤186 | ≤4158 | Conservative schema upper; no reachability claim for every variant |
-
 | Running after successful retry | 3972 | 184 | 4156 | Reference codec substitution for the new native transition witness |
-
 | Suspended, Temporary module failure | 3972 | 192 | 4164 | Attained by preceding maximum-prefix benchmark-host fixture |
 
 `target/close-running-joint-width-evidence/qualification.json` binds benchmark-test source `9986cc5693a187ff5f494ae1774429fac414a03a3998cd698cea02171c0a6be3`, unchanged production reducers/types and the preceding artifact identities. One nonempty native test passes both classes: complete wide prefix/failure, zero-resource refusal without implicit resume, real recipient repair, successful same-cursor retry, unchanged Contract/Run authority and custody-neutral Close. The sole Rust delta is cfg(test); all benchmark/default definitions remain byte-identical after its exact removal. All-feature/all-target package Clippy and format pass, while preceding Wasm/raw observations retain their captured scope without a rebuild.
@@ -4247,15 +4141,10 @@ The test checks every stored resource against the actual reference control/effec
 Adding the 1,329-byte header, 240 resource bytes and 332 record-prefix bytes to the causal Step/Run bounds above gives these unique-value totals. Running's required four-byte policy gap dominates the alternative outcome branch by one byte.
 
 | Conditional no-policy reference case | Contract head plus three tails | Run bytes | Combined value bytes | Evidence scope |
-
 | --- | --- | --- | --- | --- |
-
 | Running, Failed | ≤5869 | ≤191 | ≤6060 | Source/compiled-port join with prior reached wide-header fixture |
-
 | Running, other schema outcome | ≤5873 | ≤186 | ≤6059 | Conservative schema upper; no reachability claim for every variant |
-
 | Running after successful retry | 5873 | 184 | 6057 | Reference codec substitution with prior native repaired transition |
-
 | Suspended, Temporary module failure | 5873 | 192 | 6065 | Source/compiled-port join with prior reached wide-header fixture |
 
 `target/close-joint-resource-codec-evidence/qualification.json` binds current source, native publication/port checks, scalar arithmetic and the unchanged preceding reference benchmark Wasm/raw identity. All three example tests pass, including owner Close and try-state on both presets; runtime all-target/all-feature Clippy and format pass. The sole Rust delta changes cfg(test) imports and the existing codec test. Normalized non-test definitions are byte-identical, so retained default/benchmark Wasm and host observations keep their captured scope without another build or run. This is a conditional coded-value upper and joint source bridge, not a new reference-Wasm transition or physical measurement.
@@ -4267,25 +4156,15 @@ The retry-body cohort extends unthinned geometry to Manual/AddressEvent shapes 0
 One fresh reference benchmark Wasm, SHA-256 `4bcebbfacfbabd00eeb8853477f656f8b799394d999373b1c52ce4961f2d67a8`, passes the nine profiles below with `steps=2`, `repeat=1`, `min-duration=0` and explicit subsequent reuse. Their eighteen timing/eighteen DB rows reconcile components, proof and access records; the User finalizer samples Manual last-slot and AddressEvent both slot branches, with one duplicated AddressEvent last-slot row. Native profiles retain both classes, all six Active shapes and verification enabled/disabled. These raw selections do not establish a factorial maximum or class/selector slope. The ordinary Actor implementation, configured providers, Weight, lock, script and runner identities remain unchanged.
 
 | Retry-body raw profile | JSON SHA-256 | Observed proof bytes |
-
 | --- | --- | --- |
-
 | `close_actor` | `e62c93458f02876b088d0fbd5791733c591a3c2c05c3a3f70204ebd435c866e5` | 11,841 |
-
 | `close_finalize_user` | `574456c05b863ef4955fcb0fc98b462c5f8def1c20fccb176164e0d098d9788a` | 8,043–10,693 |
-
 | `close_finalize_system` | `8129aa62e04492e10b1c7611d2ff0364456fe41776a379197bad87a0d6697b0e` | 7,497–8,117 |
-
 | `close_load_user` | `ff219d4c9040648ba5e067b245e2bb3fc6d503dfaf9cb602c181bba1452c72e4` | 8,850–9,469 |
-
 | `close_load_system` | `1af292196a924c0dd724dd595ddfb3bea9e2c0f1da0136e11caa71b6fe76696d` | 7,584–8,203 |
-
 | `close_dormant_user` | `e0689bcf58f9b3b310fd12dc41d9f72a4e500bbfe2247be2821914b5b400c4ef` | 2,839–5,534 |
-
 | `close_dormant_system` | `2fb76885ff99fb969ba828a3fdfac4bdaf9add83c23e0af565de185d3a319a77` | 2,268 |
-
 | `close_actor_user_shared_hold` | `6ecd21e1720b140e83cd9e124eaa45080a37ee996c57c8f5f9d1ff899eff7aac` | 9,165–11,861 |
-
 | `close_dormant_user_shared_hold` | `a3a13bdb019ac1d29c9f00076fbda7d0039bf4c369850cac2e6844517d92ec86` | 2,859–5,554 |
 
 Public `close_actor` measures complete dispatch on the fresh Manual retry topology; its single point reports 29 unique/78 repeated reads and twenty writes. Shared-hold public Close retains the unrelated Preimage producer. Dormant profiles deactivate the widened source before measurement, so they destroy identity/class/hold rather than Contract or Run. Loading and consumed finalization keep their separate timers; teardown remains outside pure loading. All profiles use the raw [benchmark host boundary](#benchmark-host), with setup Events committed before measurement. Record-width coverage and these successful points establish neither maximum-history admission, complete physical Close/tariffs, current-block Append cost, production Weight nor a throughput baseline. No subtraction or performance delta is selected.
@@ -4305,11 +4184,8 @@ env -u SKIP_WASM_BUILD ./scripts/benchmarks.sh --skip-build --extra --extrinsic 
 The same runtime test pins the actual FRAME `StorageInfo` consumers. For these maps, `max_size` includes the hashed key suffix and declared value maximum, excluding the shared 32-byte pallet/storage prefix. It is neither the value length nor the complete key plus value.
 
 | Native currency owner | Current value bytes | Declared value maximum | Complete key bytes | FRAME `max_size` |
-
 | --- | --- | --- | --- | --- |
-
 | `Balances::Holds` | 37 for the two public producers | 73 | 80 | 121 |
-
 | `System::Account` | 80 | 80 | 80 | 128 |
 
 Both consumers report `max_values = None`; a bound on one record does not establish a maximum map population. The retained Actors Weight file's host annotations already use `121` and `128`, so those size inputs remain applicable. Its stale Actor owners and complete Close underbounds remain unqualified. SDK proof estimation additionally supplies a map-population assumption and trie-layer overhead; the retained file declares a one-million map-size assumption. Correct metadata does not certify that assumption, trie witnesses or complete RefTime, and raw recorded proof bytes are a separate observation.
@@ -4325,17 +4201,11 @@ The same guard reconciles the current 242 typed prefixes with FRAME storage info
 The recorded ordinary-producer domain starts from one of those fresh presets and its inspected [27-pallet composition](../../template/runtime/src/lib.rs), adapters and transaction extensions. The writer-preservation inventory below retains its original SDK/source snapshot. The current schema/origin check alone does not supply writer induction; the [current ordinary TOP-key argument](#current-ordinary-top-key-writer-applicability) separately requalifies the needed producer component without rebinding this historical inventory.
 
 | Writer owner | Key-domain preservation |
-
 | --- | --- |
-
 | FRAME typed storage and reference adapters | Value/map/double-map/NMap generators construct keys from declared prefixes, hashers and encoded key types; their updates, removal and translation preserve those owners. Local pallets and production adapters use these generators. Asset Registry's internal Root calls select only typed asset creation/metadata operations. |
-
 | `Session::KeyOwner` | SDK `put_key_owner` is private; genesis, `set_keys` and key replacement obtain bytes from `T::Keys`. The bound `SessionKeys` supplies only the fixed 32-byte Aura key. No public caller supplies an arbitrary raw byte sequence to this writer. |
-
 | FRAME services | `frame-system` 48.0.0 writes the listed code/environment/index/entropy keys; its arbitrary-key setters require Root. `frame-support` 48.0.0 transaction layers use only `:transaction_level:`; pallet storage versions use their fixed 32-byte keys. |
-
 | Cumulus and XCM services | `cumulus-pallet-parachain-system` 0.29.0 adds only `:c` at genesis outside typed storage. `cumulus-pallet-xcmp-queue` 0.30.0 lazy inbound migration returns before writing when its legacy status is absent; ordinary enqueue cannot create that status. `pallet-xcm` 29.0.0 version migration rewrites its typed owners. The declared root `Migrations` alias is not bound into Executive, whose extra migration parameter and System's `SingleBlockMigrations` are `()`. |
-
 | Benchmark preparation | The native-security fixture writes the fixed 35-byte marker only under `runtime-benchmarks`; its namespace is included in that feature's guard. Other local raw fixture writes are inside the benchmark helper and use existing typed queue/migration keys. They do not expand the production domain. |
 
 The recorded source-qualified on-chain construction has no effective runtime-produced child/offchain/transaction-index writer. Its historical `target/parked-auxiliary-source-evidence/qualification.json` binds the actual 27-pallet aliases, locked package versions, workspace/Asset Conversion overrides, 304 source/manifest files and all 112 conservative lexical candidates with their manual source/callback exclusions. Its inspected FRAME value/map/double-map/N-map methods delegate to unhashed TOP APIs; typed Tasks, fee/ingress providers and signed construction calls introduce no auxiliary producer in that snapshot. The bound SessionManager is `DelegationWeightedCollatorSessionManager` with empty `end_session`, and SessionKeys contains only Aura; neither the Historical pallet/Config nor `NoteHistoricalRoot` is bound. SDK historical index/store/prune helpers therefore remain outside the selected callbacks. Explicit OffchainWorker API is a separate entry.
@@ -4371,19 +4241,12 @@ The native metadata guard supplies a conditional currency point-proof input unde
 The currency CPU input has a separate source owner. With `StateHoldCurrency = Balances`, `AccountStore = System`, positive exact release and the already qualified new-account logic, `fungible::release` first checks `can_deposit(..., Extant)`, decreases the reason balance, increases free balance and emits `Released`. Extant preflight does not inspect issuance. The following bounded work is derived from the pinned source files in [Benchmark Host](#benchmark-host); it is not a RefTime coefficient or DB-operation count.
 
 | Currency stage | Bounded source work |
-
 | --- | --- |
-
 | Deposit preflight | One AccountData read and checked free/total-balance arithmetic |
-
 | Held reduction | Two Holds loads, one reason search per load, one retention pass and one Holds replacement |
-
 | Held AccountData publication | One `try_mutate_account`, including new-logic check, System AccountStore mutation and conditional consumer release |
-
 | Free increase | Free-balance read, `write_balance` reducibility check and one additional `try_mutate_account` |
-
 | Reference transition | Conditional native provider restoration and consumer checks against the same System Account key |
-
 | Completion | One Released event; qualified zero-free last-hold restoration also emits Endowed |
 
 For a Holds length bounded by `h`, successful reduction performs at most `3h` reason/retention inspections; it includes survivor movement and encoding of the replacement vector. The reference representation gives `h <= 4`, hence at most twelve inspections, while the two currently public producer reasons give at most six. Each positive successful release enters AccountData mutation twice. These are repeated decode/mutation owners even though the proof union has only two currency keys.
@@ -4395,17 +4258,11 @@ The same guard supplies a shared FRAME key-proof input for System Number, Execut
 That guard also qualifies the fixed Close-event codec in this native currency domain. Each record includes the runtime/pallet variant tags, a maximum five-byte execution phase and an empty topics vector. Actor id/nonce are fixed eight-byte scalars, Close reason one byte, Closing cancellation two, Cycle result one and six outcome counters 24; native account/balance/hold-reason widths are 32/16/2. Actual native codec representatives guard the following ceilings; these are encoding inputs, not dispatched maximum-state witnesses or trie bytes.
 
 | Close event | Maximum record bytes |
-
 | --- | ---: |
-
 | `ActorClosed` | 17 |
-
 | `CycleCancelled(Closing)` | 26 |
-
 | `CycleSummary(Cancelled)` | 49 |
-
 | Native `Endowed` | 56 |
-
 | Native `Released` | 58 |
 
 System Close adds at most 17 bytes without a Run, or 92 with one; User adds 75/150. The qualified zero-free last-hold branch adds Endowed, giving 131/206. At most five records and 206 new record bytes cover this destruction suffix, including provisional work on refusal. The guarded compact count widths change only at 64, 16,384 and 1,073,741,824; at most five records cross one boundary, with a maximum two-byte increase. Logical encoded-vector growth is therefore at most 208 bytes. A carried Append buffer may have no encoded count yet: first materialization inserts up to five count bytes, giving a separate 211-byte added-data input. This does not bound the existing prefix, allocation, shifting, final materialization or RefTime. Wider host/reference domains and caller Step/effect events retain separate qualification.
@@ -4455,15 +4312,10 @@ The closed construction admits a separate fixed-corpus hole-key input. Before a 
 `actor_retention_hole_domain` exhausts 309,009 forward offsets and 309,008 reverse suffixes for each of the four fixed source page sets. Its finite trie-branch dynamic program maximizes unions up to 63 paths, with full child-reference costs. Any absent lookup stops on a prefix of an extant terminal path or a missing child; deleting keys from the complete image can only remove branch positions/reduce fanout. Matching partial-key bytes remain bounded by the fixed 24/25-byte suffix per path, including compressed subsets. Shared ancestors, typed inline leaves and one possible foreign prefix witness retain the current namespace/layout/712-byte foreign-key contract. The fixed image is essential; arbitrary source page-ID domains keep the broader input above.
 
 | Conditional corpus input | Forward bytes | Reverse bytes | Both tables |
-
 | --- | ---: | ---: | ---: |
-
 | One query per source | 143,971 | 147,372 | 291,343 |
-
 | 32 queries per source | 370,267 | 467,655 | 837,922 |
-
 | 63 queries per source | 560,635 | 729,493 | 1,290,128 |
-
 | 63 queries plus 31 typed deletion siblings per source | 629,827 | 798,809 | 1,428,636 |
 
 A sole temporary-page retirement needs only one forward and at most 32 reverse pre-state queries: its other hole accesses hit the newly written overlay key. Its conditional read input is therefore `143,971 + 467,655 = 611,626` bytes, with no net hole-map deletion. For final corpus-page cleanup, replacing only the broader `7,585,494`-byte hole term in the conservative complete Parked composition gives `8,318,813` User / `8,152,851` System bytes. Repeated ordinary keys and the other class/branch allowances remain charged. These are conditional read/net-root inputs, not whole FRAME containment, physical Control/RefTime, tariffs or certified maximum-state witnesses.
@@ -4505,17 +4357,11 @@ target/debug/examples/actor_retention_proof /tmp/deos-targeted-retention-pages.j
 Collection uses Rust/Cargo 1.94.1, the retained locked SDK and last-crate native optimization only. Both source files expose `--help`; selection/population parameters are unavailable. These artifacts are disposable and reproducible from the retained generator, rather than resumption prerequisites.
 
 | Hash-selected input/artifact | Collected SHA-256 |
-
 | --- | --- |
-
 | `runtime/examples/actor_retention_pages.rs` | `4ce2f66e0af6c75701175ba04b0d191aeb75d694563fb8628f92b92db3335127` |
-
 | `runtime/examples/actor_retention_proof.rs` at collection | `d9d61151f8c4cdba9923301538ca14cf006888e5002e1951c73e47dc341b3945` |
-
 | `runtime/examples/actor_retention_proof.rs` retained | `bc9f8c8bbe6e82d3f79c36b90092e01e8a01ef1172451a004a7273d0615c58d0` |
-
 | Generated fixed JSON | `0ce56448e492d8b8148570fa8f5eca860a1eb2716ce60218c8a0e337b773e4f0` |
-
 | Collected native binary | `e0093dd3a36ce6e7c98420977ab0d26c1ba67e30058a0fc4aa3ff7935a1cc489` |
 
 Retained source moves one bounded-iteration comment onto its iterator and applies formatting; the complete source agrees with collection after removing comments and whitespace. Proof computation and the collected binary/input remain unchanged.
@@ -4613,63 +4459,42 @@ Core inspection shows a caller copy constant and saved stack argument of `160` b
 The joined-header collection retains Trigger/funding encodings of `597/514` bytes and a `5,354`-byte Contract. Both presets record `2,634,967` required new hole-table node bytes, a `2,680,829`-byte raw Close increment, fee equal to its `1,224,526,384` quote and `10,683,000,000` hold release. FRAME Normal Weight reports `9,315,798,000` declared RefTime and `2,680,826` ProofSize. The 1,117-byte raw difference from the earlier wide-body point is no isolated header coefficient. This reaches one legal Parked header/body corner, not complete physical/tariff bounds, full public history, compact PoV or exact Wasm.
 
 | Native elapsed stage | Measured owner |
-
 | --- | --- |
-
 | Signed call | `Executive::apply_extrinsic`, including signed extensions, dispatch and FRAME correction; extrinsic cloning, prior inherents, proof snapshots and wallet/quote preparation are outside |
-
 | Finalization | `Executive::finalize_block`, including its hooks and root work; intervening proof diagnostics are outside |
-
 | Author memory commit | `TestExternalities::commit_all`: drain remaining overlay changes and apply its transaction to the memory backend, with the existing finalization/root cache |
-
 | Complete import | `Executive::execute_block` on the independently prepared importer with fresh recording; block cloning and inherent validation are outside |
-
 | Import memory commit | The same test-host drain/apply operation after complete execution, followed by exact header-root comparison outside timing |
 
 The preceding body-only collector `3e0d442910620c7ff66f2abf9eb094955dae98597515136927b4904ad081cb07` produced these single samples in the native dev debug profile with Rust 1.94.1 and `try-runtime`. Values are elapsed nanoseconds; setup and proof diagnostics remain outside the timers.
 
 | Native elapsed stage | `development` ns | `local_testnet` ns |
-
 | --- | ---: | ---: |
-
 | Signed call | 320,905,250 | 292,438,948 |
-
 | Finalization | 684,224,186 | 666,046,366 |
-
 | Author memory commit | 27,115,475 | 25,106,389 |
-
 | Complete import | 1,048,778,216 | 1,011,764,105 |
-
 | Import memory commit | 24,753,126 | 24,471,242 |
 
 The qualified joined-header collection uses the same host/timing boundaries, with its own source/binary identity above:
 
 | Native elapsed stage | `development` ns | `local_testnet` ns |
-
 | --- | ---: | ---: |
-
 | Signed call | 280,677,289 | 288,019,663 |
-
 | Finalization | 641,214,622 | 642,681,410 |
-
 | Author memory commit | 22,751,234 | 22,718,826 |
-
 | Complete import | 973,472,206 | 983,070,792 |
-
 | Import memory commit | 22,903,840 | 23,838,190 |
 
 The utility emits its timing receipt only after root/state checks and feature-enabled author/import Actor reconciliation. These are native debug-profile observations with the repository toolchain and memory backend, not pure Close/event/commit coefficients, disk-node persistence or production Wasm. Whole-import timing includes initialization and inherents as well as Close/finalization. A successful collection remains a conditioned sample; complete physical RefTime bounds, full-history reachability, tariffs and binding require their declared qualification. Stopwatch reads do not replace generated Weight or alter proof ownership.
 
 From `template/`, run `SKIP_WASM_BUILD=1 cargo run --locked --package deos-runtime --example actor_retention_history -- /tmp/deos-targeted-retention-pages.json` with the already fixed artifact, regenerating it by the existing fixed generator only if absent. This calculation neither rebuilds the suffix proof nor changes its roots, read selection or conditional raw-descendant falsifier.
 
-`close_load_wide_idle` passes User and System on fresh reference benchmark Wasm `316614f377d9368ab19a5e4784d55b62223fcb246939cdc520b2052d8c79f61c`. Ordinary creation retains twelve equal wide SplitTransfer/Observation Steps, full AddressEvent/funding allowlists, a window and twelve balance watches. Creation arms the initial Parked episode; no Run or policy/financial companion exists. The User branch retains ordinary Dormant owner-slot guards, while System has no guard cohort. These are genuine public no-policy certificates, not synthetic geometry. Native verification-on/off also checks read-only loading, custody-neutral Close and root-preserving `ActorInvariant` when the last tail is missing.
+The historical twelve-watch `close_load_wide_idle` passed User and System on benchmark Wasm `316614f377d9368ab19a5e4784d55b62223fcb246939cdc520b2052d8c79f61c`. Ordinary creation retains twelve equal wide SplitTransfer/Observation Steps, full AddressEvent/funding allowlists, a window and twelve balance watches. Creation arms the initial Parked episode; no Run or policy/financial companion exists. The User branch retains ordinary Dormant owner-slot guards, while System has no guard cohort. The public no-policy certificates were genuine under that configuration, not synthetic geometry or evidence of current availability. Native verification-on/off also checks read-only loading, custody-neutral Close and root-preserving `ActorInvariant` when the last tail is missing.
 
 | Wide Idle-Parked loading class | Timing row (ns) | DB-row timing (ns) | DB unique/repeated reads | Writes | Recorded proof bytes |
-
 | --- | --- | --- | --- | --- | --- |
-
 | User (`0`) | 406,971 | 428,832 | 16/55 | 0 | 10,561 |
-
 | System (`1`) | 347,186 | 369,047 | 16/55 | 0 | 9,327 |
 
 Each class has one timing and one DB row (`steps=2`, `repeat=1`, `min-duration=0`); both row kinds agree on proof bytes. The measured owner is public Close authority loading plus finalization reload. Root comparison and actual Close occur in verification, outside measurement. The fixed fresh topology, current compact resource coordinates and differing guard cohorts qualify no resource-envelope maximum, historical source-population bound, class dominance, complete Close, tariff, coefficient or baseline. Package [Close partition](../../template/pallets/actors/docs/architecture.en.md#close-cost-partition) retains those owner boundaries.
@@ -4683,15 +4508,10 @@ env -u SKIP_WASM_BUILD ./scripts/benchmarks.sh --extra --extrinsic close_load_wi
 The widened `contract_optional_cleanup` [component](../../template/pallets/actors/docs/architecture.en.md#close-cost-partition) passes all four categories on fresh reference benchmark Wasm `babbf4f89578b64e56d72ee5fd80f82f98fab981a35e6ab80d58a0c03af6fb37`. Assertions retain twelve equal wide Steps, four maximal singleton Observation clauses per Step, maximal SplitTransfer tasks and full AddressEvent/funding header payloads. Its certificate is synthetic no-policy System geometry; no semantic Actor/process or public optional-policy admission is installed. Native verification-on/off passes eight category invocations. This qualifies these loaded-removal inputs, not complete admitted resource envelopes or Close.
 
 | Cleanup category | Timing row (ns) | DB-row timing (ns) | DB reads/writes | Recorded proof bytes |
-
 | --- | --- | --- | --- | --- |
-
 | `0` ordinary | 12,501 | 12,572 | 0/4 | 0 |
-
 | `1` policy/monitor | 48,680 | 28,146 | 1/6 | 628 |
-
 | `2` financial | 24,655 | 15,226 | 0/5 | 0 |
-
 | `3` both | 26,610 | 28,077 | 1/7 | 628 |
 
 Each category has one timing and one DB row, with `steps=4`, `repeat=1`, `min-duration=0`; DB rows have no repeated reads/writes. JSON SHA-256 is `6a32feecf31c4e9301dde981598eada4add5821a285459696e23ddeaa4e7cbbe`; benchmark source is `2fa561768410a1c7f2a36eb14d44342f05d2f8752412869ba1e0dd60d8a13c15`, Actors source `1086e47efa9b69ee6d2087cd7d9fd3a7dc7d4b47f2fb6788ed5fed9b484c21a8`. The reference binding, locked SDK, script, runner and production Actors Weight retain their recorded identities. Removal reads the policy only when present; it does not read old header/tail/financial values. Zero recorded proof therefore does not establish zero physical destruction ProofSize. Loading, topology, Run, hold, events, transaction work, physical maxima, tariffs and production acceptance remain separate; no categorical slope, coefficient or performance delta follows.
