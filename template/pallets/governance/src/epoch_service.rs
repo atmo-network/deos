@@ -454,13 +454,12 @@ impl<T: Config> Pallet<T> {
     let target_epoch = Self::epoch_from_u32(target_epoch_u32)?;
     // The administrative recovery takes the same bounded forward window as an automatic
     // continuation, so a full natural epoch does not make the proposal unrecoverable.
-    let maturity_epoch = Self::reserve_forward(
-      natural_maturity_epoch,
-      target_epoch,
-      domain,
-      item_id,
-    )
-    .ok_or(Error::<T>::ProposalMaturityBucketFull)?;
+    // Acceleration or deferral may have moved the original touch. Without an
+    // indexed reservation retain the ordinary recovery path for unscheduled items.
+    let source =
+      ProposalMaturityReservedAt::<T>::get(domain, item_id).unwrap_or(natural_maturity_epoch);
+    let maturity_epoch = Self::reserve_forward(source, target_epoch, domain, item_id)
+      .ok_or(Error::<T>::ProposalMaturityBucketFull)?;
     Self::deposit_event(Event::ProposalAutoFinalizationRequeued {
       domain,
       item_id,

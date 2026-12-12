@@ -3786,6 +3786,68 @@ fn ordinary_proposals_keep_exactly_one_maturity_touch() {
 }
 
 #[test]
+fn admin_requeue_moves_the_indexed_urgent_reservation_only_once() {
+  new_test_ext().execute_with(|| {
+    submit_urgent_root_action(100, 6, 1);
+    assert_ok!(Governance::cast_vote(
+      RuntimeOrigin::signed(10),
+      42,
+      100,
+      ProposalVoteKind::Pass
+    ));
+    let reserved = || Governance::proposal_scheduled_maturity_epoch(42, 100);
+    let requeue =
+      || Governance::requeue_proposal_for_auto_finalization(RuntimeOrigin::root(), 42, 100);
+    assert_eq!(reserved(), Some(2));
+    assert_ok!(requeue());
+    assert_eq!(reserved(), Some(9));
+    assert!(Governance::proposal_maturity_bucket(2).is_empty());
+    assert_ok!(requeue());
+    assert_eq!(maturity_bucket_entries(), 1);
+  });
+}
+
+#[test]
+fn admin_requeue_preserves_the_indexed_source_until_a_forward_slot_exists() {
+  new_test_ext().execute_with(|| {
+    assert_ok!(submit_test_proposal(7, 100, DEFAULT_PROPOSER));
+    let reserved = || Governance::proposal_scheduled_maturity_epoch(7, 100);
+    let requeue =
+      || Governance::requeue_proposal_for_auto_finalization(RuntimeOrigin::root(), 7, 100);
+    assert_eq!(reserved(), Some(3));
+    // Advance the clock without servicing the calendar to isolate the admin writer.
+    System::set_block_number(3);
+    assert_ok!(requeue());
+    assert_eq!(reserved(), Some(4));
+    System::set_block_number(4);
+    for epoch in 5..=8 {
+      for item in 1..=4 {
+        assert_ok!(Governance::schedule_proposal_maturity_at(
+          epoch,
+          9,
+          epoch as u32 * 10 + item
+        ));
+      }
+    }
+    assert_noop!(requeue(), Error::<Test>::ProposalMaturityBucketFull);
+    assert_eq!(reserved(), Some(4));
+    System::set_block_number(5);
+    assert_ok!(requeue());
+    assert_eq!(reserved(), Some(9));
+    assert!(Governance::proposal_maturity_bucket(4).is_empty());
+    assert_eq!(maturity_bucket_entries(), 17);
+
+    // Model an exhausted automatic continuation with no outstanding reservation.
+    crate::ProposalMaturityBuckets::<Test>::remove(9);
+    Governance::release_reservation_if_at(9, 7, 100);
+    assert_eq!(reserved(), None);
+    assert_ok!(requeue());
+    assert_eq!(reserved(), Some(9));
+    assert_eq!(maturity_bucket_entries(), 17);
+  });
+}
+
+#[test]
 fn full_urgent_close_bucket_leaves_the_vote_and_ordinary_maturity_intact() {
   new_test_ext().execute_with(|| {
     MockProtectionCustody::set(true);

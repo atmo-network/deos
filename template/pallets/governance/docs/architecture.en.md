@@ -973,7 +973,7 @@ If the product needs archive/search/filter beyond that bounded per-domain recent
 ### Watch the deferral surface
 
 If `ProposalAutoFinalizationDeferred` appears, consumers should not treat the proposal as finalized yet.
-The proposal may still be active and need either later automatic retry or explicit `requeue_proposal_for_auto_finalization(...)`.
+The proposal may still be active and need either later automatic retry or explicit `requeue_proposal_for_auto_finalization(...)`. In `epoch_service.rs`, administrative recovery reads `ProposalMaturityReservedAt` before `reserve_forward`. The indexed epoch identifies the touch to remove; only unscheduled recovery falls back to the natural epoch. The destination still starts at the later of ordinary maturity and the next epoch. The `admin_requeue_` tests exercise acceleration, repeat moves, a full search window and absent-index recovery without assuming a signed history.
 
 ### Do not mistake this pallet for archival history
 
