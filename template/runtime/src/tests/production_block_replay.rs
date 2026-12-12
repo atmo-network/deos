@@ -2812,6 +2812,83 @@ fn parent_dmp_origin_rewrites_cannot_withdraw_fee_sink_anchor() {
   }
 }
 
+#[test]
+fn xcmp_status_witness_is_shared_only_within_one_recorded_parent() {
+  use polkadot_sdk::{
+    cumulus_pallet_xcmp_queue::{ChannelSignal, WeightInfo as XcmpWeights},
+    cumulus_primitives_core::{ParaId, XcmpMessageFormat, XcmpMessageHandler},
+    frame_support,
+    sp_core::Blake2Hasher,
+    sp_runtime::StateVersion,
+    sp_trie::{LayoutV1, delta_trie_root, read_trie_value},
+  };
+  type W = <Runtime as polkadot_sdk::cumulus_pallet_xcmp_queue::Config>::WeightInfo;
+  type Layout = LayoutV1<Blake2Hasher>;
+  let key = frame_support::storage::storage_prefix(b"XcmpQueue", b"OutboundXcmpStatus");
+  let suspend = (XcmpMessageFormat::Signals, ChannelSignal::Suspend).encode();
+  let resume = (XcmpMessageFormat::Signals, ChannelSignal::Resume).encode();
+  let opaque = XcmpMessageFormat::ConcatenatedOpaqueVersionedXcm.encode();
+  for opaque_first in [false, true] {
+    let mut ext = TestExternalities::default();
+    let mut original = None;
+    for round in 0..2 {
+      let parent = *ext.backend.root();
+      let recorder = Recorder::<Blake2Hasher>::default();
+      let (first, observed) = ext.execute_with_recorder(recorder.clone(), || {
+        let deliver = |peer: u32, wire: &[u8], limit: Weight| {
+          let item = (ParaId::from(peer), 1, wire);
+          let used = <crate::XcmpQueue as XcmpMessageHandler>::handle_xcmp_messages(
+            core::iter::once(item),
+            limit,
+          );
+          assert_eq!(used, limit);
+          recorder.estimate_encoded_size()
+        };
+        let peer = 1000 + round * 2;
+        let first = if opaque_first {
+          deliver(peer, &opaque, Weight::zero())
+        } else {
+          deliver(peer, &suspend, W::suspend_channel())
+        };
+        assert!(first > 0);
+        if opaque_first {
+          assert_eq!(deliver(peer, &suspend, W::suspend_channel()), first);
+        }
+        assert_eq!(deliver(peer, &resume, W::resume_channel()), first);
+        for id in [peer, peer + 1] {
+          assert_eq!(deliver(id, &suspend, W::suspend_channel()), first);
+        }
+        let root = H256::from_slice(&polkadot_sdk::sp_io::storage::root(StateVersion::V1));
+        (first, root)
+      });
+      let mut db = recorder.to_storage_proof().to_memory_db::<Blake2Hasher>();
+      assert_eq!(
+        read_trie_value::<Layout, _>(&db, &parent, &key, None, None).unwrap(),
+        original
+      );
+      let delta = ext
+        .overlayed_changes()
+        .changes()
+        .map(|(k, entry)| (k.clone(), entry.clone().value().cloned()))
+        .collect::<Vec<_>>();
+      assert_eq!(delta.len(), 1);
+      assert_eq!(delta[0].0.as_slice(), key.as_slice());
+      original = delta[0].1.clone();
+      assert_eq!(
+        original.as_ref().unwrap().len(),
+        1 + 36 * (round as usize + 1)
+      );
+      assert_eq!(
+        delta_trie_root::<Layout, _, _, _, _, _>(&mut db, parent, delta, None, None),
+        Ok(observed)
+      );
+      ext.commit_all().unwrap();
+      assert_eq!(*ext.backend.root(), observed);
+      eprintln!("XCMP_STATUS opaque_first={opaque_first} round={round} first={first}");
+    }
+  }
+}
+
 #[cfg(all(
   feature = "benchmark-authority-scaffolding",
   feature = "runtime-benchmarks",
