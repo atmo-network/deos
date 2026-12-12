@@ -290,6 +290,7 @@ pub(crate) struct StepRollback {
 pub(crate) struct AdmittedServiceTurn {
   pub(crate) kind: ServiceResidenceKind,
   pub(crate) cycle_limit_nonce: Option<u64>,
+  pub(crate) failure_intent_admitted: bool,
 }
 
 #[cfg(any(test, feature = "runtime-benchmarks"))]
@@ -298,6 +299,7 @@ impl From<ServiceResidenceKind> for AdmittedServiceTurn {
     Self {
       kind,
       cycle_limit_nonce: None,
+      failure_intent_admitted: false,
     }
   }
 }
@@ -311,6 +313,7 @@ pub(crate) struct StepCommitEvidence {
 pub(crate) struct ActorAttemptEvidence {
   pub(crate) normal_cycle_completion: Option<NormalCycleCompletion>,
   pub(crate) clean_cycle_step: CleanCycleStep,
+  pub(crate) published_intent: bool,
   status: AttemptDisposition,
   cycle_nonce: u64,
   start_cursor: u32,
@@ -323,10 +326,6 @@ pub(crate) struct ActorAttemptEvidence {
 impl ActorAttemptEvidence {
   pub(crate) fn is_closed(&self) -> bool {
     matches!(self.status, AttemptDisposition::Closed(_))
-  }
-
-  pub(crate) fn ended_cycle(&self) -> bool {
-    crate::attempt_disposition_qualifies_for_cycle_limit(self.status)
   }
 }
 
@@ -735,6 +734,16 @@ impl<T: Config> Pallet<T> {
     }
   }
 
+  /// The same local/global frontier gates immediate cleanup and deferred intent admission.
+  pub(crate) fn step_failure_may_close(state: &ActiveActorStateOf<T>, step: &StepOf<T>) -> bool {
+    Self::failure_limit_reached(state.hot.unsuccessful_attempt_streak.saturating_add(1))
+      || step.on_error.retry_max_attempts().is_some_and(|maximum| {
+        state.run_state.as_ref().map_or(1, |run| {
+          run.unsuccessful_attempts_at_cursor.saturating_add(1)
+        }) >= maximum
+      })
+  }
+
   /// Reserve lifecycle work independently of the host's Step/placement model. Authored policies
   /// and potential namespace-bearing placement conservatively cover their reachable Steps.
   /// Nonterminal success releases this allowance; Close or rollback retains it.
@@ -751,14 +760,7 @@ impl<T: Config> Pallet<T> {
       .auto_close_at_cycle_nonce
       .is_some_and(|target| cycle_nonce >= target)
       || state.contract.close_when.is_some();
-    let failed = step.is_some_and(|step| {
-      Self::failure_limit_reached(state.hot.unsuccessful_attempt_streak.saturating_add(1))
-        || step.on_error.retry_max_attempts().is_some_and(|maximum| {
-          state.run_state.as_ref().map_or(1, |run| {
-            run.unsuccessful_attempts_at_cursor.saturating_add(1)
-          }) >= maximum
-        })
-    });
+    let failed = step.is_some_and(|step| Self::step_failure_may_close(state, step));
     // With zero/one-block cooldown the first retry stays in B+1 Service. Later backoff or a
     // longer cooldown can publish a Deadline. A ready frontier's window can only narrow it.
     // Financial Action recovery can also restore a detached cadence source.
@@ -1102,6 +1104,7 @@ impl<T: Config> Pallet<T> {
           None,
         );
         evidence.normal_cycle_completion = Some(normal_cycle_completion);
+        evidence.published_intent = placement == StepControlPlacement::Queue;
         if let Some(receipt) = recovery {
           Self::deposit_event(Event::FinancialWaitRecovered { receipt });
         }
@@ -1134,7 +1137,16 @@ impl<T: Config> Pallet<T> {
     state: &ActiveActorStateOf<T>,
     now: BlockNumberFor<T>,
   ) -> Result<StepControlPlacement, AttemptTransactionError> {
-    let turn = turn.into();
+    Self::publish_cycle_boundary(actor, turn.into(), state, now, None)
+  }
+
+  fn publish_cycle_boundary(
+    actor: ActorRef,
+    turn: AdmittedServiceTurn,
+    state: &ActiveActorStateOf<T>,
+    now: BlockNumberFor<T>,
+    safety: Option<CloseReason>,
+  ) -> Result<StepControlPlacement, AttemptTransactionError> {
     Self::try_store_service_control_state(
       actor,
       turn.kind,
@@ -1142,27 +1154,36 @@ impl<T: Config> Pallet<T> {
       state.hot.clone(),
     )
     .map_err(|_| AttemptTransactionError::Invariant)?;
-    if let Some(target) = turn.cycle_limit_nonce {
-      // Higher-priority terminal outcomes never enter Idle publication. Keep the original
-      // slot; late fee or authority failure rolls the summary and this intent back together.
-      if state.identity.cycle_nonce != target
-        || state.hot.cycle_state != CycleState::Idle
-        || state.run_state.is_some()
-        || state.hot.pending_signal
-        || !ActorDeclarativeLifecycles::<T>::get(actor.actor_id).is_some_and(|sidecar| {
-          sidecar.cycle_limit_nonce == Some(target) && sidecar.cycle_fee_reservation.is_zero()
-        })
-      {
-        return Err(AttemptTransactionError::Invariant);
-      }
-      Self::enter_declarative_closing(
-        actor.actor_id,
-        DeclarativeTerminalReason::AutoCloseNonceReached,
-      )?;
-      Self::advance_service_head(actor, now).map_err(|_| AttemptTransactionError::Invariant)?;
-      return Ok(StepControlPlacement::Queue);
+    if turn.cycle_limit_nonce.is_none() && safety.is_none() {
+      return Self::place_idle_service_after_cycle(actor, state, now);
     }
-    Self::place_idle_service_after_cycle(actor, state, now)
+    // A failed Cycle still commits its nonce and summary. Its safety reason takes
+    // precedence over a simultaneous target, but both use one retained cleanup slot.
+    let sidecar = ActorDeclarativeLifecycles::<T>::get(actor.actor_id)
+      .ok_or(AttemptTransactionError::Invariant)?;
+    if state.hot.cycle_state != CycleState::Idle
+      || state.run_state.is_some()
+      || state.hot.pending_signal
+      || !sidecar.cycle_fee_reservation.is_zero()
+      || turn.cycle_limit_nonce.is_some_and(|target| {
+        state.identity.cycle_nonce != target || sidecar.cycle_limit_nonce != Some(target)
+      })
+      || (safety.is_some() && !turn.failure_intent_admitted)
+    {
+      return Err(AttemptTransactionError::Invariant);
+    }
+    let DeclarativeBoundaryDecision::EnterClosing(reason) =
+      reduce_declarative_boundary(DeclarativeBoundaryInput {
+        independent_safety_terminal: safety,
+        cycle_limit_reached: turn.cycle_limit_nonce.is_some(),
+        ..Default::default()
+      })
+    else {
+      return Err(AttemptTransactionError::Invariant);
+    };
+    Self::enter_declarative_closing(actor.actor_id, reason)?;
+    Self::advance_service_head(actor, now).map_err(|_| AttemptTransactionError::Invariant)?;
+    Ok(StepControlPlacement::Queue)
   }
 
   fn load_effectful_step_source(
@@ -2405,6 +2426,7 @@ impl<T: Config> Pallet<T> {
               && state.run_state.is_none();
             if idle {
               parked_balance_completion = state.contract.parked_balance_activation.is_some();
+              attempt.published_intent = turn.cycle_limit_nonce.is_some();
               Self::publish_idle_cycle_completion(actor, turn, &state, now)?
             } else {
               Self::try_store_service_control_state(
@@ -2424,6 +2446,12 @@ impl<T: Config> Pallet<T> {
                 StepControlPlacement::Queue
               }
             }
+          }
+          NextResidence::Close { state, reason }
+            if turn.failure_intent_admitted && exhaustion_reason.is_some() =>
+          {
+            attempt.published_intent = true;
+            Self::publish_cycle_boundary(actor, turn, &state, now, Some(reason))?
           }
           NextResidence::Close { state, reason } => {
             if behavior
@@ -3109,6 +3137,7 @@ impl<T: Config> Pallet<T> {
     ActorAttemptEvidence {
       normal_cycle_completion: None,
       clean_cycle_step: CleanCycleStep::Neutral,
+      published_intent: false,
       status,
       cycle_nonce,
       start_cursor,

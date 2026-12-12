@@ -1992,6 +1992,176 @@ fn cycle_limit_refuses_invalid_installation_and_replacement_atomically() {
   });
 }
 
+fn check_retry_terminal(
+  max_attempts: u32,
+  streak_limit: u32,
+  at_target: bool,
+  expected: CloseReason,
+) {
+  new_test_ext().execute_with(|| {
+    System::set_block_number(1);
+    setup_temporary_retry_pool();
+    set_max_consecutive_failures(streak_limit);
+    set_temporary_dex_failure(true);
+    let mut swap = temporary_retry_swap_plan()[0].clone();
+    swap.on_error = StepErrorPolicy::RetryLater { max_attempts };
+    let steps = vec![transfer_contract_steps(BOB, 10)[0].clone(), swap]
+      .try_into()
+      .unwrap();
+    let id = create_user_with(ALICE, Mutability::Mutable, manual_schedule(), None, steps);
+    fund_native(id, 10_000_000_000);
+    let policy = if at_target {
+      cycle_limit_policy(1)
+    } else {
+      declarative_policy()
+    };
+    assert_ok!(Actors::set_declarative_lifecycle(id, 250, policy));
+    let bob = native_balance(&BOB);
+    let held = hold_breakdown(id);
+    assert_ok!(Actors::manual_trigger(RuntimeOrigin::signed(ALICE), id));
+    run_canonical_block_at(2, Weight::MAX);
+    run_canonical_block_at(3, Weight::MAX);
+    let run = Actors::actor_run_state(id).unwrap();
+    assert_eq!(
+      (
+        run.cursor,
+        run.unsuccessful_attempts_at_cursor,
+        run.eligible_at
+      ),
+      (1, 1, 4)
+    );
+    assert_eq!(native_balance(&BOB), bob + 10);
+    assert_eq!(Actors::actor_identity(id).unwrap().cycle_nonce, 0);
+    assert_eq!(
+      Actors::actor_declarative_lifecycle(id)
+        .unwrap()
+        .closing_intent,
+      None
+    );
+    let fees_before = fee_collections().len();
+    if at_target {
+      run_canonical_block_at(4, Weight::MAX);
+    } else {
+      serve_final_retry_with_exact_admission(id);
+    }
+    let state = Actors::actor_declarative_lifecycle(id)
+      .expect("failure must not destroy the Actor in the summary block");
+    assert_eq!(
+      state.closing_intent,
+      Some(DeclarativeTerminalReason::Safety(expected))
+    );
+    assert_eq!(state.close_backing_reserve, 250);
+    assert_eq!(state.cycle_fee_reservation, 0);
+    assert_eq!(Actors::actor_identity(id).unwrap().cycle_nonce, 1);
+    assert!(Actors::actor_run_state(id).is_none());
+    assert_eq!(hold_breakdown(id), held);
+    assert_eq!(fee_collections().len(), fees_before + 1);
+    assert_eq!(native_balance(&BOB), bob + 10);
+    let node = crate::ServiceNodes::<Test>::get(id).unwrap();
+    assert_eq!(node.kind, ServiceResidenceKind::Closing);
+    assert_eq!((node.last_considered, node.eligible_from), (4, 5));
+    assert!(!has_actor_event(
+      |e| matches!(e, Event::ActorClosed { actor_id, .. } if *actor_id == id)
+    ));
+    #[cfg(feature = "try-runtime")]
+    assert_ok!(Actors::do_try_state());
+    run_canonical_block_at(5, Weight::MAX);
+    let mut summaries = Vec::new();
+    let mut closes = Vec::new();
+    for record in System::events() {
+      match record.event {
+        RuntimeEvent::Actors(Event::CycleSummary {
+          actor_id,
+          cycle_nonce,
+          result,
+          outcomes,
+        }) if actor_id == id => {
+          summaries.push((
+            cycle_nonce,
+            result,
+            outcomes.executed_steps,
+            outcomes.failed_steps,
+          ));
+        }
+        RuntimeEvent::Actors(Event::ActorClosed { actor_id, reason }) if actor_id == id => {
+          closes.push(reason)
+        }
+        _ => {}
+      }
+    }
+    assert_eq!(summaries, vec![(1, CycleResult::Failed, 1, 2)]);
+    assert_eq!(closes, vec![expected]);
+    assert_eq!(fee_collections().len(), fees_before + 1);
+    assert_eq!(native_balance(&BOB), bob + 10);
+    assert_eq!(Actors::actor_state_hold(id), None);
+  });
+}
+
+// Without any Cycle target, the failure frontier alone must reserve the intent.
+fn serve_final_retry_with_exact_admission(id: ActorId) {
+  use crate::{
+    BlockResourceDomain, DeclarativeLifecycleGate, ServiceRoundEncounter, ServiceRoundError,
+    WeightInfo,
+  };
+  System::set_block_number(4);
+  let actor = Actors::load_actor_ref(id).unwrap();
+  let resources = Actors::load_current_step_service_state(id)
+    .unwrap()
+    .2
+    .resources;
+  let suffix = TestWeightInfo::service_round_admit_eligible()
+    .max(TestWeightInfo::service_member_retire_interior())
+    .max(TestWeightInfo::service_member_retire_pair_cursor())
+    .max(TestWeightInfo::service_member_retire_singleton());
+  let control = closing_inspection()
+    + resources.control
+    + suffix
+    + MockDeclarativeLifecycleGate::closing_intent_control().unwrap();
+  // Existing terminal allowance is held through admission but not spent on destruction here.
+  let admitted = control + Actors::close_dispatch_weight_upper() + resources.effect;
+  let root = fixture_storage_root();
+  for deficit in [Weight::from_parts(1, 0), Weight::from_parts(0, 1)] {
+    let mut meter = WeightMeter::with_limit(admitted.checked_sub(&deficit).unwrap());
+    assert_eq!(
+      Actors::service_canonical_round_head(&mut meter, 4),
+      Err(ServiceRoundError::InsufficientWeight)
+    );
+    assert_eq!(meter.consumed(), closing_inspection());
+    assert_eq!(fixture_storage_root(), root);
+  }
+  let mut ledger = closing_drain();
+  let mut meter = WeightMeter::with_limit(admitted);
+  assert_eq!(
+    Actors::service_canonical_round_head_with_resources(
+      &mut meter,
+      4,
+      &mut ledger,
+      TestBlockResourceBudget::get().limits(),
+      BlockResourceDomain::ActorDrainEffect,
+    ),
+    Ok(ServiceRoundEncounter::Eligible(actor))
+  );
+  assert_eq!(meter.consumed(), control + resources.effect);
+  assert_eq!(ledger.usage().actor_control_used(), control);
+  assert_eq!(ledger.usage().actor_effect_used(), resources.effect);
+  assert_ok!(ledger.finish_drain());
+}
+
+#[test]
+fn retry_terminal_precedes_global_failure_and_cycle_limit() {
+  check_retry_terminal(2, 2, true, CloseReason::RetryAttemptsExhausted);
+}
+
+#[test]
+fn retry_terminal_defers_cleanup_without_a_cycle_limit() {
+  check_retry_terminal(2, 10, false, CloseReason::RetryAttemptsExhausted);
+}
+
+#[test]
+fn retry_terminal_global_failure_precedes_cycle_limit_before_local_exhaustion() {
+  check_retry_terminal(3, 2, true, CloseReason::ConsecutiveFailures);
+}
+
 fn check_open_cycle_sampling(low_at: u64) {
   new_test_ext().execute_with(|| {
     System::set_block_number(1);

@@ -10044,17 +10044,28 @@ pub mod pallet {
             let idle_no_work = state.hot.cycle_state == CycleState::Idle
               && !state.hot.pending_signal
               && state.run_state.is_none();
-            let (cycle_limit_nonce, limit_control) = match declarative_boundary {
-              Some(DeclarativeServiceBoundary::AdmitAtCycleLimit(target))
-                if close_reason.is_none() && !execution_deferred && !idle_no_work =>
-              {
-                (Some(target), Self::closing_intent_control()?)
+            let attempting = close_reason.is_none() && !execution_deferred && !idle_no_work;
+            let cycle_limit_nonce = match declarative_boundary {
+              Some(DeclarativeServiceBoundary::AdmitAtCycleLimit(target)) if attempting => {
+                Some(target)
               }
-              _ => (None, Weight::zero()),
+              _ => None,
+            };
+            let failure_intent_admitted = attempting
+              && declarative_boundary.is_some()
+              && loaded_step
+                .as_ref()
+                .is_some_and(|loaded| Self::step_failure_may_close(&state, &loaded.step));
+            // A simultaneous safety terminal and Cycle target publish only one intent.
+            let intent_control = if cycle_limit_nonce.is_some() || failure_intent_admitted {
+              Self::closing_intent_control()?
+            } else {
+              Weight::zero()
             };
             let turn = crate::scheduler::AdmittedServiceTurn {
               kind: service_kind,
               cycle_limit_nonce,
+              failure_intent_admitted,
             };
             if let Some(reason) = close_reason {
               let close_envelope = match declarative_boundary {
@@ -10347,7 +10358,7 @@ pub mod pallet {
                   ),
                 )
                 .checked_add(&refusal_control)
-                .and_then(|control| control.checked_add(&limit_control))
+                .and_then(|control| control.checked_add(&intent_control))
                 .ok_or(ServiceRoundError::ResourceUnavailable)?;
               #[cfg(all(feature = "runtime-benchmarks", feature = "std"))]
               let observation_head = crate::benchmark_observation::enter(
@@ -10569,9 +10580,9 @@ pub mod pallet {
                   .checked_add(&if evidence
                     .attempt
                     .as_ref()
-                    .is_some_and(|attempt| attempt.ended_cycle())
+                    .is_some_and(|attempt| attempt.published_intent)
                   {
-                    limit_control
+                    intent_control
                   } else {
                     Weight::zero()
                   })
@@ -10609,7 +10620,7 @@ pub mod pallet {
               let zero_step_envelope = zero_step_base
                 .saturating_add(terminal_control)
                 .checked_add(&refusal_control)
-                .and_then(|control| control.checked_add(&limit_control))
+                .and_then(|control| control.checked_add(&intent_control))
                 .ok_or(ServiceRoundError::ResourceUnavailable)?;
               let complete_control = inspection_envelope
                 .checked_add(&zero_step_envelope)
@@ -10697,7 +10708,7 @@ pub mod pallet {
                   .actual_control_weight
                   .saturating_add(zero_step_suffix)
                   .saturating_add(refusal_control)
-                  .checked_add(&limit_control)
+                  .checked_add(&intent_control)
                   .ok_or(ServiceRoundError::ResourceUnavailable)?
               };
               attempt = evidence.attempt;
