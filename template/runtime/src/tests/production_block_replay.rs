@@ -21727,6 +21727,64 @@ fn check_signed_proof_corrections(authored: &AuthoredBlock, split: usize, residu
   });
 }
 
+// Counterfactual host samples isolate the SDK correction. This is not a
+// reachable proof history or a complete block under the substituted provider.
+fn check_signed_proof_shortfall(authored: &AuthoredBlock, split: usize) {
+  use polkadot_sdk::sp_trie::proof_size_extension::{
+    RecordedProofSizeEstimations, ReplayProofSizeProvider,
+  };
+  let (inherents, signed) = authored.block.extrinsics.split_at(split);
+  let mut reference = None;
+  for (debt, growth) in [(0u64, 0u64), (1, 0), (0, 17), (16_384, 17)] {
+    let mut ext = TestExternalities::new_with_code_and_state(
+      &[],
+      authored.pre_state.clone(),
+      crate::VERSION.state_version(),
+    );
+    let (frame, length) = ext.execute_with(|| {
+      Executive::initialize_block(&authored.block.header);
+      for xt in inherents {
+        Executive::apply_extrinsic(xt.clone()).unwrap().unwrap();
+      }
+      (
+        System::block_weight().total(),
+        u64::from(polkadot_sdk::frame_system::BlockSize::<Runtime>::get().unwrap()),
+      )
+    });
+    let start = frame.proof_size().checked_sub(length).unwrap() + debt;
+    let end = start + growth;
+    let samples = [start, end, end, end].map(|n| usize::try_from(n).unwrap());
+    let provider = RecordingProofSizeProvider::new(ReplayProofSizeProvider::from_recorded(
+      RecordedProofSizeEstimations(samples.into()),
+    ));
+    ext.register_extension(ProofSizeExt::new(provider.clone()));
+    ext.execute_with(|| {
+      let mut bytes = 0u64;
+      let mut economic = Vec::new();
+      for xt in &signed[..2] {
+        Executive::apply_extrinsic(xt.clone()).unwrap().unwrap();
+        bytes += xt.encoded_size() as u64;
+        let delta = System::block_weight().total().checked_sub(&frame).unwrap();
+        // The second call sees the same estimate: no second charge for old debt.
+        assert_eq!(delta.proof_size(), bytes + growth + debt);
+        let state = Actors::block_resource_state().unwrap();
+        assert_eq!(state.outstanding_reservations(), 0);
+        let user = state.usage().user_dispatch_used();
+        assert_eq!(delta.ref_time(), user.ref_time());
+        if economic.is_empty() && debt == 16_384 {
+          assert!(delta.proof_size() > user.proof_size());
+        }
+        economic.push(user);
+      }
+      assert_eq!(provider.recorded_estimations(), samples);
+      assert_eq!(reference.get_or_insert_with(|| economic.clone()), &economic);
+      println!(
+        "Synthetic signed prefix: debt={debt} growth={growth} bytes={bytes} economic={economic:?}"
+      );
+    });
+  }
+}
+
 #[test]
 fn full_executive_matched_demand_isolates_busy_drain_control() {
   use pallet_deos_actors::WeightInfo as _;
@@ -21780,6 +21838,9 @@ fn full_executive_matched_demand_isolates_busy_drain_control() {
     let frame_residual = charged.proof_size().checked_sub(bytes).unwrap();
     let economic_residual = m.user_dispatch.proof_size().checked_sub(bytes).unwrap();
     check_signed_proof_corrections(&authored, split, frame_residual);
+    if demand == UserDemand::ContinuousShared {
+      check_signed_proof_shortfall(&authored, split);
+    }
     if demand == UserDemand::ActorOnly {
       assert_eq!((charged, m.user_dispatch), (Weight::zero(), Weight::zero()));
     } else {
