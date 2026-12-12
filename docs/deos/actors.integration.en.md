@@ -5629,7 +5629,9 @@ All four ready cases share a parent root and the same processed message charges.
 | Ready, none | 1,549,833,304,992 | 3,718,385 | 67,069 | 76,716 |
 | Ready, maximum body | 1,549,808,004,884 | 3,612,794 | 172,660 | 76,716 |
 
-Equal compact proof lengths do not imply equal proof contents or equal total PoV. The incoming body is queued, not serviced in block 4. The subsequent FIFO checks start from the inherent-only controls, not the signed successors. These native observations do not qualify a production cap.
+Equal compact proof lengths do not imply equal proof contents or equal total PoV. The incoming body is queued, not serviced in block 4. `assert_dmp_fifo_drains` follows the maximum body from both block-4 parents through their own inherent-only blocks 5–7. Block 5 processes the expected Parent topic once, removes the original page and leaves the queue empty. The proof-only replay recovers that page from its own parent root. Blocks 6–7 show no repeat; the prior sibling recipient balance remains unchanged throughout.
+
+Block 5 has a 1,375 B sealed block and 9,150,151 B of declared housekeeping proof surplus on both maximum-body lineages. Compact state proofs are 156,279 B after the inherent-only parent and 156,287 B after the signed parent. Against the 256 B body control (51,064 B), the inherent-only maximum adds 105,215 B of compact proof. This comparison does not attribute the entire difference to payload bytes or establish a production cap, continuous ingress rate or signed demand during service.
 
 **Signed suffix accounting.** The same replay checks byte-identical inherent sequences and subtracts each signed block's pre-idle FRAME room from the Actor-only control. The resulting RefTime equals settled User dispatch in both profiles. For ProofSize, subtract the sum of included signed extrinsic lengths once from each ledger. The rejected remark is not an included extrinsic.
 

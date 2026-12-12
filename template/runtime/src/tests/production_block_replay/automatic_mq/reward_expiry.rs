@@ -134,8 +134,23 @@ fn assert_dmp_fifo_drains(
   label: &str,
 ) {
   let mut pending = std::collections::VecDeque::from_iter(pending);
-  let balance =
-    TestExternalities::new(block.post_state.clone()).execute_with(|| Balances::free_balance(bob));
+  let (balance, mut original_pages) = TestExternalities::new(block.post_state.clone())
+    .execute_with(|| {
+      // On a detached fixture, locate the actual page rather than assuming an index
+      // after prior Parent service. Only single-body cases guarantee one page here.
+      let mut keys = Vec::new();
+      if pending.len() == 1 {
+        type Pages = polkadot_sdk::pallet_message_queue::Pages<Runtime>;
+        let origin = AggregateMessageOrigin::Parent;
+        let mut pages = Pages::iter_key_prefix(origin.clone());
+        let index = pages.next().expect("pending Parent body has a page");
+        assert!(pages.next().is_none());
+        let key = Pages::hashed_key_for(origin, index);
+        assert!(block.post_state.top[&key].len() as u64 >= pending[0].1);
+        keys.push(key);
+      }
+      (Balances::free_balance(bob), keys)
+    });
   let first = *block.block.header.number() + 1;
   // Three successor turns are a finite test criterion, not a sustained-ingress guarantee.
   for number in first..first + 3 {
@@ -202,7 +217,17 @@ fn assert_dmp_fifo_drains(
         "the admitted DMP suffix must progress"
       );
     }
-    assert_import_from_serialized_witness(&next, parent, &[], label);
+    assert_eq!(next.metrics.user_dispatch, Weight::zero());
+    check_drain_headroom(
+      &next.metrics,
+      next.metrics.pre_idle_remaining,
+      Weight::zero(),
+    );
+    for key in &original_pages {
+      assert!(!next.post_state.top.contains_key(key));
+    }
+    assert_import_from_serialized_witness(&next, parent, &original_pages, label);
+    original_pages.clear();
     println!(
       "REWARD_EXPIRY_DMP_DRAIN case={label} block={number} completed={} pending={}",
       before - pending.len(),
@@ -497,6 +522,15 @@ fn mixed_reward_expiry_and_ready_mq_replay_from_one_block_witness() {
     };
     let received = verify_outcomes(&authored);
     assert_import_from_serialized_witness(&authored, &parent, &keys, label);
+    // Sized bodies share a trailing topic; subscriptions use the MQ body hash.
+    let expected = arrivals.iter().map(|message| {
+      let id = if width.is_some() {
+        [100; 32]
+      } else {
+        blake2_256(&message.msg)
+      };
+      (id, message.msg.len() as u64)
+    });
     if ready && (dmp_count == 0 || width == Some(max_body)) {
       let signed = author_complete_block_after_with_context(
         authored.pre_state.clone(),
@@ -530,18 +564,20 @@ fn mixed_reward_expiry_and_ready_mq_replay_from_one_block_witness() {
       assert_eq!(charged.ref_time(), m.user_dispatch.ref_time());
       check_drain_headroom(m, metrics.pre_idle_remaining, charged);
       assert_eq!(verify_outcomes(&signed), received);
-      assert_import_from_serialized_witness(&signed, &parent, &keys, &format!("{label}-signed"));
+      let signed_label = format!("{label}-signed");
+      assert_import_from_serialized_witness(&signed, &parent, &keys, &signed_label);
+      if !arrivals.is_empty() {
+        assert_dmp_fifo_drains(
+          signed,
+          &head,
+          expected.clone(),
+          &signer,
+          &bob,
+          &signed_label,
+        );
+      }
     }
     if !arrivals.is_empty() {
-      // Sized bodies share a trailing topic; subscriptions leave the MQ body hash as the ID.
-      let expected = arrivals.iter().map(|message| {
-        let id = if width.is_some() {
-          [100; 32]
-        } else {
-          blake2_256(&message.msg)
-        };
-        (id, message.msg.len() as u64)
-      });
       assert_dmp_fifo_drains(authored, &head, expected, &signer, &bob, label);
     }
   }
