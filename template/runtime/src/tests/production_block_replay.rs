@@ -21670,6 +21670,70 @@ fn full_executive_governance_expiry_competes_with_actor_and_user_demand() {
 }
 
 #[test]
+fn full_executive_signed_shared_frontier_preserves_busy_drain_floor() {
+  use pallet_deos_actors::WeightInfo as _;
+  type W = <Runtime as pallet_deos_actors::Config>::WeightInfo;
+  let fixture = prepare_actor_fixture(&[], PREPARED_W1_ACTORS, WorkloadSchedule::ManualOnly);
+  let authored = author_complete_block(
+    fixture.storage,
+    &[],
+    2,
+    UserDemand::ContinuousShared,
+    &fixture.signer,
+    &fixture.actor_profiles,
+  );
+  let m = &authored.metrics;
+  assert_successful_transfer_outcomes(m);
+  assert!(m.prepass_steps > 0 && m.prepass_steps < PREPARED_W1_ACTORS);
+  assert!(m.user_calls > 0);
+  assert_eq!(
+    m.user_admission_refusal,
+    Some(InvalidTransaction::Custom(44).into())
+  );
+  let next = m.next_user_weight.unwrap();
+  assert!(next.all_lte(m.pre_idle_remaining));
+  let limits = BlockResourceBudgetValue::get().limits();
+  let shared_before_idle = limits
+    .shared_economic()
+    .checked_sub(&m.prepass_actor_effect)
+    .unwrap()
+    .checked_sub(&m.user_dispatch)
+    .unwrap();
+  assert!(next.proof_size() > shared_before_idle.proof_size());
+
+  // Allow the whole XCMP idle charge even if rotation places it after Actors.
+  // This is a FRAME remainder check, not another debit to the frozen budget.
+  let frame_room = m
+    .pre_idle_remaining
+    .checked_sub(&crate::XcmpQueue::on_idle_weight())
+    .unwrap();
+  let control_room = limits
+    .actor_control()
+    .checked_sub(&m.prepass_actor_control)
+    .unwrap();
+  let floor = W::scheduler_on_idle_base() + W::block_resource_finalize();
+  let drain_control = m
+    .actor_control
+    .checked_sub(&m.prepass_actor_control)
+    .unwrap();
+  let drain_effect = m.actor_effect.checked_sub(&m.prepass_actor_effect).unwrap();
+  assert!(floor.all_lte(drain_control));
+  assert!(drain_control.all_lte(control_room));
+  assert!(drain_effect.all_lte(shared_before_idle));
+  assert!(
+    drain_control
+      .checked_add(&drain_effect)
+      .unwrap()
+      .all_lte(frame_room)
+  );
+  assert_complete_block_replays_natively(&authored, &[]);
+  println!(
+    "Signed shared frontier: calls={} steps={}/{} pre_idle={:?} after_xcmp={frame_room:?} control_room={control_room:?} drain_control={drain_control:?} drain_effect={drain_effect:?} shared={shared_before_idle:?}",
+    m.user_calls, m.prepass_steps, m.actor_steps, m.pre_idle_remaining
+  );
+}
+
+#[test]
 fn full_executive_w0_w1_fixture_covers_actor_only_and_valid_user_demand() {
   assert_prepared_w0_w1(&[], false);
 }
