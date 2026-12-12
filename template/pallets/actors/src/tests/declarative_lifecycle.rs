@@ -791,6 +791,18 @@ fn publish_live_service(actor_id: ActorId) {
 fn appended_variants_preserve_every_preexisting_scale_index() {
   use codec::Encode;
   // Service residence: Live/Pending keep 0/1; Closing is appended.
+  // Dispatch errors share a SCALE namespace with all existing pallet failures.
+  for (error, index) in [
+    (Error::<Test>::AwaitFundingUnavailable, 21),
+    (Error::<Test>::InvalidCloseWhen, 22),
+    (Error::<Test>::InvalidAutoCloseNonce, 31),
+    (Error::<Test>::NotOwner, 40),
+    (Error::<Test>::PrepassContextIncomplete, 71),
+    (Error::<Test>::DeclarativeLifecycleUnavailable, 72),
+    (Error::<Test>::DeclarativeLifecycleInvariant, 73),
+  ] {
+    assert_eq!(error.encode(), vec![index], "{error:?}");
+  }
   assert_eq!(ServiceResidenceKind::Live.encode(), vec![0]);
   assert_eq!(ServiceResidenceKind::Pending.encode(), vec![1]);
   assert_eq!(ServiceResidenceKind::Closing.encode(), vec![2]);

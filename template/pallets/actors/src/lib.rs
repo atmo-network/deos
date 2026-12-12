@@ -13579,10 +13579,6 @@ pub mod pallet {
     UserIdentityCapacityExceeded,
     AwaitFundingNotAllowedForSystemActor,
     AwaitFundingUnavailable,
-    /// The host has not admitted the opt-in declarative lifecycle profile.
-    DeclarativeLifecycleUnavailable,
-    /// Declarative lifecycle state disagrees with its owner, generation or fee reservation.
-    DeclarativeLifecycleInvariant,
     InvalidCloseWhen,
     BehaviorPolicyUnavailable,
     ImmutableActor,
@@ -13633,6 +13629,10 @@ pub mod pallet {
     PrepassDuplicateOrStale,
     ResourceProtocolFailed,
     PrepassContextIncomplete,
+    /// The host has not admitted the opt-in declarative lifecycle profile.
+    DeclarativeLifecycleUnavailable,
+    /// Declarative lifecycle state disagrees with its owner, generation or fee reservation.
+    DeclarativeLifecycleInvariant,
   }
 
   impl<T: Config> Pallet<T> {}
