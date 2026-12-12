@@ -52,10 +52,6 @@ Use the [native witnesses](template/pallets/actors/src/tests/declarative_lifecyc
 - [ ] `Actors/N8`: After N7, test Transfer and XCM funding-only credits, including dust, coalescing, freeze and publication refusal. Bound lookup, deduplication, publication and refusal separately under the signed Transfer transaction or XCM execution owner, never a new Actor fee. Preserve committed credit on lost hint; recover by review or owner control with no duplicate Run. Preserve other certified ingress atomicity.
 - [ ] `Actors/N9`: After N1–N8, compare equivalent representations through actual Prepass and Drain callers. Cover absent/present policy, quiet, parked, Opening, settlement, signed cancellation, callbacks, intent and complete cleanup on both axes. Bind all six rows to exact artifacts, independent embedding and host evidence. A leaf benchmark or mock Weight is insufficient. Report gaps or submit a separate user-admission decision; this card grants no enablement.
 
-## Simulator Test Validity
-
-- [ ] `TMCTOL/Scenario claims`: Case 8.2 repeats its own predicate, so no premium observation is required. Case 10.1 compares a PRECISION-scaled share with a threshold formerly described as PPB. Establish independent expected outcomes and the intended unit before correcting either test. Distinguish a sampled floor increase (10.2) from the inversion threshold and finite route runs (10.4) from fee causality. Do not promote historical names to guarantees.
-
 ## Controlled Profile Qualification
 
 **Release/P29-03: NO-GO.** This is a dependency of the enabled resource correction, not an instruction to start a release. The [one-block budget](docs/deos/actors.integration.en.md#xcmp-one-block-budget) must fit without reducing automatic MQ service. The system quarter is `[500_000_000_000 ps, 2_621_440 B]`; old MQ retains `[350_000_000_000 ps, 875_000 B]`. Preserve synchronous GovXP, the SDK, production weights and signed XCM send refusal. A change of policy needs its own decision.

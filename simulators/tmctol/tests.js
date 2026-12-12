@@ -1242,7 +1242,7 @@ runTest("8.1", "System Invariants After Heavy Use", () => {
 });
 
 // This conditional comparison does not require any quote to exhibit a premium.
-runTest("8.2", "Infrastructure Premium Mathematical Proof", () => {
+runTest("8.2", "Recipient Quote Ordering at Five Trade Sizes", () => {
   const system = create_system({
     tmc: {
       price_initial: PRECISION / 1_000n,
@@ -1254,25 +1254,20 @@ runTest("8.2", "Infrastructure Premium Mathematical Proof", () => {
     },
   });
   system.router.swap_foreign_to_native(50_000n * PRECISION, 0n);
-  const test_scenarios = [
-    { amount: 100n * PRECISION, name: "Small trade" },
-    { amount: 1_000n * PRECISION, name: "Medium trade" },
-    { amount: 5_000n * PRECISION, name: "Large trade" },
-    { amount: 10_000n * PRECISION, name: "Very large trade" },
-  ];
-  for (const scenario of test_scenarios) {
-    const xyk_quote = system.xyk.get_out_native(scenario.amount);
-    const tmc_quote = system.tmc.get_mint_quote(scenario.amount);
-    if (!tmc_quote) {
-      continue;
-    }
-    const user_gets_tmc = tmc_quote.user;
-    if (user_gets_tmc >= xyk_quote) {
-      assert(
-        user_gets_tmc >= xyk_quote,
-        `Infrastructure premium exists for ${scenario.name}`,
-      );
-    }
+  // Compare recipient outputs at equal input on one unchanged post-bootstrap state.
+  // This is not a comparison of protocol-owned and external LP capital.
+  for (const units of [100n, 1_000n, 5_000n, 10_000n, 500_000n]) {
+    const amount = units * PRECISION;
+    const pool = system.xyk.get_out_native(amount);
+    const mint = system.tmc.get_mint_quote(amount)?.user ?? 0n;
+    assert(mint > 0n && pool > 0n, `Both quotes required at ${units}`);
+    const expectedPool =
+      (amount * system.xyk.reserve_native) / (system.xyk.reserve_foreign + amount);
+    assert(pool === expectedPool, `Fee-free XYK output at ${units}`);
+    assert(
+      units === 500_000n ? mint > pool : mint < pool,
+      `Unexpected recipient quote ordering at ${units}`,
+    );
   }
 });
 
@@ -1425,7 +1420,7 @@ runTest("9.2", "Extreme Load Stress Test", () => {
 
 // 10. EMERGENT PROPERTIES
 
-runTest("10.1", "Bootstrap Gravity Well Detection", () => {
+runTest("10.1", "First-Mint Native Reserve Share", () => {
   // A fixed reserve-share screen, not proof of market stability.
   const system = create_system({
     tmc: {
@@ -1433,32 +1428,20 @@ runTest("10.1", "Bootstrap Gravity Well Detection", () => {
       slope: 1_000n,
     },
   });
-  let tol_market_share = 0n;
-  let stability_achieved = false;
-  // Simulate progressive minting to find critical point
-  for (let i = 0; i < 20; i++) {
-    const mint_amount = 10_000n * PRECISION;
-    system.tmc.mint_native(mint_amount);
-    const market_cap = system.tmc.supply * system.tmc.get_price();
-    const tol_value = system.xyk.reserve_native * system.tmc.get_price();
-    tol_market_share = (tol_value * PRECISION) / market_cap;
-    // This historical cutoff is in PRECISION units, not PPB.
-    if (tol_market_share > 150_000_000n) {
-      stability_achieved = true;
-      break;
-    }
-  }
-  assert(
-    stability_achieved,
-    "System should achieve stability after critical TOL threshold",
-  );
-  assert(
-    tol_market_share > 100_000_000n,
-    "TOL should accumulate significant market share",
-  );
+  // At a common positive mark the price cancels. Compare the native reserve
+  // with supply, not the value of all treasury assets with market cap.
+  const aboveThreshold = (/** @type {bigint} */ reserve, /** @type {bigint} */ supply) =>
+    reserve * PPB > supply * 150_000_000n;
+  assert(!aboveThreshold(15n, 100n), "Exactly 15% does not exceed the threshold");
+  assert(aboveThreshold(150_000_001n, PPB), "One PPB above 15% qualifies");
+  system.tmc.mint_native(10_000n * PRECISION);
+  const reserve = system.xyk.reserve_native;
+  const supply = system.tmc.supply;
+  assert(supply > 0n && reserve <= supply, "Positive supply bounds pool inventory");
+  assert(aboveThreshold(reserve, supply), "First mint already exceeds 15%");
 });
 
-runTest("10.2", "Supply Elasticity Inversion Point", () => {
+runTest("10.2", "Floor Increase Between Mints 11 and 41", () => {
   // Compare two sampled floors; this does not locate the zero-slope inversion point.
   const system = create_system({
     tmc: {
@@ -1466,27 +1449,13 @@ runTest("10.2", "Supply Elasticity Inversion Point", () => {
       slope: 500n,
     },
   });
-  const initial_supply = system.tmc.supply;
-  let pre_inversion_floor = 0n;
-  let post_inversion_floor = 0n;
-  // Mint to reach inversion point
-  for (let i = 0; i < 50; i++) {
-    system.tmc.mint_native(5_000n * PRECISION);
-    const currentFloor = calculateFloorPrice(system);
-    if (currentFloor > 0n) {
-      if (i === 10) pre_inversion_floor = currentFloor;
-      if (i === 40) post_inversion_floor = currentFloor;
-    }
-  }
-  // After inversion, floor should be higher despite larger supply
-  assert(
-    post_inversion_floor > pre_inversion_floor,
-    "Floor should increase after supply elasticity inversion point",
-  );
-  assert(
-    system.tmc.supply > initial_supply * 10n,
-    "Supply should grow significantly to reach inversion",
-  );
+  for (let i = 0; i < 11; i++) system.tmc.mint_native(5_000n * PRECISION);
+  const earlySupply = system.tmc.supply;
+  const earlyFloor = calculateFloorPrice(system);
+  for (let i = 11; i < 41; i++) system.tmc.mint_native(5_000n * PRECISION);
+  const laterFloor = calculateFloorPrice(system);
+  assert(earlySupply > 0n && system.tmc.supply > earlySupply, "Supply grew between samples");
+  assert(earlyFloor > 0n && laterFloor > earlyFloor, "Floor at mint 41 exceeds mint 11");
 });
 
 runTest("10.3", "Vesting Cliff Math Trap Detection", () => {
@@ -1523,15 +1492,14 @@ runTest("10.3", "Vesting Cliff Math Trap Detection", () => {
   );
 });
 
-runTest("10.4", "Mint-Swap Feedback Loop Analysis", () => {
-  // Test that consecutive TMC routes create feedback loop that router mitigates
+runTest("10.4", "TMC Run Length Across Fifteen Router Purchases", () => {
   const system = create_system({
     tmc: {
       price_initial: PRECISION / 1_000n,
       slope: PRECISION / 1_000n,
     },
   });
-  let consecutive_tbc_routes = 0;
+  let consecutive_tmc_routes = 0;
   let max_consecutive = 0;
   // Simulate series of swaps through router
   for (let i = 0; i < 15; i++) {
@@ -1540,20 +1508,21 @@ runTest("10.4", "Mint-Swap Feedback Loop Analysis", () => {
     const result = system.router.swap_foreign_to_native(foreign_amount, 0n);
     // Track which route was used
     if (result.route === "TMC") {
-      consecutive_tbc_routes++;
-      max_consecutive = Math.max(max_consecutive, consecutive_tbc_routes);
+      consecutive_tmc_routes++;
+      max_consecutive = Math.max(max_consecutive, consecutive_tmc_routes);
     } else {
-      consecutive_tbc_routes = 0;
+      assert(result.route === "XYK", "Only XYK interrupts a TMC run");
+      consecutive_tmc_routes = 0;
     }
   }
   // A finite run-length check without a fee-free counterfactual.
   assert(
     max_consecutive < 15,
-    "Router fee should limit consecutive TMC routes to prevent infinite avalanche",
+    "At least one of the fifteen purchases must use XYK",
   );
   assert(
     system.xyk.reserve_native > 0n,
-    "XYK pool should maintain liquidity despite feedback loop",
+    "The pool retains native reserves after the sequence",
   );
 });
 
