@@ -183,6 +183,8 @@ Actor rollback must restore custody, holds, paid readiness/Pipeline authority, R
 
 ## 2. Optional Fail-Closed Adapters
 
+`DeclarativeLifecycleGate::enabled()` controls current admission. `MAY_HAVE_STATE` describes the host's supported storage histories. Keep its conservative default for any switchable host, even if disabled at genesis. Only a permanently refusing host with no possible sidecar state may opt out of the key probe, as `()` does. Before changing to that binding, independently verify absence of sidecars and recorded backing; `try_state` still checks orphaned state. A zero hold alone cannot establish absence. Price checks and refusals on every supported configuration.
+
 `lib.rs::close_control_weight_for_contract` uses the componentwise maximum of the ordinary Close bound and `WeightInfo::close_actor_policy_bearing` for policy/monitor destruction. It does not call `AdmissionCertificateAuthorityProvider::behavior_close_additional_weight`; that port's default `None` is not a policy-admission gate. A host must qualify the complete compiled Close owner, bind its production identity and lifecycle maximum, and preserve independent economic backing; native mocks do not establish those bounds. Financial waiting still requires its separate `financial_wait_close_additional_weight` supplement.
 
 Selected terminal cleanup runs from its cleanup-specific full-authority reload/rechecks, or supplied full authority, through complete retirement. The source's earlier construction remains caller work. The table assigns executed work within that span; a complete caller bound is its composition, not another additive component.

@@ -5727,6 +5727,88 @@ fn queue_length_covers_active_actor_capacity() {
   });
 }
 
+#[cfg(all(
+  feature = "benchmark-authority-scaffolding",
+  feature = "runtime-benchmarks"
+))]
+#[test]
+fn refusing_lifecycle_host_skips_sidecar_on_user_creation_and_close() {
+  use super::h1_storage_trace::{key_operations, point_access_keys, recorded};
+
+  seeded_test_ext().execute_with(|| {
+    System::set_block_number(1);
+    let (id, creation, close) = recorded(|| {
+      // Exercise the same absent-key operations under the observer before testing exclusion.
+      // This separate control is outside both measured calls and owns no Actor state.
+      let control = b"absent-point-control";
+      let (_, observed) = key_operations("control", control, || {
+        assert!(!polkadot_sdk::sp_io::storage::exists(control));
+        polkadot_sdk::sp_io::storage::clear(control);
+      });
+      assert!(
+        observed
+          .iter()
+          .any(|(op, _, missing)| op == "Exists" && *missing)
+      );
+      assert!(
+        observed
+          .iter()
+          .any(|(op, _, missing)| op == "Put" && *missing)
+      );
+      let (id, creation) = point_access_keys("create", || {
+        create_user(
+          ALICE,
+          manual_schedule(),
+          None,
+          transfer_contract_steps(BOB, AssetKind::Native, 1),
+        )
+      });
+      let (result, close) = point_access_keys("close", || {
+        Actors::close_actor(RuntimeOrigin::signed(ALICE), id)
+      });
+      assert_ok!(result);
+      (id, creation, close)
+    });
+    let hold = pallet_deos_actors::ActorStateHolds::<Runtime>::hashed_key_for(id);
+    let sidecar = pallet_deos_actors::ActorDeclarativeLifecycles::<Runtime>::hashed_key_for(id);
+    // Positive controls exclude an empty trace. Missing-key probes and clears count too.
+    for (phase, keys) in [("create", creation), ("close", close)] {
+      assert!(
+        keys.written.contains(&hold),
+        "missing hold write at {phase}"
+      );
+      assert!(!keys.all.contains(&sidecar), "sidecar touched at {phase}");
+    }
+    assert!(Actors::actor_identity(id).is_none());
+  });
+}
+
+#[cfg(feature = "benchmark-authority-scaffolding")]
+#[test]
+fn refusing_lifecycle_host_rejects_misattributed_hold_on_close() {
+  seeded_test_ext().execute_with(|| {
+    System::set_block_number(1);
+    let id = create_user(
+      ALICE,
+      manual_schedule(),
+      None,
+      transfer_contract_steps(BOB, AssetKind::Native, 1),
+    );
+    // Keep the aggregate exact: currency release alone cannot detect this invalid breakdown.
+    pallet_deos_actors::ActorStateHolds::<Runtime>::mutate(id, |slot| {
+      let held = &mut slot.as_mut().unwrap().breakdown;
+      assert!(held.identity > 0);
+      assert_eq!(held.declarative_lifecycle, 0);
+      held.identity -= 1;
+      held.declarative_lifecycle = 1;
+    });
+    assert_noop!(
+      Actors::close_actor(RuntimeOrigin::signed(ALICE), id),
+      Error::<Runtime>::StateHoldInvariant
+    );
+  });
+}
+
 #[cfg(feature = "benchmark-authority-scaffolding")]
 #[test]
 fn close_actor_emits_owner_initiated_reason() {

@@ -947,6 +947,7 @@ These corrected metadata values feed storage/proof estimation, not measured phys
 
 Primary storage follows explicit owners. The specification's storage and integrity rules (§14.1) constrain compatibility, while bounded scheduler and ingress machinery remains replaceable implementation state. No synchronized readiness mirror remains.
 
+- `ActorDeclarativeLifecycles`: optional Active Mutable User sidecar. The host [storage history declaration](./embedding.md#2-optional-fail-closed-adapters) distinguishes permanent absence from temporary refusal. `derive_actor_state_hold_with_authority` skips the key only for permanent absence. Reconciliation checks the existing hold record before release. `finalize_actor_loaded_state` refuses installed state on a disabled switchable host and removes the sidecar only while enabled. Integrity checks retain the independent storage scan.
 - `NextActorId`: monotonic actor ID allocator
 - `ActorSemanticStates`: canonical dormant-or-active semantic and Contract-generation records. Lifecycle writers publish, checked-increment, preserve, replace, and remove them transactionally. Active records expose the nonzero generation-bound `ActorRef` required by every process carrier
 - `ActorIdentities`: dormant physical identities retaining owner, class/custody locator, mutability, cycle nonce and last control-mutation block; each must equal its canonical dormant semantic record

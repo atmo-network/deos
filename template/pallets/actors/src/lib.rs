@@ -14811,6 +14811,10 @@ pub mod pallet {
       Ok(())
     }
 
+    fn may_have_declarative_state() -> bool {
+      T::DeclarativeLifecycleGate::MAY_HAVE_STATE || T::DeclarativeLifecycleGate::enabled()
+    }
+
     fn derive_actor_state_hold_with_authority(
       actor_id: ActorId,
       identity: &ActorIdentityOf<T>,
@@ -14842,9 +14846,10 @@ pub mod pallet {
         });
       }
 
-      // The opt-in declarative sidecar is a companion key: absent on the common path, so no hold is
-      // charged for it and no price is inherited from a policy the Actor does not own.
-      breakdown.declarative_lifecycle = if ActorDeclarativeLifecycles::<T>::contains_key(actor_id) {
+      // A switchable host still needs the key when admission is disabled.
+      breakdown.declarative_lifecycle = if Self::may_have_declarative_state()
+        && ActorDeclarativeLifecycles::<T>::contains_key(actor_id)
+      {
         ensure!(authority.is_some(), Error::<T>::StateHoldInvariant);
         Self::state_hold_component(
           <DeclarativeLifecycleStateOf<T> as codec::MaxEncodedLen>::max_encoded_len(),
@@ -14950,6 +14955,14 @@ pub mod pallet {
 
     pub(crate) fn reconcile_actor_state_hold_with_authority(actor_id: ActorId) -> DispatchResult {
       let existing = ActorStateHolds::<T>::get(actor_id);
+      // Never release recorded backing on a host that excludes the companion key.
+      ensure!(
+        Self::may_have_declarative_state()
+          || existing
+            .as_ref()
+            .is_none_or(|record| record.breakdown.declarative_lifecycle.is_zero()),
+        Error::<T>::StateHoldInvariant
+      );
       let target = if ActorControlLocators::<T>::contains_key(actor_id) {
         let (_, identity, hot, admission) =
           Self::load_frame_control_authority(actor_id).ok_or(Error::<T>::StateHoldInvariant)?;
@@ -17170,6 +17183,14 @@ pub mod pallet {
       reason: CloseReason,
       mut cancellation_context: crate::execution::LoadedCancellationContext<T>,
     ) -> DispatchResult {
+      // A switchable host can retain state even if the recorded hold component is zero.
+      let declarative_enabled = T::DeclarativeLifecycleGate::enabled();
+      if T::DeclarativeLifecycleGate::MAY_HAVE_STATE && !declarative_enabled {
+        ensure!(
+          !ActorDeclarativeLifecycles::<T>::contains_key(actor_id),
+          Error::<T>::DeclarativeLifecycleUnavailable
+        );
+      }
       let admission = cancellation_context.admission().clone();
       ensure!(
         ActiveActorCount::<T>::get() > 0,
@@ -17297,10 +17318,10 @@ pub mod pallet {
               SystemSovereigns::<T>::insert(sovereign_id, SystemSovereignState::Vacant);
             }
           }
-          // A declarative sidecar never outlives its Active owner. Removing it here makes the hold
-          // reconciliation below release the companion component exactly once, in the same
-          // transaction that retires the rest of the Actor state.
-          ActorDeclarativeLifecycles::<T>::remove(actor_id);
+          // Retire the companion and its hold in the same transaction as the Active owner.
+          if declarative_enabled {
+            ActorDeclarativeLifecycles::<T>::remove(actor_id);
+          }
           Self::reconcile_actor_state_hold_with_authority(actor_id)?;
           Self::deposit_event(Event::ActorClosed { actor_id, reason });
           Ok(())

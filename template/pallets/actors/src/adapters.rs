@@ -250,6 +250,12 @@ impl<AccountId> FundingAuthority<AccountId> for () {
 /// declarative admission, update or storage path. Absence of the gate is never inferred from an
 /// omitted `OnUnfunded`, `close_when` or `ParkedBalance` field.
 pub trait DeclarativeLifecycleGate {
+  /// Whether this host can own declarative lifecycle sidecar storage in any configuration.
+  ///
+  /// Only a permanently refusing host with no retained sidecars may declare `false`.
+  /// Switchable hosts must keep the default even when admission is currently disabled.
+  const MAY_HAVE_STATE: bool = true;
+
   fn enabled() -> bool {
     false
   }
@@ -273,7 +279,9 @@ pub trait DeclarativeLifecycleGate {
   }
 }
 
-impl DeclarativeLifecycleGate for () {}
+impl DeclarativeLifecycleGate for () {
+  const MAY_HAVE_STATE: bool = false;
+}
 
 /// Secures disjoint financial work through host-owned installation/producer fee composition.
 /// This is economic backing, independent of current-block Weight admission or state holds.

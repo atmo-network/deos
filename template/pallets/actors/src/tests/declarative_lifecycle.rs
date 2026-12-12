@@ -3711,6 +3711,106 @@ fn deactivation_retires_only_the_active_epoch_and_rollback_restores_it() {
 }
 
 #[test]
+fn disabled_gate_cannot_close_an_active_actor_carrying_a_sidecar() {
+  use polkadot_sdk::frame_support::traits::fungible::InspectHold;
+
+  new_test_ext().execute_with(|| {
+    let id = scheduled_closing_source(false);
+    let sovereign = sovereign_account(id);
+    let reason: RuntimeHoldReason = crate::HoldReason::ActorState.into();
+    let held = hold_breakdown(id);
+    let custody = native_balance(&sovereign);
+    assert!(held.declarative_lifecycle > 0);
+    assert!(custody > 0);
+    System::set_block_number(2);
+    set_declarative_lifecycle_gate(false);
+    assert_noop!(
+      Actors::close_actor(RuntimeOrigin::signed(ALICE), id),
+      Error::<Test>::DeclarativeLifecycleUnavailable
+    );
+    assert_eq!(
+      hold_breakdown(id),
+      held,
+      "a refused close keeps the whole hold, sidecar component included"
+    );
+    assert_eq!(
+      Balances::balance_on_hold(&reason, &ALICE),
+      hold_total(&held),
+      "owner backing still matches the retained hold"
+    );
+    assert_eq!(
+      native_balance(&sovereign),
+      custody,
+      "a refused close keeps the sovereign custody backing"
+    );
+    assert!(crate::DeadlineHandles::<Test>::contains_key(id));
+    assert!(Actors::actor_declarative_lifecycle(id).is_some());
+    assert!(Actors::active_actor_view(id).is_some());
+
+    set_declarative_lifecycle_gate(true);
+    assert_ok!(Actors::enter_declarative_closing(
+      id,
+      DeclarativeTerminalReason::OwnerInitiated
+    ));
+    run_canonical_block_at(3, Weight::MAX);
+    assert_eq!(
+      Actors::actor_declarative_lifecycle(id),
+      None,
+      "a gated close retires the sidecar it priced"
+    );
+    assert_eq!(Actors::actor_state_hold(id), None);
+    assert!(!crate::DeadlineHandles::<Test>::contains_key(id));
+    assert_eq!(Balances::balance_on_hold(&reason, &ALICE), 0);
+    #[cfg(feature = "try-runtime")]
+    assert_ok!(Actors::do_try_state());
+  });
+}
+
+#[test]
+fn disabled_gate_still_closes_an_ordinary_actor_without_a_sidecar() {
+  new_test_ext().execute_with(|| {
+    let id = create_user_with(
+      ALICE,
+      Mutability::Mutable,
+      manual_schedule(),
+      None,
+      inert_contract_steps(),
+    );
+    assert_eq!(Actors::actor_declarative_lifecycle(id), None);
+    System::set_block_number(2);
+    set_declarative_lifecycle_gate(false);
+    assert_ok!(Actors::close_actor(RuntimeOrigin::signed(ALICE), id));
+    assert_eq!(Actors::actor_state_hold(id), None);
+    assert!(Actors::active_actor_view(id).is_none());
+  });
+}
+
+#[test]
+fn disabled_profile_cannot_close_a_sidecar_even_without_a_recorded_component() {
+  new_test_ext().execute_with(|| {
+    let id = create_user_with(
+      ALICE,
+      Mutability::Mutable,
+      manual_schedule(),
+      None,
+      inert_contract_steps(),
+    );
+    // Prepared orphan: a zero component is not proof of absence on a switchable host.
+    assert_eq!(hold_breakdown(id).declarative_lifecycle, 0);
+    crate::ActorDeclarativeLifecycles::<Test>::insert(
+      id,
+      declarative_state(declarative_policy(), 250),
+    );
+    set_declarative_lifecycle_gate(false);
+    System::set_block_number(2);
+    assert_noop!(
+      Actors::close_actor(RuntimeOrigin::signed(ALICE), id),
+      Error::<Test>::DeclarativeLifecycleUnavailable
+    );
+  });
+}
+
+#[test]
 fn deactivation_cannot_price_an_unavailable_sidecar_as_dormant_state() {
   new_test_ext().execute_with(|| {
     let id = scheduled_closing_source(false);
