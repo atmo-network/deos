@@ -9569,14 +9569,13 @@ pub mod pallet {
       ))
     }
 
-    /// The optional funding sample commits with this admitted non-cleanup boundary and
-    /// rolls back with it, so a refused turn never advances the crossing baseline.
-    pub(super) fn declarative_service_boundary(
+    /// This pre-Step boundary owns automatic sampling only immediately before Opening.
+    /// A continuation or retry is not a Cycle exit. Independent terminals still apply.
+    fn declarative_service_boundary(
       actor_id: ActorId,
-      cycle_nonce: u64,
-      terminal_reason: Option<CloseReason>,
+      instance: &ActiveActorViewOf<T>,
+      classification: ActorClassification<BlockNumberFor<T>>,
       opening_cycle_affordable: bool,
-      sovereign_account: &T::AccountId,
     ) -> Result<Option<DeclarativeServiceBoundary>, ServiceRoundError> {
       if !T::DeclarativeLifecycleGate::enabled() {
         return Ok(None);
@@ -9587,19 +9586,23 @@ pub mod pallet {
       if state.closing_intent.is_some() {
         return Err(ServiceRoundError::ProcessResidenceMismatch);
       }
-      let threshold_crossed = match state.policy.funding_threshold {
-        Some(threshold) => {
-          let balance = T::AssetOps::balance(sovereign_account, T::FeeNativeAssetId::get());
-          let preservable = state.preservable_fee_native(balance, T::MinUserBalance::get());
-          let monitor = state
-            .funding_monitor
-            .unwrap_or_else(|| DeclarativeFundingMonitor::install_baseline(preservable, threshold));
-          let (next, crossed) = monitor.sample_inter_cycle(preservable, threshold);
-          state.funding_monitor = Some(next);
-          ActorDeclarativeLifecycles::<T>::insert(actor_id, state);
-          crossed
-        }
-        None => false,
+      let terminal_reason = classification.terminal_reason;
+      let opening = terminal_reason.is_none()
+        && instance.cycle_state == CycleState::Idle
+        && instance.pending_signal
+        && classification.execution_phase == ActorExecutionPhase::Ready;
+      if !opening && terminal_reason.is_none() {
+        return Ok(Some(DeclarativeServiceBoundary::Admit));
+      }
+      let threshold_crossed = if opening && state.policy.funding_threshold.is_some() {
+        let balance = T::AssetOps::balance(&instance.sovereign_account, T::FeeNativeAssetId::get());
+        let crossed = state
+          .sample_funding_threshold_inter_cycle(balance, T::MinUserBalance::get())
+          .map_err(|_| ServiceRoundError::ProcessResidenceMismatch)?;
+        ActorDeclarativeLifecycles::<T>::insert(actor_id, state);
+        crossed
+      } else {
+        false
       };
       let window_expired = terminal_reason == Some(CloseReason::WindowExpired);
       let independent_safety =
@@ -9609,10 +9612,11 @@ pub mod pallet {
         window_expired,
         owner_close_requested: false,
         independent_safety_terminal: independent_safety,
-        cycle_limit_reached: state
-          .policy
-          .max_cycles
-          .is_some_and(|target| cycle_nonce >= target),
+        cycle_limit_reached: opening
+          && state
+            .policy
+            .max_cycles
+            .is_some_and(|target| instance.cycle_nonce >= target),
         funding_threshold_crossed: threshold_crossed,
         opening_cycle_affordable,
       });
@@ -10001,10 +10005,9 @@ pub mod pallet {
               Some(intent) => Some(DeclarativeServiceBoundary::Committed(intent)),
               None => Self::declarative_service_boundary(
                 actor.actor_id,
-                state.identity.cycle_nonce,
-                terminal_reason,
+                &instance,
+                classification,
                 !admission_insufficient,
-                &instance.sovereign_account,
               )?,
             };
             let close_reason = match declarative_boundary {

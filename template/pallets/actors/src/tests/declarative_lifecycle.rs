@@ -1584,6 +1584,177 @@ fn arm_declarative_boundary_fixture(
   )
 }
 
+fn check_open_cycle_sampling(low_at: u64) {
+  new_test_ext().execute_with(|| {
+    System::set_block_number(1);
+    setup_temporary_retry_pool();
+    let steps = vec![
+      transfer_contract_steps(BOB, 10)[0].clone(),
+      temporary_retry_swap_plan()[0].clone(),
+      transfer_contract_steps(CHARLIE, 5)[0].clone(),
+    ]
+    .try_into()
+    .unwrap();
+    let id = create_user_with(ALICE, Mutability::Mutable, manual_schedule(), None, steps);
+    let payer = sovereign_account(id);
+    let threshold = 5_000_000_000;
+    fund_native(id, 10_000_000_000);
+    assert_ok!(Actors::set_declarative_lifecycle(
+      id,
+      250,
+      DeclarativeLifecyclePolicy {
+        funding_threshold: Some(threshold),
+        max_cycles: Some(1),
+      }
+    ));
+    let bob = native_balance(&BOB);
+    let charlie = native_balance(&CHARLIE);
+    assert_ok!(Actors::manual_trigger(RuntimeOrigin::signed(ALICE), id));
+    run_canonical_block_at(2, Weight::MAX);
+    let armed = Actors::actor_declarative_lifecycle(id)
+      .unwrap()
+      .funding_monitor;
+    assert_eq!(
+      armed,
+      Some(DeclarativeFundingMonitor {
+        previous_at_or_above_threshold: true
+      })
+    );
+    let check_open = |phase, cursor, failures| {
+      let view = Actors::active_actor_view(id).expect("the Cycle must survive");
+      let lifecycle = Actors::actor_declarative_lifecycle(id).unwrap();
+      assert_eq!(lifecycle.closing_intent, None);
+      assert_eq!(lifecycle.funding_monitor, armed);
+      assert_eq!(lifecycle.close_backing_reserve, 250);
+      assert_eq!((view.cycle_state, view.cycle_nonce), (phase, 0));
+      let run = Actors::actor_run_state(id).unwrap();
+      assert_eq!(
+        (
+          run.cycle_nonce,
+          run.cursor,
+          run.cumulative_outcomes.failed_steps
+        ),
+        (1, cursor, failures)
+      );
+      assert_eq!(native_balance(&BOB), bob + 10);
+      assert_eq!(native_balance(&CHARLIE), charlie);
+      assert!(!has_actor_event(
+        |e| matches!(e, Event::CycleSummary { actor_id, .. } if *actor_id == id)
+      ));
+      #[cfg(feature = "try-runtime")]
+      assert_ok!(Actors::do_try_state());
+    };
+    check_open(CycleState::Running, 1, 0);
+    for block in [3, 4] {
+      if block == low_at {
+        // Cross T without making the retry unaffordable. This is a balance change, not
+        // a service signal, and it must not become an inter-Cycle sample.
+        assert!(native_balance(&payer) > threshold);
+        deplete_user_sovereign(id, native_balance(&payer) - 1_000_000_000);
+      }
+      set_temporary_dex_failure(block == 3);
+      run_canonical_block_at(block, Weight::MAX);
+      if block == 3 {
+        check_open(CycleState::Suspended, 1, 1);
+      } else {
+        check_open(CycleState::Running, 2, 1);
+      }
+    }
+    // Recover before settlement. This test checks the open nonce and summary, not
+    // whether the final Step has published a Cycle-limit intent.
+    fund_native(id, 10_000_000_000);
+    run_canonical_block_at(5, Weight::MAX);
+    assert_eq!(native_balance(&BOB), bob + 10);
+    assert_eq!(native_balance(&CHARLIE), charlie + 5);
+    assert_eq!(Actors::actor_identity(id).unwrap().cycle_nonce, 1);
+    assert!(Actors::actor_run_state(id).is_none());
+    let mut receipts = (0, 0, 0);
+    for record in System::events() {
+      match record.event {
+        RuntimeEvent::Actors(Event::PipelineFeeCharged { actor_id, .. }) if actor_id == id => {
+          receipts.0 += 1
+        }
+        RuntimeEvent::Actors(Event::ActionFeeCharged { actor_id, .. }) if actor_id == id => {
+          receipts.1 += 1
+        }
+        RuntimeEvent::Actors(Event::CycleSummary {
+          actor_id,
+          cycle_nonce,
+          result,
+          ..
+        }) if actor_id == id => {
+          assert_eq!((cycle_nonce, result), (1, CycleResult::Completed));
+          receipts.2 += 1;
+        }
+        _ => {}
+      }
+    }
+    assert_eq!(
+      receipts,
+      (1, 4, 1),
+      "one Pipeline, four attempts including retry, one summary"
+    );
+  });
+}
+
+#[test]
+fn running_step_does_not_sample_funding_or_interrupt_the_open_nonce() {
+  check_open_cycle_sampling(3);
+}
+
+#[test]
+fn suspended_retry_does_not_sample_funding_or_replay_the_paid_prefix() {
+  check_open_cycle_sampling(4);
+}
+
+#[test]
+fn unlatched_idle_consideration_preserves_the_crossing_for_actual_opening() {
+  new_test_ext().execute_with(|| {
+    System::set_block_number(1);
+    let id = create_user_with(
+      ALICE,
+      Mutability::Mutable,
+      manual_schedule(),
+      None,
+      inert_contract_steps(),
+    );
+    publish_live_service(id);
+    fund_native(id, 10_000_000_000);
+    assert_ok!(Actors::set_declarative_lifecycle(
+      id,
+      250,
+      DeclarativeLifecyclePolicy {
+        funding_threshold: Some(5_000_000_000),
+        max_cycles: None,
+      }
+    ));
+    let before = Actors::actor_declarative_lifecycle(id).unwrap();
+    let actor = Actors::load_actor_ref(id).unwrap();
+    deplete_user_sovereign(id, native_balance(&sovereign_account(id)) - 1_000_000_000);
+    System::set_block_number(2);
+    let mut meter = WeightMeter::with_limit(Weight::MAX);
+    assert_eq!(
+      Actors::service_canonical_round_head(&mut meter, 2),
+      Ok(crate::ServiceRoundEncounter::NoWork(actor))
+    );
+    assert_eq!(Actors::actor_declarative_lifecycle(id), Some(before));
+    assert_ok!(Actors::manual_trigger(RuntimeOrigin::signed(ALICE), id));
+    System::set_block_number(3);
+    assert_eq!(
+      Actors::service_canonical_round_head(&mut meter, 3),
+      Ok(crate::ServiceRoundEncounter::DeclarativeClosingCommitted(
+        actor
+      ))
+    );
+    assert_eq!(
+      Actors::actor_declarative_lifecycle(id)
+        .unwrap()
+        .closing_intent,
+      Some(DeclarativeTerminalReason::FundingThresholdCrossed)
+    );
+  });
+}
+
 #[test]
 fn service_boundary_prefers_the_declarative_crossing_over_opening_insolvency() {
   new_test_ext().execute_with(|| {
