@@ -391,6 +391,27 @@ test('dormant and System quotes preserve absence and explicit exemption', () => 
   assert.equal(systemView.actorType, 'System');
   assert.equal(systemView.stateHold.exempt, true);
   assert.equal(systemView.stateHold.total, 0n);
+
+  const wrongClass = structuredClone(system);
+  wrongClass.value.actor_type.type = 'User';
+  assert.throws(
+    () => projectActorCostQuote(wrongClass),
+    /cannot exempt a User/,
+  );
+  for (const corrupt of [
+    (q) => (q.actor_state_hold.exempt = false),
+    (q) => (q.creation_fee = 1n),
+    (q) => (q.prospective_trigger_fee.fee = 1n),
+    (q) => {
+      q.prospective_pipeline_fee.pipeline_machine_fee = 1n;
+      q.prospective_pipeline_fee.total_fee = 1n;
+    },
+    (q) => (q.maximum_next_action_fee.maximum_effect_fee = 1n),
+  ]) {
+    const invalid = structuredClone(system);
+    corrupt(invalid.value);
+    assert.throws(() => projectActorCostQuote(invalid), /System fee and hold/);
+  }
 });
 
 test('cost projection rejects unknown variants and inconsistent named totals', () => {
@@ -597,6 +618,18 @@ test('generated cost vector parser fails closed on drift and malformed ownership
   const unsupported = structuredClone(costVectorArtifact);
   unsupported.formatVersion = 1;
   assert.throws(() => parseActorCostVectors(unsupported), /unsupported/);
+
+  for (const actorType of ['System', 'User']) {
+    const invalid = structuredClone(costVectorArtifact);
+    const { quote } = invalid.vectors.find(
+      (v) => v.quote.actorType === actorType,
+    );
+    quote.stateHold.exempt = actorType === 'User';
+    assert.throws(
+      () => parseActorCostVectors(invalid),
+      /System fee and hold|cannot exempt a User/,
+    );
+  }
 
   const unknownHold = structuredClone(costVectorArtifact);
   unknownHold.vectors[0].quote.stateHold.components.declarativeLifecycle = '0';

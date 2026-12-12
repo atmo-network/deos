@@ -272,6 +272,26 @@ function projectStateHold(value: unknown): ActorStateHoldView {
   };
 }
 
+export function assertActorCostExemption(
+  projected: ActorCostView,
+  label: string,
+): void {
+  if (projected.actorType === 'System') {
+    const systemFees = [
+      projected.creationFee,
+      projected.prospectiveTriggerFee?.fee ?? 0n,
+      projected.prospectivePipelineFee?.totalFee ?? 0n,
+      projected.maximumNextActionFee.maximumEffectFee,
+      projected.stateHold.total,
+    ];
+    if (!projected.stateHold.exempt || systemFees.some((fee) => fee !== 0n)) {
+      throw new Error(`${label} violates System fee and hold exemption`);
+    }
+  } else if (projected.stateHold.exempt) {
+    throw new Error(`${label} cannot exempt a User state hold`);
+  }
+}
+
 export function projectActorCostQuote(value: unknown): ActorCostView {
   const result = asRecord(value, 'runtime Result');
   if (result.success === false) {
@@ -291,7 +311,7 @@ export function projectActorCostQuote(value: unknown): ActorCostView {
   if (actorType !== 'User' && actorType !== 'System') {
     throw new Error(`Unsupported runtime Actor type ${actorType}`);
   }
-  return {
+  const projected: ActorCostView = {
     actorType,
     creationFee: asUnsigned(quote.creation_fee, 'Actor Creation Fee'),
     prospectiveTriggerFee:
@@ -305,6 +325,8 @@ export function projectActorCostQuote(value: unknown): ActorCostView {
     maximumNextActionFee: projectAction(quote.maximum_next_action_fee),
     stateHold: projectStateHold(quote.actor_state_hold),
   };
+  assertActorCostExemption(projected, 'Actor cost quote');
+  return projected;
 }
 
 export function projectActorActionFeeReceipt(

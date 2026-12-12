@@ -5,10 +5,11 @@ Excludes: Production admission qualification, physical price validation, runtime
 Zone: Automation domain contract; runtime-generated vectors bind browser cost names to metadata and Weight identities.
 */
 import vectorsJson from './actors-cost-vectors.json' with { type: 'json' };
-import type {
-  ActorCostView,
-  ActorCostWeight,
-  ActorTriggerFeeView,
+import {
+  type ActorCostView,
+  type ActorCostWeight,
+  type ActorTriggerFeeView,
+  assertActorCostExemption,
 } from './cost.ts';
 
 export type ActorCostVector = {
@@ -230,20 +231,7 @@ function quote(value: unknown, label: string): ActorCostView {
       total: holdTotal,
     },
   };
-  if (projected.actorType === 'System') {
-    const systemFees = [
-      projected.creationFee,
-      projected.prospectiveTriggerFee?.fee ?? 0n,
-      projected.prospectivePipelineFee?.totalFee ?? 0n,
-      projected.maximumNextActionFee.maximumEffectFee,
-      projected.stateHold.total,
-    ];
-    if (!projected.stateHold.exempt || systemFees.some((fee) => fee !== 0n)) {
-      throw new Error(`${label} violates System fee and hold exemption`);
-    }
-  } else if (projected.stateHold.exempt) {
-    throw new Error(`${label} cannot exempt a User state hold`);
-  }
+  assertActorCostExemption(projected, label);
   return projected;
 }
 
