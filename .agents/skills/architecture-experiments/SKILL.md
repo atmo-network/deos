@@ -135,6 +135,8 @@ When a smaller case appears covered by earlier evidence, identify the exact prop
 
 Replay one included case and one that crosses a premise. For example, a three-member bucket fits a 32-slot page only if placement keeps those members together; population alone does not exclude fragmentation. A caller that drops one registration needs a fresh composition, not the old margin plus the removed charge. Report the reusable subclaim and the first unmet premise separately.
 
+For a population-based trie bound, trace the actual lookup before counting keys. Prove the live set stays closed through all writers and overlay changes, check complete encoded keys for prefix relationships, and charge logical child references before deduplication. Test the same empty namespace with a distant foreign successor. A global seek can leave the namespace before filtering; keep its separate path and skip allowance. Report only the bounded read input, with deletion and admission argued independently.
+
 ## Reconciling Benchmark Executions
 
 When a runner separates verification, tracking or timing, reconcile each selector, category and pass before comparing results. Read the pinned runner's loop and the saved rows. For each phase distinguish requested invocations, source-expected bodies, independently observed executions and persisted samples. Mark missing observations unknown. A verification flag on a command need not cover its timing bodies.
