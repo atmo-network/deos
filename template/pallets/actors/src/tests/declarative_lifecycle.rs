@@ -1270,6 +1270,148 @@ fn closing_replaces_each_deadline_at_the_tail_without_cutting_the_round() {
   }
 }
 
+fn paid_deadline_source(owner: AccountId) -> ActorId {
+  let id = create_user_with(
+    owner,
+    Mutability::Mutable,
+    manual_schedule(),
+    Some(ScheduleWindow {
+      start: 10,
+      end: 110,
+    }),
+    inert_contract_steps(),
+  );
+  assert_ok!(Actors::set_declarative_lifecycle(
+    id,
+    250,
+    declarative_policy()
+  ));
+  let sink = native_balance(&TestFeeSink::get());
+  let balance = native_balance(&sovereign_account(id));
+  let fee = manual_trigger_fee();
+  assert!(fee > 0);
+  assert_ok!(Actors::manual_trigger(RuntimeOrigin::signed(owner), id));
+  assert_eq!(native_balance(&TestFeeSink::get()), sink + fee);
+  assert_eq!(native_balance(&sovereign_account(id)), balance - fee);
+  assert!(Actors::pending_signal(id));
+  assert_eq!(scheduled_wakeup_block(id), Some(10));
+  assert!(!crate::ServiceNodes::<Test>::contains_key(id));
+  assert!(Actors::actor_run_state(id).is_none());
+  id
+}
+
+#[test]
+fn paid_deadline_closing_retires_only_its_latch_and_never_recharges_the_trigger() {
+  new_test_ext().execute_with(|| {
+    System::set_block_number(1);
+    let id = paid_deadline_source(ALICE);
+    let peer = paid_deadline_source(BOB);
+    let source = crate::DeadlineHandles::<Test>::get(id).unwrap();
+    let other = crate::DeadlineHandles::<Test>::get(peer).unwrap();
+    assert_eq!(source.key, other.key);
+    let held = hold_breakdown(id);
+    let sovereign = sovereign_account(id);
+    let receipts = || {
+      (
+        native_balance(&sovereign),
+        native_balance(&TestFeeSink::get()),
+        fee_collections(),
+      )
+    };
+    let paid = receipts();
+    System::set_block_number(2);
+    assert_ok!(Actors::enter_declarative_closing(
+      id,
+      DeclarativeTerminalReason::OwnerInitiated
+    ));
+    assert_eq!(receipts(), paid);
+    assert!(!Actors::pending_signal(id));
+    assert_eq!(scheduled_wakeup_block(id), None);
+    assert_eq!(Actors::actor_identity(id).unwrap().cycle_nonce, 0);
+    assert_eq!(hold_breakdown(id), held);
+    assert_eq!(crate::DeadlineHandles::<Test>::get(peer), Some(other));
+    assert_eq!(
+      crate::DeadlineHeaders::<Test>::get(other.key)
+        .unwrap()
+        .count,
+      1
+    );
+    assert_eq!(
+      crate::ServiceHeader::<Test>::get().cursor,
+      Some(source.actor)
+    );
+    assert_eq!(crate::ServiceHeader::<Test>::get().count, 1);
+    #[cfg(feature = "try-runtime")]
+    assert_ok!(Actors::do_try_state());
+    let mut meter = WeightMeter::with_limit(Weight::MAX);
+    assert_eq!(
+      Actors::service_canonical_round_head(&mut meter, 2),
+      Ok(crate::ServiceRoundEncounter::Closed)
+    );
+    System::set_block_number(3);
+    assert_eq!(
+      Actors::service_canonical_round_head(&mut meter, 3),
+      Ok(crate::ServiceRoundEncounter::TerminallyClosed(
+        CloseReason::OwnerInitiated
+      ))
+    );
+    assert_eq!(Actors::actor_state_hold(id), None);
+    assert_eq!(crate::ServiceHeader::<Test>::get().count, 0);
+    System::set_block_number(10);
+    assert_eq!(
+      Actors::return_next_due_block_deadline_to_service(ServiceResidenceKind::Pending, 10),
+      Ok(other.actor)
+    );
+    assert_eq!(
+      crate::ServiceHeader::<Test>::get().cursor,
+      Some(other.actor)
+    );
+    assert!(Actors::pending_signal(peer));
+    assert!(!crate::ServiceNodes::<Test>::contains_key(id));
+    assert_eq!(receipts(), paid);
+    #[cfg(feature = "try-runtime")]
+    assert_ok!(Actors::do_try_state());
+  });
+}
+
+#[test]
+fn paid_deadline_closing_rejects_a_stale_generation_before_detachment() {
+  new_test_ext().execute_with(|| {
+    System::set_block_number(1);
+    let id = paid_deadline_source(ALICE);
+    let paid = fee_collections();
+    crate::DeadlineHandles::<Test>::mutate(id, |handle| {
+      handle.as_mut().unwrap().actor.generation += 1;
+    });
+    System::set_block_number(2);
+    assert_noop!(
+      Actors::enter_declarative_closing(id, DeclarativeTerminalReason::OwnerInitiated),
+      Error::<Test>::ActorInvariant
+    );
+    assert_eq!(fee_collections(), paid);
+    assert!(Actors::actor_hot(id).unwrap().pending_signal);
+  });
+}
+
+#[test]
+fn paid_deadline_closing_rollback_preserves_the_original_latch_and_payment() {
+  new_test_ext().execute_with(|| {
+    System::set_block_number(1);
+    let id = paid_deadline_source(ALICE);
+    let original = crate::DeadlineHandles::<Test>::get(id).unwrap();
+    let paid = fee_collections();
+    // B+1 overflow refuses the append after the previous publication has been detached.
+    System::set_block_number(u64::MAX);
+    assert_noop!(
+      Actors::enter_declarative_closing(id, DeclarativeTerminalReason::OwnerInitiated),
+      Error::<Test>::ActorInvariant
+    );
+    assert_eq!(crate::DeadlineHandles::<Test>::get(id), Some(original));
+    assert!(Actors::pending_signal(id));
+    assert_eq!(fee_collections(), paid);
+  });
+}
+
 #[test]
 fn closing_append_overflow_restores_the_deadline_and_uncommitted_source() {
   for temporal in [false, true] {

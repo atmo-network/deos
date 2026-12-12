@@ -17530,28 +17530,36 @@ pub mod pallet {
       Ok(record.identity.sovereign_account)
     }
 
-    /// Exchange an unlatched Idle publication for one tail slot in the intent transaction.
-    /// Detach authenticates and releases the previous Deadline and temporal Trigger, if any.
+    /// Exchange an Idle publication for one tail slot in the intent transaction.
+    /// Only a canonical Block Deadline can carry paid readiness outside Service here.
     fn append_declarative_cleanup(actor: ActorRef) -> DispatchResult {
       let (record, process) =
         Self::load_canonical_actor_semantic_state(actor).map_err(|_| Error::<T>::ActorInvariant)?;
       ensure!(
         record.hot.cycle_state == CycleState::Idle
-          && !record.hot.pending_signal
-          && matches!(
-            (process.status, process.residence),
-            (ProcessStatus::Disabled(_), None)
-              | (
-                ProcessStatus::Serving,
-                Some(ProcessResidence::Deadline { .. })
-              )
-          ),
+          && match (process.status, process.residence) {
+            (ProcessStatus::Disabled(_), None) => !record.hot.pending_signal,
+            (
+              ProcessStatus::Serving,
+              Some(ProcessResidence::Deadline {
+                key: WakeupKey::Block(_),
+                ..
+              }),
+            ) => true,
+            _ => false,
+          },
         Error::<T>::DeclarativeLifecycleInvariant
       );
       let LoadedActorStateOf::Active(source) = Self::load_actor_state(actor.actor_id) else {
         return Err(Error::<T>::ActorInvariant.into());
       };
-      Self::detach_actor_publication(actor, source, None)?;
+      let mut hot = Self::detach_actor_publication(actor, source, None)?.hot;
+      if hot.pending_signal {
+        // Retire the latch with its Deadline. The original Trigger payment stays final.
+        hot.pending_signal = false;
+        Self::try_store_control_hot_with_authority(actor.actor_id, hot)
+          .map_err(|_| Error::<T>::ActorInvariant)?;
+      }
       ActorProcesses::<T>::insert(
         actor.actor_id,
         ActorProcess {
