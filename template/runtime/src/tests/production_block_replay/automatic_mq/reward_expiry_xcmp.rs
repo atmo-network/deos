@@ -136,7 +136,7 @@ fn mixed_reward_expiry_with_cold_and_ready_tail_xcmp_in_one_context() {
     }
     assert_custody(WARM, &[&first, &second]);
     assert_custody(COLD, &[]);
-    parachain_system::ReservedXcmpWeightOverride::<Runtime>::put(allowance);
+    assert!(!parachain_system::ReservedXcmpWeightOverride::<Runtime>::exists());
     System::reset_events();
     let keys = Governance::expiry_bucket(due)
       .iter()
@@ -144,6 +144,11 @@ fn mixed_reward_expiry_with_cold_and_ready_tail_xcmp_in_one_context() {
       .collect::<Vec<_>>();
     assert_eq!(keys.iter().collect::<BTreeSet<_>>().len(), 512);
     (current_top_storage(), keys, Balances::free_balance(&bob))
+  });
+  let stock_pre = pre;
+  let pre = TestExternalities::new(stock_pre.clone()).execute_with(|| {
+    parachain_system::ReservedXcmpWeightOverride::<Runtime>::put(allowance);
+    current_top_storage()
   });
   parent.set_state_root(*parent_header_for(pre.clone(), &[], due - 1).state_root());
   let author = |state, parent: &Header, number, data| {
@@ -251,6 +256,67 @@ fn mixed_reward_expiry_with_cold_and_ready_tail_xcmp_in_one_context() {
         assert_eq!(stored[&para].head(), queues.horizontal[&para].head());
       }
     };
+    if !with_parent {
+      // The same horizontal packets on the stock parent must not be mistaken for
+      // delivery just because the transport heads and the block both advance.
+      let stock_limit = crate::configs::ReservedXcmpWeight::get();
+      assert!(bootstrap.ref_time() <= stock_limit.ref_time());
+      assert!(bootstrap.proof_size() > stock_limit.proof_size());
+      let mut stock_parent = parent.clone();
+      stock_parent.set_state_root(*parent_header_for(stock_pre.clone(), &[], due - 1).state_root());
+      let mut stock_queues = RelayQueues::default();
+      let stock_data = context_with_sibling_packets(
+        &stock_parent,
+        due,
+        vec![],
+        &[(WARM, &warm_body), (COLD, &cold_body)],
+        &mut stock_queues,
+        peers,
+      );
+      let stock = author(stock_pre.clone(), &stock_parent, due, stock_data);
+      let RuntimeCall::ParachainSystem(parachain_system::Call::set_validation_data {
+        inbound_messages_data: stock_inbound,
+        ..
+      }) = &stock.block.extrinsics[0].function
+      else {
+        panic!("expected stock context first");
+      };
+      assert_eq!(
+        stock_inbound.horizontal_messages.encode(),
+        inbound_messages_data.horizontal_messages.encode()
+      );
+      TestExternalities::new(stock.post_state.clone()).execute_with(|| {
+        check_heads(&queues);
+        assert_eq!(processed(sibling(WARM)), [old_head]);
+        assert!(processed(sibling(COLD)).is_empty());
+        assert_custody(WARM, &[&second]);
+        assert_custody(COLD, &[]);
+        assert!(Governance::expiry_bucket(due).is_empty());
+      });
+      check_drain_headroom(
+        &stock.metrics,
+        stock.metrics.pre_idle_remaining,
+        Weight::zero(),
+      );
+      assert_import_from_serialized_witness(&stock, &stock_parent, &keys, "stock-xcmp-refusal");
+      let data = context_with_sibling_packets(
+        &stock.block.header,
+        due + 1,
+        vec![],
+        &[],
+        &mut stock_queues,
+        peers,
+      );
+      let next = author(stock.post_state, &stock.block.header, due + 1, data);
+      TestExternalities::new(next.post_state.clone()).execute_with(|| {
+        check_heads(&queues);
+        assert_eq!(processed(sibling(WARM)), [old_tail]);
+        assert!(processed(sibling(COLD)).is_empty());
+        assert_custody(WARM, &[]);
+        assert_custody(COLD, &[]);
+      });
+      assert_import_from_serialized_witness(&next, &stock.block.header, &[], "stock-xcmp-old-tail");
+    }
     let mut last_balance = TestExternalities::new(authored.post_state.clone()).execute_with(|| {
       check_heads(&queues);
       assert_eq!(processed(sibling(WARM)), [old_head]);
