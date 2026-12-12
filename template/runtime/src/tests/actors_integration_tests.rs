@@ -18239,6 +18239,82 @@ fn prepare_saturated_prepass() -> (u32, Vec<ActorId>) {
 }
 
 #[test]
+fn idle_tuple_rotation_exposes_the_drain_floor_after_xcmp() {
+  use pallet_deos_actors::WeightInfo as _;
+  use polkadot_sdk::frame_support::traits::{OnIdle, PalletsInfoAccess};
+  type W = <Runtime as pallet_deos_actors::Config>::WeightInfo;
+  let floor = W::scheduler_on_idle_base() + W::block_resource_finalize();
+  let xcmp = crate::XcmpQueue::on_idle_weight();
+  let joint = floor.checked_add(&xcmp).unwrap();
+  let maximum = crate::configs::RuntimeBlockWeights::get().max_block;
+  let selector = W::service_round_begin_populated() + W::service_round_probe_eligible();
+  let pallets = crate::AllPalletsWithSystem::infos();
+  let rotations = pallets.len() as u32;
+  let mut blocked = 0;
+  for block in 2..2 + rotations {
+    let first = pallets
+      .iter()
+      .cycle()
+      .skip((block % rotations) as usize)
+      .take(pallets.len())
+      .find(|p| matches!(p.name, "Actors" | "XcmpQueue"))
+      .unwrap();
+    let xcmp_first = first.name == "XcmpQueue";
+    blocked += u32::from(xcmp_first);
+    for room in [
+      joint.checked_sub(&Weight::from_parts(1, 0)).unwrap(),
+      joint.checked_sub(&Weight::from_parts(0, 1)).unwrap(),
+      joint,
+      joint + selector,
+    ] {
+      synthetic_actor_test_ext().execute_with(|| {
+        System::set_block_number(block);
+        set_consensus_timestamp(
+          u64::from(block) * primitives::ecosystem::params::ACTOR_CADENCE_TICK_MILLIS,
+        );
+        ensure_current_resource_state();
+        let before = Actors::block_resource_state().unwrap();
+        // Artificial post-dispatch ledger, not a claim of reachable signed demand.
+        System::set_block_consumed_resources(maximum.checked_sub(&room).unwrap(), 0);
+        let remaining = maximum.saturating_sub(System::block_weight().total());
+        assert_eq!(remaining, room);
+        assert!(remaining.all_gt(Weight::zero()));
+        let used = <crate::AllPalletsWithSystem as OnIdle<u32>>::on_idle(block, remaining);
+        let after = Actors::block_resource_state().unwrap();
+        if xcmp_first && room.any_lt(joint) {
+          assert_eq!(used, xcmp);
+          assert_eq!(after, before);
+          assert!(after.finalized_snapshot().is_err());
+          return;
+        }
+        // Actors can afford empty-ring discovery when first. XCMP then needs
+        // its entire allowance or returns zero, even at the joint floor.
+        let actor_cost = if xcmp_first && room == joint {
+          floor
+        } else {
+          floor + selector
+        };
+        let both = xcmp_first || room == joint + selector;
+        assert_eq!(used, if both { actor_cost + xcmp } else { actor_cost });
+        assert_eq!(
+          after.usage().actor_control_used(),
+          before.usage().actor_control_used() + actor_cost
+        );
+        assert_eq!(after.budget(), before.budget());
+        assert_eq!(after.outstanding_reservations(), 0);
+        assert_eq!(
+          Actors::finalized_block_resource_telemetry(),
+          Some(after.finalized_snapshot().unwrap())
+        );
+        Actors::on_finalize(block);
+      });
+    }
+  }
+  assert!(blocked > 0 && blocked < rotations);
+  println!("Idle rotations: {rotations}, XCMP first: {blocked}, joint: {joint:?}");
+}
+
+#[test]
 fn saturated_prepass_requires_both_idle_floor_axes_without_refreezing() {
   use pallet_deos_actors::WeightInfo as _;
   type W = <Runtime as pallet_deos_actors::Config>::WeightInfo;
