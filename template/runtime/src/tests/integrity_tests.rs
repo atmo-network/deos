@@ -407,7 +407,15 @@ fn runtime_typed_storage_key_widths_cover_empty_actor_prefix_proofs() {
       for entry in &storage.entries {
         let owner = format!("{}::{}", pallet.name, entry.name);
         let mut key_bytes = 32usize;
-        if let StorageEntryType::Map { hashers, key, .. } = &entry.ty {
+        if let StorageEntryType::Map { hashers, key, value } = &entry.ty {
+          if owner == "Actors::ActorStateHolds" {
+            assert_eq!(hashers, &[StorageHasher::Blake2_128Concat]);
+            assert_eq!(
+              width(&metadata.types, value.id, &BTreeSet::new()),
+              Some(pallet_deos_actors::ActorStateHoldRecordOf::<crate::Runtime>::max_encoded_len()),
+              "hold metadata and the compiled SCALE ceiling disagree"
+            );
+          }
           let fields = if hashers.len() == 1 {
             vec![key.id]
           } else {
@@ -524,7 +532,8 @@ fn runtime_typed_storage_key_widths_cover_empty_actor_prefix_proofs() {
         .to_vec();
     assert!(service_keys.insert(xcmp_alias.clone()));
     let mut private_aliases = 0;
-    for info in super::production_block_replay::runtime_proof_storage_info() {
+    let storage_info = super::production_block_replay::runtime_proof_storage_info();
+    for info in &storage_info {
       if typed_prefixes.contains_key(&info.prefix) {
         continue;
       }
@@ -750,8 +759,15 @@ fn runtime_typed_storage_key_widths_cover_empty_actor_prefix_proofs() {
     let hold_bytes =
       pallet_deos_actors::ActorStateHoldRecordOf::<crate::Runtime>::max_encoded_len();
     assert_eq!(identity_bytes, 86);
-    // The declarative sidecar adds one Balance component to the retained hold record.
-    assert_eq!(hold_bytes, 128);
+    // FRAME counts the hashed key suffix and value, not the fixed storage prefix.
+    // This is a schema bound, not an additive proof charge per call.
+    let hold_key = pallet_deos_actors::ActorStateHolds::<crate::Runtime>::hashed_key_for(0);
+    assert_eq!(owners["Actors::ActorStateHolds"], hold_key.len());
+    let hold_info = storage_info.iter().find(|info| info.prefix == hold_key[..32]).unwrap();
+    assert_eq!(hold_info.max_values, Some(10_000));
+    let suffix = hold_key.len() - hold_info.prefix.len();
+    assert_eq!((suffix, hold_bytes), (24, 128));
+    assert_eq!(hold_info.max_size, Some(u32::try_from(suffix + hold_bytes).unwrap()));
     let tail_count = <<crate::Runtime as pallet_deos_actors::Config>::MaxContractSteps
       as polkadot_sdk::frame_support::traits::Get<u32>>::get()
       .saturating_sub(1)
