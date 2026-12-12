@@ -1,10 +1,11 @@
 use super::pallet::*;
 use super::{
   AddressEvent, AdmissionCertificateAuthorityProvider as _, AssetOps, BlockResourceDomain,
-  BlockResourceLimits, BlockResourceState, FinancialWaitBackingProvider as _,
-  FundingAuthority as _, IngressFailure, RetryClass, StepControlExecution, StepControlOutcome,
-  StepControlPhase, StepControlPlacement, StepControlWeightContext, StepControlWeightProvider as _,
-  TaskEffectWeightProvider as _, weights::WeightInfo,
+  BlockResourceLimits, BlockResourceState, DeclarativeLifecycleGate as _,
+  FinancialWaitBackingProvider as _, FundingAuthority as _, IngressFailure, RetryClass,
+  StepControlExecution, StepControlOutcome, StepControlPhase, StepControlPlacement,
+  StepControlWeightContext, StepControlWeightProvider as _, TaskEffectWeightProvider as _,
+  weights::WeightInfo,
 };
 #[cfg(test)]
 use alloc::vec;
@@ -91,6 +92,8 @@ struct PlannedActorPublication<BlockNumber> {
 
 pub(crate) enum CancellationPublicationAuthority {
   Current(ActorStepResourceEnvelope),
+  /// Signed cancellation owns the cancelled Cycle boundary, not a replacement epoch.
+  Explicit(ActorStepResourceEnvelope),
   /// The enclosing Contract replacement supersedes this carrier before another Attempt.
   Retiring(ActorStepResourceEnvelope),
 }
@@ -1179,21 +1182,42 @@ impl<T: Config> Pallet<T> {
     }
     // A failed Cycle still commits its nonce and summary. Its safety reason takes
     // precedence over a simultaneous target, but both use one retained cleanup slot.
-    let mut sidecar = ActorDeclarativeLifecycles::<T>::get(actor.actor_id)
+    let sidecar = ActorDeclarativeLifecycles::<T>::get(actor.actor_id)
       .ok_or(AttemptTransactionError::Invariant)?;
     if turn.sample_funding != sidecar.policy.funding_threshold.is_some()
-      || state.hot.cycle_state != CycleState::Idle
-      || state.run_state.is_some()
-      || state.hot.pending_signal
-      || !sidecar.cycle_fee_reservation.is_zero()
-      || turn.cycle_limit_nonce.is_some_and(|target| {
-        state.identity.cycle_nonce != target || sidecar.cycle_limit_nonce != Some(target)
-      })
+      || turn.cycle_limit_nonce
+        != sidecar
+          .cycle_limit_nonce
+          .filter(|target| *target == state.identity.cycle_nonce)
       || (safety.is_some() && !turn.failure_intent_admitted)
     {
       return Err(AttemptTransactionError::Invariant);
     }
-    let funding_threshold_crossed = if turn.sample_funding {
+    let Some(reason) = Self::settled_cycle_terminal(actor, state, sidecar, safety)? else {
+      return Self::place_idle_service_after_cycle(actor, state, now);
+    };
+    Self::enter_declarative_closing(actor.actor_id, reason)?;
+    Self::advance_service_head(actor, now).map_err(|_| AttemptTransactionError::Invariant)?;
+    Ok(StepControlPlacement::Queue)
+  }
+
+  /// Evaluate one settled summary inside its owner's transaction. Cancellation and Service
+  /// share the decision, but only Service may consume the current round slot.
+  fn settled_cycle_terminal(
+    actor: ActorRef,
+    state: &ActiveActorStateOf<T>,
+    mut sidecar: DeclarativeLifecycleStateOf<T>,
+    safety: Option<CloseReason>,
+  ) -> Result<Option<DeclarativeTerminalReason>, AttemptTransactionError> {
+    if state.hot.cycle_state != CycleState::Idle
+      || state.run_state.is_some()
+      || state.hot.pending_signal
+      || sidecar.closing_intent.is_some()
+      || !sidecar.cycle_fee_reservation.is_zero()
+    {
+      return Err(AttemptTransactionError::Invariant);
+    }
+    let funding_threshold_crossed = if sidecar.policy.funding_threshold.is_some() {
       let balance = T::AssetOps::balance(
         &state.identity.sovereign_account,
         T::FeeNativeAssetId::get(),
@@ -1206,26 +1230,17 @@ impl<T: Config> Pallet<T> {
     } else {
       false
     };
-    let decision = reduce_declarative_boundary(DeclarativeBoundaryInput {
+    match reduce_declarative_boundary(DeclarativeBoundaryInput {
       independent_safety_terminal: safety,
-      cycle_limit_reached: turn.cycle_limit_nonce.is_some(),
+      cycle_limit_reached: sidecar.cycle_limit_nonce == Some(state.identity.cycle_nonce),
       funding_threshold_crossed,
-      // This is a settled exit, not an unpaid Opening.
       opening_cycle_affordable: true,
       ..Default::default()
-    });
-    let reason = match decision {
-      DeclarativeBoundaryDecision::EnterClosing(reason) => reason,
-      DeclarativeBoundaryDecision::AdmitOpening => {
-        return Self::place_idle_service_after_cycle(actor, state, now);
-      }
-      DeclarativeBoundaryDecision::ParkPreOpening => {
-        return Err(AttemptTransactionError::Invariant);
-      }
-    };
-    Self::enter_declarative_closing(actor.actor_id, reason)?;
-    Self::advance_service_head(actor, now).map_err(|_| AttemptTransactionError::Invariant)?;
-    Ok(StepControlPlacement::Queue)
+    }) {
+      DeclarativeBoundaryDecision::EnterClosing(reason) => Ok(Some(reason)),
+      DeclarativeBoundaryDecision::AdmitOpening => Ok(None),
+      DeclarativeBoundaryDecision::ParkPreOpening => Err(AttemptTransactionError::Invariant),
+    }
   }
 
   fn load_effectful_step_source(
@@ -6496,12 +6511,14 @@ impl<T: Config> Pallet<T> {
     now: BlockNumberFor<T>,
     cutoff: ServiceCutoff,
   ) -> Result<(), EnqueueOutcome> {
+    let explicit = matches!(authority, CancellationPublicationAuthority::Explicit(_));
     let retiring = matches!(authority, CancellationPublicationAuthority::Retiring(_));
     if retiring && !polkadot_sdk::frame_support::storage::transactional::is_transactional() {
       return Err(EnqueueOutcome::CorruptedTopology);
     }
     let resources = match authority {
       CancellationPublicationAuthority::Current(resources)
+      | CancellationPublicationAuthority::Explicit(resources)
       | CancellationPublicationAuthority::Retiring(resources) => resources,
     };
     with_transaction_opaque_err(|| {
@@ -6572,6 +6589,23 @@ impl<T: Config> Pallet<T> {
         let process = ActorProcesses::<T>::get(actor.actor_id)
           .filter(|process| process.generation == actor.generation)
           .ok_or(EnqueueOutcome::CorruptedTopology)?;
+
+        // Decide before unlinking the Run's residence. A terminal cancellation keeps a
+        // live ring position or atomically replaces its retry Deadline with a B+1 slot.
+        if explicit
+          && T::DeclarativeLifecycleGate::enabled()
+          && successor.identity.actor_class.actor_type() == ActorType::User
+          && let Some(sidecar) = ActorDeclarativeLifecycles::<T>::get(actor.actor_id)
+          && let Some(reason) = Self::settled_cycle_terminal(actor, successor, sidecar, None)
+            .map_err(|_| EnqueueOutcome::CorruptedTopology)?
+        {
+          ActorRunStateStore::<T>::remove(actor.actor_id);
+          semantic.identity = successor.identity.clone();
+          semantic.hot = successor.hot.clone();
+          ActorSemanticStates::<T>::insert(actor.actor_id, ActorSemanticState::Active(semantic));
+          return Self::enter_declarative_closing(actor.actor_id, reason)
+            .map_err(|_| EnqueueOutcome::CorruptedTopology);
+        }
 
         if TriggerDeadlineHandles::<T>::contains_key(actor.actor_id) {
           Self::remove_trigger_deadline_member(actor)

@@ -1992,6 +1992,230 @@ fn cycle_limit_refuses_invalid_installation_and_replacement_atomically() {
   });
 }
 
+fn prepare_explicit_cancellation(
+  last_step_block: u64,
+  policy: DeclarativeLifecyclePolicy<Balance>,
+) -> ActorId {
+  System::set_block_number(1);
+  setup_temporary_retry_pool();
+  set_temporary_dex_failure(true);
+  let steps = vec![
+    transfer_contract_steps(BOB, 10)[0].clone(),
+    temporary_retry_swap_plan()[0].clone(),
+  ]
+  .try_into()
+  .unwrap();
+  let id = create_user_with(ALICE, Mutability::Mutable, manual_schedule(), None, steps);
+  fund_native(id, 10_000_000_000);
+  assert_ok!(Actors::set_declarative_lifecycle(id, 250, policy));
+  assert_ok!(Actors::manual_trigger(RuntimeOrigin::signed(ALICE), id));
+  for block in 2..=last_step_block {
+    run_canonical_block_at(block, Weight::MAX);
+  }
+  let run = Actors::actor_run_state(id).unwrap();
+  assert_eq!((run.cursor, run.cycle_nonce), (1, 1));
+  assert_eq!(Actors::actor_identity(id).unwrap().cycle_nonce, 0);
+  assert_eq!(
+    Actors::actor_hot(id).unwrap().cycle_state,
+    if last_step_block == 2 {
+      CycleState::Running
+    } else {
+      CycleState::Suspended
+    }
+  );
+  assert_eq!(
+    scheduled_wakeup_block(id),
+    (last_step_block == 4).then_some(6)
+  );
+  System::set_block_number(last_step_block + 1);
+  id
+}
+
+#[test]
+fn explicit_cancellation_counts_once_and_preserves_the_paid_prefix_and_source_order() {
+  for block in [2, 3, 4] {
+    for limit in [1, 2] {
+      new_test_ext().execute_with(|| {
+        let bob = native_balance(&BOB);
+        let id = prepare_explicit_cancellation(block, cycle_limit_policy(limit));
+        let now = System::block_number();
+        let actor = Actors::load_actor_ref(id).unwrap();
+        let source = crate::ServiceNodes::<Test>::get(id);
+        let run = Actors::actor_run_state(id).unwrap();
+        let held = hold_breakdown(id);
+        let fees = fee_collections();
+        let payer = sovereign_account(id);
+        let balance = native_balance(&payer);
+        assert_noop!(
+          Actors::cancel_run(RuntimeOrigin::signed(BOB), id),
+          Error::<Test>::NotOwner
+        );
+        assert_ok!(Actors::cancel_run(RuntimeOrigin::signed(ALICE), id));
+        let identity = Actors::actor_identity(id).unwrap();
+        assert_eq!(
+          (identity.cycle_nonce, identity.last_control_mutation_block),
+          (1, now)
+        );
+        assert_eq!(Actors::actor_run_state(id), None);
+        assert_eq!(scheduled_wakeup_block(id), None);
+        let lifecycle = Actors::actor_declarative_lifecycle(id).unwrap();
+        assert_eq!(
+          lifecycle.closing_intent,
+          (limit == 1).then_some(DeclarativeTerminalReason::AutoCloseNonceReached)
+        );
+        assert_eq!(lifecycle.close_backing_reserve, 250);
+        assert_eq!(hold_breakdown(id), held);
+        assert_eq!(native_balance(&BOB), bob + 10);
+        let events = System::events()
+          .into_iter()
+          .filter_map(|record| match record.event {
+            RuntimeEvent::Actors(
+              event @ (Event::CycleCancelled { .. } | Event::CycleSummary { .. }),
+            ) => Some(event),
+            _ => None,
+          })
+          .collect::<Vec<_>>();
+        assert_eq!(
+          events,
+          vec![
+            Event::CycleCancelled {
+              actor_id: id,
+              cycle_nonce: 1,
+              reason: CancellationReason::Explicit
+            },
+            Event::CycleSummary {
+              actor_id: id,
+              cycle_nonce: 1,
+              result: CycleResult::Cancelled,
+              outcomes: run.cumulative_outcomes
+            },
+          ]
+        );
+        #[cfg(feature = "try-runtime")]
+        assert_ok!(Actors::do_try_state());
+        assert_noop!(
+          Actors::cancel_run(RuntimeOrigin::signed(ALICE), id),
+          Error::<Test>::ActorRunNotFound
+        );
+        if limit == 1 {
+          let node = crate::ServiceNodes::<Test>::get(id).unwrap();
+          assert_eq!(
+            (node.kind, node.eligible_from),
+            (ServiceResidenceKind::Closing, now + 1)
+          );
+          assert_eq!(crate::ServiceHeader::<Test>::get().cursor, Some(actor));
+          if let Some(old) = source {
+            assert_eq!(
+              (node.previous, node.next, node.last_considered),
+              (old.previous, old.next, old.last_considered)
+            );
+          }
+        } else {
+          assert!(!crate::ServiceNodes::<Test>::contains_key(id));
+        }
+        run_canonical_block_at(now + 1, Weight::MAX);
+        assert_eq!(Actors::actor_identity(id).is_none(), limit == 1);
+        assert_eq!(native_balance(&payer), balance);
+        assert_eq!(native_balance(&BOB), bob + 10);
+        assert_eq!(fee_collections(), fees);
+      });
+    }
+  }
+}
+
+#[test]
+fn explicit_cancellation_samples_current_funding_and_gives_the_limit_precedence() {
+  for limit in [None, Some(1)] {
+    new_test_ext().execute_with(|| {
+      let id = prepare_explicit_cancellation(
+        4,
+        DeclarativeLifecyclePolicy {
+          funding_threshold: Some(5_000_000_000),
+          max_cycles: limit,
+        },
+      );
+      let payer = sovereign_account(id);
+      deplete_user_sovereign(id, native_balance(&payer) - 1_000_000_000);
+      let fees = fee_collections();
+      assert_ok!(Actors::cancel_run(RuntimeOrigin::signed(ALICE), id));
+      let state = Actors::actor_declarative_lifecycle(id).unwrap();
+      assert!(
+        !state
+          .funding_monitor
+          .unwrap()
+          .previous_at_or_above_threshold
+      );
+      let expected = if limit.is_some() {
+        DeclarativeTerminalReason::AutoCloseNonceReached
+      } else {
+        DeclarativeTerminalReason::FundingThresholdCrossed
+      };
+      assert_eq!(state.closing_intent, Some(expected));
+      assert_eq!(native_balance(&payer), 1_000_000_000);
+      assert_eq!(fee_collections(), fees);
+      assert_eq!(scheduled_wakeup_block(id), None);
+      #[cfg(feature = "try-runtime")]
+      assert_ok!(Actors::do_try_state());
+    });
+  }
+}
+
+#[test]
+fn explicit_cancellation_refuses_unsettled_backing_before_run_removal() {
+  new_test_ext().execute_with(|| {
+    let id = prepare_explicit_cancellation(2, cycle_limit_policy(1));
+    crate::ActorDeclarativeLifecycles::<Test>::mutate(id, |slot| {
+      slot.as_mut().unwrap().cycle_fee_reservation = 100;
+    });
+    assert_noop!(
+      Actors::cancel_run(RuntimeOrigin::signed(ALICE), id),
+      Error::<Test>::DeclarativeLifecycleInvariant
+    );
+    assert!(Actors::actor_run_state(id).is_some());
+  });
+}
+
+#[test]
+fn explicit_cancellation_supplement_is_host_gated_and_two_dimensional() {
+  use crate::{DeclarativeLifecycleGate, WeightInfo};
+  use polkadot_sdk::frame_support::dispatch::GetDispatchInfo;
+  new_test_ext().execute_with(|| {
+    let weight = || {
+      crate::Call::<Test>::cancel_run { actor_id: 0 }
+        .get_dispatch_info()
+        .call_weight
+    };
+    let base = TestWeightInfo::run_cancel() + Actors::close_dispatch_weight_upper();
+    set_declarative_lifecycle_gate(false);
+    assert_eq!(weight(), base);
+    set_declarative_lifecycle_gate(true);
+    let additional = MockDeclarativeLifecycleGate::cancel_run_additional_weight().unwrap();
+    assert!(additional.ref_time() > 0 && additional.proof_size() > 0);
+    assert_eq!(weight(), base.checked_add(&additional).unwrap());
+    assert_eq!(
+      <() as DeclarativeLifecycleGate>::cancel_run_additional_weight(),
+      None
+    );
+  });
+}
+
+#[test]
+fn explicit_cancellation_late_placement_failure_restores_suspended_deadline() {
+  new_test_ext().execute_with(|| {
+    let id = prepare_explicit_cancellation(4, cycle_limit_policy(1));
+    let run = Actors::actor_run_state(id).unwrap();
+    System::set_block_number(u64::MAX);
+    let before = fixture_storage_root();
+    assert_eq!(
+      Actors::cancel_run(RuntimeOrigin::signed(ALICE), id),
+      Err(Error::<Test>::SchedulerIndexExhausted.into())
+    );
+    assert_eq!(fixture_storage_root(), before);
+    assert_eq!(Actors::actor_run_state(id), Some(run));
+    assert_eq!(scheduled_wakeup_block(id), Some(6));
+  });
+}
+
 fn check_retry_terminal(
   max_attempts: u32,
   streak_limit: u32,

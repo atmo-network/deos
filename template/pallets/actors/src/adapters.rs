@@ -265,6 +265,12 @@ pub trait DeclarativeLifecycleGate {
   fn settlement_sample_control() -> Option<Weight> {
     None
   }
+
+  /// Complete additional signed cancellation cost, including optional sampling, rollback
+  /// and either in-place or Deadline-to-Service cleanup placement. No second Actor fee.
+  fn cancel_run_additional_weight() -> Option<Weight> {
+    None
+  }
 }
 
 impl DeclarativeLifecycleGate for () {}

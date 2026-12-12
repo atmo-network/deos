@@ -427,6 +427,10 @@ impl crate::DeclarativeLifecycleGate for MockDeclarativeLifecycleGate {
   fn settlement_sample_control() -> Option<Weight> {
     Some(Weight::from_parts(50_000_000, 8_000))
   }
+
+  fn cancel_run_additional_weight() -> Option<Weight> {
+    Some(Weight::from_parts(1_500_000_000, 120_000))
+  }
 }
 
 pub fn set_declarative_lifecycle_gate(enabled: bool) {

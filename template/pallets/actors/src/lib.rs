@@ -14238,8 +14238,12 @@ pub mod pallet {
     }
 
     #[pallet::call_index(19)]
-    #[pallet::weight(T::WeightInfo::run_cancel().saturating_add(Pallet::<T>::close_dispatch_weight_upper()))]
+    #[pallet::weight(Pallet::<T>::cancel_run_dispatch_weight(Pallet::<T>::close_dispatch_weight_upper()).unwrap_or(Weight::MAX))]
     pub fn cancel_run(origin: OriginFor<T>, actor_id: ActorId) -> DispatchResult {
+      ensure!(
+        Self::cancel_run_dispatch_weight(Self::close_dispatch_weight_upper()).is_some(),
+        Error::<T>::DeclarativeLifecycleUnavailable
+      );
       let state = Self::active_actor_state_for_frame_control(actor_id)?;
       let run_state = state.run_state;
       let instance = Self::derive_active_actor_view(state.identity, state.hot, state.contract);
@@ -14261,6 +14265,12 @@ pub mod pallet {
       );
       let now = frame_system::Pallet::<T>::block_number();
       Self::ensure_control_mutation_allowed(actor_id, &instance, now)?;
+      // Do not turn an unsettled fee obligation into a placement error or erase it with the Run.
+      if T::DeclarativeLifecycleGate::enabled()
+        && instance.actor_class.actor_type() == ActorType::User
+      {
+        Self::ensure_declarative_replacement_allowed(actor_id)?;
+      }
       Self::with_control_transaction(|| {
         ensure!(
           Self::cancel_run_internal(actor_id, CancellationReason::Explicit, None)?,
@@ -14344,6 +14354,16 @@ pub mod pallet {
         ActorTask::Unstake { .. } => T::WeightInfo::task_unstake(),
         ActorTask::StopCycle => T::WeightInfo::task_stop_cycle(),
       }
+    }
+
+    fn cancel_run_dispatch_weight(cleanup: Weight) -> Option<Weight> {
+      let base = T::WeightInfo::run_cancel().saturating_add(cleanup);
+      if !T::DeclarativeLifecycleGate::enabled() {
+        return Some(base);
+      }
+      let additional = T::DeclarativeLifecycleGate::cancel_run_additional_weight()
+        .filter(|weight| weight.ref_time() > 0 && weight.proof_size() > 0)?;
+      base.checked_add(&additional)
     }
 
     /// Conservative FRAME dispatch weight for explicit or lifecycle-touch pure cleanup.
