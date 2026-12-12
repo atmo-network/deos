@@ -22384,6 +22384,67 @@ fn check_alternating_signers(authored: &AuthoredBlock, split: usize) {
   });
 }
 
+#[cfg(not(feature = "runtime-benchmarks"))]
+#[test]
+fn mortal_checkpoint_domain_full_window_recorder_ceiling() {
+  use polkadot_sdk::{
+    frame_system::BlockHash,
+    sp_core::Blake2Hasher,
+    sp_trie::{LayoutV1, read_trie_value},
+  };
+  let count = <Runtime as polkadot_sdk::frame_system::Config>::BlockHashCount::get();
+  let leaves = count as usize + 1;
+  // Only the subtree root can also encode part of the 32-byte namespace.
+  let ceiling = 64 * 599 + 32 + leaves * 49 + (leaves - 1) * (18 + 2 * 33);
+  for parent in [count + 1, 65_536, u32::MAX - 1] {
+    let mut ext = TestExternalities::new_with_code_and_state(
+      &[],
+      reference_genesis_storage(&[]),
+      crate::VERSION.state_version(),
+    );
+    ext.execute_with(|| {
+      System::set_block_number(parent);
+      prepare_canonical_system_hash_window(parent);
+    });
+    ext.commit_all().unwrap();
+    let root = *ext.backend.root();
+    let recorder = Recorder::<Blake2Hasher>::default();
+    let keys = std::iter::once(0)
+      .chain(parent - count..parent)
+      .collect::<Vec<_>>();
+    let values = ext.execute_with_recorder(recorder.clone(), || {
+      keys
+        .iter()
+        .map(|&n| System::block_hash(n))
+        .collect::<Vec<_>>()
+    });
+    let bytes = recorder.estimate_encoded_size();
+    let proof = recorder.to_storage_proof();
+    assert_eq!(
+      bytes,
+      proof.iter_nodes().map(Encode::encoded_size).sum::<usize>()
+    );
+    assert!(bytes > 0 && bytes <= ceiling);
+    let db = proof.to_memory_db::<Blake2Hasher>();
+    for (&n, value) in keys.iter().zip(values) {
+      let key = BlockHash::<Runtime>::hashed_key_for(n);
+      assert_eq!(key.len(), 44);
+      assert_eq!(
+        read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &key, None, None).unwrap(),
+        Some(value.encode())
+      );
+    }
+    ext.execute_with_recorder(recorder.clone(), || {
+      for &n in keys.iter().rev() {
+        assert!(BlockHash::<Runtime>::contains_key(n));
+      }
+    });
+    assert_eq!(recorder.estimate_encoded_size(), bytes);
+    assert_eq!(recorder.to_storage_proof(), proof);
+    println!("Hash window: parent={parent} leaves={leaves} bytes={bytes} ceiling={ceiling}");
+  }
+}
+
 #[test]
 fn mortal_checkpoint_domain_respects_pruning_and_wire_quantization() {
   use codec::DecodeAll;
