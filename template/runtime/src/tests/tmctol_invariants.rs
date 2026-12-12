@@ -1,10 +1,7 @@
 //! TMCTOL Economic Invariants — Runtime Integration Tests
 //!
-//! Mirrors simulators/tmctol/tests.md systemic invariants in the Rust runtime.
-//! Each test runs a mixed operation sequence, then asserts properties that
-//! must hold regardless of operation ordering or interleaving.
-//!
-//! Cross-reference: /docs/testing.simulator-runtime-mapping.en.md
+//! Compare the stable case IDs in simulators/tmctol/tests.js. These runtime
+//! fixtures use concrete pallet flows, not a replay of the simulator.
 
 use super::common::{
   ALICE, ASSET_A, BOB, CHARLIE, SWAP_AMOUNT, seeded_test_ext, setup_deos_router_infrastructure,
@@ -43,7 +40,7 @@ fn tol_bucket_lp_balances(lp_id: u32) -> [u128; 4] {
 // --- Invariant Tests ---
 
 /// G-01 (partial): TMC mint must exactly conserve the minted token.
-/// Mirrors simulators/tmctol/tests.md 6.2 — distribution sums to total.
+/// Compare case 6.2: mint distribution versus whole-system conservation.
 #[test]
 fn tmc_mint_conservation_exact() {
   seeded_test_ext().execute_with(|| {
@@ -84,7 +81,7 @@ fn tmc_mint_conservation_exact() {
 }
 
 /// G-01 / G-03 proxy: TOL bucket balances must never decrease during pure user operations.
-/// Mirrors simulators/tmctol/tests.md 6.3 — participant sales don't touch TOL.
+/// Compare case 6.3: participant sales versus protocol-owned liquidity.
 #[test]
 fn tol_balances_monotonic_under_user_operations() {
   use polkadot_sdk::frame_support::traits::fungibles::Mutate as FungiblesMutate;
@@ -145,9 +142,8 @@ fn tol_balances_monotonic_under_user_operations() {
   });
 }
 
-/// G-02 proxy: After TOL accumulation, a large dump must not crash the effective price.
-/// This is a runtime behavioural proxy for the Floor Formula.
-/// Mirrors simulators/tmctol/tests.md 8.3 — floor guarantee persists under stress.
+/// G-02 proxy: the post-sale quote stays positive and meets the fixture’s 1% bound.
+/// Compare case 8.3: this fixture checks a finite quote, not the analytical ratio.
 #[test]
 fn floor_price_proxy_after_tol_accumulation() {
   use polkadot_sdk::frame_support::traits::fungibles::Mutate as FungiblesMutate;
@@ -208,9 +204,7 @@ fn floor_price_proxy_after_tol_accumulation() {
     assert!(post_quote.is_some(), "Pool must still quote after dump");
     let post_price = post_quote.unwrap();
     assert!(post_price > 0, "Post-stress price must remain positive");
-    // The floor guarantee: even after a large dump, price does not drop below
-    // a small fraction of the pre-dump price. This is a pragmatic runtime proxy
-    // for the analytical floor formula P_floor = k/(R+S)^2.
+    // A scenario-specific lower bound on this quote, not a general price guarantee.
     let min_acceptable_price = pre_price / 100; // 1% of pre-stress price
     assert!(
       post_price >= min_acceptable_price,
@@ -223,7 +217,7 @@ fn floor_price_proxy_after_tol_accumulation() {
 }
 
 /// G-07 / 12.1 proxy: Native burning must reduce total issuance.
-/// Mirrors simulators/tmctol/tests.md 12.1 — bidirectional compression.
+/// Compare case 12.1: issuance reduction alone does not establish compression.
 #[test]
 fn native_issuance_deflation_after_burn_cycle() {
   seeded_test_ext().execute_with(|| {
@@ -250,7 +244,7 @@ fn native_issuance_deflation_after_burn_cycle() {
 }
 
 /// 7.1 / 11.1 proxy: Router round-trip through XYK must never create free value.
-/// Mirrors simulators/tmctol/tests.md 7.1 — anti-arbitrage cycle.
+/// Compare case 7.1: finite round trips on the configured pools.
 #[test]
 fn router_round_trip_never_creates_value() {
   seeded_test_ext().execute_with(|| {
@@ -302,7 +296,7 @@ fn router_round_trip_never_creates_value() {
 }
 
 /// G-06 / 8.1 / 9.1: Heavy mixed-use stress with post-hoc invariant audit.
-/// Mirrors simulators/tmctol/tests.md 8.1 and 9.1 — system invariants after chaos.
+/// Compare cases 8.1 and 9.1: mixed-operation stress.
 #[test]
 fn heavy_use_invariants_preserved() {
   use polkadot_sdk::frame_support::traits::fungibles::Mutate as FungiblesMutate;
