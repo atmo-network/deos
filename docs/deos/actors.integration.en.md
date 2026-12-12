@@ -10112,6 +10112,30 @@ The generic `FinancialWaitBackingProvider` exposes fixed unpaid-AtTime installat
 
 For unpaid AtTime installation, a prepared native provider demonstrates owner-to-Fee-Sink backing, passive entry, collection of only the original Trigger on recovery and atomic payment rollback. The DEOS runtime and external embedding fixture bind `FinancialWaitBacking = ()`; neither opts into these backing hooks nor acquires public AwaitFunding admission. Reference transaction/producer fee composition must qualify complete installation and ingress funding operations, quotes and noncommitting/refusal work before concrete providers are selected. No episode ticket, waiting rent or payment at park entry is introduced.
 
+## Declarative Host Boundary
+
+The [reference runtime](../../template/runtime/src/configs/actor_config.rs) and [embedding fixture](../../template/pallets/actors/embedding-runtime/src/lib.rs) bind `DeclarativeLifecycleGate = ()`. The [mock](../../template/pallets/actors/src/mock.rs) can switch at runtime. Rejecting opt-in is different from eliminating every storage access. This [pallet](../../template/pallets/actors/src/lib.rs) call map describes source operations, not a measured cost or a permission to enable the profile.
+
+| Caller | Access and cost boundary | Discriminator |
+| --- | --- | --- |
+| Service head in Prepass or Drain | `declarative_service_boundary` exits before lookup when disabled. Ordinary `publish_cycle_boundary` with no sample, target or safety reason goes straight to Idle placement. | Check the actual turn, not only the Step helper. |
+| Explicit cancellation, replacement, deactivation | `cancellation_dispatch_weight` retains base pricing when disabled. The `Settled` selector alone does not read policy: [publication](../../template/pallets/actors/src/scheduler.rs) checks the gate first. | `signed_cancellation_supplement_is_host_gated_and_two_dimensional` tests declarations, not downstream accesses. |
+| Active or Dormant User hold reconciliation | `derive_actor_state_hold_with_authority` probes `ActorDeclarativeLifecycles::contains_key` even with the refusing gate. System derivation returns earlier. | `common_path_owns_no_sidecar_and_holds_no_declarative_component` proves absence and zero component, not zero lookups. |
+| Active synchronous finalization | `finalize_actor_loaded_state` issues a sidecar removal before hold reconciliation even on an absent key. This is separate from the gated intent check. | Compare actual touched keys against the finalizer query set in [runtime integrity tests](../../template/runtime/src/tests/integrity_tests.rs). An issued deletion need not produce a durable write. |
+
+The runtime hold record maximum grows from 112 to 128 bytes even for a zero component. With `Blake2_128Concat` and a `u64` Actor ID the key suffix adds 24 bytes: 152 rather than 136 bytes before the fixed storage prefix. [Generated declarations](../../template/runtime/src/weights/pallet_deos_actors.rs) still describe 136 for `ActorStateHolds` and do not list the sidecar. The typed catalogue has 243 owners; its User Close point inputs include the 16-byte increase. This mismatch requires checking proof ownership and actual callers; it does not prove a specific block overrun or justify adding 16 bytes to every Weight.
+
+| Policy input | Stored result or exclusion |
+| --- | --- |
+| Absent versus explicit default | No entry follows the ordinary path. An admitted entry with both optional fields absent still owns retained bytes and a hold. |
+| Same or changed count | `resolve_declarative_cycle_limit` preserves the old absolute target for unchanged N. The [replacement fixture](../../template/pallets/actors/src/tests/declarative_lifecycle.rs) binds 40 + 5 = 45, retains 45 at nonce 42, then binds 42 + 2 = 44. Zero, excess horizon and overflow fail. |
+| Same or changed threshold | `put_declarative_lifecycle_state` preserves the monitor for unchanged T; `set_declarative_lifecycle` supplies a new balance baseline when T changes. Removing T clears the monitor through that setter. |
+| Legacy policy | [Policy validation](../../template/pallets/actors/src/types/declarative.rs) excludes `close_when`, parked-balance activation and `AwaitFunding`. Neither installation nor the replacement compatibility check excludes `auto_close_at_cycle_nonce`. It remains a separate Contract field, not the sidecar target. No common precedence or projection should be inferred. |
+
+For reference `u128` balances and `u32` blocks the structural SCALE maximum of the sidecar is 86 bytes: policy 26, absolute target 9, monitor 2, balances 32, intent 3, generation 9 and review block 5. This is a type calculation, not simultaneous reachability or proof size. The storage getter `actor_declarative_lifecycle` is separate from the legacy nonce projected through the Contract.
+
+**Park exclusion.** `plan_actor_publication` requires a parked-balance activation, Idle without a pending signal and no Run. Its negative reason concerns a balance threshold. A funding park instead owes a paid latch. The staged `process_next_due_block_dependency_review` selects one Actor from the first fixed C32 page of the earliest due Block key and requires matching `DependencyTimedReviews` authority or refuses. Its existing Weight is not a bound for a plan-free funding check. The model's `park_pre_opening` does not supply a scheduler producer or a rediscovery guarantee.
+
 ## Declarative Actor Lifecycle Target
 
 **Status:** Target for the [open Actors implementation items](../../BACKLOG.md#important-new-work), not an enabled reference capability. The [package specification](../../template/pallets/actors/docs/specification.en.md#declarative-pre-opening-park) owns the optional profile's semantics. The reference runtime and independent embedding fixture retain the refusing `DeclarativeLifecycleGate = ()`.
