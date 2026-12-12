@@ -423,6 +423,10 @@ impl crate::DeclarativeLifecycleGate for MockDeclarativeLifecycleGate {
     // Synthetic two-axis declaration for the mock host, not a production tariff.
     Some(Weight::from_parts(200_000_000, 32_000))
   }
+
+  fn settlement_sample_control() -> Option<Weight> {
+    Some(Weight::from_parts(50_000_000, 8_000))
+  }
 }
 
 pub fn set_declarative_lifecycle_gate(enabled: bool) {

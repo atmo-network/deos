@@ -259,6 +259,12 @@ pub trait DeclarativeLifecycleGate {
   fn closing_intent_control() -> Option<Weight> {
     None
   }
+
+  /// Additional Control for the post-settlement funding read, monitor update and decision.
+  /// A possible Closing publication is admitted separately and charged at most once.
+  fn settlement_sample_control() -> Option<Weight> {
+    None
+  }
 }
 
 impl DeclarativeLifecycleGate for () {}

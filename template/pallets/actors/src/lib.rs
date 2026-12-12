@@ -9591,11 +9591,11 @@ pub mod pallet {
         && instance.cycle_state == CycleState::Idle
         && instance.pending_signal
         && classification.execution_phase == ActorExecutionPhase::Ready;
-      let admit = match state.cycle_limit_nonce {
-        Some(target) if instance.cycle_nonce.checked_add(1) == Some(target) => {
-          DeclarativeServiceBoundary::AdmitAtCycleLimit(target)
-        }
-        _ => DeclarativeServiceBoundary::Admit,
+      let admit = DeclarativeServiceBoundary::Admit {
+        cycle_limit_nonce: state
+          .cycle_limit_nonce
+          .filter(|target| instance.cycle_nonce.checked_add(1) == Some(*target)),
+        sample_funding: state.policy.funding_threshold.is_some(),
       };
       if !opening && terminal_reason.is_none() {
         return Ok(Some(admit));
@@ -10045,27 +10045,40 @@ pub mod pallet {
               && !state.hot.pending_signal
               && state.run_state.is_none();
             let attempting = close_reason.is_none() && !execution_deferred && !idle_no_work;
-            let cycle_limit_nonce = match declarative_boundary {
-              Some(DeclarativeServiceBoundary::AdmitAtCycleLimit(target)) if attempting => {
-                Some(target)
-              }
-              _ => None,
+            let (cycle_limit_nonce, sample_funding) = match declarative_boundary {
+              Some(DeclarativeServiceBoundary::Admit {
+                cycle_limit_nonce,
+                sample_funding,
+              }) if attempting => (cycle_limit_nonce, sample_funding),
+              _ => (None, false),
             };
             let failure_intent_admitted = attempting
               && declarative_boundary.is_some()
               && loaded_step
                 .as_ref()
                 .is_some_and(|loaded| Self::step_failure_may_close(&state, &loaded.step));
-            // A simultaneous safety terminal and Cycle target publish only one intent.
-            let intent_control = if cycle_limit_nonce.is_some() || failure_intent_admitted {
-              Self::closing_intent_control()?
+            let sample_control = if sample_funding {
+              T::DeclarativeLifecycleGate::settlement_sample_control()
+                .filter(|weight| weight.ref_time() > 0 && weight.proof_size() > 0)
+                .ok_or(ServiceRoundError::ResourceUnavailable)?
             } else {
               Weight::zero()
             };
+            // All terminal causes share one publication. A non-crossing sample pays no intent.
+            let intent_control =
+              if sample_funding || cycle_limit_nonce.is_some() || failure_intent_admitted {
+                Self::closing_intent_control()?
+              } else {
+                Weight::zero()
+              };
+            let boundary_control = sample_control
+              .checked_add(&intent_control)
+              .ok_or(ServiceRoundError::ResourceUnavailable)?;
             let turn = crate::scheduler::AdmittedServiceTurn {
               kind: service_kind,
               cycle_limit_nonce,
               failure_intent_admitted,
+              sample_funding,
             };
             if let Some(reason) = close_reason {
               let close_envelope = match declarative_boundary {
@@ -10358,7 +10371,7 @@ pub mod pallet {
                   ),
                 )
                 .checked_add(&refusal_control)
-                .and_then(|control| control.checked_add(&intent_control))
+                .and_then(|control| control.checked_add(&boundary_control))
                 .ok_or(ServiceRoundError::ResourceUnavailable)?;
               #[cfg(all(feature = "runtime-benchmarks", feature = "std"))]
               let observation_head = crate::benchmark_observation::enter(
@@ -10577,15 +10590,7 @@ pub mod pallet {
                   .actual_control_weight
                   .saturating_add(suffix)
                   .saturating_add(refusal_control)
-                  .checked_add(&if evidence
-                    .attempt
-                    .as_ref()
-                    .is_some_and(|attempt| attempt.published_intent)
-                  {
-                    intent_control
-                  } else {
-                    Weight::zero()
-                  })
+                  .checked_add(&evidence.boundary_control(sample_control, boundary_control))
                   .ok_or(ServiceRoundError::ResourceUnavailable)?
               };
               if evidence.attempt.is_none() {
@@ -10620,7 +10625,7 @@ pub mod pallet {
               let zero_step_envelope = zero_step_base
                 .saturating_add(terminal_control)
                 .checked_add(&refusal_control)
-                .and_then(|control| control.checked_add(&intent_control))
+                .and_then(|control| control.checked_add(&boundary_control))
                 .ok_or(ServiceRoundError::ResourceUnavailable)?;
               let complete_control = inspection_envelope
                 .checked_add(&zero_step_envelope)
@@ -10708,7 +10713,7 @@ pub mod pallet {
                   .actual_control_weight
                   .saturating_add(zero_step_suffix)
                   .saturating_add(refusal_control)
-                  .checked_add(&intent_control)
+                  .checked_add(&evidence.boundary_control(sample_control, boundary_control))
                   .ok_or(ServiceRoundError::ResourceUnavailable)?
               };
               attempt = evidence.attempt;

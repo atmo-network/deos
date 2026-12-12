@@ -109,10 +109,11 @@ pub enum DeclarativeServiceBoundary {
   Committed(super::DeclarativeTerminalReason),
   /// Commit this cleanup-only intent now and defer destruction to a later admitted turn.
   Commit(super::DeclarativeTerminalReason),
-  /// No declarative terminal won; the stock Service chain keeps its own decision.
-  Admit,
-  /// Reserve intent publication if this turn terminates the target Cycle.
-  AdmitAtCycleLimit(u64),
+  /// Candidate exit checks for the admitted turn, not new scheduler authority.
+  Admit {
+    cycle_limit_nonce: Option<u64>,
+    sample_funding: bool,
+  },
 }
 
 /// Rejected transaction-local operations on the Service-round frontier.

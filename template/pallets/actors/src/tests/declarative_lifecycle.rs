@@ -2162,6 +2162,287 @@ fn retry_terminal_global_failure_precedes_cycle_limit_before_local_exhaustion() 
   check_retry_terminal(3, 2, true, CloseReason::ConsecutiveFailures);
 }
 
+fn prepare_funding_exit(
+  zero_step: bool,
+  below_by: Balance,
+  limit: Option<u64>,
+) -> (ActorId, Balance, Balance) {
+  System::set_block_number(1);
+  let steps = if zero_step {
+    BoundedVec::default()
+  } else {
+    transfer_contract_steps(BOB, 10)
+  };
+  let action = if zero_step {
+    0
+  } else {
+    user_step_fee(&steps[0])
+  };
+  let id = create_user_with(ALICE, Mutability::Mutable, manual_schedule(), None, steps);
+  fund_native(id, 10_000_000_000);
+  let payer = sovereign_account(id);
+  let pipeline = Actors::pipeline_fee_for_actor(id, ActorType::User)
+    .unwrap()
+    .total_fee;
+  let spend = if zero_step { 0 } else { 10 };
+  let after = native_balance(&payer) - manual_trigger_fee() - pipeline - spend - action;
+  let threshold = after - TestMinUserBalance::get() - 250 + below_by;
+  assert!(if zero_step { pipeline } else { action } > below_by);
+  assert_ok!(Actors::set_declarative_lifecycle(
+    id,
+    250,
+    DeclarativeLifecyclePolicy {
+      funding_threshold: Some(threshold),
+      max_cycles: limit,
+    }
+  ));
+  assert_ok!(Actors::manual_trigger(RuntimeOrigin::signed(ALICE), id));
+  assert_eq!(native_balance(&payer), after + pipeline + spend + action);
+  (id, after, pipeline + action)
+}
+
+#[test]
+fn settlement_crossing_uses_the_last_paid_fee_and_preserves_terminal_precedence() {
+  for (zero_step, below_by, limit, expected) in [
+    (false, 0, None, None),
+    (
+      false,
+      1,
+      None,
+      Some(DeclarativeTerminalReason::FundingThresholdCrossed),
+    ),
+    (
+      true,
+      1,
+      None,
+      Some(DeclarativeTerminalReason::FundingThresholdCrossed),
+    ),
+    (
+      false,
+      1,
+      Some(1),
+      Some(DeclarativeTerminalReason::AutoCloseNonceReached),
+    ),
+  ] {
+    new_test_ext().execute_with(|| {
+      let (id, after, charges) = prepare_funding_exit(zero_step, below_by, limit);
+      let payer = sovereign_account(id);
+      let bob = native_balance(&BOB);
+      let sink = native_balance(&TestFeeSink::get());
+      run_canonical_block_at(2, Weight::MAX);
+      assert_eq!(native_balance(&payer), after);
+      assert_eq!(native_balance(&TestFeeSink::get()), sink + charges);
+      assert_eq!(native_balance(&BOB), bob + if zero_step { 0 } else { 10 });
+      let state = Actors::actor_declarative_lifecycle(id).unwrap();
+      assert_eq!(state.closing_intent, expected);
+      assert_eq!(state.funding_monitor.unwrap().previous_at_or_above_threshold, below_by == 0);
+      assert_eq!(Actors::actor_identity(id).unwrap().cycle_nonce, 1);
+      assert_eq!(crate::ServiceNodes::<Test>::get(id).map(|node| node.kind), expected.map(|_| ServiceResidenceKind::Closing));
+      #[cfg(feature = "try-runtime")]
+      assert_ok!(Actors::do_try_state());
+      let fees = fee_collections();
+      run_canonical_block_at(3, Weight::MAX);
+      assert_eq!(fee_collections(), fees);
+      assert_eq!(native_balance(&payer), after);
+      assert_eq!(Actors::actor_identity(id).is_none(), expected.is_some());
+      if let Some(reason) = expected {
+        assert!(has_actor_event(|e| {
+          matches!(e, Event::ActorClosed { actor_id, reason: closed } if *actor_id == id && *closed == reason.close_reason())
+        }));
+      }
+    });
+  }
+}
+
+#[test]
+fn settlement_crossing_counts_an_invoked_failure_fee_but_not_the_failed_transfer() {
+  for below in [0, 1] {
+    new_test_ext().execute_with(|| {
+      // The failed transfer leaves ten more units than a successful one.
+      let (id, after_success, charges) = prepare_funding_exit(false, 10 + below, None);
+      let payer = sovereign_account(id);
+      let bob = native_balance(&BOB);
+      let sink = native_balance(&TestFeeSink::get());
+      set_fail_transfer_to(Some(BOB));
+      run_canonical_block_at(2, Weight::MAX);
+      assert_eq!(native_balance(&payer), after_success + 10);
+      assert_eq!(native_balance(&BOB), bob);
+      assert_eq!(native_balance(&TestFeeSink::get()), sink + charges);
+      assert_eq!(Actors::actor_declarative_lifecycle(id).unwrap().closing_intent,
+        (below == 1).then_some(DeclarativeTerminalReason::FundingThresholdCrossed));
+      assert!(has_actor_event(|e| {
+        matches!(e, Event::CycleSummary { actor_id, result: CycleResult::Failed, .. } if *actor_id == id)
+      }));
+    });
+  }
+}
+
+#[test]
+fn settlement_crossing_observes_collector_credit_not_a_predicted_debit() {
+  new_test_ext().execute_with(|| {
+    let (id, after, _) = prepare_funding_exit(false, 1, None);
+    let payer = sovereign_account(id);
+    // The first callback is Pipeline payment, the second is the last Action payment.
+    set_fee_collection_hook(move || set_fee_collection_hook(move || fund_native_raw(&payer, 1)));
+    run_canonical_block_at(2, Weight::MAX);
+    assert_eq!(native_balance(&payer), after + 1);
+    let state = Actors::actor_declarative_lifecycle(id).unwrap();
+    assert_eq!(state.closing_intent, None);
+    assert!(
+      state
+        .funding_monitor
+        .unwrap()
+        .previous_at_or_above_threshold
+    );
+  });
+}
+
+#[test]
+fn settlement_crossing_retires_the_newly_rearmed_cadence() {
+  new_test_ext().execute_with(|| {
+    System::set_block_number(1);
+    let steps = transfer_contract_steps(BOB, 10);
+    let action = user_step_fee(&steps[0]);
+    let id = create_user_with(ALICE, Mutability::Mutable, timer_schedule(1), None, steps);
+    fund_native(id, 10_000_000_000);
+    let payer = sovereign_account(id);
+    let pipeline = Actors::pipeline_fee_for_actor(id, ActorType::User)
+      .unwrap()
+      .total_fee;
+    let after = native_balance(&payer) - cadenced_trigger_fee() - pipeline - 10 - action;
+    assert_ok!(Actors::set_declarative_lifecycle(
+      id,
+      250,
+      DeclarativeLifecyclePolicy {
+        funding_threshold: Some(after - TestMinUserBalance::get() - 250 + 1),
+        max_cycles: None,
+      }
+    ));
+    run_canonical_block_at(2, Weight::MAX);
+    assert!(Actors::pending_signal(id));
+    run_canonical_block_at(3, Weight::MAX);
+    assert_eq!(native_balance(&payer), after);
+    assert_eq!(
+      Actors::actor_declarative_lifecycle(id)
+        .unwrap()
+        .closing_intent,
+      Some(DeclarativeTerminalReason::FundingThresholdCrossed)
+    );
+    assert!(!crate::TriggerDeadlineHandles::<Test>::contains_key(id));
+    #[cfg(feature = "try-runtime")]
+    assert_ok!(Actors::do_try_state());
+  });
+}
+
+#[test]
+fn settlement_crossing_reserves_both_owners_and_reclaims_only_unused_intent() {
+  use crate::{
+    BlockResourceDomain, DeclarativeLifecycleGate, ServiceRoundEncounter, ServiceRoundError,
+    WeightInfo,
+  };
+  for below in [0, 1] {
+    new_test_ext().execute_with(|| {
+      let (id, _, _) = prepare_funding_exit(false, below, None);
+      let actor = Actors::load_actor_ref(id).unwrap();
+      let resources = Actors::load_current_step_service_state(id)
+        .unwrap()
+        .2
+        .resources;
+      let suffix = TestWeightInfo::service_round_admit_eligible()
+        .max(TestWeightInfo::service_member_retire_interior())
+        .max(TestWeightInfo::service_member_retire_pair_cursor())
+        .max(TestWeightInfo::service_member_retire_singleton());
+      let sample = MockDeclarativeLifecycleGate::settlement_sample_control().unwrap();
+      let intent = MockDeclarativeLifecycleGate::closing_intent_control().unwrap();
+      let control = closing_inspection() + resources.control + suffix + sample;
+      let maximum = control + intent + resources.effect;
+      System::set_block_number(2);
+      let before = fixture_storage_root();
+      let fees = fee_collections();
+      for deficit in [Weight::from_parts(1, 0), Weight::from_parts(0, 1)] {
+        let mut meter = WeightMeter::with_limit(maximum.checked_sub(&deficit).unwrap());
+        assert_eq!(
+          Actors::service_canonical_round_head(&mut meter, 2),
+          Err(ServiceRoundError::InsufficientWeight)
+        );
+        assert_eq!(meter.consumed(), closing_inspection());
+        assert_eq!(fixture_storage_root(), before);
+        assert_eq!(fee_collections(), fees);
+      }
+      let mut ledger = closing_drain();
+      let mut meter = WeightMeter::with_limit(maximum);
+      assert_eq!(
+        Actors::service_canonical_round_head_with_resources(
+          &mut meter,
+          2,
+          &mut ledger,
+          TestBlockResourceBudget::get().limits(),
+          BlockResourceDomain::ActorDrainEffect,
+        ),
+        Ok(ServiceRoundEncounter::Eligible(actor))
+      );
+      let charged = if below == 0 {
+        control
+      } else {
+        control + intent
+      };
+      assert_eq!(meter.consumed(), charged + resources.effect);
+      assert_eq!(ledger.usage().actor_control_used(), charged);
+      assert_eq!(ledger.usage().actor_effect_used(), resources.effect);
+      assert_ok!(ledger.finish_drain());
+    });
+  }
+}
+
+#[test]
+fn settlement_crossing_late_control_refusal_rolls_back_both_fees_and_the_sample() {
+  new_test_ext().execute_with(|| {
+    let (id, _, _) = prepare_funding_exit(false, 1, None);
+    System::set_block_number(2);
+    let root = fixture_storage_root();
+    let calls = fee_collections().len();
+    set_missing_step_control_actual_weight(true);
+    let mut meter = WeightMeter::with_limit(Weight::MAX);
+    assert_eq!(
+      Actors::service_canonical_round_head(&mut meter, 2),
+      Err(crate::ServiceRoundError::ProcessResidenceMismatch)
+    );
+    set_missing_step_control_actual_weight(false);
+    assert_eq!(
+      fee_collections().len(),
+      calls + 2,
+      "both collectors ran before refusal"
+    );
+    assert_eq!(fixture_storage_root(), root);
+    assert!(Actors::pending_signal(id));
+  });
+}
+
+#[test]
+fn settlement_crossing_refusal_preserves_payment_source_and_armed_monitor() {
+  new_test_ext().execute_with(|| {
+    let (id, _, _) = prepare_funding_exit(false, 1, None);
+    System::set_block_number(2);
+    let root = fixture_storage_root();
+    set_fee_collection_hook(|| set_fail_fee_sink_transfer(true));
+    let mut meter = WeightMeter::with_limit(Weight::MAX);
+    assert_eq!(
+      Actors::service_canonical_round_head(&mut meter, 2),
+      Err(crate::ServiceRoundError::FeeCollection)
+    );
+    set_fail_fee_sink_transfer(false);
+    assert_eq!(fixture_storage_root(), root);
+    assert!(Actors::pending_signal(id));
+    run_canonical_block_at(3, Weight::MAX);
+    assert_eq!(
+      Actors::actor_declarative_lifecycle(id)
+        .unwrap()
+        .closing_intent,
+      Some(DeclarativeTerminalReason::FundingThresholdCrossed)
+    );
+  });
+}
+
 fn check_open_cycle_sampling(low_at: u64) {
   new_test_ext().execute_with(|| {
     System::set_block_number(1);

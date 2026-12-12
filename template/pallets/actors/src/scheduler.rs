@@ -157,6 +157,7 @@ pub(crate) struct PublishedStepCommit<T: Config> {
   pub(crate) effect_execution: super::TaskEffectExecution,
   pub(crate) actual_effect_weight: Weight,
   pub(crate) control_outcome: StepControlOutcome,
+  settled_fee: Option<crate::StepFeeBreakdown<T::Balance>>,
   pub(crate) placement: StepControlPlacement,
   pub(crate) parked_balance_reserved: bool,
   pub(crate) parked_balance_completion: bool,
@@ -291,6 +292,7 @@ pub(crate) struct AdmittedServiceTurn {
   pub(crate) kind: ServiceResidenceKind,
   pub(crate) cycle_limit_nonce: Option<u64>,
   pub(crate) failure_intent_admitted: bool,
+  pub(crate) sample_funding: bool,
 }
 
 #[cfg(any(test, feature = "runtime-benchmarks"))]
@@ -300,6 +302,7 @@ impl From<ServiceResidenceKind> for AdmittedServiceTurn {
       kind,
       cycle_limit_nonce: None,
       failure_intent_admitted: false,
+      sample_funding: false,
     }
   }
 }
@@ -308,6 +311,23 @@ pub(crate) struct StepCommitEvidence {
   pub(crate) actual_control_weight: Weight,
   pub(crate) actual_effect_weight: Weight,
   pub(crate) attempt: Option<ActorAttemptEvidence>,
+}
+
+impl StepCommitEvidence {
+  pub(crate) fn boundary_control(&self, sample: Weight, with_intent: Weight) -> Weight {
+    match self.attempt.as_ref() {
+      Some(attempt) if attempt.published_intent => with_intent,
+      Some(attempt)
+        if matches!(
+          attempt.status,
+          AttemptDisposition::Completed | AttemptDisposition::Failed
+        ) =>
+      {
+        sample
+      }
+      _ => Weight::zero(),
+    }
+  }
 }
 
 pub(crate) struct ActorAttemptEvidence {
@@ -1154,14 +1174,15 @@ impl<T: Config> Pallet<T> {
       state.hot.clone(),
     )
     .map_err(|_| AttemptTransactionError::Invariant)?;
-    if turn.cycle_limit_nonce.is_none() && safety.is_none() {
+    if !turn.sample_funding && turn.cycle_limit_nonce.is_none() && safety.is_none() {
       return Self::place_idle_service_after_cycle(actor, state, now);
     }
     // A failed Cycle still commits its nonce and summary. Its safety reason takes
     // precedence over a simultaneous target, but both use one retained cleanup slot.
-    let sidecar = ActorDeclarativeLifecycles::<T>::get(actor.actor_id)
+    let mut sidecar = ActorDeclarativeLifecycles::<T>::get(actor.actor_id)
       .ok_or(AttemptTransactionError::Invariant)?;
-    if state.hot.cycle_state != CycleState::Idle
+    if turn.sample_funding != sidecar.policy.funding_threshold.is_some()
+      || state.hot.cycle_state != CycleState::Idle
       || state.run_state.is_some()
       || state.hot.pending_signal
       || !sidecar.cycle_fee_reservation.is_zero()
@@ -1172,14 +1193,35 @@ impl<T: Config> Pallet<T> {
     {
       return Err(AttemptTransactionError::Invariant);
     }
-    let DeclarativeBoundaryDecision::EnterClosing(reason) =
-      reduce_declarative_boundary(DeclarativeBoundaryInput {
-        independent_safety_terminal: safety,
-        cycle_limit_reached: turn.cycle_limit_nonce.is_some(),
-        ..Default::default()
-      })
-    else {
-      return Err(AttemptTransactionError::Invariant);
+    let funding_threshold_crossed = if turn.sample_funding {
+      let balance = T::AssetOps::balance(
+        &state.identity.sovereign_account,
+        T::FeeNativeAssetId::get(),
+      );
+      let crossed = sidecar
+        .sample_funding_threshold_inter_cycle(balance, T::MinUserBalance::get())
+        .map_err(|_| AttemptTransactionError::Invariant)?;
+      ActorDeclarativeLifecycles::<T>::insert(actor.actor_id, sidecar);
+      crossed
+    } else {
+      false
+    };
+    let decision = reduce_declarative_boundary(DeclarativeBoundaryInput {
+      independent_safety_terminal: safety,
+      cycle_limit_reached: turn.cycle_limit_nonce.is_some(),
+      funding_threshold_crossed,
+      // This is a settled exit, not an unpaid Opening.
+      opening_cycle_affordable: true,
+      ..Default::default()
+    });
+    let reason = match decision {
+      DeclarativeBoundaryDecision::EnterClosing(reason) => reason,
+      DeclarativeBoundaryDecision::AdmitOpening => {
+        return Self::place_idle_service_after_cycle(actor, state, now);
+      }
+      DeclarativeBoundaryDecision::ParkPreOpening => {
+        return Err(AttemptTransactionError::Invariant);
+      }
     };
     Self::enter_declarative_closing(actor.actor_id, reason)?;
     Self::advance_service_head(actor, now).map_err(|_| AttemptTransactionError::Invariant)?;
@@ -2204,6 +2246,7 @@ impl<T: Config> Pallet<T> {
       actual_effect_weight,
       control_outcome,
       placement,
+      settled_fee: None,
       parked_balance_reserved,
       parked_balance_completion,
       behavior,
@@ -2418,6 +2461,35 @@ impl<T: Config> Pallet<T> {
           AttemptDisposition::Failed => StepControlOutcome::Failed,
           _ => return Err(AttemptTransactionError::Invariant),
         };
+        // A funding-monitored exit must observe the ledger after the actual Action
+        // collector (including its callbacks), never a predicted debit. Other paths keep
+        // their ordinary late collection. Both are within the same attempt transaction.
+        let settled_fee = if turn.sample_funding
+          && matches!(
+            disposition,
+            AttemptDisposition::Completed | AttemptDisposition::Failed
+          ) {
+          let fee = Self::resolved_action_fee(&execution_instance, &step, actual_effect_weight)?;
+          if !fee.total_fee.is_zero() {
+            // Opening may already have rearmed a Cadenced detector. Compare the exact
+            // pre-collector publication, not the pre-Opening Hot state.
+            let before = Self::load_service_actor_semantic_state(actor, kind)
+              .map_err(|_| AttemptTransactionError::Invariant)?;
+            if before.identity != semantic.identity || before.admission != semantic.admission {
+              return Err(AttemptTransactionError::Invariant);
+            }
+            Self::collect_user_step_fee(&execution_instance.sovereign_account, fee.total_fee)?;
+            if Self::load_service_actor_semantic_state(actor, kind)
+              .map_err(|_| AttemptTransactionError::Invariant)?
+              != before
+            {
+              return Err(AttemptTransactionError::Invariant);
+            }
+          }
+          Some(fee)
+        } else {
+          None
+        };
         let mut parked_balance_completion = false;
         let placement = match next_residence {
           NextResidence::Publish { state, .. } => {
@@ -2426,8 +2498,9 @@ impl<T: Config> Pallet<T> {
               && state.run_state.is_none();
             if idle {
               parked_balance_completion = state.contract.parked_balance_activation.is_some();
-              attempt.published_intent = turn.cycle_limit_nonce.is_some();
-              Self::publish_idle_cycle_completion(actor, turn, &state, now)?
+              let placement = Self::publish_idle_cycle_completion(actor, turn, &state, now)?;
+              attempt.published_intent = placement == StepControlPlacement::Queue;
+              placement
             } else {
               Self::try_store_service_control_state(
                 actor,
@@ -2488,6 +2561,7 @@ impl<T: Config> Pallet<T> {
             actual_effect_weight,
             control_outcome,
             placement,
+            settled_fee,
             parked_balance_reserved,
             parked_balance_completion,
             behavior,
@@ -2511,7 +2585,23 @@ impl<T: Config> Pallet<T> {
     })
   }
 
-  /// Resolve, collect and authenticate only after the same attempt's residence publication.
+  fn resolved_action_fee(
+    instance: &ActiveActorViewOf<T>,
+    step: &StepOf<T>,
+    actual_effect_weight: Weight,
+  ) -> Result<crate::StepFeeBreakdown<T::Balance>, AttemptTransactionError> {
+    Self::maximum_current_action_fee(
+      instance.actor_class.actor_type(),
+      step,
+      ActorStepResourceEnvelope {
+        control: Weight::zero(),
+        effect: actual_effect_weight,
+      },
+    )
+    .map_err(|_| AttemptTransactionError::Invariant)
+  }
+
+  /// Complete outstanding collection and authenticate the published attempt.
   /// The caller owns the transaction and retains performed effect Weight on every late refusal.
   pub(crate) fn finish_effectful_step_commit(
     actor_id: ActorId,
@@ -2536,16 +2626,13 @@ impl<T: Config> Pallet<T> {
       behavior,
       attempt,
       financial_recovery,
+      settled_fee,
     } = commit;
-    let actual_fee = Self::maximum_current_action_fee(
-      execution_instance.actor_class.actor_type(),
-      &step,
-      ActorStepResourceEnvelope {
-        control: Weight::zero(),
-        effect: actual_effect_weight,
-      },
-    )
-    .map_err(|_| AttemptTransactionError::Invariant)?;
+    let needs_collection = settled_fee.is_none();
+    let actual_fee = match settled_fee {
+      Some(fee) => fee,
+      None => Self::resolved_action_fee(&execution_instance, &step, actual_effect_weight)?,
+    };
     let action_fee_collected = execution_instance.actor_class.actor_type() == ActorType::User
       && !actual_fee.total_fee.is_zero();
     let control_execution = StepControlExecution {
@@ -2595,7 +2682,7 @@ impl<T: Config> Pallet<T> {
       })
       .filter(|actual| actual.all_lte(reserved_control_weight))
       .ok_or(AttemptTransactionError::Invariant)?;
-    if action_fee_collected {
+    if needs_collection && action_fee_collected {
       #[cfg(all(feature = "runtime-benchmarks", feature = "std"))]
       let _collection =
         crate::benchmark_observation::enter(crate::benchmark_observation::Phase::Collection);
@@ -2615,8 +2702,8 @@ impl<T: Config> Pallet<T> {
     if let Some(receipt) = financial_recovery {
       Self::deposit_event(Event::FinancialWaitRecovered { receipt });
     }
-    // The Action collector runs after the effect and publication. A new Cycle must still
-    // authenticate at commit; rollback retains performed effect Weight, not its mutations.
+    // Authenticate after both publication and collection. Rollback retains performed
+    // effect Weight, not its mutations.
     #[cfg(all(feature = "runtime-benchmarks", feature = "std"))]
     let _authentication =
       crate::benchmark_observation::enter(crate::benchmark_observation::Phase::Authentication);
