@@ -937,7 +937,7 @@ A User Immutable Actor rejects Contract replacement, pause and resume, activatio
 
 A System Immutable Actor rejects actor-scoped control, cannot author Manual or `RetryLater`, is Actors-fee-exempt, and remains Active until an independently owned terminal rule or upgrade removes it.
 
-Immutability fixes policy and owner control, not runtime Weight, fee conversion, adapter behavior, or host economics. `auto_close_at_cycle_nonce` changes only through complete Mutable Contract replacement and MUST be strictly above the current terminated nonce within `MaxAutoCloseNonceHorizon`.
+Immutability fixes policy and owner control, not runtime Weight, fee conversion, adapter behavior, or host economics. `auto_close_at_cycle_nonce` changes only through complete Mutable Contract replacement and MUST be strictly above the current terminated nonce within `MaxAutoCloseNonceHorizon`. For a replacement that cancels an open Run, both bounds use the nonce terminated by that cancellation. An invalid successor leaves the source unchanged. An identical Contract does not cancel the Run; a terminal substitution installs no successor.
 
 ### 10.2 Terminal precedence
 

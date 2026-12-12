@@ -2123,8 +2123,18 @@ fn replacement_cancellation_keeps_the_old_generation_only_when_the_cycle_is_term
         let fees = fee_collections();
         let payer = sovereign_account(id);
         let custody = native_balance(&payer);
-        let replacement =
+        let mut replacement =
           user_active_contract(timer_schedule(20), None, inert_contract_steps()).unwrap();
+        // A terminal cancellation never installs the proposed successor. The same
+        // reached target must roll back cancellation if installation would proceed.
+        replacement.auto_close_at_cycle_nonce = Some(run.cycle_nonce);
+        if limit != 1 {
+          assert_noop!(
+            Actors::update_contract(RuntimeOrigin::signed(ALICE), id, replacement.clone()),
+            Error::<Test>::InvalidAutoCloseNonce
+          );
+          replacement.auto_close_at_cycle_nonce = None;
+        }
         assert_noop!(
           Actors::update_contract(RuntimeOrigin::signed(BOB), id, replacement.clone()),
           Error::<Test>::NotOwner

@@ -14001,10 +14001,6 @@ pub mod pallet {
           Error::<T>::MintNotAllowedForUserActor
         );
       }
-      if let Some(target_nonce) = contract.auto_close_at_cycle_nonce {
-        Self::ensure_auto_close_target(snapshot.cycle_nonce, target_nonce)?;
-      }
-      Self::build_admission_certificate(&contract).ok_or(Error::<T>::AdmissionBoundOverflow)?;
       // Reject incompatible successors before installation payments or Run cancellation.
       let declarative = T::DeclarativeLifecycleGate::enabled()
         && snapshot.actor_class.actor_type() == ActorType::User
@@ -14019,6 +14015,22 @@ pub mod pallet {
           Error::<T>::DeclarativeLifecycleInvariant
         );
       }
+      // Cancellation terminates the loaded Run, not the last completed identity nonce.
+      // Only a declarative cancellation can substitute Closing for installation here.
+      let validate_successor = || -> DispatchResult {
+        if let Some(target) = contract.auto_close_at_cycle_nonce {
+          let terminated = continuation
+            .as_ref()
+            .map_or(snapshot.cycle_nonce, |run| run.cycle_nonce);
+          Self::ensure_auto_close_target(terminated, target)?;
+        }
+        Ok(())
+      };
+      let may_substitute = declarative && continuation.is_some();
+      if !may_substitute {
+        validate_successor()?;
+      }
+      Self::build_admission_certificate(&contract).ok_or(Error::<T>::AdmissionBoundOverflow)?;
       let schedule_anchor = Self::schedule_anchor_at(contract.window, now);
       let temporal_anchor_tick =
         Self::temporal_anchor_tick(&contract.trigger).map_err(Self::placement_error)?;
@@ -14073,6 +14085,9 @@ pub mod pallet {
             .is_some()
         {
           return Self::record_control_mutation_with_authority(actor_id, now);
+        }
+        if may_substitute {
+          validate_successor()?;
         }
         let legacy_authority = ActorControlLocators::<T>::contains_key(actor_id)
           || ActorUnsignaledControlCells::<T>::contains_key(actor_id);
