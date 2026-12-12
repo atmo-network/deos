@@ -22095,6 +22095,48 @@ fn check_rejected_remark(authored: &AuthoredBlock, signer: &sr25519::Pair) {
         let observations = provider.recorded_estimations();
         assert!(observations.starts_with(&samples));
         assert_eq!(&observations[samples.len()..], &[before]);
+
+        // Do not read the second account through the recorder before admission.
+        let cold = polkadot_sdk::sp_keyring::Sr25519Keyring::Charlie.pair();
+        let account = crate::AccountId::from(cold.public());
+        let key = polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(&account);
+        let recorded = || {
+          recorder
+            .recorded_keys()
+            .into_values()
+            .flat_map(|entries| entries.into_keys().map(|k| k.as_ref().to_vec()))
+            .collect::<BTreeSet<_>>()
+        };
+        let initial = recorded();
+        assert!(!initial.contains(&key));
+        let candidate = actors_integration_tests::signed_extrinsic_in_current_context(
+          &cold,
+          0,
+          RuntimeCall::System(polkadot_sdk::frame_system::Call::remark {
+            remark: (System::block_number(), nonce).encode(),
+          }),
+        );
+        assert_eq!(recorder.estimate_encoded_size(), before);
+        let mut expected = initial;
+        expected.insert(key);
+        for first in [true, false] {
+          let start = recorder.estimate_encoded_size();
+          let samples = provider.recorded_estimations();
+          assert_eq!(
+            apply_shared_candidate(candidate.clone()),
+            Err(InvalidTransaction::Custom(44).into())
+          );
+          let end = recorder.estimate_encoded_size();
+          assert_eq!(recorded(), expected);
+          assert_eq!(end > start, first);
+          assert!(end >= start);
+          let observations = provider.recorded_estimations();
+          assert!(observations.starts_with(&samples));
+          assert_eq!(&observations[samples.len()..], &[start]);
+          assert_eq!(snapshot(), prior);
+          println!("Rejected cold signer: first={first} start={start} end={end}");
+        }
+        assert_eq!(System::account_nonce(account), 0);
       }
     });
     // Root calculation must not change the observed recorder.
