@@ -5583,7 +5583,17 @@ Thus the tested floor for Actor finalization across rotations differs from the r
 
 **Signed demand with a busy Service ring.** In [native Executive replay](../../template/runtime/src/tests/production_block_replay.rs), `full_executive_signed_shared_frontier_preserves_busy_drain_floor` starts block 2 with 128 prepared Manual System Actors. Prepass executes 76 Transfers. Executive admits 510 signed remarks; the next candidate fits FRAME but exceeds the remaining 7,457 B of Shared Economic proof and returns `Custom(44)`. The rejected attempt rolls back. The measured pre-idle FRAME ledger leaves 7,485,970 B. Allowing the full XCMP declaration leaves 7,376,689 B, not an additional economic credit.
 
-Drain charges 1,186,541,000 ps and 15,750 B of Control against 90,762 B of remaining Control proof, with zero additional effect charge or Step. The authored block replays natively. This distinguishes finalization from additional progress; it does not identify which bound stopped the next Actor. These counts describe the selected fixture, not a universal floor, physical measurements, a signed history for the prepared Actor population or production Wasm evidence.
+Drain charges 1,186,541,000 ps and 15,750 B of Control against 90,762 B of remaining Control proof, with zero additional effect charge or Step. The authored block replays natively. This distinguishes finalization from additional progress; the matched comparison below isolates a binding limit. These counts describe the selected fixture, not a universal floor, physical measurements, a signed history for the prepared Actor population or production Wasm evidence.
+
+**Matched demand.** `full_executive_matched_demand_isolates_busy_drain_control` clones one Router-funded parent for all three native block-2 replays. The 128 Manual System Actors retain the same 76-Transfer FIFO prefix and eligible next head. After housekeeping and inspection, Control has 107,563,821,388 ps and 75,012 B left. The stored Step plus maximum admission/retirement suffix alone requires 6,552,740,000 ps and 88,912 B. The 13,900 B proof deficit suffices to deny progress without counting any supplementary admission costs. The 1,463,533,000 ps / 6,196 B effect fits Shared Economic in every case.
+
+| Demand | Signed calls | Shared proof left (B) | Pre-idle FRAME proof less full XCMP (B) |
+| --- | ---: | ---: | ---: |
+| Actor-only | 0 | 4,527,523 | 7,436,789 |
+| Remarks to shared refusal | 510 | 7,457 | 7,376,689 |
+| Router swaps to User base-turn frontier | 80 | 2,064,387 | 7,418,066 |
+
+The Router case stops at its base-turn boundary, not the first shared rejection. Neither additional FRAME room nor unused effect capacity expands frozen Control. The result concerns declared admission for this parent, not physical proof consumption or all workloads.
 
 The current `scheduler_on_initialize_cutoff` benchmark constructs a zero-reservation state, reads fixture `ActorReadyTail` and writes legacy `PrepassExecutionCutoff`; it does not invoke `actor_prepass` or `execute_mandatory_prepass`. Actual entry checks `PrepassContext`, duplicate state, the host budget/frozen minima and scheduler time, then coordinates independent children and phase publication. The reference context reads Timestamp and ValidationData existence. This is a source-coverage defect, not proof of numerical undercoverage or a measured CPU saving. No legacy fixture observation qualifies a new optional-entry check.
 

@@ -4132,8 +4132,12 @@ fn prepare_w8_fixture(wasm: &[u8], tombstone_prefix: u32) -> PreparedW8Fixture {
 }
 
 fn prepare_w9_fixture(wasm: &[u8]) -> PreparedActorFixture {
-  let mut fixture = prepare_w7_fixture(wasm, false).actors;
+  let fixture = prepare_w7_fixture(wasm, false).actors;
   assert_eq!(fixture.actor_ids.len() as u32, W9_DUE_ACTORS);
+  with_router_demand(wasm, fixture)
+}
+
+fn with_router_demand(wasm: &[u8], mut fixture: PreparedActorFixture) -> PreparedActorFixture {
   let mut ext = TestExternalities::new_with_code_and_state(
     wasm,
     fixture.storage.clone(),
@@ -21666,6 +21670,92 @@ fn full_executive_governance_expiry_competes_with_actor_and_user_demand() {
       parent = authored.block.header;
       fixture.storage = authored.post_state;
     }
+  }
+}
+
+#[test]
+fn full_executive_matched_demand_isolates_busy_drain_control() {
+  use pallet_deos_actors::WeightInfo as _;
+  type W = <Runtime as pallet_deos_actors::Config>::WeightInfo;
+  let fixture = with_router_demand(
+    &[],
+    prepare_actor_fixture(&[], PREPARED_W1_ACTORS, WorkloadSchedule::ManualOnly),
+  );
+  let limits = BlockResourceBudgetValue::get().limits();
+  let mut baseline = None;
+  for demand in [
+    UserDemand::ActorOnly,
+    UserDemand::ContinuousShared,
+    UserDemand::RefTimeHeavy,
+  ] {
+    let authored = author_complete_block(
+      fixture.storage.clone(),
+      &[],
+      2,
+      demand,
+      &fixture.signer,
+      &fixture.actor_profiles,
+    );
+    let m = &authored.metrics;
+    assert_successful_transfer_outcomes(m);
+    assert_complete_block_replays_natively(&authored, &[]);
+    assert_eq!(m.user_calls == 0, demand == UserDemand::ActorOnly);
+    assert!(m.prepass_steps > 0 && m.prepass_steps < PREPARED_W1_ACTORS);
+    assert_eq!(m.actor_steps, m.prepass_steps);
+    assert_eq!(m.actor_effect, m.prepass_actor_effect);
+    let prefix = (
+      m.progressed_steps.clone(),
+      m.prepass_actor_control,
+      m.prepass_actor_effect,
+    );
+    assert_eq!(baseline.get_or_insert_with(|| prefix.clone()), &prefix);
+    let control = limits
+      .actor_control()
+      .checked_sub(&m.actor_control)
+      .unwrap();
+    let shared = limits
+      .shared_economic()
+      .checked_sub(&m.actor_effect)
+      .unwrap()
+      .checked_sub(&m.user_dispatch)
+      .unwrap();
+    let frame = m
+      .pre_idle_remaining
+      .checked_sub(&crate::XcmpQueue::on_idle_weight())
+      .unwrap();
+    let drain = m
+      .actor_control
+      .checked_sub(&m.prepass_actor_control)
+      .unwrap();
+    let inspection = W::service_round_begin_populated()
+      + W::service_round_probe_eligible()
+      + W::scheduler_actor_state_probe();
+    assert_eq!(
+      drain,
+      W::scheduler_on_idle_base() + W::block_resource_finalize() + inspection
+    );
+    let mut ext = TestExternalities::new_with_code_and_state(
+      &[],
+      authored.post_state.clone(),
+      crate::VERSION.state_version(),
+    );
+    ext.execute_with(|| {
+      let head = Actors::service_header().cursor.unwrap().actor_id;
+      assert_eq!(head, fixture.actor_ids[m.actor_steps as usize]);
+      assert!(Actors::service_nodes(head).unwrap().eligible_from <= 2);
+      let step = pallet_deos_actors::ActorContractHeads::<Runtime>::get(head)
+        .unwrap().first_step_resources.unwrap();
+      let suffix = W::service_round_admit_eligible()
+        .max(W::service_member_retire_interior())
+        .max(W::service_member_retire_pair_cursor())
+        .max(W::service_member_retire_singleton());
+      let required = step.control + suffix;
+      assert!(required.ref_time() <= control.ref_time());
+      assert!(required.proof_size() > control.proof_size());
+      assert!((drain + required + step.effect).all_lte(frame));
+      assert!(step.effect.all_lte(shared));
+      println!("Matched {:?}: calls={} steps={} control={control:?} required={required:?} effect={:?} shared={shared:?} frame={frame:?}", demand.label(), m.user_calls, m.actor_steps, step.effect);
+    });
   }
 }
 
