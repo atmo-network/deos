@@ -10930,6 +10930,9 @@ fn full_hash_windows_survive_sealed_native_pruning_and_horizon() {
         if number == start + 1 {
           assert_previous_system_buffers_replaced(&authored, &preset);
         }
+        if number == start + 15 {
+          check_full_window_prefix(&authored, &parent);
+        }
         let input = authored
           .inherent_data
           .get_data::<ParachainInherentData>(&INHERENT_IDENTIFIER)
@@ -22385,6 +22388,81 @@ fn check_alternating_signers(authored: &AuthoredBlock, split: usize) {
 }
 
 #[cfg(not(feature = "runtime-benchmarks"))]
+fn hash_window_ceiling(count: u32) -> usize {
+  let leaves = count as usize + 1;
+  // Only the subtree root can also encode part of the 32-byte namespace.
+  64 * 599 + 32 + leaves * 49 + (leaves - 1) * (18 + 2 * 33)
+}
+
+// Disposable replay: do not feed a diagnostic full-map read into authoring or import.
+#[cfg(not(feature = "runtime-benchmarks"))]
+fn check_full_window_prefix(authored: &AuthoredBlock, parent: &Header) {
+  let height = *parent.number();
+  let count = <Runtime as polkadot_sdk::frame_system::Config>::BlockHashCount::get();
+  assert!(height > count);
+  assert_eq!(authored.block.extrinsics.len(), 3);
+  let mut ext = TestExternalities::new_with_code_and_state(
+    &[],
+    authored.pre_state.clone(),
+    crate::VERSION.state_version(),
+  );
+  assert_eq!(ext.backend.root(), parent.state_root());
+  ext.execute_with(assert_canonical_system_hash_window);
+  let recorder = Recorder::<polkadot_sdk::sp_core::Blake2Hasher>::default();
+  ext.register_extension(ProofSizeExt::new(recorder.clone()));
+  ext.execute_with_recorder(recorder.clone(), || {
+    Executive::initialize_block(&authored.block.header);
+    for xt in &authored.block.extrinsics {
+      Executive::apply_extrinsic(xt.clone()).unwrap().unwrap();
+    }
+    let frame = System::block_weight().total();
+    assert_eq!(
+      crate::configs::RuntimeBlockWeights::get()
+        .max_block
+        .checked_sub(&frame),
+      Some(authored.metrics.pre_idle_remaining)
+    );
+    let before = recorder.estimate_encoded_size();
+    let margin = frame
+      .proof_size()
+      .checked_sub(u64::from(System::block_size()) + before as u64)
+      .unwrap();
+    // Only one of the two oldest heights is selectable by a long mortal era.
+    // Probe eligible keys oldest first, then the excluded key as a separate control.
+    let oldest = height - count;
+    let excluded = oldest | 1;
+    let mut crossing = None;
+    for (index, n) in std::iter::once(0)
+      .chain((oldest..height).filter(|&n| n != excluded))
+      .enumerate()
+    {
+      let _ = System::block_hash(n);
+      let growth = recorder.estimate_encoded_size().checked_sub(before).unwrap();
+      if growth as u64 > margin && crossing.is_none() {
+        crossing = Some((index + 1, n, growth));
+      }
+    }
+    let eligible = recorder.estimate_encoded_size().checked_sub(before).unwrap();
+    assert_eq!(crossing.is_some(), eligible as u64 > margin);
+    let _ = System::block_hash(excluded);
+    let extra = recorder
+      .estimate_encoded_size()
+      .checked_sub(before)
+      .unwrap();
+    let ceiling = hash_window_ceiling(count);
+    assert!(extra > 0 && extra <= ceiling);
+    assert!(eligible <= extra);
+    println!(
+      "Window prefix: height={height} root={:?} margin={margin} eligible={eligible} crossing={crossing:?} extra={extra} ceiling={ceiling}",
+      parent.state_root()
+    );
+    // The full-window bound alone cannot certify this prefix. A map scan
+    // is not a sequence of admitted calls and never establishes a top-up.
+    assert!(margin < ceiling as u64);
+  });
+}
+
+#[cfg(not(feature = "runtime-benchmarks"))]
 #[test]
 fn mortal_checkpoint_domain_full_window_recorder_ceiling() {
   use polkadot_sdk::{
@@ -22394,8 +22472,7 @@ fn mortal_checkpoint_domain_full_window_recorder_ceiling() {
   };
   let count = <Runtime as polkadot_sdk::frame_system::Config>::BlockHashCount::get();
   let leaves = count as usize + 1;
-  // Only the subtree root can also encode part of the 32-byte namespace.
-  let ceiling = 64 * 599 + 32 + leaves * 49 + (leaves - 1) * (18 + 2 * 33);
+  let ceiling = hash_window_ceiling(count);
   for parent in [count + 1, 65_536, u32::MAX - 1] {
     let mut ext = TestExternalities::new_with_code_and_state(
       &[],

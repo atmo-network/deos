@@ -5696,6 +5696,15 @@ At most 64 shared branch ancestors consume prefix nibbles. Allow 599 B each (2 h
 
 **Full-window control.** `mortal_checkpoint_domain_full_window_recorder_ceiling` commits prepared development states at parent heights 4,097, 65,536 and 4,294,967,294. Reading all 4,097 entries yielded 376,127 / 376,489 / 376,545 B respectively. Each estimate equals the sum of SCALE-framed proof nodes. Every value authenticated from that proof alone, and reverse-order existence checks added nothing. The existing namespace guard checks exact key membership and value width before recording. These are isolated reads with opaque fixture hashes, not historical chain reconstructions or a measurement of concurrent signed traffic.
 
+**Same-parent coverage counterexample.** `check_full_window_prefix` replays the three authored inherents on a disposable recorder against each final canary parent in `full_hash_windows_survive_sealed_native_pruning_and_horizon`. The two-axis FRAME remainder matches the author's pre-idle value. Reading genesis then eligible original checkpoints oldest first exceeds the initial proof coverage in both presets. The excluded odd height is read last as a separate control. Figures agree across development and local testnet despite distinct roots.
+
+| Parent height | Initial coverage (B) | First crossing: read count / cumulative B | Eligible growth (B) | Whole window (B) |
+| --- | ---: | ---: | ---: | ---: |
+| 4,097 | 71,022 | 181 / 71,208 | 375,431 | 375,476 |
+| 2,552,520,737 | 71,016 | 179 / 71,522 | 375,557 | 375,603 |
+
+Both whole-window observations fit the conditional ceiling but even the eligible subset exceeds coverage. These are ordered diagnostic reads, not signed transaction counts, worst-case ordering, observed SDK top-ups or Drain failure. The replay does not rerun author-side inherent creation. The scan never feeds the original author or sealed import.
+
 **Mortal checkpoints.** `check_mortal_birth_checkpoints` replays the block-5 mandatory prefix after authoring blocks 2–4, with zero and 512 Governance expiries. A detached signer initializes the same header. Six period-eight remarks use birth heights 0, 1, 2, 3, 4 and 1, without inserting any artificial hashes. Both arms recorded gaps of 292, 47, 47, 46, 0 and 0 B. The first gap includes first-signature work, not just mortality. Initialization writes the parent hash (4) into the overlay; the last call reuses the already recorded hash (1).
 
 FRAME proof growth net of block length matched the provider increments (494, 83, 83, 154, 0 and 0 B) independently at each call. The cumulative 432 B gap reduced coverage to 2,842,350 and 4,138,001 B respectively. This is native prefix evidence, not a per-key bound, a full retention-window measurement or a claim that the gap was charged separately.
