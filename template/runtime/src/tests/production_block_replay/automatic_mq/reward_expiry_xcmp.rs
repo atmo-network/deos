@@ -303,7 +303,22 @@ fn mixed_reward_expiry_with_cold_and_ready_tail_xcmp_in_one_context() {
         cumulus_primitives_core::InboundHrmpMessage,
       };
       let filler = sized_message(77, max_body - first.len() - second.len() - 32).msg;
+      // Stage ordinary traffic while suspended, without invoking signed XCM send.
+      let outbound = VersionedXcm::from(Xcm::<()>(vec![SetTopic([78; 32])]));
+      let expected_page = (XcmpMessageFormat::ConcatenatedVersionedXcm, &outbound).encode();
       let state = TestExternalities::new(block.pre_state.clone()).execute_with(|| {
+        let snapshot = parachain_system::RelevantMessagingState::<Runtime>::get();
+        crate::ParachainSystem::open_outbound_hrmp_channel_for_benchmarks_or_tests(para_id(WARM));
+        assert_eq!(
+          <crate::XcmpQueue as polkadot_sdk::staging_xcm::latest::SendXcm>::deliver((
+            para_id(WARM),
+            outbound.clone()
+          ))
+          .unwrap(),
+          blake2_256(&outbound.encode())
+        );
+        parachain_system::RelevantMessagingState::<Runtime>::set(snapshot);
+        System::reset_events();
         assert_ok!(crate::XcmpQueue::update_resume_threshold(
           RuntimeOrigin::root(),
           1
@@ -322,6 +337,7 @@ fn mixed_reward_expiry_with_cold_and_ready_tail_xcmp_in_one_context() {
       });
       let mut callback_parent = parent.clone();
       callback_parent.set_state_root(*parent_header_for(state.clone(), &[], due - 1).state_root());
+      let mut callback_queues = RelayQueues::default();
       let data = context_with_hrmp_packets(
         &callback_parent,
         (due, due + 1),
@@ -336,7 +352,7 @@ fn mixed_reward_expiry_with_cold_and_ready_tail_xcmp_in_one_context() {
           ),
           (WARM, opaque_hrmp_packet(due + 1, [warm_body.as_slice()])),
         ],
-        &mut RelayQueues::default(),
+        &mut callback_queues,
         peers,
       );
       let callback = author(state, &callback_parent, due, data);
@@ -365,6 +381,60 @@ fn mixed_reward_expiry_with_cold_and_ready_tail_xcmp_in_one_context() {
         &originals,
         "xcmp-threshold",
       );
+
+      // No more arrivals. The first low-water transition must emit Resume;
+      // only an ordinary page proves that the opposite direction was released.
+      let mut previous = callback;
+      let mut suspended = true;
+      let mut sent = 0;
+      for number in due + 1..=due + 4 {
+        let parent = &previous.block.header;
+        let data = context_with_hrmp_packets(
+          parent,
+          (number, number + 1),
+          vec![],
+          vec![],
+          &mut callback_queues,
+          peers,
+        );
+        let next = author(previous.post_state, parent, number, data);
+        check_room(&next);
+        TestExternalities::new(next.post_state.clone()).execute_with(|| {
+          let fp = crate::MessageQueue::footprint(sibling(WARM));
+          let paused = InboundXcmpSuspended::<Runtime>::get().contains(&para_id(WARM));
+          assert_eq!(paused, fp.ready_pages > 1);
+          assert!(!paused || suspended);
+          let outgoing = parachain_system::HrmpOutboundMessages::<Runtime>::get();
+          assert!(outgoing.len() <= 1);
+          let resumed = suspended && !paused;
+          if resumed {
+            assert_eq!(outgoing.len(), 1);
+            assert_eq!(
+              outgoing[0].data,
+              (XcmpMessageFormat::Signals, ChannelSignal::Resume).encode()
+            );
+          } else if let Some(page) = outgoing.first() {
+            assert_eq!(page.data, expected_page);
+            sent += 1;
+          }
+          if let Some(page) = outgoing.first() {
+            assert_eq!(page.recipient, para_id(WARM));
+          }
+          println!(
+            "XCMP_RECOVERY block={number} ready={} resumed={resumed} sent={sent}",
+            fp.ready_pages
+          );
+          suspended = paused;
+          if number == due + 4 {
+            assert_custody(WARM, &[]);
+            assert!(outgoing.is_empty());
+          }
+        });
+        assert_import_from_serialized_witness(&next, parent, &[], "xcmp-recovery");
+        previous = next;
+      }
+      assert!(!suspended);
+      assert_eq!(sent, 1);
 
       // The same horizontal packets on the stock parent must not be mistaken for
       // delivery just because the transport heads and the block both advance.
