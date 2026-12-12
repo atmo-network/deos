@@ -10932,6 +10932,7 @@ fn full_hash_windows_survive_sealed_native_pruning_and_horizon() {
         }
         if number == start + 15 {
           check_full_window_prefix(&authored, &parent);
+          check_window_mortal_demand(&authored, &signer, nonce);
         }
         let input = authored
           .inherent_data
@@ -22394,6 +22395,101 @@ fn hash_window_ceiling(count: u32) -> usize {
   64 * 599 + 32 + leaves * 49 + (leaves - 1) * (18 + 2 * 33)
 }
 
+#[cfg(not(feature = "runtime-benchmarks"))]
+fn window_births(height: u32, count: u32) -> impl Iterator<Item = u32> {
+  let oldest = height - count;
+  std::iter::once(0).chain((oldest..height).filter(move |&n| n != (oldest | 1)))
+}
+
+#[cfg(not(feature = "runtime-benchmarks"))]
+fn check_window_mortal_demand(authored: &AuthoredBlock, signer: &sr25519::Pair, nonce: u32) {
+  use polkadot_sdk::sp_runtime::generic::Era;
+  let number = *authored.block.header.number();
+  let count = <Runtime as polkadot_sdk::frame_system::Config>::BlockHashCount::get();
+  let fresh = || {
+    TestExternalities::new_with_code_and_state(
+      &[],
+      authored.pre_state.clone(),
+      crate::VERSION.state_version(),
+    )
+  };
+  // No diagnostic scan or signing reads in the recorded execution.
+  let calls = fresh().execute_with(|| {
+    Executive::initialize_block(&authored.block.header);
+    window_births(number - 1, count)
+      .take(200)
+      .enumerate()
+      .map(|(i, birth)| {
+        let era = if birth == 0 {
+          Era::Immortal
+        } else {
+          let period = if number - birth >= count { 8192 } else { 4096 };
+          Era::mortal(period, birth.into())
+        };
+        assert_eq!(era.birth(number.into()), u64::from(birth));
+        actors_integration_tests::signed_extrinsic_with_era(
+          signer,
+          nonce + i as u32,
+          RuntimeCall::System(polkadot_sdk::frame_system::Call::remark {
+            remark: birth.encode(),
+          }),
+          era,
+        )
+      })
+      .collect::<Vec<_>>()
+  });
+  assert_eq!(calls.len(), 200);
+  let mut ext = fresh();
+  let recorder = Recorder::<polkadot_sdk::sp_core::Blake2Hasher>::default();
+  let provider = RecordingProofSizeProvider::new(recorder.clone());
+  ext.register_extension(ProofSizeExt::new(provider.clone()));
+  ext.execute_with_recorder(recorder, || {
+    Executive::initialize_block(&authored.block.header);
+    for xt in &authored.block.extrinsics {
+      Executive::apply_extrinsic(xt.clone()).unwrap().unwrap();
+    }
+    let initial = System::block_weight().total();
+    let mut first = None;
+    let mut total = 0;
+    for (i, xt) in calls.into_iter().enumerate() {
+      let index = provider.recorded_estimations().len();
+      let before = System::block_weight().total().proof_size();
+      let length = u64::from(System::block_size());
+      let bytes = xt.encoded_size() as u64;
+      Executive::apply_extrinsic(xt).unwrap().unwrap();
+      let samples = provider.recorded_estimations();
+      let [start, end] = samples[index..] else {
+        panic!("one signed provider pair expected")
+      };
+      let growth = end.checked_sub(start).unwrap() as u64;
+      let topup = (start as u64 + length).saturating_sub(before);
+      let after = System::block_weight().total().proof_size();
+      assert_eq!(after, before + bytes + growth + topup);
+      if topup > 0 {
+        first.get_or_insert(i + 1);
+      }
+      total += topup;
+    }
+    let charged = System::block_weight()
+      .total()
+      .checked_sub(&initial)
+      .unwrap();
+    let state = Actors::block_resource_state().unwrap();
+    assert_eq!(state.outstanding_reservations(), 0);
+    let mut metrics = authored.metrics.clone();
+    metrics.user_calls = 200;
+    metrics.user_dispatch = state.usage().user_dispatch_used();
+    let room = authored.metrics.pre_idle_remaining;
+    metrics.pre_idle_remaining = room.checked_sub(&charged).unwrap();
+    check_drain_headroom(&metrics, room, charged);
+    println!(
+      "Mortal demand: block={number} first={first:?} topups={total} charged={charged:?} user={:?}",
+      metrics.user_dispatch
+    );
+    assert!(total > 0);
+  });
+}
+
 // Disposable replay: do not feed a diagnostic full-map read into authoring or import.
 #[cfg(not(feature = "runtime-benchmarks"))]
 fn check_full_window_prefix(authored: &AuthoredBlock, parent: &Header) {
@@ -22432,10 +22528,7 @@ fn check_full_window_prefix(authored: &AuthoredBlock, parent: &Header) {
     let oldest = height - count;
     let excluded = oldest | 1;
     let mut crossing = None;
-    for (index, n) in std::iter::once(0)
-      .chain((oldest..height).filter(|&n| n != excluded))
-      .enumerate()
-    {
+    for (index, n) in window_births(height, count).enumerate() {
       let _ = System::block_hash(n);
       let growth = recorder.estimate_encoded_size().checked_sub(before).unwrap();
       if growth as u64 > margin && crossing.is_none() {
