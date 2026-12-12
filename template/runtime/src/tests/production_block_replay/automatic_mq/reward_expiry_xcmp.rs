@@ -337,104 +337,155 @@ fn mixed_reward_expiry_with_cold_and_ready_tail_xcmp_in_one_context() {
       });
       let mut callback_parent = parent.clone();
       callback_parent.set_state_root(*parent_header_for(state.clone(), &[], due - 1).state_root());
-      let mut callback_queues = RelayQueues::default();
-      let data = context_with_hrmp_packets(
-        &callback_parent,
-        (due, due + 1),
-        vec![],
-        vec![
-          (
-            WARM,
-            InboundHrmpMessage {
-              sent_at: due,
-              data: (XcmpMessageFormat::Signals, ChannelSignal::Resume).encode(),
-            },
-          ),
-          (WARM, opaque_hrmp_packet(due + 1, [warm_body.as_slice()])),
-        ],
-        &mut callback_queues,
-        peers,
-      );
-      let callback = author(state, &callback_parent, due, data);
-      check_room(&callback);
-      TestExternalities::new(callback.post_state.clone()).execute_with(|| {
-        assert_eq!(processed(sibling(WARM)), [old_head]);
-        let fp = crate::MessageQueue::footprint(sibling(WARM));
-        assert_eq!((fp.ready_pages, fp.storage.count), (2, 3));
-        assert!(InboundXcmpSuspended::<Runtime>::get().contains(&para_id(WARM)));
-        let outgoing = parachain_system::HrmpOutboundMessages::<Runtime>::get();
-        assert_eq!(outgoing.len(), 1);
-        assert_eq!(outgoing[0].recipient, para_id(WARM));
-        assert_eq!(
-          outgoing[0].data,
-          (XcmpMessageFormat::Signals, ChannelSignal::Suspend).encode()
-        );
-      });
-      let mut originals = keys.clone();
-      originals.push(
-        polkadot_sdk::frame_support::storage::storage_prefix(b"XcmpQueue", b"OutboundXcmpStatus")
-          .to_vec(),
-      );
-      assert_import_from_serialized_witness(
-        &callback,
-        &callback_parent,
-        &originals,
-        "xcmp-threshold",
-      );
-
-      // No more arrivals. The first low-water transition must emit Resume;
-      // only an ordinary page proves that the opposite direction was released.
-      let mut previous = callback;
-      let mut suspended = true;
-      let mut sent = 0;
-      for number in due + 1..=due + 4 {
-        let parent = &previous.block.header;
+      let resume_packet = |sent_at| {
+        (
+          WARM,
+          InboundHrmpMessage {
+            sent_at,
+            data: (XcmpMessageFormat::Signals, ChannelSignal::Resume).encode(),
+          },
+        )
+      };
+      let mut baseline = None;
+      for early in [true, false] {
+        let mut callback_queues = RelayQueues::default();
+        let mut packets = vec![(WARM, opaque_hrmp_packet(due + 1, [warm_body.as_slice()]))];
+        if early {
+          packets.insert(0, resume_packet(due));
+        }
         let data = context_with_hrmp_packets(
-          parent,
-          (number, number + 1),
+          &callback_parent,
+          (due, due + 1),
           vec![],
-          vec![],
+          packets,
           &mut callback_queues,
           peers,
         );
-        let next = author(previous.post_state, parent, number, data);
-        check_room(&next);
-        TestExternalities::new(next.post_state.clone()).execute_with(|| {
+        let callback = author(state.clone(), &callback_parent, due, data);
+        check_room(&callback);
+        TestExternalities::new(callback.post_state.clone()).execute_with(|| {
+          assert_eq!(processed(sibling(WARM)), [old_head]);
           let fp = crate::MessageQueue::footprint(sibling(WARM));
-          let paused = InboundXcmpSuspended::<Runtime>::get().contains(&para_id(WARM));
-          assert_eq!(paused, fp.ready_pages > 1);
-          assert!(!paused || suspended);
+          assert_eq!((fp.ready_pages, fp.storage.count), (2, 3));
+          assert!(InboundXcmpSuspended::<Runtime>::get().contains(&para_id(WARM)));
           let outgoing = parachain_system::HrmpOutboundMessages::<Runtime>::get();
-          assert!(outgoing.len() <= 1);
-          let resumed = suspended && !paused;
-          if resumed {
-            assert_eq!(outgoing.len(), 1);
-            assert_eq!(
-              outgoing[0].data,
-              (XcmpMessageFormat::Signals, ChannelSignal::Resume).encode()
-            );
-          } else if let Some(page) = outgoing.first() {
-            assert_eq!(page.data, expected_page);
-            sent += 1;
-          }
-          if let Some(page) = outgoing.first() {
-            assert_eq!(page.recipient, para_id(WARM));
-          }
-          println!(
-            "XCMP_RECOVERY block={number} ready={} resumed={resumed} sent={sent}",
-            fp.ready_pages
+          assert_eq!(outgoing.len(), 1);
+          assert_eq!(outgoing[0].recipient, para_id(WARM));
+          assert_eq!(
+            outgoing[0].data,
+            (XcmpMessageFormat::Signals, ChannelSignal::Suspend).encode()
           );
-          suspended = paused;
-          if number == due + 4 {
-            assert_custody(WARM, &[]);
-            assert!(outgoing.is_empty());
-          }
         });
-        assert_import_from_serialized_witness(&next, parent, &[], "xcmp-recovery");
-        previous = next;
+        let mut originals = keys.clone();
+        originals.push(
+          polkadot_sdk::frame_support::storage::storage_prefix(b"XcmpQueue", b"OutboundXcmpStatus")
+            .to_vec(),
+        );
+        assert_import_from_serialized_witness(
+          &callback,
+          &callback_parent,
+          &originals,
+          if early {
+            "xcmp-threshold"
+          } else {
+            "xcmp-threshold-held"
+          },
+        );
+
+        // Four quiet successors. The first low-water transition must emit Resume;
+        // only an ordinary page proves that the opposite direction was released.
+        let mut recovery = Vec::new();
+        let mut previous = callback;
+        let mut suspended = true;
+        let mut sent = 0;
+        for number in due + 1..=due + 4 {
+          let parent = &previous.block.header;
+          let data = context_with_hrmp_packets(
+            parent,
+            (number, number + 1),
+            vec![],
+            vec![],
+            &mut callback_queues,
+            peers,
+          );
+          let next = author(previous.post_state, parent, number, data);
+          check_room(&next);
+          TestExternalities::new(next.post_state.clone()).execute_with(|| {
+            let fp = crate::MessageQueue::footprint(sibling(WARM));
+            let paused = InboundXcmpSuspended::<Runtime>::get().contains(&para_id(WARM));
+            assert_eq!(paused, fp.ready_pages > 1);
+            assert!(!paused || suspended);
+            let outgoing = parachain_system::HrmpOutboundMessages::<Runtime>::get();
+            assert!(outgoing.len() <= 1);
+            let resumed = suspended && !paused;
+            if resumed {
+              assert_eq!(outgoing.len(), 1);
+              assert_eq!(
+                outgoing[0].data,
+                (XcmpMessageFormat::Signals, ChannelSignal::Resume).encode()
+              );
+            } else if let Some(page) = outgoing.first() {
+              assert_eq!(page.data, expected_page);
+              sent += 1;
+            }
+            if let Some(page) = outgoing.first() {
+              assert_eq!(page.recipient, para_id(WARM));
+            }
+            println!(
+              "XCMP_RECOVERY early={early} block={number} ready={} resumed={resumed} sent={sent}",
+              fp.ready_pages
+            );
+            recovery.push((fp.ready_pages, fp.storage.count, resumed));
+            suspended = paused;
+            if number == due + 4 {
+              assert_custody(WARM, &[]);
+              assert!(outgoing.is_empty());
+            }
+          });
+          assert_import_from_serialized_witness(
+            &next,
+            parent,
+            &[],
+            if early { "xcmp-recovery" } else { "xcmp-held" },
+          );
+          previous = next;
+        }
+        assert!(!suspended);
+        assert_eq!(sent, u32::from(early));
+        assert_eq!(baseline.get_or_insert_with(|| recovery.clone()), &recovery);
+        if !early {
+          // Withholding Resume must retain the page, not silently discard it.
+          for number in [due + 5, due + 6] {
+            let parent = &previous.block.header;
+            let release = number == due + 5;
+            let packets = release
+              .then(|| resume_packet(number + 1))
+              .into_iter()
+              .collect();
+            let data = context_with_hrmp_packets(
+              parent,
+              (number, number + 1),
+              vec![],
+              packets,
+              &mut callback_queues,
+              peers,
+            );
+            let next = author(previous.post_state, parent, number, data);
+            check_room(&next);
+            TestExternalities::new(next.post_state.clone()).execute_with(|| {
+              assert_custody(WARM, &[]);
+              let outgoing = parachain_system::HrmpOutboundMessages::<Runtime>::get();
+              assert_eq!(outgoing.len(), usize::from(release));
+              if release {
+                assert_eq!(outgoing[0].recipient, para_id(WARM));
+                assert_eq!(outgoing[0].data, expected_page);
+              }
+            });
+            assert_import_from_serialized_witness(&next, parent, &[], "xcmp-late-resume");
+            previous = next;
+          }
+        }
       }
-      assert!(!suspended);
-      assert_eq!(sent, 1);
 
       // The same horizontal packets on the stock parent must not be mistaken for
       // delivery just because the transport heads and the block both advance.
