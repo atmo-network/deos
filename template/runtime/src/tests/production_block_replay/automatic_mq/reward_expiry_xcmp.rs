@@ -293,6 +293,79 @@ fn mixed_reward_expiry_with_cold_and_ready_tail_xcmp_in_one_context() {
       phase::capture(&block, &populated_parent, sibling(WARM), case, true);
       assert_import_from_serialized_witness(&block, &populated_parent, &keys, case);
 
+      // Diagnostic thresholds: a nearly full warm page rolls into a second page.
+      // Resume releases outbound traffic; the callback suspends the opposite direction.
+      use crate::tests::production_block_replay::automatic_mq::channel_snapshot::{
+        context_with_hrmp_packets, opaque_hrmp_packet,
+      };
+      use polkadot_sdk::{
+        cumulus_pallet_xcmp_queue::InboundXcmpSuspended,
+        cumulus_primitives_core::InboundHrmpMessage,
+      };
+      let filler = sized_message(77, max_body - first.len() - second.len() - 32).msg;
+      let state = TestExternalities::new(block.pre_state.clone()).execute_with(|| {
+        assert_ok!(crate::XcmpQueue::update_resume_threshold(
+          RuntimeOrigin::root(),
+          1
+        ));
+        assert_ok!(crate::XcmpQueue::update_suspend_threshold(
+          RuntimeOrigin::root(),
+          2
+        ));
+        crate::MessageQueue::enqueue_message(filler.as_slice().try_into().unwrap(), sibling(WARM));
+        assert_custody(WARM, &[&first, &second, &filler]);
+        assert!(InboundXcmpSuspended::<Runtime>::get().is_empty());
+        parachain_system::ReservedXcmpWeightOverride::<Runtime>::put(
+          X::resume_channel() + bootstrap + tail_access + publication(&warm_body, 1),
+        );
+        current_top_storage()
+      });
+      let mut callback_parent = parent.clone();
+      callback_parent.set_state_root(*parent_header_for(state.clone(), &[], due - 1).state_root());
+      let data = context_with_hrmp_packets(
+        &callback_parent,
+        (due, due + 1),
+        vec![],
+        vec![
+          (
+            WARM,
+            InboundHrmpMessage {
+              sent_at: due,
+              data: (XcmpMessageFormat::Signals, ChannelSignal::Resume).encode(),
+            },
+          ),
+          (WARM, opaque_hrmp_packet(due + 1, [warm_body.as_slice()])),
+        ],
+        &mut RelayQueues::default(),
+        peers,
+      );
+      let callback = author(state, &callback_parent, due, data);
+      check_room(&callback);
+      TestExternalities::new(callback.post_state.clone()).execute_with(|| {
+        assert_eq!(processed(sibling(WARM)), [old_head]);
+        let fp = crate::MessageQueue::footprint(sibling(WARM));
+        assert_eq!((fp.ready_pages, fp.storage.count), (2, 3));
+        assert!(InboundXcmpSuspended::<Runtime>::get().contains(&para_id(WARM)));
+        let outgoing = parachain_system::HrmpOutboundMessages::<Runtime>::get();
+        assert_eq!(outgoing.len(), 1);
+        assert_eq!(outgoing[0].recipient, para_id(WARM));
+        assert_eq!(
+          outgoing[0].data,
+          (XcmpMessageFormat::Signals, ChannelSignal::Suspend).encode()
+        );
+      });
+      let mut originals = keys.clone();
+      originals.push(
+        polkadot_sdk::frame_support::storage::storage_prefix(b"XcmpQueue", b"OutboundXcmpStatus")
+          .to_vec(),
+      );
+      assert_import_from_serialized_witness(
+        &callback,
+        &callback_parent,
+        &originals,
+        "xcmp-threshold",
+      );
+
       // The same horizontal packets on the stock parent must not be mistaken for
       // delivery just because the transport heads and the block both advance.
       let stock_limit = crate::configs::ReservedXcmpWeight::get();

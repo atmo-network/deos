@@ -5641,6 +5641,10 @@ The recorded proof including root construction recovers the original value or ab
 
 The compact block proof grew from 75,877 B at initialization to 75,994 B after context, 76,214 B before finalization and 76,820 B at completion. These are whole-phase totals. Finalization added 23 nodes, including 22 needed for root reconstruction as a group: removing that group prevented reconstruction. Native proof-only import passed for the 2,311 B block. The shared status payload does not eliminate other finalization work.
 
+**Threshold callback.** In `xcmp-threshold` the populated parent instead has one nearly full warm page and diagnostic Resume/Suspend thresholds of 1/2 pages. The allowance covers Resume, one sender bootstrap, ready-tail access and one new-page publication. Initialization processes only the old warm head. The context carries Resume then an opaque payload from that peer. The queue reaches two ready pages with three messages, records inbound suspension and emits exactly one Suspend to the peer at finalization. Signals are exempt from outbound suspension, so that output alone cannot establish outbound recovery.
+
+Native proof-only import of the 2,145 B block passed with 181,908 B compact proof and 513 checked originals (512 Governance windows plus status). This is a whole-block observation with a different parent and packet mix, not the marginal cost of a callback or evidence of live peer receipt.
+
 **Horizontal queue lineage (diagnostic ingress only).** [The mixed XCMP fixture](../../template/runtime/src/tests/production_block_replay/automatic_mq/reward_expiry_xcmp.rs) uses an ingress override of (800,035,444 ps, 116,446 B), not the stock zero-proof allowance. Old MQ service retains (350,000,000,000 ps, 875,000 B). Block 4 processes the old warm head, appends to the rewritten tail, creates a cold sibling page and expires 512 entries. The mixed arm also receives 33 DMP bodies. Both arms use inherents only.
 
 | Arm | Pending after block 4 | Completed in blocks 5 / 6 / 7 | Block 4 housekeeping proof surplus | Block 5 compact proof |

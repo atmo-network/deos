@@ -63,7 +63,7 @@ pub(super) fn context_with_sibling_packets(
   context_with_hrmp_packets(parent, (number, number), downward, packets, queues, peers)
 }
 
-fn opaque_hrmp_packet<'a>(
+pub(super) fn opaque_hrmp_packet<'a>(
   sent_at: u32,
   bodies: impl IntoIterator<Item = &'a [u8]>,
 ) -> InboundHrmpMessage {
@@ -74,7 +74,7 @@ fn opaque_hrmp_packet<'a>(
   InboundHrmpMessage { sent_at, data }
 }
 
-fn context_with_hrmp_packets(
+pub(super) fn context_with_hrmp_packets(
   parent: &Header,
   (number, relay_number): (u32, u32),
   downward: Vec<InboundDownwardMessage>,
