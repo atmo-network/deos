@@ -54,7 +54,6 @@ Use the [native witnesses](template/pallets/actors/src/tests/declarative_lifecyc
 
 ## Simulator Test Validity
 
-- [ ] `TMCTOL/Refusal controls`: In [the suite](simulators/tmctol/tests.js), cases 5.1, 7.2 and 7.3 catch their own failure when an operation unexpectedly succeeds. Prove this with a success substitution, then require the intended rejection outside the catch. Include wrong-error controls and verify the actual winning route for slippage. Preserve IDs and separate the change from documentation consolidation.
 - [ ] `TMCTOL/Scenario claims`: Case 8.2 repeats its own predicate, so no premium observation is required. Case 10.1 compares a PRECISION-scaled share with a threshold formerly described as PPB. Establish independent expected outcomes and the intended unit before correcting either test. Distinguish a sampled floor increase (10.2) from the inversion threshold and finite route runs (10.4) from fee causality. Do not promote historical names to guarantees.
 
 ## Controlled Profile Qualification

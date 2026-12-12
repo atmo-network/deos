@@ -81,6 +81,17 @@ const assert = (condition, message) => {
   }
 };
 
+/** @param {() => unknown} operation @param {string} expected */
+function expectRefusal(operation, expected) {
+  try {
+    operation();
+  } catch (error) {
+    if (error instanceof Error && error.message === expected) return;
+    throw error;
+  }
+  throw new TestFailure(`Expected refusal: ${expected}`);
+}
+
 /**
  * @param {bigint} actual
  * @param {bigint} expected
@@ -790,12 +801,10 @@ runTest("5.1", "Edge Cases", () => {
   const zero_result = minter.calculate_mint(0n);
   assert(zero_result === 0n, "Zero payment returns zero tokens");
   assert(!pool.has_liquidity(), "Pool starts with no liquidity");
-  try {
-    pool.swap_foreign_to_native(100n * PRECISION);
-    assert(false, "Should fail on empty pool");
-  } catch (e) {
-    assert(true, "Empty pool swap rejected");
-  }
+  expectRefusal(
+    () => pool.swap_foreign_to_native(100n * PRECISION),
+    "Cannot calculate price with zero native reserves",
+  );
 });
 
 runTest("5.2", "Full Integration Flow", () => {
@@ -1095,25 +1104,41 @@ runTest("7.2", "Minimum Trade Amount Enforcement", () => {
       min_initial_foreign: 100n * PRECISION,
     },
   });
-  try {
-    system.router.swap_foreign_to_native(5n * PRECISION, 0n);
-    assert(false, "Should reject sub-minimum trade");
-  } catch (e) {
-    assert(true, "Sub-minimum trade rejected");
-  }
+  expectRefusal(
+    () => system.router.swap_foreign_to_native(5n * PRECISION, 0n),
+    `Amount below minimum threshold (${100n * PRECISION} foreign)`,
+  );
 });
 
 runTest("7.3", "Slippage Protection in Router", () => {
-  const system = create_system({});
+  // Isolate route selection from the fee manager's own reserve-changing swap.
+  const system = create_system({ router: { fee_router_ppb: 0n } });
   system.tmc.mint_native(10_000n * PRECISION);
-  const expected_output = system.xyk.get_out_native(100n * PRECISION);
-  const min_acceptable = expected_output + 1n;
-  try {
-    system.router.swap_foreign_to_native(100n * PRECISION, min_acceptable);
-    assert(false, "Should fail slippage check");
-  } catch (e) {
-    assert(true, "Slippage protection works");
-  }
+  const input = 100n * PRECISION;
+  const pool = system.xyk.get_out_native(input);
+  const mint = system.tmc.get_mint_quote(input)?.user ?? 0n;
+  assert(pool > mint && mint > 0n, "XYK must beat a viable TMC quote");
+  expectRefusal(
+    () => system.router.swap_foreign_to_native(input, pool + 1n),
+    "Slippage exceeded",
+  );
+  const accepted = system.router.swap_foreign_to_native(input, pool);
+  assert(
+    accepted.route === "XYK" && accepted.native_out === pool,
+    "The winning route must accept its exact quoted minimum",
+  );
+
+  // With the default fee, selection compares recipient quotes on net input.
+  const charged = create_system({});
+  charged.tmc.mint_native(10_000n * PRECISION);
+  const net = input - (input * charged.router.fee_router_ppb) / PPB;
+  const netPool = charged.xyk.get_out_native(net);
+  const netMint = charged.tmc.get_mint_quote(net)?.user ?? 0n;
+  assert(netPool > netMint && netPool < pool, "Fee reduces the winning XYK quote");
+  expectRefusal(
+    () => charged.router.swap_foreign_to_native(input, netPool + 1n),
+    "Slippage exceeded",
+  );
 });
 
 // Accept either retained buffer or deployed LP; do not infer a future flush.
