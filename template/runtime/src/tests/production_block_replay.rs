@@ -22048,6 +22048,88 @@ fn check_signed_proof_corrections(authored: &AuthoredBlock, split: usize, residu
   });
 }
 
+// Mirror the SDK runtime API host transaction around an excluded extrinsic.
+// Direct native Executive calls do not exercise a node or a Wasm executor.
+fn check_host_rejected_remark(authored: &AuthoredBlock) {
+  use polkadot_sdk::{
+    sp_externalities::{Extensions, TransactionType, set_and_run_with_externalities},
+    sp_state_machine::{Ext, OverlayedChanges, TrieBackendBuilder},
+  };
+  let replay = |attempts: usize| {
+    let source = TestExternalities::new_with_code_and_state(
+      &[],
+      authored.pre_state.clone(),
+      crate::VERSION.state_version(),
+    );
+    let recorder = Recorder::<polkadot_sdk::sp_core::Blake2Hasher>::default();
+    let provider = RecordingProofSizeProvider::new(recorder.clone());
+    let backend = TrieBackendBuilder::wrap(&source.backend)
+      .with_recorder(recorder.clone())
+      .build();
+    let mut overlay = OverlayedChanges::default();
+    let mut extensions = Extensions::default();
+    extensions.register(ProofSizeExt::new(provider.clone()));
+    let candidate = set_and_run_with_externalities(
+      &mut Ext::new(&mut overlay, &backend, Some(&mut extensions)),
+      || {
+        Executive::initialize_block(&authored.block.header);
+        for xt in &authored.block.extrinsics {
+          Executive::apply_extrinsic(xt.clone()).unwrap().unwrap();
+        }
+        actors_integration_tests::signed_extrinsic_in_current_context(
+          &polkadot_sdk::sp_keyring::Sr25519Keyring::Charlie.pair(),
+          0,
+          RuntimeCall::System(polkadot_sdk::frame_system::Call::remark {
+            remark: (System::block_number(), authored.metrics.user_calls).encode(),
+          }),
+        )
+      },
+    );
+    let proof = recorder.to_storage_proof();
+    let keys = recorder.recorded_keys();
+    let before = recorder.estimate_encoded_size();
+    let samples = provider.recorded_estimations();
+    let delta = |changes: &OverlayedChanges<polkadot_sdk::sp_core::Blake2Hasher>| {
+      changes
+        .changes()
+        .map(|(key, entry)| (key.clone(), entry.clone().value().cloned()))
+        .collect::<BTreeMap<_, _>>()
+    };
+    let prior = delta(&overlay);
+    for _ in 0..attempts {
+      overlay.start_transaction();
+      recorder.start_transaction();
+      extensions.start_transaction(TransactionType::Host);
+      let result = set_and_run_with_externalities(
+        &mut Ext::new(&mut overlay, &backend, Some(&mut extensions)),
+        || Executive::apply_extrinsic(candidate.clone()),
+      );
+      assert_eq!(result, Err(InvalidTransaction::Custom(44).into()));
+      let during = recorder.estimate_encoded_size();
+      assert!(during > before);
+      assert_ne!(recorder.recorded_keys(), keys);
+      assert_eq!(&provider.recorded_estimations()[samples.len()..], &[before]);
+      recorder.rollback_transaction().unwrap();
+      overlay.rollback_transaction().unwrap();
+      extensions.rollback_transaction(TransactionType::Host);
+      assert_eq!(overlay.transaction_depth(), 0);
+      assert_eq!(delta(&overlay), prior);
+      assert_eq!(recorder.to_storage_proof(), proof);
+      assert_eq!(recorder.recorded_keys(), keys);
+      assert_eq!(recorder.estimate_encoded_size(), before);
+      assert_eq!(provider.recorded_estimations(), samples);
+      println!("Host refusal: before={before} during={during} restored={before}");
+    }
+    let header = set_and_run_with_externalities(
+      &mut Ext::new(&mut overlay, &backend, Some(&mut extensions)),
+      Executive::finalize_block,
+    );
+    assert_eq!(header, authored.block.header);
+    (recorder.to_storage_proof(), provider.recorded_estimations())
+  };
+  assert_eq!(replay(0), replay(2));
+}
+
 fn check_rejected_remark(authored: &AuthoredBlock, signer: &sr25519::Pair) {
   let replay = |reject: bool| {
     let mut ext = TestExternalities::new_with_code_and_state(
@@ -22326,6 +22408,7 @@ fn full_executive_matched_demand_isolates_busy_drain_control() {
     check_signed_proof_corrections(&authored, split, frame_residual);
     if demand == UserDemand::ContinuousShared {
       check_rejected_remark(&authored, &fixture.signer);
+      check_host_rejected_remark(&authored);
       check_signed_proof_shortfall(&authored, split);
     }
     if demand == UserDemand::ActorOnly {
