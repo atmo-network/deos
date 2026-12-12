@@ -461,6 +461,38 @@ fn logical_cycle_counting_and_irreversible_closing_service_invariants() {
   assert_eq!(decoded, state);
 }
 
+#[test]
+fn lifecycle_sidecar_scale_ceiling_includes_the_resolved_nonce_and_review_clock() {
+  // Structural maximum only: Park and Closing cannot coexist in an admitted state.
+  let value = DeclarativeLifecycleState::<u128, u32> {
+    policy: DeclarativeLifecyclePolicy {
+      funding_threshold: Some(u128::MAX),
+      max_cycles: Some(u64::MAX),
+    },
+    cycle_limit_nonce: Some(u64::MAX),
+    funding_monitor: Some(DeclarativeFundingMonitor::default()),
+    cycle_fee_reservation: u128::MAX,
+    close_backing_reserve: u128::MAX,
+    closing_intent: Some(DeclarativeTerminalReason::Safety(
+      CloseReason::WindowExpired,
+    )),
+    parked_generation: Some(u64::MAX),
+    park_review_at: Some(u32::MAX),
+  };
+  let bytes = value.encode();
+  assert_eq!(bytes.len(), 86);
+  assert_eq!(
+    bytes.len(),
+    DeclarativeLifecycleState::<u128, u32>::max_encoded_len()
+  );
+  let mut input = &bytes[..];
+  assert_eq!(
+    DeclarativeLifecycleState::<u128, u32>::decode(&mut input).unwrap(),
+    value
+  );
+  assert!(input.is_empty());
+}
+
 // --- Host gate, sidecar storage and try_state ownership ---
 
 use super::*;
@@ -1879,6 +1911,50 @@ fn cycle_limit_replacement_binds_once_and_preserves_the_authored_count() {
       declarative_policy()
     ));
     assert_eq!(read().cycle_limit_nonce, None);
+  });
+}
+
+#[test]
+fn policy_replacement_preserves_only_the_unchanged_threshold_baseline() {
+  new_test_ext().execute_with(|| {
+    let id = create_user_with(
+      ALICE,
+      Mutability::Mutable,
+      manual_schedule(),
+      None,
+      inert_contract_steps(),
+    );
+    fund_native(id, 10_000_000_000);
+    let install = |funding_threshold, max_cycles| {
+      Actors::set_declarative_lifecycle(
+        id,
+        250,
+        DeclarativeLifecyclePolicy {
+          funding_threshold,
+          max_cycles,
+        },
+      )
+    };
+    let read = || Actors::actor_declarative_lifecycle(id).unwrap();
+    assert_ok!(install(Some(5_000_000_000), Some(2)));
+    let initial = read().funding_monitor.unwrap();
+    assert!(initial.previous_at_or_above_threshold);
+    deplete_user_sovereign(id, native_balance(&sovereign_account(id)) - 1_000_000_000);
+    assert_ok!(install(Some(5_000_000_000), Some(3)));
+    assert_eq!(read().funding_monitor, Some(initial));
+    assert_ok!(install(Some(4_000_000_000), Some(3)));
+    assert!(
+      !read()
+        .funding_monitor
+        .unwrap()
+        .previous_at_or_above_threshold
+    );
+    assert_eq!(read().closing_intent, None);
+    assert_ok!(install(None, Some(3)));
+    assert_eq!(read().funding_monitor, None);
+    assert_eq!(read().cycle_limit_nonce, Some(3));
+    #[cfg(feature = "try-runtime")]
+    assert_ok!(Actors::do_try_state());
   });
 }
 
