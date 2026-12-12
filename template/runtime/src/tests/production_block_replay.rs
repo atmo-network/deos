@@ -21737,10 +21737,10 @@ fn full_executive_governance_expiry_competes_with_actor_and_user_demand() {
             Some(G::service_expiring_accounts(participants))
           );
         }
-        // Custom(44) is the runtime economic meter's reservation-rejected code, not FRAME.
+        // Capacity refusal uses the SDK exhaustion route.
         assert_eq!(
           authored.metrics.user_admission_refusal,
-          Some(InvalidTransaction::Custom(44).into()),
+          Some(InvalidTransaction::ExhaustsResources.into()),
         );
         let mut post = TestExternalities::new_with_code_and_state(
           &[],
@@ -22085,6 +22085,24 @@ fn check_host_rejected_remark(authored: &AuthoredBlock) {
         )
       },
     );
+    if attempts > 0 {
+      // The exact same signed bytes fit before the accepted remark suffix.
+      let mut fresh = TestExternalities::new_with_code_and_state(
+        &[],
+        authored.pre_state.clone(),
+        crate::VERSION.state_version(),
+      );
+      fresh.execute_with(|| {
+        Executive::initialize_block(&authored.block.header);
+        let split = authored.block.extrinsics.len() - authored.metrics.user_calls as usize;
+        for xt in &authored.block.extrinsics[..split] {
+          Executive::apply_extrinsic(xt.clone()).unwrap().unwrap();
+        }
+        Executive::apply_extrinsic(candidate.clone())
+          .unwrap()
+          .unwrap();
+      });
+    }
     let proof = recorder.to_storage_proof();
     let keys = recorder.recorded_keys();
     let before = recorder.estimate_encoded_size();
@@ -22104,7 +22122,7 @@ fn check_host_rejected_remark(authored: &AuthoredBlock) {
         &mut Ext::new(&mut overlay, &backend, Some(&mut extensions)),
         || Executive::apply_extrinsic(candidate.clone()),
       );
-      assert_eq!(result, Err(InvalidTransaction::Custom(44).into()));
+      assert_eq!(result, Err(InvalidTransaction::ExhaustsResources.into()));
       let during = recorder.estimate_encoded_size();
       assert!(during > before);
       assert_ne!(recorder.recorded_keys(), keys);
@@ -22169,7 +22187,7 @@ fn check_rejected_remark(authored: &AuthoredBlock, signer: &sr25519::Pair) {
         assert_eq!(prior.3.outstanding_reservations(), 0);
         assert_eq!(
           apply_shared_candidate(candidate),
-          Err(InvalidTransaction::Custom(44).into())
+          Err(InvalidTransaction::ExhaustsResources.into())
         );
         assert_eq!(snapshot(), prior);
         assert_eq!(recorder.estimate_encoded_size(), before);
@@ -22206,7 +22224,7 @@ fn check_rejected_remark(authored: &AuthoredBlock, signer: &sr25519::Pair) {
           let samples = provider.recorded_estimations();
           assert_eq!(
             apply_shared_candidate(candidate.clone()),
-            Err(InvalidTransaction::Custom(44).into())
+            Err(InvalidTransaction::ExhaustsResources.into())
           );
           let end = recorder.estimate_encoded_size();
           assert_eq!(recorded(), expected);
@@ -22489,7 +22507,7 @@ fn full_executive_signed_shared_frontier_preserves_busy_drain_floor() {
   assert!(m.user_calls > 0);
   assert_eq!(
     m.user_admission_refusal,
-    Some(InvalidTransaction::Custom(44).into())
+    Some(InvalidTransaction::ExhaustsResources.into())
   );
   let next = m.next_user_weight.unwrap();
   assert!(next.all_lte(m.pre_idle_remaining));

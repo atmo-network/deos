@@ -548,7 +548,7 @@ fn mixed_reward_expiry_and_ready_mq_replay_from_one_block_witness() {
       assert!(m.user_calls > 0);
       assert_eq!(
         m.user_admission_refusal,
-        Some(InvalidTransaction::Custom(44).into())
+        Some(InvalidTransaction::ExhaustsResources.into())
       );
       let split = signed.block.extrinsics.len() - m.user_calls as usize;
       assert_eq!(

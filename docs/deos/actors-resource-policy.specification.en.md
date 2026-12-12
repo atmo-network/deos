@@ -135,6 +135,8 @@ The split is by multidimensional Weight, never by call count, Actor count, fee, 
 
 Actors MAY consume up to `ActorBaseTurn` during the pre-user Actor base pass. Ordinary external extrinsics then MAY consume every part of `SharedEconomicLimit` not already consumed by Actor effects. This includes the complete User base turn and any Actor base-turn capacity Actors left unused. After external dispatch, Actor Drain MAY consume the remaining Shared Economic capacity, including unused User base-turn capacity.
 
+When a User dispatch reservation exceeds the remaining Shared Economic capacity on either axis, the reference runtime MUST report `InvalidTransaction::ExhaustsResources` without booking the call. A block-local capacity refusal MUST NOT classify the transaction as pool-invalid. Missing or stale state, invalid phase, arithmetic failure and inconsistent reservation or settlement MUST remain distinct from capacity exhaustion.
+
 Work conservation changes available capacity, not ordering authority:
 
 - The runtime MUST NOT construct a consensus queue that merges node-local transaction-pool arrival order with Actor Service order.

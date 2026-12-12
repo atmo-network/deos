@@ -59,7 +59,12 @@ impl TransactionExtension<RuntimeCall> for BlockResourceMeterExtension {
           len,
         ),
       )
-      .map_err(|_| InvalidTransaction::Custom(RESOURCE_RESERVATION_REJECTED))?;
+      .map_err(|error| match error {
+        pallet_deos_actors::BlockResourceError::LimitExceeded => {
+          InvalidTransaction::ExhaustsResources
+        }
+        _ => InvalidTransaction::Custom(RESOURCE_RESERVATION_REJECTED),
+      })?;
     pallet_deos_actors::CurrentBlockResourceState::<Runtime>::put(state);
     Ok(reservation)
   }
@@ -136,11 +141,22 @@ mod tests {
         Err(InvalidTransaction::Custom(STALE_RESOURCE_STATE).into())
       );
 
+      let mut prepass = pallet_deos_actors::BlockResourceState::new(1);
+      assert_eq!(
+        prepass.begin_prepass(BlockResourceBudgetValue::get()),
+        Ok(())
+      );
+      pallet_deos_actors::CurrentBlockResourceState::<Runtime>::put(prepass);
+      assert_eq!(
+        BlockResourceMeterExtension.prepare((), &origin, &call, &info, 0),
+        Err(InvalidTransaction::Custom(RESOURCE_RESERVATION_REJECTED).into())
+      );
+
       pallet_deos_actors::CurrentBlockResourceState::<Runtime>::put(external_state(1));
       info.call_weight = Weight::MAX;
       assert_eq!(
         BlockResourceMeterExtension.prepare((), &origin, &call, &info, 0),
-        Err(InvalidTransaction::Custom(RESOURCE_RESERVATION_REJECTED).into())
+        Err(InvalidTransaction::ExhaustsResources.into())
       );
     });
   }
@@ -166,7 +182,7 @@ mod tests {
       );
       assert_eq!(
         BlockResourceMeterExtension.prepare((), &RuntimeOrigin::none(), &call, &info, 0),
-        Err(InvalidTransaction::Custom(RESOURCE_RESERVATION_REJECTED).into())
+        Err(InvalidTransaction::ExhaustsResources.into())
       );
       assert_eq!(
         pallet_deos_actors::CurrentBlockResourceState::<Runtime>::get(),
@@ -218,7 +234,7 @@ mod tests {
         if limit != charged {
           assert_eq!(
             reservation,
-            Err(InvalidTransaction::Custom(RESOURCE_RESERVATION_REJECTED).into())
+            Err(InvalidTransaction::ExhaustsResources.into())
           );
           assert_eq!(
             pallet_deos_actors::CurrentBlockResourceState::<Runtime>::get(),
@@ -408,7 +424,7 @@ mod tests {
           &info,
           len,
         ),
-        Err(InvalidTransaction::Custom(RESOURCE_RESERVATION_REJECTED).into())
+        Err(InvalidTransaction::ExhaustsResources.into())
       );
       assert_eq!(
         pallet_deos_actors::CurrentBlockResourceState::<Runtime>::get(),
