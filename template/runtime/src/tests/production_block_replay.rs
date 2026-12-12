@@ -21673,6 +21673,60 @@ fn full_executive_governance_expiry_competes_with_actor_and_user_demand() {
   }
 }
 
+// Reapply only included extrinsics on a disposable recorder. No diagnostic
+// storage reads between signed calls: they would change the next proof delta.
+fn check_signed_proof_corrections(authored: &AuthoredBlock, split: usize, residual: u64) {
+  use polkadot_sdk::frame_system;
+  let mut ext = TestExternalities::new_with_code_and_state(
+    &[],
+    authored.pre_state.clone(),
+    crate::VERSION.state_version(),
+  );
+  let recorder = Recorder::<polkadot_sdk::sp_core::Blake2Hasher>::default();
+  let provider = RecordingProofSizeProvider::new(recorder.clone());
+  ext.register_extension(ProofSizeExt::new(provider.clone()));
+  ext.execute_with_recorder(recorder.clone(), || {
+    Executive::initialize_block(&authored.block.header);
+    let (inherents, signed) = authored.block.extrinsics.split_at(split);
+    for xt in inherents {
+      Executive::apply_extrinsic(xt.clone()).unwrap().unwrap();
+    }
+    let before = recorder.estimate_encoded_size();
+    let mut frame = System::block_weight().total().proof_size();
+    let mut length = u64::from(frame_system::BlockSize::<Runtime>::get().unwrap());
+    assert_eq!(recorder.estimate_encoded_size(), before);
+    let start = provider.recorded_estimations().len();
+    for xt in signed {
+      Executive::apply_extrinsic(xt.clone()).unwrap().unwrap();
+    }
+    let samples = provider.recorded_estimations();
+    let pairs = &samples[start..];
+    assert_eq!(pairs.len(), 2 * signed.len());
+    let mut increments = 0u64;
+    let mut topups = 0u64;
+    for (xt, pair) in signed.iter().zip(pairs.chunks_exact(2)) {
+      let bytes = xt.encoded_size() as u64;
+      length += bytes;
+      let delta = pair[1].saturating_sub(pair[0]) as u64;
+      increments += delta;
+      frame += bytes + delta;
+      let missing = (pair[1] as u64 + length).saturating_sub(frame);
+      topups += missing;
+      frame += missing;
+    }
+    assert_eq!(frame, System::block_weight().total().proof_size());
+    assert_eq!(
+      length,
+      u64::from(frame_system::BlockSize::<Runtime>::get().unwrap())
+    );
+    assert_eq!(increments + topups, residual);
+    println!(
+      "Signed proof corrections: calls={} increments={increments} topups={topups}",
+      signed.len()
+    );
+  });
+}
+
 #[test]
 fn full_executive_matched_demand_isolates_busy_drain_control() {
   use pallet_deos_actors::WeightInfo as _;
@@ -21725,6 +21779,7 @@ fn full_executive_matched_demand_isolates_busy_drain_control() {
     assert_eq!(charged.ref_time(), m.user_dispatch.ref_time());
     let frame_residual = charged.proof_size().checked_sub(bytes).unwrap();
     let economic_residual = m.user_dispatch.proof_size().checked_sub(bytes).unwrap();
+    check_signed_proof_corrections(&authored, split, frame_residual);
     if demand == UserDemand::ActorOnly {
       assert_eq!((charged, m.user_dispatch), (Weight::zero(), Weight::zero()));
     } else {
