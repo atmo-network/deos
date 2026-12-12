@@ -3081,6 +3081,16 @@ fn maturity_benchmark_advertises_and_serves_the_reference_range() {
     .unwrap();
   assert!(extra.components.is_empty());
   verify(remainder, &[]);
+  let requeue = b"requeue_proposal_for_auto_finalization";
+  let refusal = b"requeue_full_window_refusal";
+  let regular = <Governance as Benchmarking>::benchmarks(false);
+  assert!(regular.iter().any(|entry| entry.name == requeue));
+  assert!(!regular.iter().any(|entry| entry.name == refusal));
+  assert!(<Governance as Benchmarking>::benchmarks(true)
+    .iter()
+    .any(|entry| entry.name == refusal));
+  verify(requeue, &[]);
+  verify(refusal, &[]);
 }
 
 #[cfg(feature = "runtime-benchmarks")]
