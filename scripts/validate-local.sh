@@ -16,7 +16,8 @@ Usage: validate-local.sh <framework|client|wiki|--self-test>
 
 Scopes (independent results):
   framework  Pinned Rust and Node setup, tool checks, TMCTOL tests, workspace
-             format/Clippy/tests/docs/check, no-std checks and isolated PVF host.
+             format/Clippy/tests/docs/check, the feature-enabled runtime
+             invariant reconciliation, no-std checks and isolated PVF host.
              No npm dependencies, browser workspace, Skills or Git checkout.
   client     Optional browser setup and smoke/build checks; does not run framework checks.
   wiki       Optional Wiki corpus/trust checks, pinned mdBook build, structural output checks and
@@ -80,10 +81,32 @@ run_framework_checks() {
     run_script_step "Runtime output self-test" "03-build-runtime.sh" --self-test
     run_script_step "Corrected-node build contract self-test" "build-corrected-node.sh" --self-test
     run_script_step "Chain spec producer self-test" "04-generate-chain-spec.sh" --self-test
-    run_script_step "Independent PVF wrapper self-test" "pvf-assurance.sh" --self-test
     run_shell_step "Simulator tests" "" "node '$PROJECT_ROOT/simulators/tmctol/tests.js'"
     # Actual guest artifact generation/export are separate, explicit operations.
     SKIP_WASM_BUILD=1 run_script_step "Rust workspace CI" "ci-local.sh"
+    # Pallet `try_state` reconciliation hooks are compiled but never executed without the feature,
+    # so one feature-enabled runtime suite activates custody, proposal, payload and enactment
+    # invariants for about 7% more than the identical selection costs without it.
+    SKIP_WASM_BUILD=1 run_script_step "Runtime invariant reconciliation" "ci-local.sh" \
+        --only tests --package deos-runtime --features try-runtime
+    # Each reusable pallet must compile as the independently consumable package it ships as. A
+    # workspace-wide check cannot prove that: feature unification hides an undeclared production
+    # feature, which is how a public `sp_core` re-export once only built inside the workspace.
+    # Eight standalone checks measured 54s with a warm target directory.
+    local pallet_manifest pallet_package
+    for pallet_manifest in "$TEMPLATE_DIR"/pallets/*/Cargo.toml; do
+        pallet_package="$(sed -n 's/^name = "\(.*\)"$/\1/p' "$pallet_manifest" | head -n 1)"
+        [[ -n "$pallet_package" ]] || { log_error "Cannot read a package name from $pallet_manifest"; return 1; }
+        SKIP_WASM_BUILD=1 run_script_step "Independent pallet package $pallet_package" "ci-local.sh" \
+            --only check --package "$pallet_package"
+        # The same package must also stay guest-buildable on its own; an accidental `std`
+        # dependency only appears without the workspace's unified feature set. Eight native checks
+        # measured 54s and eight guest checks 87s with a warm target directory.
+        SKIP_WASM_BUILD=1 CARGO_ENCODED_RUSTFLAGS=$'--cfg\x1fsubstrate_runtime' \
+            CC_wasm32v1_none="${CC_wasm32v1_none:-clang}" AR_wasm32v1_none="${AR_wasm32v1_none:-llvm-ar}" \
+            run_script_step "Independent pallet package $pallet_package guest no-std" "ci-local.sh" \
+            --only check --package "$pallet_package" --no-default-features --target wasm32v1-none
+    done
     local crate
     for crate in deos-runtime pallet-deos-actors-embedding-fixture pallet-deos-router-embedding-fixture pallet-oracle-embedding-fixture; do
         # The SDK Wasm builder sets this cfg to select its guest-only dependencies.
@@ -94,14 +117,6 @@ run_framework_checks() {
     done
     run_shell_step "Selected Assets vendor regressions" "${DEOS_TEST_TIMEOUT_MINUTES:-15}" \
         "cd '$TEMPLATE_DIR/vendor/pallet-assets' && SKIP_WASM_BUILD=1 cargo test --locked --release"
-    local check
-    for check in clippy tests docs check; do
-        SKIP_WASM_BUILD=1 run_script_step "Canonical PVF host $check" "ci-local.sh" \
-            --only "$check" --package deos-pvf-validation \
-            --manifest-path "$TEMPLATE_DIR/tools/pvf-validation/Cargo.toml"
-    done
-    run_shell_step "Canonical PVF host formatting" "" \
-        "cd '$TEMPLATE_DIR/tools/pvf-validation' && cargo fmt -- --check"
 }
 
 run_wiki_checks() {
@@ -151,21 +166,21 @@ self_test() (
     run_framework_checks
     [[ "${routed[0]}" == "setup-environment.sh framework" ]] || return 1
     [[ "${routed[*]} ${shell_steps[*]}" != *web-client* && "${shell_steps[*]}" != *npm* && "${routed[*]} ${shell_steps[*]}" != *wiki/* ]] || return 1
-    local check count command
-    for check in root clippy tests docs check; do
-        if [[ "$check" == root ]]; then
-            command="ci-local.sh "
-        else
-            command="ci-local.sh --only $check --package deos-pvf-validation --manifest-path $TEMPLATE_DIR/tools/pvf-validation/Cargo.toml"
+    # Source-only profile ships no PVF host workspace, so no host route is expected.
+    [[ " ${routed[*]} ${shell_steps[*]} " != *pvf-validation* ]] || {
+        log_error "Source-only profile must not route the absent PVF host"; return 1;
+    }
+    local reconciliation=0 item
+    for item in "${routed[@]}"; do
+        if [[ "$item" == "ci-local.sh --only tests --package deos-runtime --features try-runtime" ]]; then
+            reconciliation=$((reconciliation + 1))
         fi
-        count=0
-        local item
-        for item in "${routed[@]}"; do
-            if [[ "$item" == "$command" ]]; then count=$((count + 1)); fi
-        done
-        [[ "$count" == 1 ]] || { log_error "Missing or duplicate canonical host route: $check"; return 1; }
     done
-    [[ "${shell_steps[*]}" == *"cd '$TEMPLATE_DIR/tools/pvf-validation' && cargo fmt -- --check"* ]] || return 1
+    [[ "$reconciliation" == 1 ]] || { log_error "Missing or duplicate runtime invariant reconciliation route"; return 1; }
+    [[ " ${routed[*]} " == *" ci-local.sh --only check --package pallet-deos-governance "* ]] || {
+        log_error "Missing independent pallet package route"; return 1; }
+    [[ " ${routed[*]} " == *" ci-local.sh --only check --package pallet-deos-governance --no-default-features --target wasm32v1-none "* ]] || {
+        log_error "Missing independent pallet package guest route"; return 1; }
     local crate
     for crate in deos-runtime pallet-deos-actors-embedding-fixture pallet-deos-router-embedding-fixture pallet-oracle-embedding-fixture; do
         [[ " ${routed[*]} " == *" ci-local.sh --only check --package $crate --no-default-features --target wasm32v1-none "* ]] || return 1

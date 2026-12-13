@@ -3,6 +3,13 @@
 set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/_common.sh"
 
+readonly GOVERNANCE_DIAGNOSTICS=(
+    service_pending_enactments_full_topology service_finalized_proposal_outcomes_diverse
+    on_initialize_finalized_cleanup on_initialize_finalized_cleanup_diverse
+    on_initialize_full_index_value_classes cast_vote_invoice
+    cast_vote_urgent_upgrade requeue_full_window_refusal
+)
+
 WEIGHTS_DIR="$TEMPLATE_DIR/runtime/src/weights"
 BENCHMARK_TARGET_DIR="$TEMPLATE_DIR/target/benchmarks"
 AUTHORITY_PROFILE="fixtures"
@@ -105,6 +112,8 @@ Options:
   mandatory_prepass_dependency_control is exact/raw-only, c=0 empty/1 member/2 completion
   scheduler_resource_pass_control is exact/raw-only, c=0 no-Action/1 zero/2 RefTime/3 ProofSize
                   cast_vote_invoice is exact/raw-only; c=0..4 selects Invoice paths
+                  cast_vote_urgent_upgrade (c=0 last slot, 1 full) and
+                  requeue_full_window_refusal require exact --extra --raw-only --json-file
                   runtime_authorship is exact/raw-only; c,d are categorical
                   (pin --low C,D --high C,D for one corner); see --list
   --extrinsic NAME
@@ -443,16 +452,14 @@ parse_args() {
         log_error "Actors scheduler_on_initialize_cutoff, scheduler_on_idle_base and block_resource_finalize are source-unqualified: bulk generation and exact collection/merge are refused; source controls remain diagnostic-only"
         exit 2
     fi
-    if [[ "$TARGET_PALLET" == pallet_governance \
-        && ( "$EXTRINSIC_PATTERN" == service_pending_enactments_full_topology \
-            || "$EXTRINSIC_PATTERN" == service_finalized_proposal_outcomes_diverse \
-            || "$EXTRINSIC_PATTERN" == on_initialize_finalized_cleanup \
-            || "$EXTRINSIC_PATTERN" == on_initialize_finalized_cleanup_diverse \
-            || "$EXTRINSIC_PATTERN" == on_initialize_full_index_value_classes \
-            || "$EXTRINSIC_PATTERN" == cast_vote_invoice ) \
-        && ( "$RAW_ONLY" != 1 || "$INCLUDE_EXTRA_BENCHMARKS" != 1 ) ]]; then
-        log_error "$EXTRINSIC_PATTERN requires --extra --raw-only --json-file; unqualified topology is not a production Weight binding"
-        exit 2
+    if [[ "$TARGET_PALLET" == pallet_governance && ( "$RAW_ONLY" != 1 || "$INCLUDE_EXTRA_BENCHMARKS" != 1 ) ]]; then
+        local governance_diagnostic
+        for governance_diagnostic in "${GOVERNANCE_DIAGNOSTICS[@]}"; do
+            if [[ "$EXTRINSIC_PATTERN" == "$governance_diagnostic" ]]; then
+                log_error "$EXTRINSIC_PATTERN requires --extra --raw-only --json-file; unqualified topology is not a production Weight binding"
+                exit 2
+            fi
+        done
     fi
     if [[ "$TARGET_PALLET" == pallet_deos_actors && "$INCLUDE_EXTRA_BENCHMARKS" != 1 ]] \
         && actors_diagnostic_requires_extra "$EXTRINSIC_PATTERN"; then
@@ -1831,6 +1838,8 @@ EOF
         grep -Fxq -- 'pallet_governance::on_initialize_finalized_cleanup_diverse' "$fixture/raw-args" || return 1
         grep -Fxq -- 'pallet_governance::on_initialize_full_index_value_classes' "$fixture/raw-args" || return 1
         grep -Fxq -- 'pallet_governance::cast_vote_invoice' "$fixture/raw-args" || return 1
+        grep -Fxq -- 'pallet_governance::cast_vote_urgent_upgrade' "$fixture/raw-args" || return 1
+        grep -Fxq -- 'pallet_governance::requeue_full_window_refusal' "$fixture/raw-args" || return 1
         parse_args --skip-build --extra --raw-only --json-file "$fixture/governance.json" \
             --extrinsic cast_vote_invoice --low 4 --high 4 pallet_governance
         run_pallet_benchmark pallet_governance > "$fixture/governance-route-log" 2>&1 || return 1
@@ -1955,6 +1964,12 @@ EOF
     assert_route 2 '' --raw-only --json-file "$fixture/samples.json" --output "$fixture/weights.rs" --extrinsic close_detach_user pallet_deos_actors
     assert_route 2 '' --raw-only --json-file "$fixture/samples.json" pallet_deos_actors
     assert_route 0 benchmark --skip-build --raw-only --json-file "$fixture/samples.json" --extrinsic close_detach_user --low 2 --high 2 pallet_deos_actors
+    local diagnostic
+    for diagnostic in cast_vote_urgent_upgrade requeue_full_window_refusal; do
+        assert_route 2 '' --extra --extrinsic "$diagnostic" --output "$fixture/focused.rs" pallet_governance
+        assert_route 2 '' --skip-build --raw-only --json-file "$fixture/samples.json" --extrinsic "$diagnostic" pallet_governance
+        assert_route 0 benchmark --skip-build --extra --raw-only --json-file "$fixture/samples.json" --extrinsic "$diagnostic" pallet_governance
+    done
     assert_route 2 '' --extrinsic cast_vote_invoice --output "$fixture/focused.rs" pallet_governance
     assert_route 2 '' --extra --extrinsic cast_vote_invoice --output "$fixture/focused.rs" pallet_governance
     assert_route 2 '' --skip-build --raw-only --json-file "$fixture/samples.json" --extrinsic cast_vote_invoice pallet_governance
@@ -2583,7 +2598,7 @@ run_pallet_benchmark() {
 
     if [[ "$pallet_name" == pallet_governance ]]; then
         local governance_diagnostic
-        for governance_diagnostic in service_pending_enactments_full_topology service_finalized_proposal_outcomes_diverse on_initialize_finalized_cleanup on_initialize_finalized_cleanup_diverse on_initialize_full_index_value_classes cast_vote_invoice; do
+        for governance_diagnostic in "${GOVERNANCE_DIAGNOSTICS[@]}"; do
             if [[ "$EXTRINSIC_PATTERN" != "$governance_diagnostic" ]]; then
                 exclude_args+=(--exclude-extrinsics "pallet_governance::${governance_diagnostic}")
             fi

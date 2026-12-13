@@ -140,6 +140,13 @@ function bytesOf(value: unknown, field: string): Uint8Array {
 }
 
 function asHash(value: unknown, field: string): string {
+  // PAPI decodes fixed [u8; 32] fields as hex, not a byte container.
+  if (typeof value === 'string') {
+    if (!/^0x[0-9a-fA-F]{64}$/.test(value)) {
+      throw new Error(`${field} must contain 32 bytes`);
+    }
+    return value.toLowerCase();
+  }
   const bytes = bytesOf(value, field);
   if (bytes.length !== 32) throw new Error(`${field} must contain 32 bytes`);
   return `0x${Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('')}`;
@@ -218,6 +225,20 @@ function projectStateHold(value: unknown): ActorStateHoldView {
     throw new Error('Actor state hold exemption must be boolean');
   }
   const breakdown = asRecord(hold.breakdown, 'Actor state hold breakdown');
+  // A zero-valued extra component can leave the sum unchanged despite ABI drift.
+  const keys = [
+    'identity',
+    'contract_head',
+    'contract_body',
+    'detector',
+    'run',
+  ];
+  if (
+    Object.keys(breakdown).length !== keys.length ||
+    keys.some((key) => !Object.hasOwn(breakdown, key))
+  ) {
+    throw new Error('Unsupported Actor state hold component layout');
+  }
   const components = {
     identity: asUnsigned(breakdown.identity, 'identity hold'),
     contractHead: asUnsigned(breakdown.contract_head, 'Contract head hold'),
@@ -251,6 +272,26 @@ function projectStateHold(value: unknown): ActorStateHoldView {
   };
 }
 
+export function assertActorCostExemption(
+  projected: ActorCostView,
+  label: string,
+): void {
+  if (projected.actorType === 'System') {
+    const systemFees = [
+      projected.creationFee,
+      projected.prospectiveTriggerFee?.fee ?? 0n,
+      projected.prospectivePipelineFee?.totalFee ?? 0n,
+      projected.maximumNextActionFee.maximumEffectFee,
+      projected.stateHold.total,
+    ];
+    if (!projected.stateHold.exempt || systemFees.some((fee) => fee !== 0n)) {
+      throw new Error(`${label} violates System fee and hold exemption`);
+    }
+  } else if (projected.stateHold.exempt) {
+    throw new Error(`${label} cannot exempt a User state hold`);
+  }
+}
+
 export function projectActorCostQuote(value: unknown): ActorCostView {
   const result = asRecord(value, 'runtime Result');
   if (result.success === false) {
@@ -270,7 +311,7 @@ export function projectActorCostQuote(value: unknown): ActorCostView {
   if (actorType !== 'User' && actorType !== 'System') {
     throw new Error(`Unsupported runtime Actor type ${actorType}`);
   }
-  return {
+  const projected: ActorCostView = {
     actorType,
     creationFee: asUnsigned(quote.creation_fee, 'Actor Creation Fee'),
     prospectiveTriggerFee:
@@ -284,6 +325,8 @@ export function projectActorCostQuote(value: unknown): ActorCostView {
     maximumNextActionFee: projectAction(quote.maximum_next_action_fee),
     stateHold: projectStateHold(quote.actor_state_hold),
   };
+  assertActorCostExemption(projected, 'Actor cost quote');
+  return projected;
 }
 
 export function projectActorActionFeeReceipt(

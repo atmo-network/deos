@@ -1,12 +1,13 @@
 #!/usr/bin/env node
 /*
 Domain: Crawler-facing site metadata
-Owns: Page descriptions, canonical/hreflang links, robots.txt and sitemap.xml for the rendered artifact.
+Owns: Page descriptions, canonical/hreflang links, moved-path redirect stubs, robots.txt and sitemap.xml for the rendered artifact.
 Excludes: Markdown/HTML rendering, freshness claims, network access and hosting configuration.
 */
-import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
-import { join, relative } from 'node:path';
+import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { dirname, join, relative } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { movedRoutes, resolveMovedRoutes } from '../src/routes.mjs';
 
 const contentsDescription = {
   en: 'Every published page of the wiki, grouped by section.',
@@ -41,15 +42,23 @@ export function pageEntries(graph) {
   return entries;
 }
 
+function publicPageLinks(entry, siteUrl, defaultLocale) {
+  const alternates = Object.entries(entry.alternates);
+  if (entry.alternates[defaultLocale]) alternates.push(['x-default', entry.alternates[defaultLocale]]);
+  return {
+    canonical: new URL(entry.path, siteUrl).href,
+    alternates: alternates.map(([locale, path]) => [locale, new URL(path, siteUrl).href]),
+  };
+}
+
 export function headLinks(entry, siteUrl, defaultLocale, sitemapHref) {
-  const links = [];
-  if (siteUrl) {
-    links.push(`<link rel="canonical" href="${escapeAttribute(new URL(entry.path, siteUrl).href)}">`);
-    for (const [locale, path] of Object.entries(entry.alternates)) links.push(`<link rel="alternate" hreflang="${locale}" href="${escapeAttribute(new URL(path, siteUrl).href)}">`);
-    if (entry.alternates[defaultLocale]) links.push(`<link rel="alternate" hreflang="x-default" href="${escapeAttribute(new URL(entry.alternates[defaultLocale], siteUrl).href)}">`);
-    links.push(`<link rel="sitemap" type="application/xml" title="Sitemap" href="${escapeAttribute(sitemapHref)}">`);
-  }
-  return links.join('\n        ');
+  if (!siteUrl) return '';
+  const { canonical, alternates } = publicPageLinks(entry, siteUrl, defaultLocale);
+  return [
+    `<link rel="canonical" href="${escapeAttribute(canonical)}">`,
+    ...alternates.map(([locale, href]) => `<link rel="alternate" hreflang="${locale}" href="${escapeAttribute(href)}">`),
+    `<link rel="sitemap" type="application/xml" title="Sitemap" href="${escapeAttribute(sitemapHref)}">`,
+  ].join('\n        ');
 }
 
 export function annotate(html, entry, siteUrl, defaultLocale, sitemapHref) {
@@ -63,12 +72,50 @@ export function annotate(html, entry, siteUrl, defaultLocale, sitemapHref) {
 
 export function sitemap(entries, siteUrl, defaultLocale) {
   const urls = entries.map(entry => {
-    const alternates = Object.entries(entry.alternates).map(([locale, path]) => `    <xhtml:link rel="alternate" hreflang="${locale}" href="${escapeXml(new URL(path, siteUrl).href)}"/>`);
-    if (entry.alternates[defaultLocale]) alternates.push(`    <xhtml:link rel="alternate" hreflang="x-default" href="${escapeXml(new URL(entry.alternates[defaultLocale], siteUrl).href)}"/>`);
+    const { canonical, alternates } = publicPageLinks(entry, siteUrl, defaultLocale);
+    const links = alternates.map(([locale, href]) => `    <xhtml:link rel="alternate" hreflang="${locale}" href="${escapeXml(href)}"/>`);
     // No <lastmod>: the wiki records no page freshness, so none is invented here.
-    return `  <url>\n    <loc>${escapeXml(new URL(entry.path, siteUrl).href)}</loc>\n${alternates.join('\n')}\n  </url>`;
+    return `  <url>\n    <loc>${escapeXml(canonical)}</loc>\n${links.join('\n')}\n  </url>`;
   });
   return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">\n${urls.join('\n')}\n</urlset>\n`;
+}
+
+// A moved article keeps answering its published URL. The stub is deliberately not a rendered page:
+// it carries no body content, tells crawlers the real owner through canonical, and forwards the
+// fragment so a deep link survives the move.
+export function movedStub(route, siteUrl) {
+  const target = relative(dirname(route.from), route.to).split('\\').join('/');
+  const absolute = siteUrl ? new URL(route.to, siteUrl).href : '';
+  const canonical = absolute ? `<link rel="canonical" href="${escapeAttribute(absolute)}">\n` : '';
+  return `<!DOCTYPE html>
+<html lang="${route.locale}">
+<head>
+<meta charset="utf-8">
+<title>Moved — DEOS Wiki</title>
+<meta name="robots" content="noindex, follow">
+${canonical}<meta http-equiv="refresh" content="0; url=${escapeAttribute(target)}">
+<script>location.replace("${target}" + location.hash);</script>
+</head>
+<body>
+<p><a href="${escapeAttribute(target)}">${escapeAttribute(route.to)}</a></p>
+</body>
+</html>
+`;
+}
+
+export function writeMovedStubs(root, graph, entries, siteUrl) {
+  const written = [];
+  for (const route of resolveMovedRoutes(graph)) {
+    if (entries.has(route.from)) throw new Error(`Moved path ${route.from} is also a published page`);
+    if (!entries.has(route.to)) throw new Error(`Moved path ${route.from} points at unknown page ${route.to}`);
+    const file = join(root, route.from);
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, movedStub(route, siteUrl));
+    written.push(route.from);
+  }
+  const expected = movedRoutes.length * (graph.locales?.length ?? 0);
+  if (written.length !== expected) throw new Error(`Wrote ${written.length} of ${expected} moved-path stubs`);
+  return written;
 }
 
 export function robots(siteUrl) {
@@ -103,12 +150,13 @@ export function prepareMeta(root, graph, siteUrl) {
   const index = join(root, 'index.html');
   const landing = graph.nodes.find(node => node.id.endsWith('/index'));
   if (siteUrl && landing) {
-    const entry = pageEntries(graph).find(item => item.path === landing.url[defaultLocale].slice((graph.base_path ?? '/').length));
+    const entry = entries.get(landing.url[defaultLocale].slice((graph.base_path ?? '/').length));
     writeFileSync(index, readFileSync(index, 'utf8').replace('</head>', `${headLinks(entry, siteUrl, defaultLocale, 'sitemap.xml')}\n</head>`));
   }
+  const moved = writeMovedStubs(root, graph, entries, siteUrl);
   writeFileSync(join(root, 'robots.txt'), robots(siteUrl));
   if (siteUrl) writeFileSync(join(root, 'sitemap.xml'), sitemap([...entries.values()], siteUrl, defaultLocale));
-  return { annotated, sitemap: siteUrl ? entries.size : 0 };
+  return { annotated, sitemap: siteUrl ? entries.size : 0, moved: moved.length };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

@@ -9,7 +9,11 @@ import type {
   ActorContractHex,
   ActorContractRuntimeIdentity,
 } from './contract-artifact.ts';
-import type { ActorEligibilityView } from './eligibility.ts';
+import type {
+  ActorEligibilityView,
+  ActorParkReason,
+  ActorServiceKind,
+} from './eligibility.ts';
 
 export const AUTOMATION_STEP_ERROR_POLICIES = [
   'AbortCycle',
@@ -47,12 +51,12 @@ export type AutomationAuthoringContext = {
 };
 
 export type AutomationActorResidence =
-  | { type: 'Service'; kind: 'Live' | 'Pending' }
+  | { type: 'Service'; kind: ActorServiceKind }
   | {
       type: 'Deadline';
       key: { type: 'Block'; value: number } | { type: 'Tick'; value: bigint };
     }
-  | { type: 'Parked'; reason: string }
+  | { type: 'Parked'; reason: ActorParkReason }
   | { type: 'Disabled' };
 
 export function automationResidenceLabel(

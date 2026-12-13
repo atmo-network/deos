@@ -59,7 +59,12 @@ impl TransactionExtension<RuntimeCall> for BlockResourceMeterExtension {
           len,
         ),
       )
-      .map_err(|_| InvalidTransaction::Custom(RESOURCE_RESERVATION_REJECTED))?;
+      .map_err(|error| match error {
+        pallet_deos_actors::BlockResourceError::LimitExceeded => {
+          InvalidTransaction::ExhaustsResources
+        }
+        _ => InvalidTransaction::Custom(RESOURCE_RESERVATION_REJECTED),
+      })?;
     pallet_deos_actors::CurrentBlockResourceState::<Runtime>::put(state);
     Ok(reservation)
   }
@@ -136,11 +141,22 @@ mod tests {
         Err(InvalidTransaction::Custom(STALE_RESOURCE_STATE).into())
       );
 
+      let mut prepass = pallet_deos_actors::BlockResourceState::new(1);
+      assert_eq!(
+        prepass.begin_prepass(BlockResourceBudgetValue::get()),
+        Ok(())
+      );
+      pallet_deos_actors::CurrentBlockResourceState::<Runtime>::put(prepass);
+      assert_eq!(
+        BlockResourceMeterExtension.prepare((), &origin, &call, &info, 0),
+        Err(InvalidTransaction::Custom(RESOURCE_RESERVATION_REJECTED).into())
+      );
+
       pallet_deos_actors::CurrentBlockResourceState::<Runtime>::put(external_state(1));
       info.call_weight = Weight::MAX;
       assert_eq!(
         BlockResourceMeterExtension.prepare((), &origin, &call, &info, 0),
-        Err(InvalidTransaction::Custom(RESOURCE_RESERVATION_REJECTED).into())
+        Err(InvalidTransaction::ExhaustsResources.into())
       );
     });
   }
@@ -166,7 +182,7 @@ mod tests {
       );
       assert_eq!(
         BlockResourceMeterExtension.prepare((), &RuntimeOrigin::none(), &call, &info, 0),
-        Err(InvalidTransaction::Custom(RESOURCE_RESERVATION_REJECTED).into())
+        Err(InvalidTransaction::ExhaustsResources.into())
       );
       assert_eq!(
         pallet_deos_actors::CurrentBlockResourceState::<Runtime>::get(),
@@ -218,7 +234,7 @@ mod tests {
         if limit != charged {
           assert_eq!(
             reservation,
-            Err(InvalidTransaction::Custom(RESOURCE_RESERVATION_REJECTED).into())
+            Err(InvalidTransaction::ExhaustsResources.into())
           );
           assert_eq!(
             pallet_deos_actors::CurrentBlockResourceState::<Runtime>::get(),
@@ -251,6 +267,87 @@ mod tests {
         assert_eq!(settled.outstanding_reservations(), 0);
       }
     });
+  }
+
+  /// Resource-policy §2 requires all non-Actor fixed/context work to share one system
+  /// quarter-block ceiling. This witnesses the reproduced reference configuration exceeding it, so
+  /// the deviation stays exactly as recorded instead of drifting while P28-19 owns the correction.
+  #[test]
+  fn fixed_envelope_excess_over_the_normative_system_quarter_is_exactly_reproduced() {
+    let maximum = BlockResourceBudgetValue::get().maximum_block();
+    let quarter = Weight::from_parts(maximum.ref_time() / 4, maximum.proof_size() / 4);
+    assert_eq!(quarter, Weight::from_parts(500_000_000_000, 2_621_440));
+    let fixed = BlockResourceBudgetValue::get().fixed_envelope();
+    assert_eq!(fixed, Weight::from_parts(1_090_309_152_836, 2_988_132));
+    let excess = Weight::from_parts(
+      fixed.ref_time().saturating_sub(quarter.ref_time()),
+      fixed.proof_size().saturating_sub(quarter.proof_size()),
+    );
+    assert_eq!(excess, Weight::from_parts(590_309_152_836, 366_692));
+    assert!(
+      fixed.any_gt(quarter),
+      "the configured envelope still exceeds the normative quarter; P28-19 owns the correction"
+    );
+    // Grant the entire currently declared DMP and XCMP components for free, just to
+    // find an optimistic bound on a replacement. Keep old MQ service reserved.
+    let without_inbound = fixed
+      .checked_sub(&crate::configs::DmpFixedWeight::get())
+      .and_then(|fixed| fixed.checked_sub(&crate::configs::XcmpRegisteredFixedWeight::get()))
+      .unwrap();
+    assert_eq!(
+      without_inbound,
+      Weight::from_parts(886_792_844_836, 2_980_119)
+    );
+    assert!(without_inbound.ref_time() > quarter.ref_time());
+    assert!(without_inbound.proof_size() > quarter.proof_size());
+    eprintln!(
+      "quarter={quarter:?} fixed={fixed:?} without_inbound={without_inbound:?} mq={:?} governance={:?}",
+      crate::configs::MessageQueueServiceWeight::get(),
+      crate::configs::GovernanceFixedWeight::get(),
+    );
+  }
+
+  #[test]
+  fn narrowing_terminal_work_alone_does_not_close_the_quarter() {
+    use crate::configs::{
+      DmpFixedWeight, GovernanceFixedWeight, XcmpRegisteredFixedWeight,
+      governance_config::{
+        MaxGovernanceExpiringAccountsPerBlock, MaxGovernanceMaturingProposalsPerBlock,
+        MaxGovernancePendingEnactmentsPerBlock,
+      },
+    };
+    use pallet_governance::WeightInfo;
+    type W = crate::weights::pallet_governance::SubstrateWeight<Runtime>;
+
+    let budget = BlockResourceBudgetValue::get();
+    let maximum = budget.maximum_block();
+    let quarter = Weight::from_parts(maximum.ref_time() / 4, maximum.proof_size() / 4);
+    // Remove all Governance and inbound declarations only for the comparison. Old MQ stays in.
+    let retained = budget
+      .fixed_envelope()
+      .checked_sub(&DmpFixedWeight::get())
+      .and_then(|fixed| fixed.checked_sub(&XcmpRegisteredFixedWeight::get()))
+      .and_then(|fixed| fixed.checked_sub(&GovernanceFixedWeight::get()))
+      .unwrap();
+    let room = quarter.checked_sub(&retained).unwrap();
+    assert_eq!(room, Weight::from_parts(135_611_466_000, 1_071_341));
+
+    let common = W::service_pending_enactments(MaxGovernancePendingEnactmentsPerBlock::get())
+      + W::service_epoch_catch_up();
+    let maturity =
+      common + W::service_maturing_proposals(MaxGovernanceMaturingProposalsPerBlock::get());
+    let expiry =
+      common + W::service_expiring_accounts(MaxGovernanceExpiringAccountsPerBlock::get());
+    assert!(maturity.ref_time() > room.ref_time() && maturity.proof_size() > room.proof_size());
+    assert!(expiry.ref_time() <= room.ref_time() && expiry.proof_size() > room.proof_size());
+
+    // Use the documented fresh-state 16-touch screen as a counterfactual, not an installed
+    // service limit or a sound proof tariff for the original finalized index.
+    let screened_terminal = common + W::service_finalized_proposal_outcomes(16);
+    assert!(screened_terminal.all_lte(room));
+    eprintln!(
+      "governanceContextRoom={room:?} maturity={maturity:?} expiry={expiry:?} terminal16={screened_terminal:?}"
+    );
   }
 
   #[test]
@@ -327,7 +424,7 @@ mod tests {
           &info,
           len,
         ),
-        Err(InvalidTransaction::Custom(RESOURCE_RESERVATION_REJECTED).into())
+        Err(InvalidTransaction::ExhaustsResources.into())
       );
       assert_eq!(
         pallet_deos_actors::CurrentBlockResourceState::<Runtime>::get(),

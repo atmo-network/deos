@@ -1,10 +1,11 @@
 use super::pallet::*;
 use super::{
   AddressEvent, AdmissionCertificateAuthorityProvider as _, AssetOps, BlockResourceDomain,
-  BlockResourceLimits, BlockResourceState, FinancialWaitBackingProvider as _,
-  FundingAuthority as _, IngressFailure, RetryClass, StepControlExecution, StepControlOutcome,
-  StepControlPhase, StepControlPlacement, StepControlWeightContext, StepControlWeightProvider as _,
-  TaskEffectWeightProvider as _, weights::WeightInfo,
+  BlockResourceLimits, BlockResourceState, DeclarativeLifecycleGate as _,
+  FinancialWaitBackingProvider as _, FundingAuthority as _, IngressFailure, RetryClass,
+  StepControlExecution, StepControlOutcome, StepControlPhase, StepControlPlacement,
+  StepControlWeightContext, StepControlWeightProvider as _, TaskEffectWeightProvider as _,
+  weights::WeightInfo,
 };
 #[cfg(test)]
 use alloc::vec;
@@ -91,6 +92,8 @@ struct PlannedActorPublication<BlockNumber> {
 
 pub(crate) enum CancellationPublicationAuthority {
   Current(ActorStepResourceEnvelope),
+  /// Explicit cancellation and replacement settle the source Cycle before any successor.
+  Settled(ActorStepResourceEnvelope),
   /// The enclosing Contract replacement supersedes this carrier before another Attempt.
   Retiring(ActorStepResourceEnvelope),
 }
@@ -157,6 +160,7 @@ pub(crate) struct PublishedStepCommit<T: Config> {
   pub(crate) effect_execution: super::TaskEffectExecution,
   pub(crate) actual_effect_weight: Weight,
   pub(crate) control_outcome: StepControlOutcome,
+  settled_fee: Option<crate::StepFeeBreakdown<T::Balance>>,
   pub(crate) placement: StepControlPlacement,
   pub(crate) parked_balance_reserved: bool,
   pub(crate) parked_balance_completion: bool,
@@ -284,15 +288,55 @@ pub(crate) struct StepRollback {
   pub(crate) actual_effect_weight: Option<Weight>,
 }
 
+/// A target is provisional until the current attempt actually completes the Cycle.
+/// Service admits its additional Control before entering the attempt transaction.
+#[derive(Clone, Copy)]
+pub(crate) struct AdmittedServiceTurn {
+  pub(crate) kind: ServiceResidenceKind,
+  pub(crate) cycle_limit_nonce: Option<u64>,
+  pub(crate) failure_intent_admitted: bool,
+  pub(crate) sample_funding: bool,
+}
+
+#[cfg(any(test, feature = "runtime-benchmarks"))]
+impl From<ServiceResidenceKind> for AdmittedServiceTurn {
+  fn from(kind: ServiceResidenceKind) -> Self {
+    Self {
+      kind,
+      cycle_limit_nonce: None,
+      failure_intent_admitted: false,
+      sample_funding: false,
+    }
+  }
+}
+
 pub(crate) struct StepCommitEvidence {
   pub(crate) actual_control_weight: Weight,
   pub(crate) actual_effect_weight: Weight,
   pub(crate) attempt: Option<ActorAttemptEvidence>,
 }
 
+impl StepCommitEvidence {
+  pub(crate) fn boundary_control(&self, sample: Weight, with_intent: Weight) -> Weight {
+    match self.attempt.as_ref() {
+      Some(attempt) if attempt.published_intent => with_intent,
+      Some(attempt)
+        if matches!(
+          attempt.status,
+          AttemptDisposition::Completed | AttemptDisposition::Failed
+        ) =>
+      {
+        sample
+      }
+      _ => Weight::zero(),
+    }
+  }
+}
+
 pub(crate) struct ActorAttemptEvidence {
   pub(crate) normal_cycle_completion: Option<NormalCycleCompletion>,
   pub(crate) clean_cycle_step: CleanCycleStep,
+  pub(crate) published_intent: bool,
   status: AttemptDisposition,
   cycle_nonce: u64,
   start_cursor: u32,
@@ -488,7 +532,12 @@ impl<T: Config> Pallet<T> {
           starvation_observed = true;
           starved = executed == 0;
         }
-        Ok(ServiceRoundEncounter::NoWork(_)) => {
+        Ok(
+          ServiceRoundEncounter::NoWork(_)
+          // A committed cleanup-only intent consumed its turn without a Step or a destruction;
+          // the resident keeps its ring position and is finalized by a later admitted turn.
+          | ServiceRoundEncounter::DeclarativeClosingCommitted(_),
+        ) => {
           scanned = scanned.saturating_add(1);
         }
         Ok(
@@ -708,6 +757,16 @@ impl<T: Config> Pallet<T> {
     }
   }
 
+  /// The same local/global frontier gates immediate cleanup and deferred intent admission.
+  pub(crate) fn step_failure_may_close(state: &ActiveActorStateOf<T>, step: &StepOf<T>) -> bool {
+    Self::failure_limit_reached(state.hot.unsuccessful_attempt_streak.saturating_add(1))
+      || step.on_error.retry_max_attempts().is_some_and(|maximum| {
+        state.run_state.as_ref().map_or(1, |run| {
+          run.unsuccessful_attempts_at_cursor.saturating_add(1)
+        }) >= maximum
+      })
+  }
+
   /// Reserve lifecycle work independently of the host's Step/placement model. Authored policies
   /// and potential namespace-bearing placement conservatively cover their reachable Steps.
   /// Nonterminal success releases this allowance; Close or rollback retains it.
@@ -724,14 +783,7 @@ impl<T: Config> Pallet<T> {
       .auto_close_at_cycle_nonce
       .is_some_and(|target| cycle_nonce >= target)
       || state.contract.close_when.is_some();
-    let failed = step.is_some_and(|step| {
-      Self::failure_limit_reached(state.hot.unsuccessful_attempt_streak.saturating_add(1))
-        || step.on_error.retry_max_attempts().is_some_and(|maximum| {
-          state.run_state.as_ref().map_or(1, |run| {
-            run.unsuccessful_attempts_at_cursor.saturating_add(1)
-          }) >= maximum
-        })
-    });
+    let failed = step.is_some_and(|step| Self::step_failure_may_close(state, step));
     // With zero/one-block cooldown the first retry stays in B+1 Service. Later backoff or a
     // longer cooldown can publish a Deadline. A ready frontier's window can only narrow it.
     // Financial Action recovery can also restore a detached cadence source.
@@ -989,14 +1041,16 @@ impl<T: Config> Pallet<T> {
   /// FIFO authority. Refusal rolls back semantic, lifecycle, process, and ring mutations together.
   pub(crate) fn execute_zero_step_on_service(
     actor: ActorRef,
-    kind: ServiceResidenceKind,
+    turn: impl Into<AdmittedServiceTurn>,
     state: ActiveActorStateOf<T>,
     admission: &ActorAdmissionCertificateOf<T>,
     now: BlockNumberFor<T>,
   ) -> Result<StepCommitEvidence, AttemptTransactionError> {
     polkadot_sdk::frame_support::storage::with_transaction_unchecked(|| {
       let result = (|| {
-        let semantic = Self::authenticate_zero_step_service_source(actor, kind, &state, admission)?;
+        let turn = turn.into();
+        let semantic =
+          Self::authenticate_zero_step_service_source(actor, turn.kind, &state, admission)?;
         let recovery = if state.contract.on_unfunded == OnUnfunded::AwaitFunding {
           let receipt = Self::prepare_financial_service_recovery(actor, &semantic)?;
           if receipt.is_some_and(|receipt| {
@@ -1027,7 +1081,7 @@ impl<T: Config> Pallet<T> {
         }
         let (status, placement) = match next_residence {
           NextResidence::Publish { state, .. } => {
-            let placement = Self::publish_idle_cycle_completion(actor, kind, &state, now)?;
+            let placement = Self::publish_idle_cycle_completion(actor, turn, &state, now)?;
             (AttemptDisposition::Completed, placement)
           }
           NextResidence::Close { state, reason } => {
@@ -1073,6 +1127,7 @@ impl<T: Config> Pallet<T> {
           None,
         );
         evidence.normal_cycle_completion = Some(normal_cycle_completion);
+        evidence.published_intent = placement == StepControlPlacement::Queue;
         if let Some(receipt) = recovery {
           Self::deposit_event(Event::FinancialWaitRecovered { receipt });
         }
@@ -1101,13 +1156,91 @@ impl<T: Config> Pallet<T> {
   /// the encompassing attempt transaction, including any subsequent Weight-settlement refusal.
   pub(crate) fn publish_idle_cycle_completion(
     actor: ActorRef,
-    kind: ServiceResidenceKind,
+    turn: impl Into<AdmittedServiceTurn>,
     state: &ActiveActorStateOf<T>,
     now: BlockNumberFor<T>,
   ) -> Result<StepControlPlacement, AttemptTransactionError> {
-    Self::try_store_service_control_state(actor, kind, state.identity.clone(), state.hot.clone())
-      .map_err(|_| AttemptTransactionError::Invariant)?;
-    Self::place_idle_service_after_cycle(actor, state, now)
+    Self::publish_cycle_boundary(actor, turn.into(), state, now, None)
+  }
+
+  fn publish_cycle_boundary(
+    actor: ActorRef,
+    turn: AdmittedServiceTurn,
+    state: &ActiveActorStateOf<T>,
+    now: BlockNumberFor<T>,
+    safety: Option<CloseReason>,
+  ) -> Result<StepControlPlacement, AttemptTransactionError> {
+    Self::try_store_service_control_state(
+      actor,
+      turn.kind,
+      state.identity.clone(),
+      state.hot.clone(),
+    )
+    .map_err(|_| AttemptTransactionError::Invariant)?;
+    if !turn.sample_funding && turn.cycle_limit_nonce.is_none() && safety.is_none() {
+      return Self::place_idle_service_after_cycle(actor, state, now);
+    }
+    // A failed Cycle still commits its nonce and summary. Its safety reason takes
+    // precedence over a simultaneous target, but both use one retained cleanup slot.
+    let sidecar = ActorDeclarativeLifecycles::<T>::get(actor.actor_id)
+      .ok_or(AttemptTransactionError::Invariant)?;
+    if turn.sample_funding != sidecar.policy.funding_threshold.is_some()
+      || turn.cycle_limit_nonce
+        != sidecar
+          .cycle_limit_nonce
+          .filter(|target| *target == state.identity.cycle_nonce)
+      || (safety.is_some() && !turn.failure_intent_admitted)
+    {
+      return Err(AttemptTransactionError::Invariant);
+    }
+    let Some(reason) = Self::settled_cycle_terminal(actor, state, sidecar, safety)? else {
+      return Self::place_idle_service_after_cycle(actor, state, now);
+    };
+    Self::enter_declarative_closing(actor.actor_id, reason)?;
+    Self::advance_service_head(actor, now).map_err(|_| AttemptTransactionError::Invariant)?;
+    Ok(StepControlPlacement::Queue)
+  }
+
+  /// Evaluate one settled summary inside its owner's transaction. Cancellation and Service
+  /// share the decision, but only Service may consume the current round slot.
+  fn settled_cycle_terminal(
+    actor: ActorRef,
+    state: &ActiveActorStateOf<T>,
+    mut sidecar: DeclarativeLifecycleStateOf<T>,
+    safety: Option<CloseReason>,
+  ) -> Result<Option<DeclarativeTerminalReason>, AttemptTransactionError> {
+    if state.hot.cycle_state != CycleState::Idle
+      || state.run_state.is_some()
+      || state.hot.pending_signal
+      || sidecar.closing_intent.is_some()
+      || !sidecar.cycle_fee_reservation.is_zero()
+    {
+      return Err(AttemptTransactionError::Invariant);
+    }
+    let funding_threshold_crossed = if sidecar.policy.funding_threshold.is_some() {
+      let balance = T::AssetOps::balance(
+        &state.identity.sovereign_account,
+        T::FeeNativeAssetId::get(),
+      );
+      let crossed = sidecar
+        .sample_funding_threshold_inter_cycle(balance, T::MinUserBalance::get())
+        .map_err(|_| AttemptTransactionError::Invariant)?;
+      ActorDeclarativeLifecycles::<T>::insert(actor.actor_id, sidecar);
+      crossed
+    } else {
+      false
+    };
+    match reduce_declarative_boundary(DeclarativeBoundaryInput {
+      independent_safety_terminal: safety,
+      cycle_limit_reached: sidecar.cycle_limit_nonce == Some(state.identity.cycle_nonce),
+      funding_threshold_crossed,
+      opening_cycle_affordable: true,
+      ..Default::default()
+    }) {
+      DeclarativeBoundaryDecision::EnterClosing(reason) => Ok(Some(reason)),
+      DeclarativeBoundaryDecision::AdmitOpening => Ok(None),
+      DeclarativeBoundaryDecision::ParkPreOpening => Err(AttemptTransactionError::Invariant),
+    }
   }
 
   fn load_effectful_step_source(
@@ -2128,6 +2261,7 @@ impl<T: Config> Pallet<T> {
       actual_effect_weight,
       control_outcome,
       placement,
+      settled_fee: None,
       parked_balance_reserved,
       parked_balance_completion,
       behavior,
@@ -2138,7 +2272,7 @@ impl<T: Config> Pallet<T> {
 
   pub(crate) fn execute_effectful_step_on_service_with_deadline(
     actor: ActorRef,
-    kind: ServiceResidenceKind,
+    turn: impl Into<AdmittedServiceTurn>,
     mut state: ActiveActorStateOf<T>,
     mut plan: CurrentStepPlanOf<T>,
     admission: &ActorAdmissionCertificateOf<T>,
@@ -2146,6 +2280,8 @@ impl<T: Config> Pallet<T> {
     deadline: Option<WakeupKey<BlockNumberFor<T>>>,
   ) -> Result<StepCommitEvidence, StepRollback> {
     let mut retained_effect_weight = None;
+    let turn = turn.into();
+    let kind = turn.kind;
     polkadot_sdk::frame_support::storage::with_transaction_unchecked(|| {
       let result = (|| {
         let semantic = Self::load_service_actor_semantic_state(actor, kind)
@@ -2340,6 +2476,35 @@ impl<T: Config> Pallet<T> {
           AttemptDisposition::Failed => StepControlOutcome::Failed,
           _ => return Err(AttemptTransactionError::Invariant),
         };
+        // A funding-monitored exit must observe the ledger after the actual Action
+        // collector (including its callbacks), never a predicted debit. Other paths keep
+        // their ordinary late collection. Both are within the same attempt transaction.
+        let settled_fee = if turn.sample_funding
+          && matches!(
+            disposition,
+            AttemptDisposition::Completed | AttemptDisposition::Failed
+          ) {
+          let fee = Self::resolved_action_fee(&execution_instance, &step, actual_effect_weight)?;
+          if !fee.total_fee.is_zero() {
+            // Opening may already have rearmed a Cadenced detector. Compare the exact
+            // pre-collector publication, not the pre-Opening Hot state.
+            let before = Self::load_service_actor_semantic_state(actor, kind)
+              .map_err(|_| AttemptTransactionError::Invariant)?;
+            if before.identity != semantic.identity || before.admission != semantic.admission {
+              return Err(AttemptTransactionError::Invariant);
+            }
+            Self::collect_user_step_fee(&execution_instance.sovereign_account, fee.total_fee)?;
+            if Self::load_service_actor_semantic_state(actor, kind)
+              .map_err(|_| AttemptTransactionError::Invariant)?
+              != before
+            {
+              return Err(AttemptTransactionError::Invariant);
+            }
+          }
+          Some(fee)
+        } else {
+          None
+        };
         let mut parked_balance_completion = false;
         let placement = match next_residence {
           NextResidence::Publish { state, .. } => {
@@ -2348,7 +2513,9 @@ impl<T: Config> Pallet<T> {
               && state.run_state.is_none();
             if idle {
               parked_balance_completion = state.contract.parked_balance_activation.is_some();
-              Self::publish_idle_cycle_completion(actor, kind, &state, now)?
+              let placement = Self::publish_idle_cycle_completion(actor, turn, &state, now)?;
+              attempt.published_intent = placement == StepControlPlacement::Queue;
+              placement
             } else {
               Self::try_store_service_control_state(
                 actor,
@@ -2367,6 +2534,12 @@ impl<T: Config> Pallet<T> {
                 StepControlPlacement::Queue
               }
             }
+          }
+          NextResidence::Close { state, reason }
+            if turn.failure_intent_admitted && exhaustion_reason.is_some() =>
+          {
+            attempt.published_intent = true;
+            Self::publish_cycle_boundary(actor, turn, &state, now, Some(reason))?
           }
           NextResidence::Close { state, reason } => {
             if behavior
@@ -2403,6 +2576,7 @@ impl<T: Config> Pallet<T> {
             actual_effect_weight,
             control_outcome,
             placement,
+            settled_fee,
             parked_balance_reserved,
             parked_balance_completion,
             behavior,
@@ -2426,7 +2600,23 @@ impl<T: Config> Pallet<T> {
     })
   }
 
-  /// Resolve, collect and authenticate only after the same attempt's residence publication.
+  fn resolved_action_fee(
+    instance: &ActiveActorViewOf<T>,
+    step: &StepOf<T>,
+    actual_effect_weight: Weight,
+  ) -> Result<crate::StepFeeBreakdown<T::Balance>, AttemptTransactionError> {
+    Self::maximum_current_action_fee(
+      instance.actor_class.actor_type(),
+      step,
+      ActorStepResourceEnvelope {
+        control: Weight::zero(),
+        effect: actual_effect_weight,
+      },
+    )
+    .map_err(|_| AttemptTransactionError::Invariant)
+  }
+
+  /// Complete outstanding collection and authenticate the published attempt.
   /// The caller owns the transaction and retains performed effect Weight on every late refusal.
   pub(crate) fn finish_effectful_step_commit(
     actor_id: ActorId,
@@ -2451,16 +2641,13 @@ impl<T: Config> Pallet<T> {
       behavior,
       attempt,
       financial_recovery,
+      settled_fee,
     } = commit;
-    let actual_fee = Self::maximum_current_action_fee(
-      execution_instance.actor_class.actor_type(),
-      &step,
-      ActorStepResourceEnvelope {
-        control: Weight::zero(),
-        effect: actual_effect_weight,
-      },
-    )
-    .map_err(|_| AttemptTransactionError::Invariant)?;
+    let needs_collection = settled_fee.is_none();
+    let actual_fee = match settled_fee {
+      Some(fee) => fee,
+      None => Self::resolved_action_fee(&execution_instance, &step, actual_effect_weight)?,
+    };
     let action_fee_collected = execution_instance.actor_class.actor_type() == ActorType::User
       && !actual_fee.total_fee.is_zero();
     let control_execution = StepControlExecution {
@@ -2510,7 +2697,7 @@ impl<T: Config> Pallet<T> {
       })
       .filter(|actual| actual.all_lte(reserved_control_weight))
       .ok_or(AttemptTransactionError::Invariant)?;
-    if action_fee_collected {
+    if needs_collection && action_fee_collected {
       #[cfg(all(feature = "runtime-benchmarks", feature = "std"))]
       let _collection =
         crate::benchmark_observation::enter(crate::benchmark_observation::Phase::Collection);
@@ -2530,8 +2717,8 @@ impl<T: Config> Pallet<T> {
     if let Some(receipt) = financial_recovery {
       Self::deposit_event(Event::FinancialWaitRecovered { receipt });
     }
-    // The Action collector runs after the effect and publication. A new Cycle must still
-    // authenticate at commit; rollback retains performed effect Weight, not its mutations.
+    // Authenticate after both publication and collection. Rollback retains performed
+    // effect Weight, not its mutations.
     #[cfg(all(feature = "runtime-benchmarks", feature = "std"))]
     let _authentication =
       crate::benchmark_observation::enter(crate::benchmark_observation::Phase::Authentication);
@@ -3052,6 +3239,7 @@ impl<T: Config> Pallet<T> {
     ActorAttemptEvidence {
       normal_cycle_completion: None,
       clean_cycle_step: CleanCycleStep::Neutral,
+      published_intent: false,
       status,
       cycle_nonce,
       start_cursor,
@@ -6309,6 +6497,29 @@ impl<T: Config> Pallet<T> {
     })
   }
 
+  /// Inside the cancellation transaction, select cleanup before releasing the Run's residence.
+  /// A nonterminal decision leaves publication to the caller (Idle, replacement or Dormant).
+  pub(crate) fn publish_cancelled_cycle_terminal(
+    actor: ActorRef,
+    semantic: &ActorSemanticRecordOf<T>,
+    successor: &ActiveActorStateOf<T>,
+    sidecar: DeclarativeLifecycleStateOf<T>,
+  ) -> Result<bool, EnqueueOutcome> {
+    let Some(reason) = Self::settled_cycle_terminal(actor, successor, sidecar, None)
+      .map_err(|_| EnqueueOutcome::CorruptedTopology)?
+    else {
+      return Ok(false);
+    };
+    ActorRunStateStore::<T>::remove(actor.actor_id);
+    let mut closing = semantic.clone();
+    closing.identity = successor.identity.clone();
+    closing.hot = successor.hot.clone();
+    ActorSemanticStates::<T>::insert(actor.actor_id, ActorSemanticState::Active(closing));
+    Self::enter_declarative_closing(actor.actor_id, reason)
+      .map_err(|_| EnqueueOutcome::CorruptedTopology)?;
+    Ok(true)
+  }
+
   /// Atomically replaces one canonical running publication with its cancelled Idle successor.
   /// The running residence and any independent temporal Trigger deadline are released before the
   /// successor publication is planned and committed; refusal restores the complete canonical root
@@ -6323,12 +6534,14 @@ impl<T: Config> Pallet<T> {
     now: BlockNumberFor<T>,
     cutoff: ServiceCutoff,
   ) -> Result<(), EnqueueOutcome> {
+    let settle_boundary = matches!(authority, CancellationPublicationAuthority::Settled(_));
     let retiring = matches!(authority, CancellationPublicationAuthority::Retiring(_));
     if retiring && !polkadot_sdk::frame_support::storage::transactional::is_transactional() {
       return Err(EnqueueOutcome::CorruptedTopology);
     }
     let resources = match authority {
       CancellationPublicationAuthority::Current(resources)
+      | CancellationPublicationAuthority::Settled(resources)
       | CancellationPublicationAuthority::Retiring(resources) => resources,
     };
     with_transaction_opaque_err(|| {
@@ -6399,6 +6612,17 @@ impl<T: Config> Pallet<T> {
         let process = ActorProcesses::<T>::get(actor.actor_id)
           .filter(|process| process.generation == actor.generation)
           .ok_or(EnqueueOutcome::CorruptedTopology)?;
+
+        // Decide before unlinking the Run's residence. A terminal cancellation keeps a
+        // live ring position or atomically replaces its retry Deadline with a B+1 slot.
+        if settle_boundary
+          && T::DeclarativeLifecycleGate::enabled()
+          && successor.identity.actor_class.actor_type() == ActorType::User
+          && let Some(sidecar) = ActorDeclarativeLifecycles::<T>::get(actor.actor_id)
+          && Self::publish_cancelled_cycle_terminal(actor, &semantic, successor, sidecar)?
+        {
+          return Ok(());
+        }
 
         if TriggerDeadlineHandles::<T>::contains_key(actor.actor_id) {
           Self::remove_trigger_deadline_member(actor)
@@ -7149,11 +7373,16 @@ impl<T: Config> Pallet<T> {
       residence,
       financial_wait,
       behavior_episode: Self::project_behavior_episode(actor_id, &state.contract)?,
-      eligibility: Self::classify_actor_lifecycle_loaded(
-        actor_id,
-        &instance,
-        state.run_state.as_ref(),
-      )?,
+      eligibility: if residence == ActorActivationResidence::Service(ServiceResidenceKind::Closing)
+      {
+        Self::classify_declarative_cleanup(ActorRef {
+          actor_id,
+          generation: process.generation,
+        })?
+        .1
+      } else {
+        Self::classify_actor_lifecycle_loaded(actor_id, &instance, state.run_state.as_ref())?
+      },
     }))
   }
 
@@ -7522,11 +7751,14 @@ impl<T: Config> Pallet<T> {
     actor_id: ActorId,
     source: Option<&T::AccountId>,
   ) -> Result<Option<FinancialIngressState<T>>, DispatchError> {
-    let Some(process) = ActorProcesses::<T>::get(actor_id)
-      .filter(|process| process.status == ProcessStatus::AwaitingFunding)
-    else {
+    let Some(process) = ActorProcesses::<T>::get(actor_id) else {
       return Ok(None);
     };
+    let closing =
+      process.residence == Some(ProcessResidence::Service(ServiceResidenceKind::Closing));
+    if !closing && process.status != ProcessStatus::AwaitingFunding {
+      return Ok(None);
+    }
     let Some(ActorSemanticState::Active(semantic)) = ActorSemanticStates::<T>::get(actor_id) else {
       return Err(Error::<T>::ActorInvariant.into());
     };
@@ -7537,6 +7769,20 @@ impl<T: Config> Pallet<T> {
       return Ok(Some(FinancialIngressState::BalanceOnly));
     }
     Self::ensure_machine_unfrozen()?;
+    if closing {
+      // The certified movement still owns custody. Neither preflight nor consequence
+      // can re-arm a Trigger or substitute terminal cleanup for the Service turn.
+      ensure!(
+        process.status == ProcessStatus::Serving,
+        Error::<T>::ActorInvariant
+      );
+      Self::classify_declarative_cleanup(ActorRef {
+        actor_id,
+        generation: process.generation,
+      })
+      .map_err(Self::classification_dispatch_error)?;
+      return Ok(Some(FinancialIngressState::BalanceOnly));
+    }
     if !Self::admission_matches_current_authority(&semantic.admission) {
       return Err(Error::<T>::ActorInvariant.into());
     }

@@ -506,6 +506,18 @@ The system MUST distinguish between:
 
 That distinction matters for auto-finalization, recovery, UI, and reward-memory export.
 
+### 5A. Shared Expiry Arrival Budget
+
+Every path that can schedule a reward-expiry touch — ordinary resolution, ballot ingress, and any administrative forced resolution — MUST reserve that arrival against one shared per-epoch budget before the touch is written. The budget MUST NOT exceed the per-block expiry service capacity, and an exhausted budget MUST refuse the work with a typed error before any write, leaving the caller's authority unchanged.
+
+An administrative path MUST NOT be able to schedule more expiry work in one epoch than the epoch can serve. Deduplication inside a destination bucket is unchanged: a repeat of the same `(domain, account)` costs no reservation.
+
+The budget is one `(epoch, reserved)` pair and the epoch MUST only move forward. A scheduling call naming an epoch older than the recorded one MUST be refused before any write, because it would otherwise reset the counter and reopen a bucket that is already partly reserved; epochs advance monotonically in every admissible order, so such a call is an invariant violation rather than a policy choice.
+
+The resulting guarantee is stated over the delivered service rate, not over one block's capacity. With one service opportunity per block and an epoch catch-up of one, the cursor keeps pace with arrival and nothing remains due even at the full arrival budget. When an opportunity is skipped, the due set grows by that epoch's arrivals and cannot be repaid, because catch-up per block equals arrival per epoch; growth then tracks arrivals per epoch rather than the touch capacity. A bounded delay therefore requires either a service opportunity every block or a catch-up budget strictly above the arrival epoch rate.
+
+Administrative requeue of an active proposal MUST use the indexed reservation as its source, even after acceleration or deferral. Ordinary maturity is a lower bound for the destination, not proof of the current location. Reserve the first available epoch in the bounded forward window starting at the later of ordinary maturity and the next epoch. A successful move leaves one scheduled visit; repeating the same destination does not duplicate it. Exhaustion preserves the prior reservation or its absence. Requeue does not alter voting or custody horizons.
+
 ### 6.0 Pending Execution and Terminal History
 
 Approval and terminal history have different lifetimes. An approved executable item remains pending until its single effect attempt commits an enacted or execution-failed result; an advisory item becomes terminal when its advisory result commits. Outcome-history expiry MUST NOT delete pending metadata, execution authority or its approval fact. Terminal retention starts at the actual committed terminal epoch, including late execution, rejection and veto cancellation; approval time is not the retention origin for an unattempted effect.

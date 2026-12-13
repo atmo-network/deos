@@ -21,12 +21,15 @@ The Router does not require DEOS Actor accounts or concrete DEOS market policy. 
 
 ## Evidence
 
-`../embedding-runtime` compiles the pallet in an independent minimal runtime with host-local adapters and no dependency on `deos-runtime` or `pallet-deos-actors`. The fixture uses FRAME's generic block and unchecked extrinsic types directly so the same composition checks under `std` and guest `no_std`.
+The unpublished [fixture crate](https://github.com/atmo-network/deos/tree/main/template/pallets/router/embedding-runtime) compiles the pallet with local TMC, XYK, fee-routing and Oracle adapters, without `deos-runtime` or `pallet-deos-actors`. FRAME's generic block and unchecked extrinsic types allow the same composition under `std` and guest `no_std`.
+
+Run from the repository's `template/` workspace. The guest check also requires the `wasm32v1-none` target and a Wasm-capable C compiler and archiver.
 
 ```bash
 cargo check -p pallet-deos-router-embedding-fixture --all-features
 cargo clippy -p pallet-deos-router-embedding-fixture --all-targets --all-features -- -D warnings
-RUSTFLAGS='--cfg substrate_runtime' cargo check --locked -p pallet-deos-router-embedding-fixture \
+CC_wasm32v1_none=clang AR_wasm32v1_none=llvm-ar RUSTFLAGS='--cfg substrate_runtime' \
+  cargo check --locked -p pallet-deos-router-embedding-fixture \
   --no-default-features --target wasm32v1-none
 ```
 

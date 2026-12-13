@@ -19,7 +19,6 @@ It serves two coupled but distinct roles:
 
 1. `participation-memory kernel`
    It tracks bounded rolling winning-vote memory per `(domain, account)`, cumulative participation plus proposal-authorship totals for GovXP inputs, and exports a normalized `governance_participation_coefficient(domain, account)` plus raw GovXP counter inputs
-
 2. `proposal lifecycle kernel`
    It provides a bounded active proposal, ballot, resolution, rejection, auto-finalization, and recent finalized-outcome surface
 
@@ -32,16 +31,12 @@ It is a bounded runtime component whose main architectural job is to turn govern
 
 1. `Participation coefficient stays winning-memory-first`
    The exported governance participation coefficient is based on counted winning outcomes rather than raw vote count or mere turnout, while monotonic participation/authorship totals remain separate GovXP inputs
-
 2. `Bounded everywhere`
    live memory, per-epoch item sets, per-call account sets, active proposals, maturity buckets, finalized-outcome retention, and expiry servicing are all bounded
-
 3. `Runtime-as-Config`
    lookback width, per-epoch caps, vote weight, voting period, threshold, turnout floor, and retention are runtime policy, not pallet constants
-
 4. `Proposal lifecycle as participation ingress`
    proposal handling feeds bounded participation memory through a real lifecycle rather than leaving outcome accounting at manual admin injection forever
-
 5. `Recent observability over archival accumulation`
    active tallies, resolution-state, unified status, and recent finalized outcomes are queryable, but finalized history expires
 
@@ -117,6 +112,10 @@ Discovery reads and sorts only `FinalizedProposalIdsByDomain`, bounded by `MaxRe
 
 `epoch_service.rs::service_finalized_proposal_outcomes` performs one discovery-index `mutate_exists` for each expired identity. For a canonical unique index initially containing m identities, removing n distinct present identities in that call visits m+(m−1)+…+(m−n+1) positions through `retain`, with a fresh logical read/decode and encode/write per mutation. Different domains have separate shrinking sequences. Sharing an original trie key does not eliminate repeated overlay/value processing. These are source-level work operands, not CPU instructions, backend I/O or a conservative Weight. Item IDs and index contents are domain-local; equal index lists in different domains do not merge the pallet's reads/retains. Any content-addressed proof-payload sharing belongs to the host encoding, not this source-work bound.
 
+`ExpiryArrivalReservations` holds one `(epoch, reserved)` pair and is the shared arrival budget for reward-expiry work. `epoch_service.rs::schedule_expiry` charges it inside the same bucket transaction, before the touch is written, so every path that can create an expiry obligation — ordinary resolution, ballot ingress and an `AdminOrigin` forced resolution — draws on one allowance bounded by `MaxExpiringAccountsPerBlock`. Exhaustion returns `ExpiryArrivalBudgetExhausted` and writes nothing, which keeps the caller's authority intact while refusing work the epoch cannot serve. A call naming an epoch older than the recorded one returns `ExpiryArrivalBudgetOutOfOrder` before any write: epochs advance monotonically, so such a call is an invariant violation and must not reset the counter and reopen a partly reserved bucket. `do_try_state` rejects a stored count above the budget. One scalar pair keeps the mechanism bounded by state rather than history.
+
+The budget equals the per-block service capacity, so the ordinary worst case — `MaxMaturingProposalsPerBlock` proposals each resolving `MaxWinningVoteAccountsPerCall` winners in one epoch — consumes it exactly and leaves no recovery headroom. Recovery after a skipped service opportunity therefore needs an arrival-side or service-capacity decision; the pallet itself cannot create the margin.
+
 Specification §6.0 separates pending and terminal-history lifetimes. `FinalizedProposalIdsByDomain` admits bounded per-domain discovery; a global `PendingEnactments` vector and `PendingEnactmentCursor` own rotating service independently of epoch catch-up. Approval reserves both capacities before its transaction releases active state. The reference global pending limit is 128, matching the existing domain active capacity numerically without sharing its occupancy; the mock limit of eight exercises rotation under four visits per block. These host bounds select source semantics, not accepted production resource coefficients.
 
 ## Core Data Structures
@@ -184,78 +183,58 @@ Public read helpers now expose these governance-observability layers, and the sa
    - Cumulative total winning-side participation
    - Cumulative total authored proposals
    - Cumulative total successful authored proposals
-
 2. `recent_finalized_proposals(domain)`
    - Bounded per-domain recent-finalized proposal discovery
    - Newest-first records carrying explicit `ProposalIdentity { domain, item_id }` plus one canonical `FinalizedProposalRecord`
-
 3. `proposal_vote_tally(domain, item_id)`
    - Voter counts
    - Weighted primary-track `Aye / Nay / Amplify / Approve / Reduce`
    - Weighted protection-track `Veto / Pass`
    - Total primary turnout plus total protection turnout
-
 4. `proposal_vote_power_profile(domain, item_id, vote_kind)`
    - Runtime-declared power-profile identity for the live track family behind that vote kind
    - Current runtime returns `DecliningDirectStake` for ordinary `Aye / Nay`
    - Current runtime returns `DecliningVetoAsset` for protocol / network protection-track `Veto / Pass`
    - Current runtime returns `DecliningNativeStake` for `$BLDR`-domain protection-track `Veto / Pass`, backed by locked `$NTVE`, locked `stNTVE`, and locked `$NTVE/stNTVE` LP-derived `NativeVotePower`
-
 5. `proposal_resolution_state(domain, item_id)`
    - `VotingWindowOpen { current_epoch, maturity_epoch }`
    - `PassingAye`
    - `PassingAmplify / PassingApprove / PassingReduce` when family policy enables invoice-style primary resolution
    - `PassingNay`
    - `Rejected { reason }`
-
 6. `proposal_status(domain, item_id)`
    - `Active(ProposalResolutionState)` while proposal storage still exists
    - `PendingEnactment { approval: ProposalApproval { approved_epoch, winner_count }, enactment_epoch }` after successful finalization when a positive enactment delay is scheduled and not yet elapsed; the shape cannot nest a rejected or already executed outcome
    - `Finalized(FinalizedProposalOutcome)` once proposal state is gone and either no enactment delay exists or the pending window has elapsed; approved outcomes reuse one `ProposalApproval` and one typed enactment result
-
 7. `proposal_metadata(domain, item_id)`
    - Additive proposal-meaning scaffold over one item
    - `CadenceMode + ProposalPayloadKind + payload_hash`
    - Proposal submission now requires explicit cadence mode, payload kind, and payload hash at the extrinsic boundary; tests/helpers that want a shorthand must provide their own local wrapper above that contract
-
 8. `proposal_execution_authority(domain, item_id)`
    - Additive execution-scope scaffold derived from payload kind
    - Currently resolves to one of `Root`, `DomainTreasury`, `DomainParameters`, or `NonExecutable`
-
 9. `authorized_runtime_upgrade()`
    - Additive bounded runtime-upgrade authorization scaffold over the current chain state
    - Reports whether governance (via the system pallet) has already authorized one runtime code hash for later relay/application and whether the later apply step still requires version checking
    - The current operator/tooling line interprets that bounded view through three truthful phases: `awaiting-governance-authorization`, `authorized-hash-mismatch`, and `ready-to-relay-code`
-
 10. `proposal_admission_policy_view(domain, payload_kind)`
-
 - Canonical bounded classifier projection over one `(domain, payload_kind)` pair
 - Reports authority, `General | Strategic` capacity lane, domain lane limit, per-author limit, signed-preimage requirement, and opening fee from the same policy consumed by dispatch
 - Protocol / Native `L1RootAction`, `L2ParameterChange` and `Intent` are `PrimaryEligibleSigned`; non-protocol `Intent` plus tactical `$BLDR` `L2SignalToL1` and `L2TreasurySpend` are `Signed`; remaining combinations are `AdminOnly`
 - Opening fees apply only to signed combinations and provide economic friction without replacing structural domain, reserve, author, bucket, ballot, or service bounds
-
 11. `proposal_payload_availability(domain, item_id)`
-
 - Additive payload-readiness scaffold over one item
 - Reports whether the stored `payload_hash` currently has a registered preimage and whether that preimage is requested in the canonical runtime preimage subsystem
-
 12. `payload_hash_preimage_status(payload_hash)`
-
 - Additive preimage-status scaffold over one payload hash before proposal submission exists
 - Reports whether that exact hash already has a noted preimage, whether it is requested but not yet noted, and the noted payload length when available, so browser-side advisory composition can stay on canonical governance query surfaces instead of reading raw preimage storage layout directly
-
 13. `payload_preimage_note_cost(payload_len)`
-
 - Additive bounded preimage-note cost scaffold over one byte length
 - Reports the current runtime's generic preimage note deposit for that payload length so browser-side signed advisory composition can quote the optional `Preimage.note_preimage` path honestly without hardcoding runtime pricing constants
-
 14. `payload_admission_witness(payload_hash, (domain, payload_kind))`
-
 - Reports the compact typed evidence produced from the exact noted bytes by the bounded host validator
 - Binds encoded length, semantic domain/kind, derived execution authority, schema version, and runtime-spec compatibility without exposing or rereading the payload bytes
-
 15. `proposal_primary_track_family(domain, item_id)`
-
 - Additive primary-track contract scaffold over one proposal item
 - Reports whether the current runtime treats that proposal's primary lane as `Binary` or `Invoice`
 - The current reference runtime now returns `Invoice` for tactical `L2TreasurySpend` in the canonical `$BLDR` domain and `Binary` elsewhere on the current launch line
@@ -268,13 +247,10 @@ For invoice families it reports `Amplify / Approve / Reduce / Nay` weights, aggr
 It reports the already-selected winning primary option (`Aye / Nay / Amplify / Approve / Reduce`) while bounded finalized retention still exists, so delayed enactment, clients, and audits do not need to reconstruct winner identity from internal executor paths or raw tallies alone.
 
 15. `proposal_timing(domain, item_id)`
-
 - Additive timing scaffold over one active proposal
 - Submitted epoch, protection open/close, ordinary primary open/close
 - Optional urgent-open override and optional pending-enactment epoch
-
 16. `proposal_urgent_eligibility(domain, item_id)`
-
 - Additive urgent-policy scaffold over one proposal item
 - Reports whether that proposal's current `(domain, payload_kind)` combination is configured as expeditable by the runtime policy surface
 - Eligibility is supplied by the host's selected `ProposalUrgentPolicyProvider`; the package does not impose an all-false default on a nonunit binding
@@ -466,7 +442,10 @@ So the coefficient is normalized against the runtime's own configured capacity, 
 - Treats a later protection-track `Veto` or `Pass` ballot as bounded replacement of that account's earlier protection-track side for the same item
 - Rejects protection-track ballots once the configured protection window has closed for that proposal
 - If a newly updated raw `Veto` tally becomes **strictly greater** than the runtime threshold against the domain's total eligible protection supply, the extrinsic finalizes the proposal immediately as `VetoCancelled`
-- Ballot insertion, governance-lock extension, GovXP participation, urgent authorization, and immediate terminal resolution share one transaction; terminal failure restores exact pre-vote state
+- `integrity_test` runs under test in two places: `governance_integrity_test_holds_for_the_mock_configuration` exercises the complete assert surface against the mock configuration, and runtime `declared_presets_satisfy_the_governance_integrity_contract` exercises it inside every declared preset's genesis, so the commissioned numbers are checked rather than assumed
+- `integrity_test` rejects a configuration whose latest reachable urgent close, `ProposalProtectionPeriod - 1 + ProposalUrgentVotingPeriod`, would outlast the ordinary maturity `ProposalLeadInPeriod + ProposalVotingPeriod`, because such an urgent window would stay open past the bucket that finalizes it
+- `schedule_urgent_maturity` attempts to move the ordinary reservation to the urgent close, no earlier than the next epoch and strictly before ordinary maturity. `epoch_service.rs::move_proposal_maturity` reserves the destination, updates `ProposalMaturityReservedAt`, then removes the ordinary touch. A full destination leaves the vote and ordinary reservation intact; `ProposalUrgentAccelerationRefused` reports the retained epoch. `full_urgent_close_bucket_leaves_the_vote_and_ordinary_maturity_intact` verifies ordinary-time finalization without enactment delay, custody reconciliation and one signed release. Authorization shortens the ballot window even when acceleration fails.
+- Ballot insertion, governance-lock extension, GovXP participation, urgent authorization, and immediate terminal resolution share one transaction; terminal failure restores exact pre-vote state. The unanimous-`Pass` mock prepares a full terminal-history bucket, verifies the typed refusal before executor invocation and unchanged custody and maturity schedules, then retries in the next epoch and enacts once. This is a finite source regression, not a runtime or physical maximum.
 - Ballots, frozen/current power views, tallies, derived Invoice positive/leading weights and retained outcome weight fields use `U256`; checked accumulation exposes malformed overflow as `ProposalVoteTallyOverflow`, never saturation. Legal host power fits the embedding contract, including aggregates beyond `u128`.
 - `proposal_resolution::primary_approval` computes the exact floor-rounded Perbill ratio in `U256`; resolution retains configured approval/turnout, binary tie rejection and lowest-scalar Invoice ties. Package tests `primary_tally_accepts_aggregate_beyond_u128` and `vote_tally_and_derived_invoice_arithmetic_cover_u128_max_without_saturation` falsify narrowing.
 - Veto and fast-track threshold cross-products use `U256` with the exact Perbill denominator. The protection provider's normalized `u64` power and supply are widened only at the pallet boundary; its normalization and strict/inclusive threshold policies are unchanged.
@@ -582,10 +561,8 @@ Its uniqueness guarantees are bounded by the currently relevant horizons:
 
 1. `ActiveProposals[(domain, item_id)]`
    prevents duplicate live active proposals for the same item
-
 2. `WinningVoteResolutionWindows[domain]`
    prevents the same resolved item from being credited twice while it remains inside the live reward-memory lookback horizon
-
 3. `FinalizedProposals[(domain, item_id)]`
    retains recent finalized status and typed execution detail under one bounded owner
 
@@ -701,6 +678,14 @@ Current runtime policy values:
 
 The two-proposal maturity bound limits per-hook visits and preserves bounded continuation across later blocks. It does not independently establish complete joint-domain ProofSize or fixed-envelope fit; generated coefficients, host callbacks and enclosing fixed owners require their own qualification. Changing the bound requires re-evaluating `FixedBlockWeight` and maximum signed-call fit.
 
+Extra `cast_vote_urgent_upgrade(c)` records a signed unanimous Pass after administrative submission and synthetic maturity occupancy. Its host must supply a primary submitter with upgrade preimage, a protection voter holding all power, and an immediate upgrade executor. With the last slot free (`c=0`) the terminal touch remains at urgent close; with a full destination (`c=1`) it remains at ordinary maturity. Verification checks the peers, removal of Active and live reservation, absence of pending enactment and agreement of the execution receipt with the version-checked authorization. Neither case applies new code or establishes a maximum ballot population.
+
+The regular `requeue_proposal_for_auto_finalization` benchmark starts at ordinary maturity with the proposal last in a full source bucket. Every candidate in the forward window is full except the last, which has one slot. Verification checks the exact surviving source peers, destination order and reverse index. Extra `requeue_full_window_refusal` fills that slot too and checks the typed refusal, retained reservation and unchanged storage root. Only the Root dispatch is recorded; synthetic peer occupancy is not a signed history. The extra is outside default generation, so pricing must compare both paths separately. Neither fixture establishes a physical upper.
+
+The `service_maturing_proposals(n)` benchmark seeds one domain with `n` due proposals and verifies they all leave Active in one call. Its advertised upper endpoint is the smaller of the host's per-call limit and per-domain active capacity; the per-call limit is checked against the epoch bucket capacity by `integrity_test`. The reference range is 1–2, not the mock's 1–3. This ordinary fixture does not cover a full bucket with a retained FIFO remainder.
+
+Extra `service_maturing_proposals_with_remainder` sets up one full same-domain bucket when it can exceed the per-call limit and confirmation is disabled. It brackets the same maturity helper and checks a finalized FIFO prefix and a still-active tail with byte-identical ballots and unchanged order. It is not part of default Weight generation and does not observe the full initialization hook, joint resource maxima, or a new production coefficient.
+
 Ordinary and invoice-family resolution consume exactly the fixed `ProposalApprovalThreshold` and `ProposalMinimumTurnout`. No adaptive ceiling, progress, or decay policy is reconstructed in views or resolution.
 
 ### Vote weight providers
@@ -773,7 +758,7 @@ Bounded finalized-outcome retention is sufficient for the kernel pallet. Durable
 
 Transferable ballot source non-reuse is enforced through `VotePowerCustodyByAccount` and the runtime `VotePowerCustody` adapter. The reference runtime transfers all free `$VETO` or same-domain staking receipt balance into one framework-owned custody account after a ballot is accepted. Later ballots read free plus already-custodied balance with checked addition, reuse that amount across concurrent proposals and `Veto <-> Pass` replacement, and increase the position only from newly free units. Distinct receipt assets retain distinct lock IDs, while domains backed by `$VETO` deliberately share its one aggregate source. The signed `unlock_vote_power` call releases the source after its monotonic maximum horizon.
 
-Runtime regressions independently prove transfer rejection, concurrent reuse, repeated-vote rejection, `Veto <-> Pass` replacement, later-position growth, multiple domain receipt lock IDs, maximum-horizon extension, proportional `U256` normalization through `u128::MAX` supply, and matured release for both `$VETO` and same-domain staking receipts. Deterministic faults immediately after custody lock and unlock transfers prove exact storage-root restoration across voter/custody ledgers, ballots, aggregate positions, governance locks, participation, proposal state, and events. Try-state reconciles every aggregate position with its governance horizon, every live transferable ballot with a covering position and maximum proposal horizon, and each represented lock ID's summed positions with the host custody ledger.
+Runtime regressions independently prove transfer rejection, concurrent reuse, repeated-vote rejection, `Veto <-> Pass` replacement, later-position growth, multiple domain receipt lock IDs, maximum-horizon extension, proportional `U256` normalization through `u128::MAX` supply, and matured release for both `$VETO` and same-domain staking receipts. Deterministic faults immediately after custody lock and unlock transfers prove exact storage-root restoration across voter/custody ledgers, ballots, aggregate positions, governance locks, participation, proposal state, and events. Try-state reconciles each stored position with its governance lock and each represented lock ID's summed positions with the host ledger. A retained transferable ballot needs a covering position only before its proposal's custody horizon; maturity service can leave the frozen ballot in storage after release becomes legal.
 
 ## Query and Computation Semantics
 
@@ -784,7 +769,8 @@ Instead:
 
 - `ProposalVotesByItem[(domain, item_id)]` now stores bounded ballot sets for primary-track `Aye`, `Nay`, `Amplify`, `Approve`, `Reduce` plus protection-track `Veto`, `Pass`, with each ballot carrying the account, vote-time epoch, frozen computed weight, and frozen raw protection power
 - `cast_vote(...)` computes ordinary ballot weight through `ProposalVoteWeightProvider` and protection-track ballot weight/raw power through `VetoVotePowerProvider` exactly once at vote time; `proposal_vote_tally(...)` and resolution then sum the stored ballot weights rather than re-reading live balances
-- `cast_vote(...)` extends `GovernanceLocks[account].lock_until` to the maximum of its current value and the proposal's effective primary close plus enactment delay; runtime staking integration uses that horizon to refuse collator-LP, standalone-governance-LP, `$NTVE`, and `stNTVE` unlock requests while the locked position is still custody-backing frozen `NativeVotePower`
+- `cast_vote(...)` extends `GovernanceLocks[account].lock_until` to the maximum of its current value and the proposal's effective primary-close horizon, which is the urgent close alone once urgent authorization exists and the ordinary close plus enactment delay otherwise, since urgent resolution never waits out that delay. A ballot cast before urgent authorization keeps the longer ordinary horizon, so the horizon never releases power before the primary close; regression tests `urgent_ballots_lock_only_until_the_urgent_close_without_the_enactment_delay` and its early-ballot and ordinary-path controls cover this. Runtime staking integration uses that horizon to refuse collator-LP, standalone-governance-LP, `$NTVE`, and `stNTVE` unlock requests while the locked position is still custody-backing frozen `NativeVotePower`
+- The urgent horizon never shortens a live custody position: aggregate `VotePowerCustodyByAccount` keeps the maximum horizon it has ever accepted, so a post-authorization urgent ballot cannot release an earlier ballot's power before the urgent close runtime staking integration uses that horizon to refuse collator-LP, standalone-governance-LP, `$NTVE`, and `stNTVE` unlock requests while the locked position is still custody-backing frozen `NativeVotePower`
 - After ballot admission, `cast_vote(...)` transactionally moves newly exposed transferable `$VETO` or staking receipts into aggregate source custody and extends that source horizon; a transfer failure rolls back the ballot and participation effects
 - `unlock_vote_power(lock_id)` transactionally returns the full aggregate source position after its horizon and removes the position; early and unknown releases fail explicitly
 - `cast_vote(...)` now already enforces the generic rule that ordinary ballots cannot enter before `primary_open`, while protection-track ballots remain admissible during any configured lead-in
@@ -991,7 +977,7 @@ If the product needs archive/search/filter beyond that bounded per-domain recent
 ### Watch the deferral surface
 
 If `ProposalAutoFinalizationDeferred` appears, consumers should not treat the proposal as finalized yet.
-The proposal may still be active and need either later automatic retry or explicit `requeue_proposal_for_auto_finalization(...)`.
+The proposal may still be active and need either later automatic retry or explicit `requeue_proposal_for_auto_finalization(...)`. In `epoch_service.rs`, administrative recovery reads `ProposalMaturityReservedAt` before `reserve_forward`. The indexed epoch identifies the touch to remove; only unscheduled recovery falls back to the natural epoch. The destination still starts at the later of ordinary maturity and the next epoch. The `admin_requeue_` tests exercise acceleration, repeat moves, a full search window and absent-index recovery without assuming a signed history.
 
 ### Do not mistake this pallet for archival history
 

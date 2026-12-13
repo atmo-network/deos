@@ -2362,6 +2362,7 @@ mod behavior_state;
 mod class_control;
 mod core;
 mod creation_admission;
+mod declarative_lifecycle;
 mod execution;
 mod fees_and_funding;
 mod financial_wait;

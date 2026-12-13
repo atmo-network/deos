@@ -1,7 +1,13 @@
 /* A small reading-layout extension; mdBook owns the document and navigation UI.
    Colors come from mdBook theme variables, so light and dark themes stay consistent. */
 :root {
-  --content-max-width: 78ch;
+  /* Slightly wider than the reading default so multi-column tables keep their cells readable. */
+  --content-max-width: 88ch;
+  /* The native 300px sidebar clips a title plus its glyph and chrome; 320px keeps nav rows on one
+     line without taking width from the article. The reader's own resize still wins once used. */
+  --sidebar-target-width: 320px;
+  /* How much of the article stays visible beside the open search panel on each side. */
+  --wiki-search-inset: 32px;
 }
 .content {
   min-width: 0;
@@ -136,6 +142,9 @@ html.navy pre {
 .sidebar .chapter ol.section {
   margin-inline-start: 0.35em;
   padding-inline-start: 0.8em;
+  /* A link row carries 3px of its own padding, so the first row after a group label would otherwise
+     sit 3px closer to that label than sibling rows sit to each other. This restores the same rhythm. */
+  padding-block-start: 3px;
   border-inline-start: 1px solid var(--sidebar-spacer);
 }
 .sidebar .chapter li.chapter-item > .chapter-link-wrapper > a:not(.chapter-fold-toggle) {
@@ -147,6 +156,122 @@ html.navy pre {
 .sidebar .chapter li.chapter-item > .chapter-link-wrapper > a:not(.chapter-fold-toggle):hover {
   background: var(--theme-hover);
   text-decoration: none;
+}
+/* Fenced code keeps the bundled light palette; the dark theme needs its own contrast, because the
+   shared palette was tuned for a pale background. */
+html.navy .hljs-comment,
+html.navy .hljs-quote {
+  color: #7f8a9d;
+}
+html.navy .hljs-keyword,
+html.navy .hljs-selector-tag,
+html.navy .hljs-literal {
+  color: #82aaff;
+}
+html.navy .hljs-string,
+html.navy .hljs-symbol,
+html.navy .hljs-bullet {
+  color: #a8d8a0;
+}
+html.navy .hljs-number,
+html.navy .hljs-meta,
+html.navy .hljs-built_in,
+html.navy .hljs-builtin-name,
+html.navy .hljs-type,
+html.navy .hljs-params {
+  color: #d8b26a;
+}
+html.navy .hljs-title,
+html.navy .hljs-section,
+html.navy .hljs-name,
+html.navy .hljs-attr,
+html.navy .hljs-attribute,
+html.navy .hljs-variable,
+html.navy .hljs-template-variable {
+  color: #d5dce7;
+}
+html.navy .hljs-operator {
+  color: #9ecbff;
+}
+
+/* A diagram scales to the reading column and never widens the page. Until it renders, and if the
+   renderer is unavailable, the block keeps its source as readable monospace text. */
+.content .wiki-diagram {
+  margin-block: 1.5em;
+  max-width: 100%;
+}
+.content .wiki-diagram svg {
+  max-width: 100%;
+  height: auto;
+}
+.content .wiki-diagram .wiki-mermaid:not([data-rendered]) {
+  white-space: pre-wrap;
+  font-family: var(--mono-font-family, monospace);
+  font-size: 0.85em;
+  padding: 0.8em;
+  border-inline-start: 3px solid var(--table-border-color, #7a8699);
+  color: var(--fg);
+}
+.content .wiki-diagram .wiki-mermaid[data-failed]::before {
+  content: 'Diagram source:';
+  display: block;
+  margin-block-end: 0.4em;
+  font-family: inherit;
+  opacity: 0.7;
+}
+
+/* Each article owns one glyph. A fixed inline box keeps a wide emoji from shifting the label, and
+   the glyph is decorative: the title remains the readable, focusable text. The same mark repeats in
+   the article heading and in any list entry that opens the article, so one silhouette identifies the
+   page wherever it appears. */
+/* One geometry for every context: the box is wider than the glyph, so half of the slack plus the
+   trailing margin forms the gap in front of the text. Contexts then change only the scale, which
+   keeps the gap proportional and identical everywhere the mark appears. */
+/* A glyph and the first word of its link are one breaking unit, so a wrapped title never leaves the
+   mark stranded at the end of the previous line. */
+.wiki-icon-first {
+  white-space: nowrap;
+}
+/* A table's first column labels its rows, so a one-word header must not be split to fit a column that
+   the short row labels keep narrow. */
+.content table th:first-child {
+  white-space: nowrap;
+}
+.wiki-icon {
+  display: inline-block;
+  inline-size: 1.35em;
+  margin-inline-end: 0.15em;
+  text-align: center;
+  font-style: normal;
+  font-weight: 400;
+  line-height: 1;
+  opacity: 0.9;
+}
+.sidebar .chapter .wiki-icon {
+  font-size: 0.95em;
+}
+.content h1 .wiki-icon {
+  font-size: 0.8em;
+  vertical-align: 0.08em;
+}
+.content h2 .wiki-icon {
+  font-size: 0.85em;
+  vertical-align: 0.04em;
+}
+.content main li .wiki-icon {
+  font-size: 0.95em;
+}
+/* An inline mention sits inside a sentence, so its mark is a shade smaller than a list row's; the
+   gap comes from the shared box, not from a context-specific margin. */
+.content main p .wiki-icon {
+  font-size: 0.9em;
+  vertical-align: 0.02em;
+  opacity: 0.85;
+}
+/* The contents page and its section groups are navigation furniture, so their mark sits before the
+   label with the same weight as the sidebar row it mirrors. */
+.sidebar .chapter .wiki-group > span[role='button'] > .wiki-icon {
+  font-size: 0.95em;
 }
 .sidebar .chapter li a.active {
   font-weight: 600;
@@ -259,8 +384,16 @@ html:not([data-wiki-layer="error"], [data-wiki-layer="outside"]):has(> body > #m
 }
 #mdbook-search-wrapper:not(.hidden) {
   position: fixed;
-  inset: var(--menu-bar-height) 0;
-  width: min(100% - 4 * var(--page-padding), 62ch);
+  top: var(--menu-bar-height);
+  bottom: 0;
+  /* The panel centres on the article column, not on the viewport, so the same amount of article stays
+     visible on both sides; on a wide screen the sidebar occupies the left edge. */
+  left: var(--wiki-article-left, calc(var(--sidebar-width) + var(--sidebar-resize-indicator-width)));
+  right: var(--wiki-article-right, 0px);
+  /* Exactly the article column minus the reveal on each side, so the two gaps stay equal at every
+     width instead of depending on the sidebar, scrollbar gutter or page padding, and search reads as
+     an inset layer over the page rather than a narrow dialog. */
+  width: calc(100% - var(--wiki-article-left, 0px) - var(--wiki-article-right, 0px) - 2 * var(--wiki-search-inset));
   margin-inline: auto;
   z-index: 103;
   box-sizing: border-box;
@@ -359,11 +492,6 @@ html:not([data-wiki-layer="error"], [data-wiki-layer="outside"]):has(> body > #m
 .content main ul:has(.wiki-summary) > li {
   margin-block: 0.35em;
 }
-.wiki-meta {
-  font-size: 0.9em;
-  color: var(--icons);
-}
-
 [data-wiki-layer-exit]::after {
   content: " ↗ " attr(data-wiki-layer-exit);
   font-size: 0.8em;
@@ -379,6 +507,12 @@ html[data-wiki-layer="pending"] main {
 html[data-wiki-layer="error"] :is(.content, #mdbook-sidebar, #mdbook-search-wrapper),
 html[data-wiki-layer="outside"] :is(.content, #mdbook-sidebar, #mdbook-search-wrapper) {
   display: none;
+}
+@media only screen and (max-width: 1080px) {
+  /* A phone has no room for a 32px reveal, but the article still frames the panel. */
+  :root {
+    --wiki-search-inset: 8px;
+  }
 }
 @media (max-width: 440px) {
   .content {

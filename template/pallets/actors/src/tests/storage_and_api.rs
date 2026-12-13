@@ -12618,6 +12618,7 @@ fn public_reachability_inventory_is_closed_and_canonical() {
     "BehaviorPolicySatisfied",
     "FundingGraceExpired",
     "SchedulerIndexExhausted",
+    "FundingThresholdCrossed",
   ]);
   assert_variant_names::<StepErrorPolicy>(&["AbortCycle", "ContinueNextStep", "RetryLater"]);
   assert_variant_names::<SuspensionReason>(&["FundingUnavailable", "Temporary"]);
@@ -12769,6 +12770,7 @@ fn actor_storage_schema_is_explicit() {
       ("OwnerSlotBitmaps", false, true),
       ("SovereignIndex", true, true),
       ("ActiveActorLimit", false, false),
+      ("ActorDeclarativeLifecycles", true, true),
       ("UserCreationEnabled", false, false),
       ("GlobalCircuitBreaker", false, false),
       ("IdleStarvationState", false, false),

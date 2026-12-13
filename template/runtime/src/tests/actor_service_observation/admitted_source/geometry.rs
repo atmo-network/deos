@@ -95,7 +95,7 @@ fn retained_geometry_packets_qualify_complete_callers() {
     },
   ];
   let total = |h: pallet_deos_actors::ActorStateHoldBreakdown<u128>| {
-    h.identity + h.contract_head + h.contract_body + h.detector + h.run
+    h.identity + h.contract_head + h.contract_body + h.detector + h.run + h.declarative_lifecycle
   };
   let reason: crate::RuntimeHoldReason = pallet_deos_actors::HoldReason::ActorState.into();
   let mut reports = Vec::new();

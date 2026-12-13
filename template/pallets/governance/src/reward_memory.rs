@@ -320,7 +320,9 @@ impl<T: Config> Pallet<T> {
     let current_epoch_u32 =
       Self::epoch_to_u32(current_epoch).map_err(|_| Error::<T>::EpochArithmeticOverflow)?;
     if current_epoch_u32 <= last_epoch {
-      window.last_epoch = current_epoch;
+      // A delayed observer may still hold an epoch older than this window. Its
+      // modulo slots belong to the advanced epoch and must not be rebased, or a
+      // later advance would drop entries that are still inside the lookback.
       return Ok(());
     }
     let delta = current_epoch_u32
@@ -362,6 +364,13 @@ impl<T: Config> Pallet<T> {
     use alloc::collections::BTreeMap;
     use polkadot_sdk::sp_runtime::TryRuntimeError;
 
+    let (reserved_epoch, reserved) = crate::ExpiryArrivalReservations::<T>::get();
+    if reserved > T::MaxExpiringAccountsPerBlock::get() {
+      return Err(TryRuntimeError::Other(
+        "Expiry arrival reservations exceed the shared per-epoch budget",
+      ));
+    }
+    let _ = reserved_epoch;
     let expected_width = T::WinningVoteLookbackEpochs::get() as usize;
     let account_windows = WinningVoteWindows::<T>::iter(); // deos-bypass: bounded-iter — try-runtime-only full reconciliation
     for (_, _, window) in account_windows {
@@ -495,6 +504,7 @@ impl<T: Config> Pallet<T> {
       }
     }
 
+    let current_epoch = T::EpochProvider::current_epoch();
     let active_proposals = ActiveProposals::<T>::iter(); // deos-bypass: bounded-iter — try-runtime-only full reconciliation
     for (domain, item_id, proposal) in active_proposals {
       let Some(votes) = ProposalVotesByItem::<T>::get(domain, item_id) else {
@@ -503,6 +513,10 @@ impl<T: Config> Pallet<T> {
       let lock_until =
         Self::proposal_governance_lock_until(domain, item_id, proposal.submitted_epoch)
           .map_err(|_| TryRuntimeError::Other("active proposal custody horizon is invalid"))?;
+      // Deferred maturity can retain a frozen ballot after its backing is legally released.
+      if current_epoch >= lock_until {
+        continue;
+      }
       let track_ballots = [
         (
           ProposalTrackFamily::Ordinary,
@@ -652,7 +666,9 @@ impl<T: Config> Pallet<T> {
     let current_epoch_u32 =
       Self::epoch_to_u32(current_epoch).map_err(|_| Error::<T>::EpochArithmeticOverflow)?;
     if current_epoch_u32 <= last_epoch {
-      window.last_epoch = current_epoch;
+      // A delayed observer may still hold an epoch older than this window. Its
+      // modulo slots belong to the advanced epoch and must not be rebased, or a
+      // later advance would drop entries that are still inside the lookback.
       return Ok(());
     }
     let delta = current_epoch_u32

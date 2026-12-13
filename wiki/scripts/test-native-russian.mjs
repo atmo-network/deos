@@ -112,6 +112,15 @@ test("masks fenced and inline code without changing length or newline positions"
   );
 });
 
+test("masks typeset notation instead of reading it as prose", () => {
+  const source =
+    "Формула $$F_{\\mathrm{required}} = p_0 \\cdot \\Delta S$$ и строка $x^2 + y^2$ готовы; долг остаётся.";
+  const masked = stripNonProse(source, config.canonical_terms);
+  assert.equal(masked.length, source.length);
+  assert.deepEqual(matches(source).filter((value) => value !== "долг"), []);
+  assert.ok(masked.includes("долг"), "Russian prose around notation is still audited");
+});
+
 test("masks nested Markdown link destinations while retaining displayed labels", () => {
   const source =
     "[runtime routing [onboarding](docs/onboarding.md)](../read-model.en.md)";
@@ -232,7 +241,7 @@ test("reports manifest display strings by escaped JSON Pointer", () => {
 test("guards reviewed Actors grammar and Russian formula explanations", () => {
   const actorsFiles = [
     "wiki/layers/deos/concepts/end-to-end-flows.ru.md",
-    "wiki/layers/deos/development/status.ru.md",
+    "wiki/layers/deos/status.ru.md",
     "wiki/layers/deos/concepts/token-driven-automation.ru.md",
   ];
   for (const path of actorsFiles) {
@@ -241,7 +250,7 @@ test("guards reviewed Actors grammar and Russian formula explanations", () => {
     assert.match(source, /разреженное состояние Continuation/u, path);
   }
   const status = readFileSync(
-    resolve(projectRoot, "wiki/layers/deos/development/status.ru.md"),
+    resolve(projectRoot, "wiki/layers/deos/status.ru.md"),
     "utf8",
   );
   assert.doesNotMatch(status, /конкретных источника субсидии/u);
@@ -271,60 +280,57 @@ test("guards reviewed Actors grammar and Russian formula explanations", () => {
   assert.match(staking, /Удалены общий механизм поблочных наград/u);
 
   const formulas = readFileSync(
-    resolve(projectRoot, "wiki/layers/deos/math/tmctol-formulas.ru.md"),
+    resolve(projectRoot, "wiki/layers/deos/tmctol-formulas.ru.md"),
     "utf8",
   );
-  assert.match(
-    formulas,
-    /Инвариант XYK: k = R_native × R_foreign \(постоянная величина\)/u,
+  // The page carries typeset notation, so the guard pins the formulas themselves rather than the ASCII
+  // transcription they replaced; a return to fenced text blocks would reopen the old presentation gap.
+  assert.ok(
+    formulas.includes(
+      "\\mathrm{spot\\_price}(S) = P_0 + \\frac{m \\cdot S}{\\mathrm{PRECISION}}",
+    ),
+    "the marginal-price formula lost its typeset form",
   );
-  assert.match(formulas, /После продажи ΔS нативных токенов:/u);
-  assert.match(formulas, /Цена = R_foreign' \/ R_native'/u);
+  assert.ok(
+    formulas.includes("k = R_{\\mathrm{native}} \\times R_{\\mathrm{foreign}}"),
+    "the XYK invariant lost its typeset form",
+  );
+  assert.match(formulas, /После продажи \$\\Delta S\$ нативных токенов:/u);
+  assert.ok(
+    formulas.includes("\\mathrm{completed\\_mint\\_rate}"),
+    "the supply identity lost its typeset form",
+  );
   assert.doesNotMatch(formulas, /XYK Invariant|After selling|\bPrice\s*=/u);
+  for (const locale of ["en", "ru"]) {
+    const page = readFileSync(
+      resolve(projectRoot, `wiki/layers/deos/tmctol-formulas.${locale}.md`),
+      "utf8",
+    );
+    assert.doesNotMatch(
+      page,
+      /^```text$/mu,
+      `${locale}: a formula fell back to a fenced text block`,
+    );
+  }
 });
 
 test("keeps reviewed Russian navigation labels equal to canonical page titles", () => {
   const fixtures = [
     [
       "wiki/layers/deos/index.ru.md",
-      "Токен-управляемая автоматизация",
-      "concepts/token-driven-automation.ru.md",
+      "Система Actors",
+      "overview/actor-system.ru.md",
     ],
     [
       "wiki/layers/deos/index.ru.md",
-      "Контур маршрутизации и эмиссии",
-      "concepts/routing-and-minting-loop.ru.md",
+      "Сквозные сценарии",
+      "concepts/end-to-end-flows.ru.md",
     ],
-    [
-      "wiki/layers/deos/index.ru.md",
-      "Token Minting Curve",
-      "overview/token-minting-curve.ru.md",
-    ],
-    ["wiki/layers/deos/index.ru.md", "Создание форка DEOS", "usage/forking-deos.ru.md"],
+    ["wiki/layers/deos/index.ru.md", "Создание форка DEOS", "forking-deos.ru.md"],
     [
       "wiki/layers/deos/index.ru.md",
       "Руководство участника",
-      "community/contributing.ru.md",
-    ],
-    [
-      "wiki/layers/deos/getting-started/reading-paths.ru.md",
-      "Токен-управляемая автоматизация",
-      "../concepts/token-driven-automation.ru.md",
-    ],
-    [
-      "wiki/layers/deos/getting-started/reading-paths.ru.md",
-      "Контур маршрутизации и эмиссии",
-      "../concepts/routing-and-minting-loop.ru.md",
-    ],
-    [
-      "wiki/layers/deos/getting-started/reading-paths.ru.md",
-      "Token Minting Curve",
-      "../overview/token-minting-curve.ru.md",
-    ],
-    [
-      "wiki/layers/deos/getting-started/reading-paths.ru.md",
-      "Создание форка DEOS",
-      "../usage/forking-deos.ru.md",
+      "contributing.ru.md",
     ],
     [
       "wiki/layers/deos/concepts/domain-map.ru.md",

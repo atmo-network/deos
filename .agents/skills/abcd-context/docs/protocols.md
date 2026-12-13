@@ -145,6 +145,17 @@ Heuristics suggest inspection; they do not replace judgment.
 6. Repair links and index coverage.
 7. Validate the resulting graph.
 
+### Portable Method Extraction
+
+Split a mixed passage by responsibility before deciding whether to delete it. Ask what another contributor could repeat on a different subsystem or artifact after replacing the project names, paths, versions and measurements.
+
+1. **Identify the decision.** A repeatable way to choose, compare, diagnose or reconcile belongs in the project Skill that owns that decision. A technical standard other implementations must obey stays in its specification, even when portable. A build command or required test stays usable without the Skill.
+2. **Extract the smallest useful method.** Name its trigger, inputs, steps, discriminating check, refusal or stop condition and handoff. Reuse an existing method if it already covers the decision. Leave concrete parameters in the caller's brief. Do not copy a project diary or create a Skill per document.
+3. **Preserve evidence boundaries.** For repeated qualification reports, group only shared assumptions. Keep each observation tied to its source, units, result, exclusions and unresolved dependencies. Equal numbers alone do not identify the same experiment. Keep any interpretation needed by a public reader with the claim.
+4. **Replay both uses.** Apply the extracted method to a second case and a counterexample. Then read the original surface without Skills: can the reader still implement the contract, run the supported check and understand its limits? Compare incoming anchors, table structure and evidence identities before and after. Restore lost context or retain the passage if either check fails.
+
+Example: how to compare two test runs with different source identities is a method. Which run established a specific bound and why it cannot transfer is evidence. The bound consumers must enforce is a contract. Moving all three into a Skill would hide the contract; repeating all three in each report would duplicate the method.
+
 ### Escalation Ladder
 
 When a mistake repeats:

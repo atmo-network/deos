@@ -5,8 +5,9 @@ Owns: Local document/asset targets, native heading fragments and published graph
 Excludes: Markdown rendering, network link checking and generic untrusted-HTML sanitization.
 */
 import { readFileSync, readdirSync, statSync } from 'node:fs';
-import { extname, join, relative, resolve, sep } from 'node:path';
+import { dirname, extname, join, relative, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { resolveMovedRoutes } from '../src/routes.mjs';
 
 export function checkOutput(directory) {
   const root = resolve(directory), pages = [];
@@ -15,7 +16,7 @@ export function checkOutput(directory) {
       const file = join(path, entry.name);
       if (entry.isSymbolicLink()) throw new Error(`Unexpected output symlink: ${file}`);
       if (entry.isDirectory()) walk(file);
-      else if (extname(file) === '.html') pages.push(file);
+      else if (extname(file) === '.html' || extname(file) === '.css') pages.push(file);
     }
   }
   walk(root);
@@ -98,7 +99,60 @@ export function checkOutput(directory) {
   } catch (error) {
     if (error.code !== 'ENOENT') throw error;
   }
-  return { basePath, sitemapUrls, htmlPages: pages.length, localTargets: targets, nodes: graph.nodes.length, edges: graph.edges.length };
+  // A page with a diagram needs the loader it actually names and the distribution that loader resolves
+  // from the site root. The reference is the page's own script tag: matching the diagram's class name
+  // would only prove the diagram is there, which is the thing already being looked for.
+  let diagrams = 0;
+  for (const page of pages) {
+    if (!page.endsWith('.html') || !source.get(page).includes('class="wiki-mermaid"')) continue;
+    const owner = relative(root, page).replaceAll('\\', '/');
+    const loaders = [...source.get(page).matchAll(/<script\b[^>]*\bsrc="([^"]+)"[^>]*>/gi)]
+      .map(match => match[1])
+      .filter(reference => /(^|\/)wiki-mermaid(?:-[0-9a-z]+)?\.js$/.test(reference.split(/[?#]/)[0]));
+    if (!loaders.length) throw new Error(`${owner}: diagram page lost its loader script`);
+    for (const reference of loaders) targetFor(new URL(reference, new URL(owner, site)), owner);
+    const entry = join(root, 'theme/mermaid/mermaid.esm.min.js');
+    if (!statSync(entry, { throwIfNoEntry: false })?.isFile()) throw new Error('theme/mermaid/mermaid.esm.min.js: vendored distribution is missing');
+    if (!statSync(join(root, 'theme/mermaid/chunks/mermaid.esm.min'), { throwIfNoEntry: false })?.isDirectory()) throw new Error('theme/mermaid/chunks: vendored distribution is incomplete');
+    diagrams++;
+  }
+
+  // Pseudocode needs the language definition, which the bundled highlighter does not ship.
+  let pseudocodePages = 0;
+  for (const page of pages) {
+    if (!page.endsWith('.html') || !source.get(page).includes('language-pseudocode')) continue;
+    if (!/wiki-code/.test(source.get(page))) throw new Error(`${relative(root, page)}: pseudocode page lost its language definition`);
+    pseudocodePages++;
+  }
+
+  // A typeset formula needs the faces its stylesheet names, and the renderer copies only the
+  // stylesheet. Every referenced font must exist beside it or the formula silently degrades.
+  let mathFonts = 0;
+  for (const page of pages) {
+    if (!page.includes('/theme/katex/')) continue;
+    if (!page.endsWith('.css')) continue;
+    for (const [, url] of source.get(page).matchAll(/url\(\s*['"]?(fonts\/[^'")]+)['"]?\s*\)/g)) {
+      const font = join(dirname(page), decodeURIComponent(url));
+      if (!statSync(font, { throwIfNoEntry: false })?.isFile()) throw new Error(`${relative(root, page)}: missing font ${url}`);
+      if (!font.endsWith('.woff2')) throw new Error(`${relative(root, page)}: unexpected font format ${url}`);
+      mathFonts++;
+    }
+  }
+
+  // A moved article must keep answering its published URL: the artifact owns one stub per former
+  // path, and the stub must forward to the page that owns the content now.
+  let movedStubs = 0;
+  for (const route of resolveMovedRoutes(graph)) {
+    const file = join(root, route.from);
+    if (!source.has(file)) throw new Error(`moved route ${route.from} has no redirect stub`);
+    const refresh = source.get(file).match(/<meta http-equiv="refresh" content="0; url=([^"]+)">/);
+    if (!refresh) throw new Error(`moved route ${route.from} has no redirect`);
+    const target = resolve(root, dirname(route.from), decodeURIComponent(refresh[1].replaceAll('&amp;', '&')));
+    if (target !== join(root, route.to)) throw new Error(`moved route ${route.from} forwards to ${relative(root, target)}, not ${route.to}`);
+    if (!statSync(target).isFile()) throw new Error(`moved route ${route.from} forwards to missing ${route.to}`);
+    movedStubs++;
+  }
+  return { basePath, sitemapUrls, htmlPages: pages.length, localTargets: targets, movedStubs, mathFonts, diagrams, pseudocodePages, nodes: graph.nodes.length, edges: graph.edges.length };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

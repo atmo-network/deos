@@ -243,6 +243,46 @@ impl<AccountId> FundingAuthority<AccountId> for () {
   }
 }
 
+/// Host capability gate for the opt-in declarative Actor lifecycle profile.
+///
+/// The profile is a host decision, not a pallet default: `()` refuses, so a runtime that has not
+/// explicitly qualified the complete authority, fee and resource envelope cannot reach any
+/// declarative admission, update or storage path. Absence of the gate is never inferred from an
+/// omitted `OnUnfunded`, `close_when` or `ParkedBalance` field.
+pub trait DeclarativeLifecycleGate {
+  /// Whether this host can own declarative lifecycle sidecar storage in any configuration.
+  ///
+  /// Only a permanently refusing host with no retained sidecars may declare `false`.
+  /// Switchable hosts must keep the default even when admission is currently disabled.
+  const MAY_HAVE_STATE: bool = true;
+
+  fn enabled() -> bool {
+    false
+  }
+
+  /// Complete Control after inspection for publishing a Service intent and advancing the
+  /// retained turn. No final destruction or Action is included. Missing bounds refuse the turn.
+  fn closing_intent_control() -> Option<Weight> {
+    None
+  }
+
+  /// Additional Control for the post-settlement funding read, monitor update and decision.
+  /// A possible Closing publication is admitted separately and charged at most once.
+  fn settlement_sample_control() -> Option<Weight> {
+    None
+  }
+
+  /// Additional maximum for explicit cancellation, Contract replacement or deactivation.
+  /// Covers selection, sampling, rollback and retained or appended cleanup. No second Actor fee.
+  fn cancel_run_additional_weight() -> Option<Weight> {
+    None
+  }
+}
+
+impl DeclarativeLifecycleGate for () {
+  const MAY_HAVE_STATE: bool = false;
+}
+
 /// Secures disjoint financial work through host-owned installation/producer fee composition.
 /// This is economic backing, independent of current-block Weight admission or state holds.
 pub trait FinancialWaitBackingProvider<AccountId, Balance> {

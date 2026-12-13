@@ -3685,6 +3685,114 @@ fn auto_close_configuration_enforces_origin_mutability_and_target_rules() {
 }
 
 #[test]
+fn auto_close_replacement_uses_the_nonce_terminated_by_cancellation() {
+  for suspended in [false, true] {
+    new_test_ext().execute_with(|| {
+      set_declarative_lifecycle_gate(false);
+      System::set_block_number(1);
+      let suffix = if suspended {
+        setup_temporary_retry_pool();
+        set_temporary_dex_failure(true);
+        temporary_retry_swap_plan()
+      } else {
+        transfer_contract_steps(BOB, 7)
+      };
+      let steps = vec![
+        transfer_contract_steps(BOB, 10)[0].clone(),
+        suffix[0].clone(),
+      ]
+      .try_into()
+      .unwrap();
+      let id = create_user_with(ALICE, Mutability::Mutable, manual_schedule(), None, steps);
+      fund_native(id, 10_000_000_000);
+      let bob = native_balance(&BOB);
+      assert_ok!(Actors::manual_trigger(RuntimeOrigin::signed(ALICE), id));
+      let last = if suspended { 4 } else { 2 };
+      for block in 2..=last {
+        run_canonical_block_at(block, Weight::MAX);
+      }
+      System::set_block_number(last + 1);
+      let run = Actors::actor_run_state(id).unwrap();
+      assert_eq!((run.cursor, run.cycle_nonce), (1, 1));
+      assert_eq!(Actors::actor_identity(id).unwrap().cycle_nonce, 0);
+      assert_eq!(native_balance(&BOB), bob + 10);
+      assert_eq!(scheduled_wakeup_block(id), suspended.then_some(6));
+      assert_eq!(
+        Actors::actor_hot(id).unwrap().cycle_state,
+        if suspended {
+          CycleState::Suspended
+        } else {
+          CycleState::Running
+        }
+      );
+
+      let replace = |target| replace_auto_close(RuntimeOrigin::signed(ALICE), id, target);
+      let root = || polkadot_sdk::sp_io::storage::root(polkadot_sdk::sp_runtime::StateVersion::V1);
+      let before = root();
+      assert_ok!(replace(None));
+      assert_eq!(root(), before);
+      let boundary = 1 + TestMaxAutoCloseNonceHorizon::get();
+      assert_noop!(
+        replace_auto_close(RuntimeOrigin::signed(BOB), id, Some(boundary)),
+        Error::<Test>::NotOwner
+      );
+      assert_noop!(replace(Some(1)), Error::<Test>::InvalidAutoCloseNonce);
+      assert_noop!(
+        replace(Some(boundary + 1)),
+        Error::<Test>::AutoCloseNonceHorizonExceeded
+      );
+      assert_eq!(Actors::actor_run_state(id), Some(run.clone()));
+      assert_eq!(scheduled_wakeup_block(id), suspended.then_some(6));
+
+      assert_ok!(replace(Some(boundary)));
+      assert_eq!(Actors::actor_identity(id).unwrap().cycle_nonce, 1);
+      assert!(Actors::actor_run_state(id).is_none());
+      assert!(!DeadlineHandles::<Test>::contains_key(id));
+      assert_eq!(native_balance(&BOB), bob + 10);
+      assert_eq!(
+        Actors::actor_contract(id)
+          .unwrap()
+          .auto_close_at_cycle_nonce,
+        Some(boundary)
+      );
+      let events = System::events()
+        .into_iter()
+        .filter_map(|record| match record.event {
+          RuntimeEvent::Actors(
+            event @ (Event::CycleCancelled { .. }
+            | Event::CycleSummary { .. }
+            | Event::ContractUpdated { .. }),
+          ) => Some(event),
+          _ => None,
+        })
+        .collect::<Vec<_>>();
+      assert_eq!(
+        events,
+        vec![
+          Event::CycleCancelled {
+            actor_id: id,
+            cycle_nonce: 1,
+            reason: CancellationReason::ContractReplaced,
+          },
+          Event::CycleSummary {
+            actor_id: id,
+            cycle_nonce: 1,
+            result: CycleResult::Cancelled,
+            outcomes: run.cumulative_outcomes,
+          },
+          Event::ContractUpdated { actor_id: id },
+        ]
+      );
+      let after = root();
+      assert_ok!(replace(Some(boundary)));
+      assert_eq!(root(), after);
+      #[cfg(feature = "try-runtime")]
+      assert_ok!(Actors::do_try_state());
+    });
+  }
+}
+
+#[test]
 fn system_immutable_creation_rejects_manual_but_allows_internal_window_close() {
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);

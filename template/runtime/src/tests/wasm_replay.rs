@@ -496,7 +496,8 @@ pub(crate) fn replay_prepass_framing(
   })
 }
 
-fn reconstruct_committed_root_proof(
+/// Rebuild an executed overlay's root using only authenticated parent nodes (native or Wasm).
+pub(super) fn reconstruct_committed_root_proof(
   pre_state_root: H256,
   changes: &StorageChanges<Blake2Hasher>,
   execution_proof: &StorageProof,

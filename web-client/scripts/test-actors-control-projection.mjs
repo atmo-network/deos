@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { readActorControlProjection } from '../src/lib/adapters/blockchain/actor-control.ts';
+import { projectActorEligibility } from '../src/lib/automation/eligibility.ts';
 import { automationResidenceLabel } from '../src/lib/automation/types.ts';
 
 const at = `0x${'11'.repeat(32)}`;
@@ -175,6 +176,43 @@ test('User waiting retains current residence while System waiting refuses', asyn
     readActorControlProjection(api({ semantic: active, process }), at, actorId),
     /System Actor cannot await fee funding/,
   );
+});
+
+test('control and eligibility reject malformed or unknown residence tags', async () => {
+  for (const residence of [
+    {
+      type: 'Parked',
+      value: { reason: { type: ['ParkedBalanceBelowThreshold'] } },
+    },
+    { type: 'Parked', value: { reason: { type: 'Unknown' } } },
+    { type: 'Service', value: { type: 'Unknown' } },
+    { type: 'Service', value: { type: 'Live', value: 1 } },
+  ]) {
+    await assert.rejects(
+      readActorControlProjection(
+        api({ semantic: active, process: { ...serving, residence } }),
+        at,
+        actorId,
+      ),
+      /Parked reason|Service residence/,
+    );
+    assert.throws(
+      () =>
+        projectActorEligibility({
+          success: true,
+          value: {
+            type: 'Active',
+            value: {
+              trigger: { type: 'Manual' },
+              pending_signal: false,
+              residence,
+              eligibility: { execution_phase: { type: 'Ready' } },
+            },
+          },
+        }),
+      /Parked reason|Service residence/,
+    );
+  }
 });
 
 test('orphan, missing, stale generation and unsupported process authorities fail closed', async () => {

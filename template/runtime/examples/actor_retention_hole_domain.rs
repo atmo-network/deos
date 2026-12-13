@@ -25,7 +25,7 @@ use polkadot_sdk::{
 use serde_json::json;
 
 const CAP: usize = 63;
-const CURRENT_NATIVE_TYPED_STORAGE_OWNERS: usize = 240;
+const CURRENT_NATIVE_TYPED_STORAGE_OWNERS: usize = 242;
 
 fn nibble<const N: usize>(key: &[u8; N], depth: usize) -> u8 {
   assert!(depth < 2 * N);
