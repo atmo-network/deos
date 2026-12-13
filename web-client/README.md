@@ -1,6 +1,6 @@
 # DEOS Web Client
 
-Optional, experimental SvelteKit companion and generated-wiki reader. It is not in the 0.7.28 framework source archive or on its build and validation critical path.
+Optional, experimental SvelteKit companion and generated-wiki reader. It is not in the framework source archive or on its build and validation critical path.
 
 The web client is **not** the protocol source of truth. It is the reference product surface that presents bounded chain state, signed actions, generated documentation, and execution feedback for the current DEOS/TMCTOL framework line.
 

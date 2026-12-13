@@ -31,6 +31,9 @@ use polkadot_sdk::sp_runtime::{
   MultiAddress, generic, traits::Hash as _, transaction_validity::TransactionSource,
 };
 
+#[cfg(not(feature = "runtime-benchmarks"))]
+pub(super) mod ordinary_expiry;
+
 struct RejectRuntimeVersionRead;
 impl ReadRuntimeVersion for RejectRuntimeVersionRead {
   fn read_runtime_version(
@@ -275,7 +278,25 @@ fn production_custodied_voter_death_preserves_ballot_and_natural_unlock() {
       assert!(!frame_system::Account::<Runtime>::contains_key(BOB));
     };
     reject_early();
-    advance(close);
+    advance(close - 1);
+    System::set_block_number(close);
+    // Observe exact close before bounded service removes the Active item.
+    assert!(pallet_governance::ActiveProposals::<Runtime>::contains_key(
+      0, 0
+    ));
+    assert_eq!(Governance::finalized_proposal_outcome(0, 0), None);
+    let events_before = System::events();
+    assert_noop!(
+      Governance::cast_vote(RuntimeOrigin::signed(ALICE), 0, 0, ProposalVoteKind::Nay),
+      pallet_governance::Error::<Runtime>::ProposalPrimaryTrackNotOpen
+    );
+    assert_eq!(System::events(), events_before);
+    assert_eq!(
+      Governance::proposal_votes(0, 0).unwrap().encode(),
+      frozen_votes
+    );
+    assert_eq!(economics(), locked_economics);
+    Governance::on_initialize(close);
     assert_eq!(
       Governance::finalized_proposal_outcome(0, 0),
       Some(approved_outcome(
@@ -1510,6 +1531,19 @@ fn l2_parameter_allowlist_refuses_wrong_domains_calls_and_nonexact_bytes_without
 }
 
 // This scenario requires the production vote-power provider; benchmarking replaces it with 1.
+#[cfg(not(feature = "runtime-benchmarks"))]
+#[test]
+fn declared_presets_satisfy_the_governance_integrity_contract() {
+  use polkadot_sdk::frame_support::traits::Hooks as _;
+
+  for preset in crate::genesis_config_presets::preset_names() {
+    let storage = super::production_block_replay::preset_genesis_storage(&[], &preset);
+    polkadot_sdk::sp_io::TestExternalities::new(storage).execute_with(|| {
+      Governance::integrity_test();
+    });
+  }
+}
+
 #[cfg(not(feature = "runtime-benchmarks"))]
 #[test]
 fn signed_l2_actor_admission_enacts_after_real_ordinary_delay_on_declared_presets() {
@@ -3005,6 +3039,71 @@ fn independent_full_indices_refusal_preserves_pending_and_commits_cleanup() {
       "preparedNotPublicHistoryMaximumPoVCpuPriceOrHostAcceptance": true
     })
   );
+}
+
+#[cfg(feature = "runtime-benchmarks")]
+#[test]
+fn maturity_benchmark_advertises_and_serves_the_reference_range() {
+  use polkadot_sdk::frame_benchmarking::{BenchmarkParameter, Benchmarking};
+  let name = b"service_maturing_proposals";
+  let benchmark = <Governance as Benchmarking>::benchmarks(false)
+    .into_iter()
+    .find(|entry| entry.name == name)
+    .unwrap();
+  let limit = crate::configs::governance_config::MaxGovernanceMaturingProposalsPerBlock::get();
+  assert_eq!(
+    benchmark.components,
+    vec![(BenchmarkParameter::n, 1, limit)]
+  );
+  let verify = |name: &[u8], components: &[(BenchmarkParameter, u32)]| {
+    super::common::with_benchmarking_host(
+      super::common::benchmarking_storage(new_test_ext()),
+      |_| {
+        let rows =
+          <Governance as Benchmarking>::run_benchmark(name, components, &[], true, 1).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].components.as_slice(), components);
+      },
+    );
+  };
+  for n in 1..=limit {
+    verify(name, &[(BenchmarkParameter::n, n)]);
+  }
+  let remainder = b"service_maturing_proposals_with_remainder";
+  assert!(
+    !<Governance as Benchmarking>::benchmarks(false)
+      .iter()
+      .any(|entry| entry.name == remainder)
+  );
+  let extra = <Governance as Benchmarking>::benchmarks(true)
+    .into_iter()
+    .find(|entry| entry.name == remainder)
+    .unwrap();
+  assert!(extra.components.is_empty());
+  verify(remainder, &[]);
+  let requeue = b"requeue_proposal_for_auto_finalization";
+  let refusal = b"requeue_full_window_refusal";
+  let regular = <Governance as Benchmarking>::benchmarks(false);
+  assert!(regular.iter().any(|entry| entry.name == requeue));
+  assert!(!regular.iter().any(|entry| entry.name == refusal));
+  assert!(
+    <Governance as Benchmarking>::benchmarks(true)
+      .iter()
+      .any(|entry| entry.name == refusal)
+  );
+  verify(requeue, &[]);
+  verify(refusal, &[]);
+
+  let urgent = b"cast_vote_urgent_upgrade";
+  assert!(!regular.iter().any(|entry| entry.name == urgent));
+  let extra = <Governance as Benchmarking>::benchmarks(true)
+    .into_iter()
+    .find(|entry| entry.name == urgent)
+    .unwrap();
+  assert_eq!(extra.components, vec![(BenchmarkParameter::c, 0, 1)]);
+  for c in 0..=1 {
+    verify(urgent, &[(BenchmarkParameter::c, c)]);
+  }
 }
 
 #[cfg(feature = "runtime-benchmarks")]
@@ -7549,6 +7648,70 @@ fn prepare_veto_holder_runtime_upgrade_proposal(item_id: u32) -> crate::Hash {
   ));
   submit_root_action_proposal(item_id, payload_hash);
   code_hash
+}
+
+#[test]
+fn unanimous_runtime_upgrade_pass_survives_full_urgent_calendar() {
+  use crate::configs::governance_config::{
+    MaxMaturingProposalsPerEpoch, ProposalUrgentVotingPeriod,
+  };
+  use pallet_governance::{MaturingProposalTouch, ProposalMaturityBuckets};
+
+  new_test_ext().execute_with(|| {
+    let domain = PROTOCOL_GOVERNANCE_DOMAIN;
+    let item_id = 115;
+    let code_hash = prepare_veto_holder_runtime_upgrade_proposal(item_id);
+    let ordinary = Governance::proposal_scheduled_maturity_epoch(domain, item_id).unwrap();
+    let now = System::block_number();
+    let urgent = now + ProposalUrgentVotingPeriod::get();
+    assert!(urgent < ordinary);
+    // Synthetic occupancy isolates the writer; no claim about signed saturation.
+    let mut peers = Governance::proposal_maturity_bucket(urgent);
+    assert!(peers.is_empty());
+    for i in 0..MaxMaturingProposalsPerEpoch::get() {
+      peers
+        .try_push(MaturingProposalTouch {
+          domain,
+          item_id: 900 + i,
+        })
+        .unwrap();
+    }
+    ProposalMaturityBuckets::<Runtime>::insert(urgent, &peers);
+    assert_ok!(Governance::cast_vote(
+      RuntimeOrigin::signed(ALICE),
+      domain,
+      item_id,
+      pallet_governance::ProposalVoteKind::Pass,
+    ));
+    System::assert_has_event(RuntimeEvent::Governance(
+      pallet_governance::Event::ProposalUrgentAccelerationRefused {
+        domain,
+        item_id,
+        authorization_epoch: now,
+        reserved_maturity_epoch: Some(ordinary),
+      },
+    ));
+    assert_eq!(Governance::proposal_maturity_bucket(urgent), peers);
+    assert_eq!(
+      Governance::proposal_scheduled_maturity_epoch(domain, item_id),
+      None
+    );
+    let stale = Governance::proposal_maturity_bucket(ordinary);
+    assert_eq!(stale.len(), 1);
+    assert_eq!((stale[0].domain, stale[0].item_id), (domain, item_id));
+    assert_eq!(
+      Governance::finalized_proposal_outcome(domain, item_id),
+      Some(approved_outcome(
+        now,
+        0,
+        pallet_governance::ProposalEnactmentOutcome::Enacted { epoch: now },
+      ))
+    );
+    assert_eq!(
+      Governance::authorized_runtime_upgrade().unwrap().code_hash,
+      code_hash
+    );
+  });
 }
 
 #[test]

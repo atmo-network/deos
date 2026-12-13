@@ -2280,13 +2280,23 @@ pub(super) fn signed_extrinsic_in_current_context(
   nonce: crate::Nonce,
   call: RuntimeCall,
 ) -> UncheckedExtrinsic {
+  signed_extrinsic_with_era(signer, nonce, call, generic::Era::Immortal)
+}
+
+/// Sign the same call under an explicit era so mortality checkpoints can vary.
+pub(super) fn signed_extrinsic_with_era(
+  signer: &sr25519::Pair,
+  nonce: crate::Nonce,
+  call: RuntimeCall,
+  era: generic::Era,
+) -> UncheckedExtrinsic {
   let tx_ext = TxExtension::new((
     polkadot_sdk::frame_system::AuthorizeCall::<Runtime>::new(),
     polkadot_sdk::frame_system::CheckNonZeroSender::<Runtime>::new(),
     polkadot_sdk::frame_system::CheckSpecVersion::<Runtime>::new(),
     polkadot_sdk::frame_system::CheckTxVersion::<Runtime>::new(),
     polkadot_sdk::frame_system::CheckGenesis::<Runtime>::new(),
-    polkadot_sdk::frame_system::CheckEra::<Runtime>::from(generic::Era::Immortal),
+    polkadot_sdk::frame_system::CheckEra::<Runtime>::from(era),
     polkadot_sdk::frame_system::CheckNonce::<Runtime>::from(nonce),
     polkadot_sdk::frame_system::CheckWeight::<Runtime>::new(),
     (BlockResourceMeterExtension, AddressEventIngressExtension),
@@ -5723,6 +5733,88 @@ fn queue_length_covers_active_actor_capacity() {
     assert!(
       queue_cap >= active_cap,
       "MaxQueueLength must be >= MaxActiveActors to avoid scheduler actor loss under full activation"
+    );
+  });
+}
+
+#[cfg(all(
+  feature = "benchmark-authority-scaffolding",
+  feature = "runtime-benchmarks"
+))]
+#[test]
+fn refusing_lifecycle_host_skips_sidecar_on_user_creation_and_close() {
+  use super::h1_storage_trace::{key_operations, point_access_keys, recorded};
+
+  seeded_test_ext().execute_with(|| {
+    System::set_block_number(1);
+    let (id, creation, close) = recorded(|| {
+      // Exercise the same absent-key operations under the observer before testing exclusion.
+      // This separate control is outside both measured calls and owns no Actor state.
+      let control = b"absent-point-control";
+      let (_, observed) = key_operations("control", control, || {
+        assert!(!polkadot_sdk::sp_io::storage::exists(control));
+        polkadot_sdk::sp_io::storage::clear(control);
+      });
+      assert!(
+        observed
+          .iter()
+          .any(|(op, _, missing)| op == "Exists" && *missing)
+      );
+      assert!(
+        observed
+          .iter()
+          .any(|(op, _, missing)| op == "Put" && *missing)
+      );
+      let (id, creation) = point_access_keys("create", || {
+        create_user(
+          ALICE,
+          manual_schedule(),
+          None,
+          transfer_contract_steps(BOB, AssetKind::Native, 1),
+        )
+      });
+      let (result, close) = point_access_keys("close", || {
+        Actors::close_actor(RuntimeOrigin::signed(ALICE), id)
+      });
+      assert_ok!(result);
+      (id, creation, close)
+    });
+    let hold = pallet_deos_actors::ActorStateHolds::<Runtime>::hashed_key_for(id);
+    let sidecar = pallet_deos_actors::ActorDeclarativeLifecycles::<Runtime>::hashed_key_for(id);
+    // Positive controls exclude an empty trace. Missing-key probes and clears count too.
+    for (phase, keys) in [("create", creation), ("close", close)] {
+      assert!(
+        keys.written.contains(&hold),
+        "missing hold write at {phase}"
+      );
+      assert!(!keys.all.contains(&sidecar), "sidecar touched at {phase}");
+    }
+    assert!(Actors::actor_identity(id).is_none());
+  });
+}
+
+#[cfg(feature = "benchmark-authority-scaffolding")]
+#[test]
+fn refusing_lifecycle_host_rejects_misattributed_hold_on_close() {
+  seeded_test_ext().execute_with(|| {
+    System::set_block_number(1);
+    let id = create_user(
+      ALICE,
+      manual_schedule(),
+      None,
+      transfer_contract_steps(BOB, AssetKind::Native, 1),
+    );
+    // Keep the aggregate exact: currency release alone cannot detect this invalid breakdown.
+    pallet_deos_actors::ActorStateHolds::<Runtime>::mutate(id, |slot| {
+      let held = &mut slot.as_mut().unwrap().breakdown;
+      assert!(held.identity > 0);
+      assert_eq!(held.declarative_lifecycle, 0);
+      held.identity -= 1;
+      held.declarative_lifecycle = 1;
+    });
+    assert_noop!(
+      Actors::close_actor(RuntimeOrigin::signed(ALICE), id),
+      Error::<Runtime>::StateHoldInvariant
     );
   });
 }
@@ -12818,7 +12910,10 @@ fn xcmp_sdk_candidate_allowance_exposes_internal_and_outer_boundaries() {
     builder.para_id = crate::ParachainInfo::parachain_id();
     builder.dmq_mqc_head = Some(MessageQueueChain::default().extend_downward(&downward).head());
     builder.included_para_head = Some(HeadData(HeaderFor::<Runtime>::new(0, Default::default(), Default::default(), Default::default(), Default::default()).encode()));
-    let messages = vec![InboundHrmpMessage { sent_at: 1, data: wire.clone() }; 2];
+    let messages = [1, 2]
+      .into_iter()
+      .map(|sent_at| InboundHrmpMessage { sent_at, data: wire.clone() })
+      .collect::<Vec<_>>();
     let mut head = MessageQueueChain::default();
     for message in &messages { head.extend_hrmp(message); }
     let channel = builder.upsert_inbound_channel(sender);
@@ -12826,7 +12921,7 @@ fn xcmp_sdk_candidate_allowance_exposes_internal_and_outer_boundaries() {
     channel.mqc_head = Some(head.head());
     let (relay_parent_storage_root, relay_chain_state) = builder.into_state_root_and_proof();
     let basic = BasicParachainInherentData {
-      validation_data: PersistedValidationData { relay_parent_number: 1, relay_parent_storage_root, max_pov_size: crate::MAXIMUM_BLOCK_WEIGHT.proof_size().try_into().unwrap(), ..Default::default() },
+      validation_data: PersistedValidationData { relay_parent_number: 2, relay_parent_storage_root, max_pov_size: crate::MAXIMUM_BLOCK_WEIGHT.proof_size().try_into().unwrap(), ..Default::default() },
       relay_chain_state, relay_parent_descendants: Vec::new(), collator_peer_id: None,
     };
     let mut size_limit = (crate::MAXIMUM_BLOCK_WEIGHT.proof_size() / 6) as usize;
@@ -12835,7 +12930,9 @@ fn xcmp_sdk_candidate_allowance_exposes_internal_and_outer_boundaries() {
     let hrmp = InboundHrmpMessages::from_map(BTreeMap::from([(sender, messages)])).into_abridged(&mut size_limit);
     let inbound = InboundMessagesData::new(dmp, hrmp);
     assert_ok!(crate::apis::validate_inbound_messages_geometry(&inbound));
-    assert_ok!(crate::ParachainSystem::set_validation_data(RuntimeOrigin::none(), basic, inbound));
+    assert_ok!(crate::ParachainSystem::set_validation_data(
+      RuntimeOrigin::none(), basic.clone(), inbound.clone(),
+    ));
     assert_eq!(MessageQueue::footprint(parent.clone()).storage.count, 1);
     assert_eq!(MessageQueue::footprint(sibling.clone()).storage.count, 2);
     let dmp_charge = <polkadot_sdk::cumulus_pallet_parachain_system::weights::SubstrateWeight<Runtime> as polkadot_sdk::cumulus_pallet_parachain_system::WeightInfo>::enqueue_inbound_downward_messages(1);
@@ -12850,7 +12947,7 @@ fn xcmp_sdk_candidate_allowance_exposes_internal_and_outer_boundaries() {
     polkadot_sdk::sp_io::storage::rollback_transaction();
     assert_eq!(root(), baseline_root);
     assert_eq!(System::block_weight(), frame_before_context);
-    assert_eq!(MessageQueue::footprint(parent).storage.count, 0);
+    assert_eq!(MessageQueue::footprint(parent.clone()).storage.count, 0);
     assert_eq!(MessageQueue::footprint(sibling.clone()).storage.count, 0);
     assert!(ReservedXcmpWeightOverride::<Runtime>::get().is_none());
     let mut refusals = Vec::new();
@@ -12866,6 +12963,23 @@ fn xcmp_sdk_candidate_allowance_exposes_internal_and_outer_boundaries() {
     <MessageQueue as EnqueueMessage<AggregateMessageOrigin>>::enqueue_message(bounded, sibling.clone());
     let prefix_root = root();
     let initialization = bootstrap.checked_add(&W::enqueue_xcmp_page_access(page_bound, true)).unwrap();
+    // Same context, old MQ registration and packets; only the target queue now starts with a ready tail.
+    let with_ready_tail = initialization
+      + decode + decode + persisted_publication + warm_publication + warm_access;
+    let context_with_ready_tail = dmp_charge + with_ready_tail + caller_charge;
+    polkadot_sdk::sp_io::storage::start_transaction();
+    ReservedXcmpWeightOverride::<Runtime>::put(with_ready_tail);
+    assert_ok!(crate::ParachainSystem::set_validation_data(
+      RuntimeOrigin::none(), basic, inbound,
+    ));
+    assert_eq!(MessageQueue::footprint(parent).storage.count, 1);
+    assert_eq!(MessageQueue::footprint(sibling.clone()).storage.count, 3);
+    let mut frame_with_ready_tail = frame_before_context.clone();
+    frame_with_ready_tail.accrue(context_with_ready_tail, DispatchClass::Mandatory);
+    assert_eq!(System::block_weight(), frame_with_ready_tail);
+    polkadot_sdk::sp_io::storage::rollback_transaction();
+    assert_eq!(root(), prefix_root);
+    assert_eq!(System::block_weight(), frame_before_context);
     let decode_edge = initialization.checked_add(&decode).unwrap();
     let publication_edge = decode_edge.checked_add(&persisted_publication).unwrap();
     for (label, limit, publishes) in [
@@ -12906,6 +13020,8 @@ fn xcmp_sdk_candidate_allowance_exposes_internal_and_outer_boundaries() {
     println!("XCMP_SDK_ADMISSION_BOUNDARY_V1 {}", serde_json::json!({
       "candidateInternalAllowance": [allowance.ref_time(), allowance.proof_size()],
       "contextChargedBeforeCallerRollback": [context_charge.ref_time(), context_charge.proof_size()],
+      "readyTailInternalAllowance": [with_ready_tail.ref_time(), with_ready_tail.proof_size()],
+      "readyTailContextCharged": [context_with_ready_tail.ref_time(), context_with_ready_tail.proof_size()],
       "priorMqCharge": [prior_mq.ref_time(), prior_mq.proof_size()],
       "coldAndSameInvocationWarmEnqueued": 2, "dmpEnqueued": 1,
       "refusals": refusals, "debugAssertions": cfg!(debug_assertions),
@@ -15001,10 +15117,10 @@ fn reference_idle_budget_converges_paged_wakeup_and_pure_close_pressure() {
   });
 }
 
-// --- Scheduler Stress FIFO (scheduled/nightly) ---
+// --- Scheduler Stress FIFO (manual release-mode opt-in) ---
 
 #[test]
-#[ignore] // Heavy: run in the scheduled nightly FIFO stress job (release mode)
+#[ignore] // Heavy: manual release-mode run only; no workflow selects ignored tests
 fn scheduler_stress_fifo_over_capacity_fairness_matrix() {
   let scenarios: [(u64, u32); 4] = [(48, 96), (100, 150), (1000, 252), (10_000, 2_500)];
   for (actors, blocks) in scenarios {
@@ -15015,7 +15131,7 @@ fn scheduler_stress_fifo_over_capacity_fairness_matrix() {
 }
 
 #[test]
-#[ignore] // Heavy topology matrix, run in the scheduled nightly FIFO stress job
+#[ignore] // Heavy topology matrix: manual release-mode run only; no workflow selects ignored tests
 fn scheduler_stress_fifo_dense_vs_sparse_topology_matrix() {
   let scenarios: [(u64, u32, u64); 3] = [(100, 200, 8), (1000, 300, 16), (5000, 1_500, 32)];
   for (actors, blocks, stride) in scenarios {
@@ -15068,7 +15184,7 @@ fn scheduler_stress_fifo_dense_vs_sparse_topology_matrix() {
 }
 
 #[test]
-#[ignore] // Heavy long-run sparse-liveness check, run in the scheduled nightly FIFO stress job
+#[ignore] // Heavy long-run sparse-liveness check: manual release-mode run only; no workflow selects ignored tests
 fn scheduler_stress_fifo_sparse_topology_long_run_liveness() {
   synthetic_actor_test_ext().execute_with(|| {
     System::set_block_number(1);
@@ -18116,21 +18232,145 @@ fn saturate_user_base_with_router_swaps(
   }
 }
 
+fn prepare_saturated_prepass() -> (u32, Vec<ActorId>) {
+  System::set_block_number(1);
+  assert_synthetic_actor_genesis();
+  let actor_ids = setup_inert_actors(128, 1_000 * crate::EXISTENTIAL_DEPOSIT);
+  let block = 2;
+  System::set_block_number(block);
+  System::reset_events();
+  System::set_block_consumed_resources(Weight::zero(), 0);
+  set_consensus_timestamp(
+    u64::from(block).saturating_mul(primitives::ecosystem::params::ACTOR_CADENCE_TICK_MILLIS),
+  );
+  assert_eq!(Actors::on_initialize(block), Weight::zero());
+  ensure_current_resource_state();
+  (block, actor_ids)
+}
+
+#[test]
+fn idle_tuple_rotation_exposes_the_drain_floor_after_xcmp() {
+  use pallet_deos_actors::WeightInfo as _;
+  use polkadot_sdk::frame_support::traits::{OnIdle, PalletsInfoAccess};
+  type W = <Runtime as pallet_deos_actors::Config>::WeightInfo;
+  let floor = W::scheduler_on_idle_base() + W::block_resource_finalize();
+  let xcmp = crate::XcmpQueue::on_idle_weight();
+  let joint = floor.checked_add(&xcmp).unwrap();
+  let maximum = crate::configs::RuntimeBlockWeights::get().max_block;
+  let selector = W::service_round_begin_populated() + W::service_round_probe_eligible();
+  let pallets = crate::AllPalletsWithSystem::infos();
+  let rotations = pallets.len() as u32;
+  let mut blocked = 0;
+  for block in 2..2 + rotations {
+    let first = pallets
+      .iter()
+      .cycle()
+      .skip((block % rotations) as usize)
+      .take(pallets.len())
+      .find(|p| matches!(p.name, "Actors" | "XcmpQueue"))
+      .unwrap();
+    let xcmp_first = first.name == "XcmpQueue";
+    blocked += u32::from(xcmp_first);
+    for room in [
+      joint.checked_sub(&Weight::from_parts(1, 0)).unwrap(),
+      joint.checked_sub(&Weight::from_parts(0, 1)).unwrap(),
+      joint,
+      joint + selector,
+    ] {
+      synthetic_actor_test_ext().execute_with(|| {
+        System::set_block_number(block);
+        set_consensus_timestamp(
+          u64::from(block) * primitives::ecosystem::params::ACTOR_CADENCE_TICK_MILLIS,
+        );
+        ensure_current_resource_state();
+        let before = Actors::block_resource_state().unwrap();
+        // Artificial post-dispatch ledger, not a claim of reachable signed demand.
+        System::set_block_consumed_resources(maximum.checked_sub(&room).unwrap(), 0);
+        let remaining = maximum.saturating_sub(System::block_weight().total());
+        assert_eq!(remaining, room);
+        assert!(remaining.all_gt(Weight::zero()));
+        let used = <crate::AllPalletsWithSystem as OnIdle<u32>>::on_idle(block, remaining);
+        let after = Actors::block_resource_state().unwrap();
+        if xcmp_first && room.any_lt(joint) {
+          assert_eq!(used, xcmp);
+          assert_eq!(after, before);
+          assert!(after.finalized_snapshot().is_err());
+          return;
+        }
+        // Actors can afford empty-ring discovery when first. XCMP then needs
+        // its entire allowance or returns zero, even at the joint floor.
+        let actor_cost = if xcmp_first && room == joint {
+          floor
+        } else {
+          floor + selector
+        };
+        let both = xcmp_first || room == joint + selector;
+        assert_eq!(used, if both { actor_cost + xcmp } else { actor_cost });
+        assert_eq!(
+          after.usage().actor_control_used(),
+          before.usage().actor_control_used() + actor_cost
+        );
+        assert_eq!(after.budget(), before.budget());
+        assert_eq!(after.outstanding_reservations(), 0);
+        assert_eq!(
+          Actors::finalized_block_resource_telemetry(),
+          Some(after.finalized_snapshot().unwrap())
+        );
+        Actors::on_finalize(block);
+      });
+    }
+  }
+  assert!(blocked > 0 && blocked < rotations);
+  println!("Idle rotations: {rotations}, XCMP first: {blocked}, joint: {joint:?}");
+}
+
+#[test]
+fn saturated_prepass_requires_both_idle_floor_axes_without_refreezing() {
+  use pallet_deos_actors::WeightInfo as _;
+  type W = <Runtime as pallet_deos_actors::Config>::WeightInfo;
+  synthetic_actor_test_ext().execute_with(|| {
+    let (block, _) = prepare_saturated_prepass();
+    let prepass = Actors::block_resource_state().unwrap();
+    let budget = prepass.budget().unwrap();
+    assert_eq!(budget, BlockResourceBudgetValue::get());
+    let floor = W::scheduler_on_idle_base() + W::block_resource_finalize();
+    let root = || polkadot_sdk::sp_io::storage::root(crate::VERSION.state_version());
+    let before = root();
+    // These are alternative invocation inputs, not multiple passes in a real block.
+    for short in [Weight::from_parts(1, 0), Weight::from_parts(0, 1)] {
+      let remaining = floor.checked_sub(&short).unwrap();
+      assert_eq!(Actors::on_idle(block, remaining), Weight::zero());
+      assert_eq!(root(), before);
+    }
+    let head = Actors::service_header();
+    assert!(head.cursor.is_some());
+    assert_eq!(Actors::on_idle(block, floor), floor);
+    assert_eq!(Actors::service_header(), head);
+    let finalized = Actors::block_resource_state().unwrap();
+    assert_eq!(finalized.budget().unwrap(), budget);
+    assert_eq!(finalized.outstanding_reservations(), 0);
+    assert!(!finalized.optional_actor_work_halted());
+    assert_eq!(
+      finalized.usage().actor_control_used(),
+      prepass.usage().actor_control_used() + floor
+    );
+    assert_eq!(
+      finalized.usage().actor_effect_used(),
+      prepass.usage().actor_effect_used()
+    );
+    assert_eq!(
+      Actors::finalized_block_resource_telemetry(),
+      Some(finalized.finalized_snapshot().unwrap())
+    );
+    Actors::on_finalize(block);
+    assert!(Actors::block_resource_state().is_none());
+  });
+}
+
 #[test]
 fn saturated_prepass_preserves_drain_finalization_reachability() {
   synthetic_actor_test_ext().execute_with(|| {
-    System::set_block_number(1);
-    assert_synthetic_actor_genesis();
-    let actor_ids = setup_inert_actors(128, 1_000 * crate::EXISTENTIAL_DEPOSIT);
-    let block = 2;
-    System::set_block_number(block);
-    System::reset_events();
-    System::set_block_consumed_resources(Weight::zero(), 0);
-    set_consensus_timestamp(
-      u64::from(block).saturating_mul(primitives::ecosystem::params::ACTOR_CADENCE_TICK_MILLIS),
-    );
-    assert_eq!(Actors::on_initialize(block), Weight::zero());
-    ensure_current_resource_state();
+    let (block, actor_ids) = prepare_saturated_prepass();
     let prepass = Actors::block_resource_state().expect("Prepass resource state exists");
     assert!(!prepass.optional_actor_work_halted());
     Actors::on_idle(block, Weight::MAX);

@@ -3,14 +3,23 @@ Domain: Wiki graph-to-book projection
 Owns: One composed graph (kept behind the reader UI), metadata-ordered SUMMARY and plain Markdown inputs for mdBook.
 Excludes: Markdown/HTML rendering, filesystem publication, hosting and runtime/wallet access.
 */
+import { readFileSync } from 'node:fs';
 import { posix } from 'node:path';
 import { basePath, bookSource, localizeLinks, pageRoute } from './corpus.mjs';
+import { renderMath } from './math.mjs';
+import { renderDiagrams, mermaidLoaderName } from './mermaid.mjs';
+import { katexStylesheet, katexFonts } from './math-assets.mjs';
 import { assignMemberships } from './layers.mjs';
 import { contextScript } from './context.mjs';
 
+// The corpus writes procedures as pseudocode, which the bundled highlighter does not know. A book that
+// contains none of it does not load the language definition at all.
+const pseudocodeFence = /^(?:\x60{3}|~{3})pseudo(?:code)?[ \t]*$/m;
+const codeLoaderName = 'wiki-code.js';
+
 const ui = {
-  en: { site: title => `${title} Wiki`, contents: 'Contents', intro: 'Every published page, grouped by section. Press S to search.', status: 'Status', sources: 'Recorded sources', empty: 'No pages are published in this plane.', fallback: 'Layer filters require JavaScript. Without it, reading is unfiltered.', unknown: 'Page not found.', home: 'Open the wiki', layer: 'Knowledge layer' },
-  ru: { site: title => `Вики ${title}`, contents: 'Содержание', intro: 'Все опубликованные страницы, сгруппированные по разделам. Нажмите S для поиска.', status: 'Статус', sources: 'Указано источников', empty: 'В этой плоскости пока нет опубликованных страниц.', fallback: 'Для фильтрации по слоям нужен JavaScript. Без него доступны все материалы.', unknown: 'Страница не найдена.', home: 'Открыть вики', layer: 'Слой знаний' },
+  en: { site: title => `${title} Wiki`, contents: 'Contents', intro: 'Every published page, grouped by section. Press S to search.', empty: 'No pages are published in this plane.', fallback: 'Layer filters require JavaScript. Without it, reading is unfiltered.', unknown: 'Page not found.', home: 'Open the wiki', layer: 'Knowledge layer' },
+  ru: { site: title => `Вики ${title}`, contents: 'Содержание', intro: 'Все опубликованные страницы, сгруппированные по разделам. Нажмите S для поиска.', empty: 'В этой плоскости пока нет опубликованных страниц.', fallback: 'Для фильтрации по слоям нужен JavaScript. Без него доступны все материалы.', unknown: 'Страница не найдена.', home: 'Открыть вики', layer: 'Слой знаний' },
 };
 const languageNames = { en: 'English', ru: 'Русский' };
 
@@ -39,6 +48,7 @@ export function unifiedGraph(corpus, base = '/') {
     for (const id of linearOrder(plane, plane.defaultLocale)) {
       const mirrors = [...plane.pages.values()].filter(page => page.id === id);
       nodes.push({ id: qualified(plane, id), plane: plane.id, canonical_page_id: id,
+        icon: plane.icons.get(id),
         title: Object.fromEntries(mirrors.map(page => [page.locale, page.meta.title])),
         description: Object.fromEntries(mirrors.map(page => [page.locale, page.meta.description])),
         url: Object.fromEntries(mirrors.map(page => [page.locale, pageRoute(page.locale, plane.id, page.sourcePath, base_path)])),
@@ -53,7 +63,15 @@ export function unifiedGraph(corpus, base = '/') {
   const duplicate = routes.find((route, index) => routes.indexOf(route) !== index);
   if (duplicate) throw new Error(`Two pages share the route ${duplicate}`);
   const layers = corpus.planes.map(({ id, title }) => ({ id, title }));
-  return { schema_version: 1, base_path, layers, locales: corpus.locales, default_locale: corpus.defaultLocale, nodes: assignMemberships(nodes, layers, corpus.memberships), edges, linear_order: linear };
+  // Navigation furniture glyphs are shared, so a plane that declares them must agree with the first.
+  const chrome = {};
+  for (const plane of corpus.planes) {
+    for (const [key, glyph] of Object.entries(plane.chrome ?? {})) {
+      if (chrome[key] !== undefined && chrome[key] !== glyph) throw new Error(`Two planes disagree on the ${key} chrome icon`);
+      chrome[key] = glyph;
+    }
+  }
+  return { schema_version: 1, base_path, layers, locales: corpus.locales, default_locale: corpus.defaultLocale, chrome, nodes: assignMemberships(nodes, layers, corpus.memberships), edges, linear_order: linear };
 }
 
 // Book-relative path of a composed route (`{base}{locale}/...`).
@@ -69,8 +87,8 @@ function relativeHref(from, to) {
   return posix.relative(posix.dirname(from), to) || posix.basename(to);
 }
 
-function bookConfig(locale, title, search, base) {
-  return `[book]\ntitle = ${JSON.stringify(title)}\nlanguage = ${JSON.stringify(locale || 'en')}\nsrc = "src"\n\n[build]\ncreate-missing = false\nuse-default-preprocessors = false\n\n[output.html]\nsite-url = ${JSON.stringify(locale ? `${base}${locale}/` : base)}\nno-section-label = true\nsidebar-header-nav = false\ndefault-theme = "light"\npreferred-dark-theme = "navy"\nadditional-css = ["theme/wiki.css"]\nadditional-js = ${JSON.stringify([...(locale ? [] : ['theme/root-context.js']), 'theme/wiki.js', 'theme/layers.js'])}\n\n[output.html.fold]\nenable = true\nlevel = 0\n\n[output.html.print]\nenable = false\n\n[output.html.search]\nenable = ${search}\nuse-boolean-and = true\n\n[output.html.playground]\nrunnable = false\n`;
+function bookConfig(locale, title, search, base, css, featureScripts) {
+  return `[book]\ntitle = ${JSON.stringify(title)}\nlanguage = ${JSON.stringify(locale || 'en')}\nsrc = "src"\n\n[build]\ncreate-missing = false\nuse-default-preprocessors = false\n\n[output.html]\nsite-url = ${JSON.stringify(locale ? `${base}${locale}/` : base)}\nno-section-label = true\nsidebar-header-nav = false\ndefault-theme = "light"\npreferred-dark-theme = "navy"\nadditional-css = ${JSON.stringify(['theme/wiki.css', ...css])}\nadditional-js = ${JSON.stringify([...(locale ? [] : ['theme/root-context.js']), 'theme/wiki.js', 'theme/layers.js', ...featureScripts])}\n\n[output.html.fold]\nenable = true\nlevel = 0\n\n[output.html.print]\nenable = false\n\n[output.html.search]\nenable = ${search}\nuse-boolean-and = true\n\n[output.html.playground]\nrunnable = false\n`;
 }
 
 // Runs first in <head>: records the rendered chapter and repairs a directory index that a
@@ -91,10 +109,21 @@ const headPartial = `<script>
 </script>
 `;
 
-// mdBook hides the sidebar below 1080px; open it from 768px unless the reader chose otherwise.
+// mdBook hides the sidebar below 1080px; open it from 768px unless the reader chose otherwise. The
+// reader's own sidebar width is restored first, because the renderer keeps it only in an inline custom
+// property that a reload would otherwise drop.
 // Runs right after mdBook's own decision and before the page is painted.
 const sidebarDefault = `<script>
 (() => {
+  const clampWidth = value => {
+    const width = Number.parseInt(value, 10);
+    if (!Number.isFinite(width) || width < 150 || width > 2000) return null;
+    return Math.min(width, Math.max(150, window.innerWidth - 100));
+  };
+  try {
+    const savedWidth = clampWidth(localStorage.getItem('mdbook-sidebar-width'));
+    if (savedWidth !== null) document.documentElement.style.setProperty('--sidebar-target-width', savedWidth + 'px');
+  } catch {}
   const toggle = document.getElementById('mdbook-sidebar-toggle-anchor');
   let saved = null;
   try { saved = localStorage.getItem('mdbook-sidebar'); } catch {}
@@ -163,8 +192,18 @@ export function projectBooks(corpus, assets, base = '/') {
   const files = new Map([['projection.json', JSON.stringify(graph, null, 2) + '\n']]);
   const landingNode = byId.get(qualified({ id: corpus.defaultPlane }, 'index'));
   const landing = Object.fromEntries(corpus.locales.map(locale => [locale, landingNode?.url[locale] ? landingNode.url[locale].slice(root.length) : `${locale}/index.html`]));
-  function addBook(key, locale, title, search, markdown, summary) {
-    files.set(`books/${key}/book.toml`, bookConfig(locale, title, search, root));
+  function addBook(key, locale, title, search, markdown, summary, hasMath = false, hasDiagram = false, hasPseudocode = false) {
+    const [mathStylesheet, mathCss] = katexStylesheet;
+    const featureScripts = [];
+    if (hasDiagram) featureScripts.push(`theme/${mermaidLoaderName}`);
+    if (hasPseudocode) featureScripts.push(`theme/${codeLoaderName}`);
+    files.set(`books/${key}/book.toml`, bookConfig(locale, title, search, root, hasMath ? [mathStylesheet] : [], featureScripts));
+    if (hasMath) {
+      files.set(`books/${key}/${mathStylesheet}`, mathCss);
+      // mdBook copies non-Markdown source assets to the same relative output paths as the CSS uses.
+      for (const [name, content] of katexFonts) files.set(`books/${key}/src/${name}`, content);
+    }
+    for (const path of featureScripts) files.set(`books/${key}/${path}`, readFileSync(new URL(`../${path}`, import.meta.url), 'utf8'));
     files.set(`books/${key}/src/SUMMARY.md`, summary);
     for (const [path, content] of markdown) files.set(`books/${key}/src/${path}`, content);
     for (const [path, content] of Object.entries(assets)) files.set(`books/${key}/theme/${path}`, content);
@@ -189,6 +228,11 @@ export function projectBooks(corpus, assets, base = '/') {
     const summary = ['# Summary', '', link(labels.contents, 'index.md'), ''];
     const contents = [`# ${labels.contents}`, '', labels.intro, '', '<!-- wiki-pages:start -->', ''];
     const markdown = [['404.md', `# 404\n\n${labels.unknown}\n\n${link(labels.home, relativeHref('404.md', bookPath(`${root}${landing[locale]}`, root, locale)))}\n`]];
+    // Only pages that typeset something need the stylesheet, and only pages with a diagram need the
+    // loader, so each book is told once what it actually contains.
+    const mathPages = new Set();
+    const diagramPages = new Set();
+    const pseudocodePages = new Set();
     for (const plane of corpus.planes) {
       if (multiplePlanes) contents.push(`## ${text(plane.title)}`, '');
       if (plane.pages.size === 0) {
@@ -212,13 +256,18 @@ export function projectBooks(corpus, assets, base = '/') {
       for (const section of plane.navigation.sections) {
         const ids = section.items.map(item => item.id).filter(id => !placed.has(id));
         if (!ids.length) continue;
-        const sectionTitle = section.title?.[locale] ?? section.title?.[plane.defaultLocale] ?? section.id;
-        summary.push(`${indent}- [${text(sectionTitle)}]()`);
-        contents.push(`${multiplePlanes ? '###' : '##'} ${text(sectionTitle)}`, '');
+        // An untitled section lists its pages at plane level, in order, without a foldable node.
+        const grouped = Boolean(section.title);
+        const sectionTitle = section.title?.[locale] ?? section.title?.[plane.defaultLocale];
+        const nest = grouped ? `${indent}  ` : indent;
+        if (grouped) {
+          summary.push(`${indent}- [${text(sectionTitle)}]()`);
+          contents.push(`${multiplePlanes ? '###' : '##'} ${text(sectionTitle)}`, '');
+        }
         for (const id of ids) {
           placed.add(id);
           const item = section.items.find(candidate => candidate.id === id);
-          summary.push(`${indent}  - ${link(pageOf(id).meta.title, pathOf(id))}`);
+          summary.push(`${nest}- ${link(pageOf(id).meta.title, pathOf(id))}`);
           contents.push(entry(id, item.summary?.[locale] ?? pageOf(id).meta.description));
         }
         contents.push('');
@@ -226,13 +275,18 @@ export function projectBooks(corpus, assets, base = '/') {
       if (order.some(id => !placed.has(id))) throw new Error(`${plane.id}: navigation sections do not place every page`);
       for (const id of order) {
         const page = pageOf(id), path = pathOf(id), node = byId.get(qualified(plane, id));
-        const status = locale === 'ru' ? { stable: 'Стабильно', draft: 'Черновик', deprecated: 'Устарело' }[page.meta.status ?? 'stable'] : page.meta.status ?? 'stable';
-        markdown.push([path, `${layerTags(node, locale, path)}${localizeLinks(page.body, locale).trimEnd()}\n\n---\n\n<p class="wiki-meta">${labels.status}: ${status}. ${labels.sources}: ${page.meta.sources.length}.</p>\n`]);
+        for (const [name, svg] of page.diagrams) files.set(`books/${locale}/src/${posix.join(posix.dirname(path), name)}`, svg);
+        const typeset = renderMath(localizeLinks(page.body, locale));
+        const diagrams = renderDiagrams(typeset.markdown, `${page.sourcePath}`);
+        if (typeset.hasMath) mathPages.add(path);
+        if (diagrams.hasDiagram) diagramPages.add(path);
+        if (pseudocodeFence.test(page.body)) pseudocodePages.add(path);
+        markdown.push([path, `${layerTags(node, locale, path)}${diagrams.markdown.trimEnd()}\n`]);
       }
     }
     contents.push('<!-- wiki-pages:end -->', '');
     markdown.unshift(['index.md', contents.join('\n')]);
-    addBook(locale, locale, labels.site(baseTitle), true, markdown, summary.join('\n'));
+    addBook(locale, locale, labels.site(baseTitle), true, markdown, summary.join('\n'), mathPages.size > 0, diagramPages.size > 0, pseudocodePages.size > 0);
   }
   return { graph, files, locales: corpus.locales };
 }

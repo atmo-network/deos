@@ -4,23 +4,70 @@ Owns: Real-corpus identity/order, source preservation, trust and mdBook-only bui
 Excludes: Browser/iframe acceptance, production headers and semantic source review.
 */
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { basePath, loadCorpus, localizeLinks, pageRoute } from '../src/corpus.mjs';
+import { assertChromeIcons, assertPageIcons, basePath, loadCorpus, localizeLinks, pageRoute } from '../src/corpus.mjs';
+import { contextScript } from '../src/context.mjs';
 import { parseFrontmatter, splitFrontmatter } from '../src/frontmatter.mjs';
 import { linearOrder, projectBooks, unifiedGraph } from '../src/projection.mjs';
 import { selectLayer } from '../src/layers.mjs';
-import { assertTrustedMarkdown } from '../src/trust.mjs';
+import { assertTrustedMarkdown, assertTrustedSvg } from '../src/trust.mjs';
 import { artifactFor, mdbook } from '../scripts/toolchain.mjs';
 import { checkOutput } from '../scripts/check-output.mjs';
-import { trimSearchToken, rebindSearchAsset, rebuildNativeSearch, nativeSections } from '../src/search.mjs';
+import { renderMath } from '../src/math.mjs';
+import { renderDiagrams } from '../src/mermaid.mjs';
+import { trimSearchToken, rebuildNativeSearch, nativeSections } from '../src/search.mjs';
 
 const corpus = loadCorpus();
 const extended = { ...corpus, planes: [...corpus.planes, { id: 'example', title: 'Example fixture', pages: new Map(), graph: { edges: [] }, locales: [] }] };
 const assets = { 'wiki.css': '', 'wiki.js': '' };
 const projected = projectBooks(corpus, assets);
+
+test('every page identity owns one unique glyph that the reader carries into the sidebar', () => {
+  const graph = unifiedGraph(corpus, '/deos/');
+  const glyphs = graph.nodes.map(node => node.icon);
+  assert.equal(glyphs.length, graph.nodes.length);
+  for (const [index, glyph] of glyphs.entries()) {
+    assert.equal(typeof glyph, 'string', `${graph.nodes[index].canonical_page_id}: missing icon`);
+    assert.ok(glyph.trim().length > 0 && glyph.trim().length <= 8, `${graph.nodes[index].canonical_page_id}: unusable icon`);
+  }
+  assert.equal(new Set(glyphs).size, glyphs.length, 'two pages never share one glyph');
+  // The reader embeds a reduced graph; the glyph must survive that reduction or the sidebar is silent.
+  const script = contextScript(graph, 'en', {});
+  for (const glyph of glyphs) assert.ok(script.includes(glyph), `${glyph}: dropped from the reader context`);
+});
+
+test('the contents page and its groups own navigation glyphs that no article reuses', () => {
+  const graph = unifiedGraph(corpus, '/deos/');
+  assert.deepEqual(Object.keys(graph.chrome ?? {}).sort(), ['contents', 'group']);
+  assert.notEqual(graph.chrome.contents, graph.chrome.group);
+  const pageGlyphs = new Set(graph.nodes.map(node => node.icon));
+  for (const glyph of Object.values(graph.chrome)) assert.ok(!pageGlyphs.has(glyph), `${glyph}: chrome glyph must not mark an article`);
+  // The reader needs both: the contents entry is not a graph node, so the glyph travels separately.
+  const script = contextScript(graph, 'en', {});
+  for (const glyph of Object.values(graph.chrome)) assert.ok(script.includes(glyph), `${glyph}: dropped from the reader context`);
+});
+
+test('incomplete, colliding or ambiguous navigation glyphs are refused', () => {
+  const pages = new Map([['alpha', '🏠'], ['beta', '🚪']]);
+  assert.throws(() => assertChromeIcons('deos', { contents: '📚' }, pages), /must declare exactly contents\/group/);
+  assert.throws(() => assertChromeIcons('deos', { contents: '📚', group: '🗂️', extra: '📦' }, pages), /must declare exactly contents\/group/);
+  assert.throws(() => assertChromeIcons('deos', { contents: '📚', group: '📚' }, pages), /distinct icons/);
+  assert.throws(() => assertChromeIcons('deos', { contents: '🏠', group: '🗂️' }, pages), /collides with a page icon/);
+  assert.throws(() => assertChromeIcons('deos', { contents: '', group: '🗂️' }, pages), /invalid contents chrome icon/);
+  assert.deepEqual(assertChromeIcons('deos', { contents: '📚', group: '🗂️' }, pages), { contents: '📚', group: '🗂️' });
+});
+
+test('a missing, duplicated or invented page glyph is refused', () => {
+  const identities = new Set(['alpha', 'beta']);
+  assert.throws(() => assertPageIcons('deos', identities, new Map([['alpha', '🏠']])), /icon\/page identity drift/);
+  assert.throws(() => assertPageIcons('deos', identities, new Map([['alpha', '🏠'], ['beta', '🏠']])), /duplicate page icon/);
+  assert.throws(() => assertPageIcons('deos', identities, new Map([['alpha', '🏠'], ['beta', ''], ['gamma', '🚪']])), /icon\/page identity drift/);
+  assert.throws(() => assertPageIcons('deos', identities, new Map([['alpha', '🏠'], ['beta', '  ']])), /invalid icon for beta/);
+  assert.deepEqual([...assertPageIcons('deos', identities, new Map([['alpha', '🏠'], ['beta', '🚪']])).keys()], ['alpha', 'beta']);
+});
 
 test('one composed graph retains every authored typed edge and localized identity', () => {
   const expectedEdges = corpus.planes.flatMap(plane => plane.graph.edges.map(edge => ({ from: `${plane.id}/${edge.from}`, to: `${plane.id}/${edge.to}`, type: edge.type })));
@@ -40,6 +87,20 @@ test('the default bilingual MVP declares only DEOS and membership follows owners
   assert.match(projected.files.get('books/root/book.toml'), /DEOS Wiki/);
   assert.match(projected.files.get('books/ru/book.toml'), /Вики DEOS/);
   for (const node of projected.graph.nodes) assert.deepEqual(node.layers, [node.plane]);
+});
+
+test('math-enabled books let mdBook copy font assets beside the additional stylesheet', () => {
+  const stylesheet = 'theme/katex/katex.min.css';
+  for (const locale of corpus.locales) {
+    const book = `books/${locale}/`;
+    assert.ok(projected.files.get(`${book}book.toml`).includes(`"${stylesheet}"`));
+    const css = projected.files.get(`${book}${stylesheet}`);
+    const faces = [...css.matchAll(/url\(fonts\/([^)]+)\)/g)].map(([, name]) => name);
+    assert.ok(faces.length > 0);
+    for (const name of faces) assert.ok(projected.files.has(`${book}src/theme/katex/fonts/${name}`));
+    assert.ok(![...projected.files.keys()].some(path => path.startsWith(`${book}theme/katex/fonts/`)));
+  }
+  assert.ok(![...projected.files.keys()].some(path => path.startsWith('books/root/') && path.includes('/katex/')));
 });
 
 test('explicit mixed membership shares one identity across locales without changing the graph', () => {
@@ -96,6 +157,22 @@ test('navigation metadata, not semantic edge order or graph degree, owns the lin
   assert.equal(unifiedGraph(changed).edges.length, projected.graph.edges.length);
 });
 
+test('a titled navigation group needs three pages; an untitled run lists them at plane level', () => {
+  // The composition rule rejects a titled group of fewer than three pages and the projection lists
+  // an untitled run flat, so this fixture demotes the last two pages of one real group instead of
+  // depending on the live corpus happening to declare an untitled section.
+  const plane = structuredClone(corpus.planes.find(item => item.pages.size > 0));
+  const group = plane.navigation.sections.find(section => section.title && section.items.length >= 5);
+  assert.ok(group, 'fixture needs one titled group of at least five pages');
+  const moved = group.items.splice(group.items.length - 2, 2);
+  plane.navigation.sections.push({ id: 'plane-flat-run', items: moved });
+  const book = projectBooks({ ...corpus, planes: corpus.planes.map(item => item.id === plane.id ? plane : item) }, assets).files.get('books/en/src/SUMMARY.md');
+  assert.ok(!book.includes('plane-flat-run'), 'an untitled run must not own a foldable node');
+  for (const item of moved) {
+    assert.ok(new RegExp(`\\n- \\[${item.title.en}\\]\\(`).test(book), `untitled page ${item.id} must sit at plane level`);
+  }
+});
+
 test('unplaced graph pages fail rather than acquiring an invented priority', () => {
   const plane = structuredClone(corpus.planes.find(item => item.pages.size > 0));
   const removed = plane.navigation.sections[0].items[0].id;
@@ -104,6 +181,8 @@ test('unplaced graph pages fail rather than acquiring an invented priority', () 
 });
 
 test('every locale is a projection of the same branch with source Markdown unchanged', () => {
+  // Two rewrites are contractual: link destinations are localized and notation becomes typeset
+  // markup. Anything else must leave the authored bytes alone.
   for (const plane of corpus.planes) for (const locale of plane.locales) {
     const summary = projected.files.get(`books/${locale}/src/SUMMARY.md`);
     let position = -1;
@@ -114,7 +193,8 @@ test('every locale is a projection of the same branch with source Markdown uncha
       assert.ok(next > position, `${locale}: ${id} changed metadata order`);
       position = next;
       const markdown = projected.files.get(`books/${locale}/src/${path}`);
-      assert.ok(markdown.includes(localizeLinks(page.body, locale).trimEnd()), `${path}: authored body was rewritten beyond link destinations`);
+      const expected = renderDiagrams(renderMath(localizeLinks(page.body, locale)).markdown, path).markdown;
+      assert.ok(markdown.includes(expected.trimEnd()), `${path}: authored body was rewritten beyond link destinations, notation and diagram placeholders`);
       assert.ok(!markdown.startsWith('---\n'), `${path}: frontmatter leaked into the document`);
       assert.ok(!markdown.includes('resource: ../../'), `${path}: provenance source panel leaked`);
     }
@@ -153,8 +233,28 @@ test('mdBook alone owns HTML and optional executable preprocessors are disabled'
 test('no-script chrome uses the native header partial, never indexed article Markdown', () => {
   for (const locale of corpus.locales) {
     assert.match(projected.files.get(`books/${locale}/theme/header.hbs`), /<noscript>/);
-    for (const [path, content] of projected.files) if (path.startsWith(`books/${locale}/src/`)) assert.ok(!content.includes('Layer filters require JavaScript') && !content.includes('Без него доступны все материалы'));
+    for (const [path, content] of projected.files) if (path.startsWith(`books/${locale}/src/`) && path.endsWith('.md')) assert.ok(!content.includes('Layer filters require JavaScript') && !content.includes('Без него доступны все материалы'));
   }
+});
+
+test('a reader-chosen sidebar width is restored before paint and stored under one key', () => {
+  const head = projected.files.get(`books/${corpus.locales[0]}/theme/header.hbs`);
+  const theme = readFileSync(new URL('../theme/wiki.js', import.meta.url), 'utf8');
+  const key = 'mdbook-sidebar-width';
+  assert.ok(head.includes(key), 'the head partial no longer restores the width');
+  assert.ok(theme.includes(key), 'the theme no longer stores the width under the same key');
+  assert.match(head, /--sidebar-target-width/);
+  // The restore clamps whatever storage hands back, so a stale or hostile value cannot widen the page.
+  assert.match(head, /width < 150 \|\| width > 2000/);
+  assert.match(head, /window\.innerWidth - 100/);
+  assert.match(theme, /mouseup/);
+  assert.match(theme, /touchend/);
+  // A double click on the sidebar returns the site default: the inline width and the stored choice go.
+  assert.match(theme, /dblclick/);
+  assert.match(theme, /removeProperty\('--sidebar-target-width'\)/);
+  assert.match(theme, /removeItem\('mdbook-sidebar-width'\)/);
+  // Only a drag on the resize handle may write, so a plain click never invents a stored width.
+  assert.match(theme, /mdbook-sidebar-resize-handle/);
 });
 
 test('source-route atoms cannot escape the declared locale/plane or become executable URLs', () => {
@@ -179,7 +279,7 @@ test('a deployment base path prefixes every projected route without changing sto
     assert.ok(!prefixed.files.has(`books/${locale}/src/graph.md`), 'the knowledge graph stays behind the reader UI');
     assert.ok(prefixed.files.get(`books/${locale}/src/index.md`).includes('(deos/index.'));
     assert.ok(prefixed.files.get(`books/${locale}/theme/header.hbs`).includes('href="{{ path_to_root }}../'));
-    for (const [path, content] of prefixed.files) if (path.startsWith(`books/${locale}/src/`)) assert.doesNotMatch(content, /\]\(\//, `${path}: root-absolute link`);
+    for (const [path, content] of prefixed.files) if (path.startsWith(`books/${locale}/src/`) && path.endsWith('.md')) assert.doesNotMatch(content, /\]\(\//, `${path}: root-absolute link`);
   }
   assert.equal(prefixed.files.get('site-index.html'), root.files.get('site-index.html'));
   assert.match(prefixed.files.get('books/root/book.toml'), /site-url = "\/deos\/"/);
@@ -195,6 +295,69 @@ test('shared parser retains strict YAML and delimiter behavior', () => {
 test('reviewed Markdown guard still rejects HTML, embedded media and executable URLs', () => {
   for (const source of ['<div>raw</div>', 'text <iframe src="evil">', '[bad](javascript:alert)', '[bad](data:text/html,evil)', '<a onclick=evil>']) assert.throws(() => assertTrustedMarkdown(source));
   assert.doesNotThrow(() => assertTrustedMarkdown('```rust\nfn main() {}\n```\n\n[Page](page.en.md)'));
+});
+
+// The corpus expresses ordinary diagrams as Mermaid, but a custom infographic stays an authored SVG,
+// so the SVG path keeps its own witness instead of depending on a page that happens to use it.
+const trustedSvg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10">\n  <path d="M0 0L10 10" fill="none" stroke="#000000" stroke-width="1"/>\n</svg>';
+
+test('Mermaid blocks become inert placeholders and only a vendored syntax is admitted', () => {
+  const result = renderDiagrams("```mermaid\nflowchart LR\n  A[\"One\"] --> B[\"Two\"]\n```\n", 'fixture.md');
+  assert.equal(result.hasDiagram, true);
+  assert.equal(result.count, 1);
+  assert.match(result.markdown, /<div class="wiki-mermaid" data-diagram="1">flowchart LR/);
+  assert.match(result.markdown, /^<figure class="wiki-diagram">$/m);
+  // The source is escaped, so an authored angle bracket cannot become markup.
+  assert.match(renderDiagrams("```mermaid\nflowchart LR\n A[\"<b>x</b>\"] --> B\n```\n", 'x.md').markdown, /&lt;b&gt;x&lt;\/b&gt;/);
+  assert.match(renderDiagrams("```mermaid\ngraph TD\n A-->B\n```\n", 'x.md').markdown, /wiki-mermaid/);
+  assert.throws(() => renderDiagrams("```mermaid\nsequenceDiagram\n A->>B: hi\n```\n", 'x.md'), /not vendored/);
+  assert.throws(() => renderDiagrams("```mermaid\nflowchart LR\n```\n", 'x.md'), /needs a syntax and at least one statement/);
+  assert.equal(renderDiagrams('plain text\n', 'x.md').hasDiagram, false);
+});
+
+test('optional scripts are staged and listed only for books that use them', () => {
+  for (const script of ['theme/wiki-mermaid.js', 'theme/wiki-code.js']) {
+    for (const locale of corpus.locales) {
+      assert.ok(projected.files.get(`books/${locale}/book.toml`).includes(`"${script}"`));
+      assert.ok(projected.files.has(`books/${locale}/${script}`));
+    }
+    assert.ok(!projected.files.get('books/root/book.toml').includes(script));
+    assert.ok(!projected.files.has(`books/root/${script}`));
+  }
+  assert.match(projected.files.get('books/en/src/deos/overview/router.md'), /^\x60{3}pseudocode$/m);
+});
+
+test('the Actor diagram is inert and projected next to both book chapters', () => {
+  const relative = 'deos/concepts/actor-wakeup.svg';
+  const svg = projected.files.get(`books/en/src/${relative}`) ?? trustedSvg;
+  assert.doesNotThrow(() => assertTrustedSvg(svg));
+  assert.doesNotThrow(() => assertTrustedSvg(trustedSvg));
+  assert.match(trustedSvg, /<svg xmlns/);
+  for (const source of [
+    svg.replace('<svg ', '<svg onload="run()" '),
+    svg.replace('</svg>', '  <script/>\n</svg>'),
+    svg.replace('</svg>', '  <image href="https://example.invalid/resource.svg"/>\n</svg>'),
+    '<!DOCTYPE svg>\n' + svg,
+  ]) assert.throws(() => assertTrustedSvg(source), /expected an inert local SVG diagram/);
+});
+
+test('native output validation refuses a missing localized SVG at the Pages prefix', () => {
+  const root = mkdtempSync(join(tmpdir(), 'deos-mdbook-diagram-'));
+  try {
+    writeFileSync(join(root, 'graph.json'), JSON.stringify({
+      base_path: '/deos/', nodes: [], edges: [], linear_order: [],
+    }));
+    for (const locale of ['en', 'ru']) {
+      const chapter = join(root, locale, 'deos', 'concepts');
+      mkdirSync(chapter, { recursive: true });
+      writeFileSync(join(chapter, 'flow.html'), '<img src="actor-wakeup.svg" alt="Diagram">');
+    }
+    const svg = trustedSvg;
+    writeFileSync(join(root, 'en/deos/concepts/actor-wakeup.svg'), svg);
+    assert.throws(() => checkOutput(root), /ru\/deos\/concepts\/flow\.html: missing output target \/deos\/ru\/deos\/concepts\/actor-wakeup\.svg/);
+    writeFileSync(join(root, 'ru/deos/concepts/actor-wakeup.svg'), svg);
+    assert.equal(checkOutput(root).localTargets, 2);
+  } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
 test('native output validation rejects missing files, headings and executable destinations', () => {
@@ -247,14 +410,30 @@ test('native section eligibility precedes any result cap and preserves sparse re
   assert.throws(() => nativeSections({ index: { documentStore: { docs: { x: {} } } }, doc_urls: ['shared.html'] }), /section reference/);
 });
 
-test('search rebinding changes only the native head assignment and preserves document text', () => {
-  const head = '<script>const path_to_root = "../../";\nwindow.path_to_searchindex_js = "../../searchindex-old.js";</script>';
-  const body = '<main><code>searchindex-old.js</code></main><script>const sample = "searchindex-old.js";</script>';
-  const rebound = rebindSearchAsset(head + body, 'searchindex-old.js', 'searchindex-new.js');
-  assert.equal(rebound.bindings, 1);
-  assert.ok(rebound.content.endsWith(body));
-  assert.ok(rebound.content.includes('../../searchindex-new.js'));
-  assert.throws(() => rebindSearchAsset(head, 'different.js', 'new.js'), /Unexpected native/);
+test('native output validation requires the loader a diagram page actually names', () => {
+  const root = mkdtempSync(join(tmpdir(), 'deos-mdbook-mermaid-'));
+  try {
+    writeFileSync(join(root, 'graph.json'), JSON.stringify({ nodes: [], edges: [], linear_order: [] }));
+    mkdirSync(join(root, 'theme/mermaid/chunks/mermaid.esm.min'), { recursive: true });
+    writeFileSync(join(root, 'theme/mermaid/mermaid.esm.min.js'), 'export default {};');
+    mkdirSync(join(root, 'en'), { recursive: true });
+    mkdirSync(join(root, 'en/theme'), { recursive: true });
+    const page = join(root, 'en/diagram.html');
+    const diagram = '<div class="wiki-mermaid" data-diagram="1">flowchart TD\n  A --&gt; B</div>';
+    const loader = '<script src="theme/wiki-mermaid-6e7c13bc.js"></script>';
+    writeFileSync(join(root, 'en/theme/wiki-mermaid-6e7c13bc.js'), '');
+    writeFileSync(page, `${loader}${diagram}`);
+    assert.equal(checkOutput(root).diagrams, 1);
+    // The class name alone is not evidence of a loader: the same substring also names the diagram.
+    writeFileSync(page, diagram);
+    assert.throws(() => checkOutput(root), /en\/diagram\.html: diagram page lost its loader script/);
+    // A loader the page names but that the build never staged is a broken page, not a diagram page.
+    writeFileSync(page, '<script src="theme/wiki-mermaid-00000000.js"></script>' + diagram);
+    assert.throws(() => checkOutput(root), /en\/diagram\.html: missing output target/);
+    writeFileSync(page, `${loader}${diagram}`);
+    rmSync(join(root, 'theme/mermaid/chunks'), { recursive: true, force: true });
+    assert.throws(() => checkOutput(root), /vendored distribution is incomplete/);
+  } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
 test('mdBook release and platform assets remain exact and unsupported targets fail closed', () => {

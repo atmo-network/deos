@@ -1,12 +1,15 @@
 /**
  * TMCTOL Comprehensive Test Suite
- * Synchronized verbose in `/simulators/tmctol/tests.md`
+ * Search for runTest("section.case" to locate a failure.
  * Minimal output: statistics only
  * @module tests
  */
 
 import {
   BigMath,
+  anchor_support,
+  bridge_round,
+  create_builder_system,
   create_system,
   PPB,
   PRECISION,
@@ -77,6 +80,17 @@ const assert = (condition, message) => {
     throw new TestFailure(message);
   }
 };
+
+/** @param {() => unknown} operation @param {string} expected */
+function expectRefusal(operation, expected) {
+  try {
+    operation();
+  } catch (error) {
+    if (error instanceof Error && error.message === expected) return;
+    throw error;
+  }
+  throw new TestFailure(`Expected refusal: ${expected}`);
+}
 
 /**
  * @param {bigint} actual
@@ -184,53 +198,24 @@ const calculateReportedFloorRatio = ({
   };
 };
 
-// Test section structure: [section, count_in_section]
-const TEST_SECTIONS = [
-  [1, 4], // Mathematical Foundations
-  [2, 6], // System Parameters & Scaling
-  [3, 6], // Scaling Rules & Precision
-  [4, 8], // Core Component Tests
-  [5, 5], // Integration & System Flows
-  [6, 3], // System Invariants & Multi-Actor
-  [7, 6], // Advanced Integration Scenarios
-  [8, 3], // System Properties & Invariants
-  [9, 2], // Multi-User & Chaos Testing
-  [10, 6], // Emergent Properties & System Intelligence
-  [11, 4], // Economic Security & Attack Resistance
-  [12, 8], // Adaptive System Behaviors
-  [13, 5], // Reporting & Conformance Metrics
-  [14, 1], // Assertion contract
-];
-
+// Stable IDs belong to the cases, not their execution order.
+const testCodes = new Set();
 let testCount = 0;
 let passedTests = 0;
 /** @type {Array<{test: number, code: string, name: string, error: string}>} */
-let failedTests = [];
+const failedTests = [];
 
 /**
- * Get hierarchical test code (e.g., "1.1", "2.3", etc.)
- * @param {number} testNum
- * @returns {string}
- */
-const getTestCode = (testNum) => {
-  let accumulated = 0;
-  for (const [section, count] of TEST_SECTIONS) {
-    if (testNum <= accumulated + count) {
-      const posInSection = testNum - accumulated;
-      return `${section}.${posInSection}`;
-    }
-    accumulated += count;
-  }
-  return `${testNum}`;
-};
-
-/**
+ * @param {string} testCode
  * @param {string} name
  * @param {() => void} fn
  */
-const runTest = (name, fn) => {
+const runTest = (testCode, name, fn) => {
+  if (!/^[1-9]\d*\.[1-9]\d*$/.test(testCode) || testCodes.has(testCode)) {
+    throw new Error(`Invalid or duplicate test ID: ${testCode}`);
+  }
+  testCodes.add(testCode);
   testCount++;
-  const testCode = getTestCode(testCount);
   const displayName = name.length > 50 ? name.substring(0, 47) + "..." : name;
   const prefix = `[${testCount.toString().padStart(2)}] ${displayName.padEnd(50)} `;
   try {
@@ -256,7 +241,7 @@ console.log("<TMCTOL Test Suite>");
 
 // 1. FORMULA TESTS
 
-runTest("Absolute Slope Formula Verification", () => {
+runTest("1.1", "Absolute Slope Formula Verification", () => {
   const system = create_system({
     tmc: {
       price_initial: PRECISION,
@@ -297,7 +282,8 @@ runTest("Absolute Slope Formula Verification", () => {
   minter.supply = 0n;
 });
 
-runTest("Quadratic Integration for Minting", () => {
+// Compare the mint quote with execution, not with an independent integral.
+runTest("1.2", "Quadratic Integration for Minting", () => {
   const system = create_system({
     tmc: {
       price_initial: PRECISION / 1_000n,
@@ -318,7 +304,7 @@ runTest("Quadratic Integration for Minting", () => {
   );
 });
 
-runTest("Linear Price Doubling Property Verification", () => {
+runTest("1.3", "Linear Price Doubling Property Verification", () => {
   // Test that for parameters: price_initial = PRECISION / N, slope = PRECISION / N
   // The system exhibits perfect linearity: doubling supply ≈ doubling price
   const test_cases = [
@@ -393,7 +379,7 @@ runTest("Linear Price Doubling Property Verification", () => {
   }
 });
 
-runTest("Zero Slope (Constant Price)", () => {
+runTest("1.4", "Zero Slope (Constant Price)", () => {
   const system = create_system({
     tmc: {
       price_initial: PRECISION,
@@ -422,7 +408,7 @@ runTest("Zero Slope (Constant Price)", () => {
 
 // 2. PARAMETER BOUNDARY TESTS
 
-runTest("Initial Price Boundary Testing", () => {
+runTest("2.1", "Initial Price Boundary Testing", () => {
   const test_cases = [
     { value: 1n, name: "Minimum (1 wei)" },
     { value: PRECISION / 1_000_000n, name: "Very small (0.000001)" },
@@ -444,7 +430,7 @@ runTest("Initial Price Boundary Testing", () => {
   }
 });
 
-runTest("Slope Boundary Testing", () => {
+runTest("2.2", "Slope Boundary Testing", () => {
   const test_cases = [
     { value: 0n, name: "Zero (constant price)" },
     { value: PRECISION / 1_000_000n, name: "Minimal (0.000001)" },
@@ -471,7 +457,7 @@ runTest("Slope Boundary Testing", () => {
   }
 });
 
-runTest("Supply Boundary Testing", () => {
+runTest("2.3", "Supply Boundary Testing", () => {
   const system = create_system({
     tmc: {
       price_initial: PRECISION / 1_000n,
@@ -499,7 +485,8 @@ runTest("Supply Boundary Testing", () => {
   minter.supply = 0n;
 });
 
-runTest("Large Number Stress Test", () => {
+// Large BigInt inputs do not establish fixed-width runtime safety.
+runTest("2.4", "Large Number Stress Test", () => {
   const system = create_system({
     tmc: {
       price_initial: PRECISION / 1_000_000n,
@@ -516,7 +503,7 @@ runTest("Large Number Stress Test", () => {
   assert(result.total_minted > 0n, "Large payment processed");
 });
 
-runTest("Parameter Combination Testing", () => {
+runTest("2.5", "Parameter Combination Testing", () => {
   const combinations = [
     {
       name: "Low price, high slope",
@@ -555,7 +542,7 @@ runTest("Parameter Combination Testing", () => {
   }
 });
 
-runTest("Current Default Parameters Validation", () => {
+runTest("2.6", "Current Default Parameters Validation", () => {
   const system = create_system({});
   const minter = system.tmc;
   const total_shares = minter.user_ppb + minter.tol_ppb;
@@ -566,14 +553,14 @@ runTest("Current Default Parameters Validation", () => {
 
 // 3. SCALING RULES
 
-runTest("Scaling Rules - Naming Convention", () => {
+runTest("3.1", "Scaling Rules - Naming Convention", () => {
   const system = create_system({});
   const minter = system.tmc;
   assert(minter.hasOwnProperty("user_ppb"), "user share has _ppb suffix");
   assert(minter.hasOwnProperty("tol_ppb"), "tol share has _ppb suffix");
 });
 
-runTest("Scaling Rules - Input Pre-scaling", () => {
+runTest("3.2", "Scaling Rules - Input Pre-scaling", () => {
   const system = create_system({
     tmc: {
       price_initial: PRECISION,
@@ -590,7 +577,7 @@ runTest("Scaling Rules - Input Pre-scaling", () => {
   assert(result.total_minted > 0n, "Pre-scaled inputs work correctly");
 });
 
-runTest("Scaling Rules - Price Scaling Consistency", () => {
+runTest("3.3", "Scaling Rules - Price Scaling Consistency", () => {
   const system = create_system({
     tmc: {
       price_initial: PRECISION * 2n,
@@ -610,7 +597,7 @@ runTest("Scaling Rules - Price Scaling Consistency", () => {
   );
 });
 
-runTest("Scaling Rules - PPB Values Range", () => {
+runTest("3.4", "Scaling Rules - PPB Values Range", () => {
   const system = create_system({});
   const user_ppb = system.tmc.user_ppb;
   const tol_ppb = system.tmc.tol_ppb;
@@ -620,7 +607,7 @@ runTest("Scaling Rules - PPB Values Range", () => {
   assert(tol_ppb <= PPB, "TOL share <= 100%");
 });
 
-runTest("Scaling Rules - Precision Through Calculations", () => {
+runTest("3.5", "Scaling Rules - Precision Through Calculations", () => {
   const system = create_system({
     tmc: {
       price_initial: PRECISION,
@@ -642,9 +629,7 @@ runTest("Scaling Rules - Precision Through Calculations", () => {
   assert(diff <= 4n, "Precision loss <= 4 wei");
 });
 
-// 3. SCALING RULES & PRECISION
-
-runTest("Scaling Rules - Property Fuzz", () => {
+runTest("3.6", "Scaling Rules - Property Fuzz", () => {
   // Fuzz inputs within sane operational ranges
   const randomInt = createDeterministicRandomInt(0xde05_1001);
   const cases = 100;
@@ -669,7 +654,7 @@ runTest("Scaling Rules - Property Fuzz", () => {
 });
 
 // 4. COMPONENT TESTS
-runTest("System Initialization", () => {
+runTest("4.1", "System Initialization", () => {
   const system = create_system({
     tmc: {
       price_initial: PRECISION / 1_000n,
@@ -686,7 +671,7 @@ runTest("System Initialization", () => {
   assert(system.router !== undefined, "Router initialized");
 });
 
-runTest("TMC Minting and Distribution", () => {
+runTest("4.2", "TMC Minting and Distribution", () => {
   const system = create_system({
     tmc: {
       price_initial: PRECISION / 1_000n,
@@ -706,7 +691,7 @@ runTest("TMC Minting and Distribution", () => {
   assertApprox(result.tol_native, tol_expected, 1_000_000n, "TOL share correct");
 });
 
-runTest("TOL Adding Liquidity to XYK", () => {
+runTest("4.3", "TOL Adding Liquidity to XYK", () => {
   const system = create_system({});
   const minter = system.tmc;
   const pool = system.xyk;
@@ -722,7 +707,7 @@ runTest("TOL Adding Liquidity to XYK", () => {
   assert(pool.reserve_foreign > 0n, "Pool foreign reserve increased");
 });
 
-runTest("XYK Pool Swaps", () => {
+runTest("4.4", "XYK Pool Swaps", () => {
   const system = create_system({});
   const pool = system.xyk;
   const minter = system.tmc;
@@ -737,7 +722,7 @@ runTest("XYK Pool Swaps", () => {
   assert(k_after >= k_before, "K invariant maintained or increased");
 });
 
-runTest("XYK Multi-Swap Invariant", () => {
+runTest("4.5", "XYK Multi-Swap Invariant", () => {
   const system = create_system({});
   const pool = system.xyk;
   const minter = system.tmc;
@@ -760,7 +745,7 @@ runTest("XYK Multi-Swap Invariant", () => {
   }
 });
 
-runTest("XYK Fee Tracking - Native to Foreign", () => {
+runTest("4.6", "XYK Fee Tracking - Native to Foreign", () => {
   const system = create_system({});
   const pool = system.xyk;
   const minter = system.tmc;
@@ -776,7 +761,8 @@ runTest("XYK Fee Tracking - Native to Foreign", () => {
   }
 });
 
-runTest("Smart Router Path Selection", () => {
+// Only route membership and positive output here; compare route fixtures in section 12.
+runTest("4.7", "Smart Router Path Selection", () => {
   const system = create_system({
     tmc: {
       price_initial: PRECISION,
@@ -795,7 +781,7 @@ runTest("Smart Router Path Selection", () => {
   );
 });
 
-runTest("TMC Burn Functionality", () => {
+runTest("4.8", "TMC Burn Functionality", () => {
   const system = create_system({});
   const minter = system.tmc;
   const mint_result = minter.mint_native(1_000_000n * PRECISION);
@@ -808,22 +794,20 @@ runTest("TMC Burn Functionality", () => {
 
 // 5. INTEGRATION TESTS
 
-runTest("Edge Cases", () => {
+runTest("5.1", "Edge Cases", () => {
   const system = create_system({});
   const minter = system.tmc;
   const pool = system.xyk;
   const zero_result = minter.calculate_mint(0n);
   assert(zero_result === 0n, "Zero payment returns zero tokens");
   assert(!pool.has_liquidity(), "Pool starts with no liquidity");
-  try {
-    pool.swap_foreign_to_native(100n * PRECISION);
-    assert(false, "Should fail on empty pool");
-  } catch (e) {
-    assert(true, "Empty pool swap rejected");
-  }
+  expectRefusal(
+    () => pool.swap_foreign_to_native(100n * PRECISION),
+    "Cannot calculate price with zero native reserves",
+  );
 });
 
-runTest("Full Integration Flow", () => {
+runTest("5.2", "Full Integration Flow", () => {
   const system = create_system({
     tmc: {
       price_initial: PRECISION,
@@ -844,7 +828,7 @@ runTest("Full Integration Flow", () => {
   assert(burn_result.supply_before > 0n, "Burn successful");
 });
 
-runTest("Large BigInt Inputs Remain Deterministic", () => {
+runTest("5.3", "Large BigInt Inputs Remain Deterministic", () => {
   const half_uint256 = ((1n << 256n) - 1n) / 2n;
   const system = create_system({
     tmc: {
@@ -858,7 +842,7 @@ runTest("Large BigInt Inputs Remain Deterministic", () => {
   assert(first === 0n, "Sub-token output rounds down explicitly");
 });
 
-runTest("Safe Operating Ranges", () => {
+runTest("5.4", "Safe Operating Ranges", () => {
   const configs = [
     {
       name: "Conservative",
@@ -888,7 +872,7 @@ runTest("Safe Operating Ranges", () => {
   }
 });
 
-runTest("Formula Batch Execution Smoke", () => {
+runTest("5.5", "Formula Batch Execution Smoke", () => {
   const payment = 100n * PRECISION;
   const price_initial = PRECISION;
   const slope = PRECISION / 1_000n;
@@ -914,8 +898,8 @@ runTest("Formula Batch Execution Smoke", () => {
 
 // 6. MULTI-ACTOR CORRECTNESS
 
-runTest("Distribution Accuracy - Multi-Mint Accumulation", () => {
-  // Test that Treasury and Team receive exact allocation percentages over multiple mints
+runTest("6.1", "Distribution Accuracy - Multi-Mint Accumulation", () => {
+  // TOL is the supply residual after the recipient allocation, not an independent LP measurement.
   const system = create_system({
     tmc: {
       price_initial: PRECISION / 1_000n,
@@ -962,7 +946,7 @@ runTest("Distribution Accuracy - Multi-Mint Accumulation", () => {
   );
 });
 
-runTest("Mass Conservation - System-Wide Token Accounting", () => {
+runTest("6.2", "Mass Conservation - System-Wide Token Accounting", () => {
   // Test that total supply exactly equals sum of all participant balances
   const system = create_system({
     tmc: {
@@ -1015,7 +999,7 @@ runTest("Mass Conservation - System-Wide Token Accounting", () => {
   assert(xyk_native > 0n, "XYK should have TOL reserves");
 });
 
-runTest("TOL Independence - Participant Sales Don't Touch TOL", () => {
+runTest("6.3", "TOL Independence - Participant Sales Don't Touch TOL", () => {
   // Test that Treasury, Team, and User sales only affect XYK reserves, never TOL LP tokens
   const system = create_system({
     tmc: {
@@ -1089,7 +1073,8 @@ runTest("TOL Independence - Participant Sales Don't Touch TOL", () => {
 
 // 7. ADVANCED SCENARIOS
 
-runTest("Circular Swaps and Arbitrage Detection", () => {
+// A loss on these round trips is not an arbitrage bound for every market state.
+runTest("7.1", "Circular Swaps and Arbitrage Detection", () => {
   const system = create_system({
     tmc: {
       price_initial: PRECISION / 1_000n,
@@ -1112,35 +1097,52 @@ runTest("Circular Swaps and Arbitrage Detection", () => {
   }
 });
 
-runTest("Minimum Trade Amount Enforcement", () => {
+runTest("7.2", "Minimum Trade Amount Enforcement", () => {
   const system = create_system({
     router: {
       min_swap_foreign: 100n * PRECISION,
       min_initial_foreign: 100n * PRECISION,
     },
   });
-  try {
-    system.router.swap_foreign_to_native(5n * PRECISION, 0n);
-    assert(false, "Should reject sub-minimum trade");
-  } catch (e) {
-    assert(true, "Sub-minimum trade rejected");
-  }
+  expectRefusal(
+    () => system.router.swap_foreign_to_native(5n * PRECISION, 0n),
+    `Amount below minimum threshold (${100n * PRECISION} foreign)`,
+  );
 });
 
-runTest("Slippage Protection in Router", () => {
-  const system = create_system({});
+runTest("7.3", "Slippage Protection in Router", () => {
+  // Isolate route selection from the fee manager's own reserve-changing swap.
+  const system = create_system({ router: { fee_router_ppb: 0n } });
   system.tmc.mint_native(10_000n * PRECISION);
-  const expected_output = system.xyk.get_out_native(100n * PRECISION);
-  const min_acceptable = expected_output + 1n;
-  try {
-    system.router.swap_foreign_to_native(100n * PRECISION, min_acceptable);
-    assert(false, "Should fail slippage check");
-  } catch (e) {
-    assert(true, "Slippage protection works");
-  }
+  const input = 100n * PRECISION;
+  const pool = system.xyk.get_out_native(input);
+  const mint = system.tmc.get_mint_quote(input)?.user ?? 0n;
+  assert(pool > mint && mint > 0n, "XYK must beat a viable TMC quote");
+  expectRefusal(
+    () => system.router.swap_foreign_to_native(input, pool + 1n),
+    "Slippage exceeded",
+  );
+  const accepted = system.router.swap_foreign_to_native(input, pool);
+  assert(
+    accepted.route === "XYK" && accepted.native_out === pool,
+    "The winning route must accept its exact quoted minimum",
+  );
+
+  // With the default fee, selection compares recipient quotes on net input.
+  const charged = create_system({});
+  charged.tmc.mint_native(10_000n * PRECISION);
+  const net = input - (input * charged.router.fee_router_ppb) / PPB;
+  const netPool = charged.xyk.get_out_native(net);
+  const netMint = charged.tmc.get_mint_quote(net)?.user ?? 0n;
+  assert(netPool > netMint && netPool < pool, "Fee reduces the winning XYK quote");
+  expectRefusal(
+    () => charged.router.swap_foreign_to_native(input, netPool + 1n),
+    "Slippage exceeded",
+  );
 });
 
-runTest("TOL Buffer Behavior Before Pool Initialization", () => {
+// Accept either retained buffer or deployed LP; do not infer a future flush.
+runTest("7.4", "TOL Buffer Behavior Before Pool Initialization", () => {
   const system = create_system({
     tmc: {
       mint_shares: {
@@ -1165,7 +1167,8 @@ runTest("TOL Buffer Behavior Before Pool Initialization", () => {
   );
 });
 
-runTest("Fee Manager Buffer and Burn Mechanics", () => {
+// Buffering is not burning. Case 13.3 exercises the actual threshold crossing.
+runTest("7.5", "Fee Manager Buffer and Burn Mechanics", () => {
   const system = create_system({
     router: {
       min_swap_foreign: 100n * PRECISION,
@@ -1191,7 +1194,7 @@ runTest("Fee Manager Buffer and Burn Mechanics", () => {
   );
 });
 
-runTest("Distribution Remainder Handling", () => {
+runTest("7.6", "Distribution Remainder Handling", () => {
   const system = create_system({
     tmc: {
       price_initial: PRECISION,
@@ -1212,7 +1215,8 @@ runTest("Distribution Remainder Handling", () => {
 
 // 8. SYSTEM INVARIANTS
 
-runTest("System Invariants After Heavy Use", () => {
+// Load smoke checks positive supply and reserves. Case 6.2 reconciles balances.
+runTest("8.1", "System Invariants After Heavy Use", () => {
   const system = create_system({
     tmc: {
       price_initial: PRECISION / 100n,
@@ -1237,7 +1241,8 @@ runTest("System Invariants After Heavy Use", () => {
   assert(system.xyk.reserve_foreign > 0n, "Pool has foreign reserve");
 });
 
-runTest("Infrastructure Premium Mathematical Proof", () => {
+// This conditional comparison does not require any quote to exhibit a premium.
+runTest("8.2", "Recipient Quote Ordering at Five Trade Sizes", () => {
   const system = create_system({
     tmc: {
       price_initial: PRECISION / 1_000n,
@@ -1249,29 +1254,24 @@ runTest("Infrastructure Premium Mathematical Proof", () => {
     },
   });
   system.router.swap_foreign_to_native(50_000n * PRECISION, 0n);
-  const test_scenarios = [
-    { amount: 100n * PRECISION, name: "Small trade" },
-    { amount: 1_000n * PRECISION, name: "Medium trade" },
-    { amount: 5_000n * PRECISION, name: "Large trade" },
-    { amount: 10_000n * PRECISION, name: "Very large trade" },
-  ];
-  for (const scenario of test_scenarios) {
-    const xyk_quote = system.xyk.get_out_native(scenario.amount);
-    const tmc_quote = system.tmc.get_mint_quote(scenario.amount);
-    if (!tmc_quote) {
-      continue;
-    }
-    const user_gets_tmc = tmc_quote.user;
-    if (user_gets_tmc >= xyk_quote) {
-      assert(
-        user_gets_tmc >= xyk_quote,
-        `Infrastructure premium exists for ${scenario.name}`,
-      );
-    }
+  // Compare recipient outputs at equal input on one unchanged post-bootstrap state.
+  // This is not a comparison of protocol-owned and external LP capital.
+  for (const units of [100n, 1_000n, 5_000n, 10_000n, 500_000n]) {
+    const amount = units * PRECISION;
+    const pool = system.xyk.get_out_native(amount);
+    const mint = system.tmc.get_mint_quote(amount)?.user ?? 0n;
+    assert(mint > 0n && pool > 0n, `Both quotes required at ${units}`);
+    const expectedPool =
+      (amount * system.xyk.reserve_native) / (system.xyk.reserve_foreign + amount);
+    assert(pool === expectedPool, `Fee-free XYK output at ${units}`);
+    assert(
+      units === 500_000n ? mint > pool : mint < pool,
+      `Unexpected recipient quote ordering at ${units}`,
+    );
   }
 });
 
-runTest("Floor Formula & Scenario Verification", () => {
+runTest("8.3", "Floor Formula & Scenario Verification", () => {
   // One genesis mint, no Router or XYK fees. Balances/prices use PRECISION.
   const system = create_system({ tmc: { price_initial: PRECISION, slope: PRECISION } });
   const mint = system.tmc.mint_native(100_000n * PRECISION);
@@ -1297,7 +1297,8 @@ runTest("Floor Formula & Scenario Verification", () => {
 
 // 9. MULTI-USER SIMULATION
 
-runTest("Multi-User Concurrent Simulation", () => {
+// Seeded sequential interleaving, not parallel execution or a complete ledger reconciliation.
+runTest("9.1", "Multi-User Concurrent Simulation", () => {
   const random = createDeterministicRandom(0xde05_2001);
   const randomInt = (maxExclusive) => Math.floor(random() * maxExclusive);
   const system = create_system({
@@ -1347,7 +1348,7 @@ runTest("Multi-User Concurrent Simulation", () => {
   );
 });
 
-runTest("Extreme Load Stress Test", () => {
+runTest("9.2", "Extreme Load Stress Test", () => {
   const randomInt = createDeterministicRandomInt(0xde05_2002);
   const system = create_system({
     tmc: {
@@ -1394,7 +1395,7 @@ runTest("Extreme Load Stress Test", () => {
         system.xyk.reserve_foreign > 0n,
         "Pool maintains foreign reserves",
       );
-      // Verify K invariant only increases (fees accumulate)
+      // Positivity here; the repeated-swap comparison of k belongs to 4.5.
       const k = system.xyk.reserve_native * system.xyk.reserve_foreign;
       assert(k > 0n, "K invariant remains positive");
     }
@@ -1419,72 +1420,45 @@ runTest("Extreme Load Stress Test", () => {
 
 // 10. EMERGENT PROPERTIES
 
-runTest("Bootstrap Gravity Well Detection", () => {
-  // Test the critical TOL threshold where system becomes stable
+runTest("10.1", "First-Mint Native Reserve Share", () => {
+  // A fixed reserve-share screen, not proof of market stability.
   const system = create_system({
     tmc: {
       price_initial: PRECISION / 1_000n,
       slope: 1_000n,
     },
   });
-  let tol_market_share = 0n;
-  let stability_achieved = false;
-  // Simulate progressive minting to find critical point
-  for (let i = 0; i < 20; i++) {
-    const mint_amount = 10_000n * PRECISION;
-    system.tmc.mint_native(mint_amount);
-    const market_cap = system.tmc.supply * system.tmc.get_price();
-    const tol_value = system.xyk.reserve_native * system.tmc.get_price();
-    tol_market_share = (tol_value * PRECISION) / market_cap;
-    // Critical threshold around 15% of market cap in TOL
-    if (tol_market_share > 150_000_000n) {
-      // 15% in PPB units
-      stability_achieved = true;
-      break;
-    }
-  }
-  assert(
-    stability_achieved,
-    "System should achieve stability after critical TOL threshold",
-  );
-  assert(
-    tol_market_share > 100_000_000n,
-    "TOL should accumulate significant market share",
-  );
+  // At a common positive mark the price cancels. Compare the native reserve
+  // with supply, not the value of all treasury assets with market cap.
+  const aboveThreshold = (/** @type {bigint} */ reserve, /** @type {bigint} */ supply) =>
+    reserve * PPB > supply * 150_000_000n;
+  assert(!aboveThreshold(15n, 100n), "Exactly 15% does not exceed the threshold");
+  assert(aboveThreshold(150_000_001n, PPB), "One PPB above 15% qualifies");
+  system.tmc.mint_native(10_000n * PRECISION);
+  const reserve = system.xyk.reserve_native;
+  const supply = system.tmc.supply;
+  assert(supply > 0n && reserve <= supply, "Positive supply bounds pool inventory");
+  assert(aboveThreshold(reserve, supply), "First mint already exceeds 15%");
 });
 
-runTest("Supply Elasticity Inversion Point", () => {
-  // Test that after critical supply, increasing supply raises minimum price
+runTest("10.2", "Floor Increase Between Mints 11 and 41", () => {
+  // Compare two sampled floors; this does not locate the zero-slope inversion point.
   const system = create_system({
     tmc: {
       price_initial: PRECISION / 1_000n,
       slope: 500n,
     },
   });
-  const initial_supply = system.tmc.supply;
-  let pre_inversion_floor = 0n;
-  let post_inversion_floor = 0n;
-  // Mint to reach inversion point
-  for (let i = 0; i < 50; i++) {
-    system.tmc.mint_native(5_000n * PRECISION);
-    const currentFloor = calculateFloorPrice(system);
-    if (currentFloor > 0n) {
-      if (i === 10) pre_inversion_floor = currentFloor;
-      if (i === 40) post_inversion_floor = currentFloor;
-    }
-  }
-  // After inversion, floor should be higher despite larger supply
-  assert(
-    post_inversion_floor > pre_inversion_floor,
-    "Floor should increase after supply elasticity inversion point",
-  );
-  assert(
-    system.tmc.supply > initial_supply * 10n,
-    "Supply should grow significantly to reach inversion",
-  );
+  for (let i = 0; i < 11; i++) system.tmc.mint_native(5_000n * PRECISION);
+  const earlySupply = system.tmc.supply;
+  const earlyFloor = calculateFloorPrice(system);
+  for (let i = 11; i < 41; i++) system.tmc.mint_native(5_000n * PRECISION);
+  const laterFloor = calculateFloorPrice(system);
+  assert(earlySupply > 0n && system.tmc.supply > earlySupply, "Supply grew between samples");
+  assert(earlyFloor > 0n && laterFloor > earlyFloor, "Floor at mint 41 exceeds mint 11");
 });
 
-runTest("Vesting Cliff Math Trap Detection", () => {
+runTest("10.3", "Vesting Cliff Math Trap Detection", () => {
   // Test that ceiling and floor compression creates math trap
   const system = create_system({
     tmc: {
@@ -1518,15 +1492,14 @@ runTest("Vesting Cliff Math Trap Detection", () => {
   );
 });
 
-runTest("Mint-Swap Feedback Loop Analysis", () => {
-  // Test that consecutive TMC routes create feedback loop that router mitigates
+runTest("10.4", "TMC Run Length Across Fifteen Router Purchases", () => {
   const system = create_system({
     tmc: {
       price_initial: PRECISION / 1_000n,
       slope: PRECISION / 1_000n,
     },
   });
-  let consecutive_tbc_routes = 0;
+  let consecutive_tmc_routes = 0;
   let max_consecutive = 0;
   // Simulate series of swaps through router
   for (let i = 0; i < 15; i++) {
@@ -1535,24 +1508,25 @@ runTest("Mint-Swap Feedback Loop Analysis", () => {
     const result = system.router.swap_foreign_to_native(foreign_amount, 0n);
     // Track which route was used
     if (result.route === "TMC") {
-      consecutive_tbc_routes++;
-      max_consecutive = Math.max(max_consecutive, consecutive_tbc_routes);
+      consecutive_tmc_routes++;
+      max_consecutive = Math.max(max_consecutive, consecutive_tmc_routes);
     } else {
-      consecutive_tbc_routes = 0;
+      assert(result.route === "XYK", "Only XYK interrupts a TMC run");
+      consecutive_tmc_routes = 0;
     }
   }
-  // Router fee should prevent infinite avalanche
+  // A finite run-length check without a fee-free counterfactual.
   assert(
     max_consecutive < 15,
-    "Router fee should limit consecutive TMC routes to prevent infinite avalanche",
+    "At least one of the fifteen purchases must use XYK",
   );
   assert(
     system.xyk.reserve_native > 0n,
-    "XYK pool should maintain liquidity despite feedback loop",
+    "The pool retains native reserves after the sequence",
   );
 });
 
-runTest("Slope Efficiency Sublinearity Verification", () => {
+runTest("10.5", "Slope Efficiency Sublinearity Verification", () => {
   // Fixed foreign reserve; P_backing = sqrt(R_foreign * slope), in scaled units.
   const reserveForeign = 1_000_000n * PRECISION;
   const prices = [1n, 10n, 100n].map((factor) =>
@@ -1563,7 +1537,7 @@ runTest("Slope Efficiency Sublinearity Verification", () => {
     1n, "Fixed-reserve backing scales by sqrt(100)");
 });
 
-runTest("Compression Threshold Taxonomy", () => {
+runTest("10.6", "Compression Threshold Taxonomy", () => {
   const floorFromK = (supply, k) => k / (supply * supply);
   const slowCeiling = (supply) => 2n * supply;
   const steepCeiling = (supply) => 10n * supply;
@@ -1716,7 +1690,7 @@ runTest("Compression Threshold Taxonomy", () => {
 
 // 11. ATTACK RESISTANCE TESTS
 
-runTest("Sandwich Attack Fee Burden", () => {
+runTest("11.1", "Sandwich Attack Fee Burden", () => {
   // Test that router fees create substantial cost for sandwich attacks
   const system = create_system({
     tmc: {
@@ -1765,7 +1739,7 @@ runTest("Sandwich Attack Fee Burden", () => {
   );
 });
 
-runTest("Finite Selloff With Unchanged Allocation", () => {
+runTest("11.2", "Finite Selloff With Unchanged Allocation", () => {
   const system = create_system({
     tmc: { price_initial: PRECISION / 1_000n, slope: PRECISION / 1_000n },
   });
@@ -1784,8 +1758,8 @@ runTest("Finite Selloff With Unchanged Allocation", () => {
   // No governance mutation is modeled; unchanged allocations prove no attack resistance.
 });
 
-runTest("Cross-Chain Bridge Failure Resilience", () => {
-  // Test that each chain maintains floor guarantee during bridge failure
+runTest("11.3", "Cross-Chain Bridge Failure Resilience", () => {
+  // Separate local economies under divergent trades, not a bridge or settlement model.
   const chains = [
     create_system({
       tmc: {
@@ -1829,8 +1803,6 @@ runTest("Cross-Chain Bridge Failure Resilience", () => {
     price_divergence > 100_000n, // >0.01% in PPB
     "Bridge failure should create measurable price divergence between chains",
   );
-  // Simulate attacker trying to exploit divergence without bridge
-  // Attacker cannot move assets between chains, so arbitrage is impossible
   const chain_floors = chains.map((system, idx) => {
     const xyk_native = system.xyk.reserve_native;
     const xyk_foreign = system.xyk.reserve_foreign;
@@ -1881,7 +1853,7 @@ runTest("Cross-Chain Bridge Failure Resilience", () => {
   }
 });
 
-runTest("TOL Capital Efficiency vs Traditional Treasury", () => {
+runTest("11.4", "TOL Capital Efficiency vs Traditional Treasury", () => {
   const system = create_system();
   const mint = system.tmc.mint_native(1000n * PRECISION);
   const pool = system.xyk;
@@ -1904,7 +1876,7 @@ runTest("TOL Capital Efficiency vs Traditional Treasury", () => {
 
 // 12. NEW EMERGENT PROPERTIES TESTS
 
-runTest("Bidirectional Compression Effect", () => {
+runTest("12.1", "Bidirectional Compression Effect", () => {
   const system = create_system({
     tmc: {
       price_initial: PRECISION / 1_000n,
@@ -1940,7 +1912,7 @@ runTest("Bidirectional Compression Effect", () => {
   assert(newCeiling < initialCeiling, "Ceiling should decrease after burning");
 });
 
-runTest("Router Intelligence - TMC Route Selection", () => {
+runTest("12.2", "Router Intelligence - TMC Route Selection", () => {
   const system = create_system({
     tmc: {
       price_initial: PRECISION / 1_000n,
@@ -1954,7 +1926,7 @@ runTest("Router Intelligence - TMC Route Selection", () => {
   );
 });
 
-runTest("Router Intelligence - XYK Route Selection", () => {
+runTest("12.3", "Router Intelligence - XYK Route Selection", () => {
   const system = create_system({
     tmc: {
       price_initial: PRECISION / 1_000n,
@@ -1972,7 +1944,8 @@ runTest("Router Intelligence - XYK Route Selection", () => {
   );
 });
 
-runTest("Mode-Named Reward Routing - Unified Fee Collection", () => {
+// Collection precedes allocation. The permissionless split is a target, not the trusted-set mode.
+runTest("12.4", "Mode-Named Reward Routing - Unified Fee Collection", () => {
   const amount = 100n * PRECISION;
   const collected = collect_protocol_fee(amount);
   assert(
@@ -1981,7 +1954,7 @@ runTest("Mode-Named Reward Routing - Unified Fee Collection", () => {
   );
 });
 
-runTest("TrustedSet Reward Routing - Pool Halves", () => {
+runTest("12.5", "TrustedSet Reward Routing - Pool Halves", () => {
   const feeSinkAmount = 100n * PRECISION;
   const split = distribute_fee_sink_trusted_set(feeSinkAmount);
   assert(
@@ -1998,7 +1971,7 @@ runTest("TrustedSet Reward Routing - Pool Halves", () => {
   );
 });
 
-runTest("Permissionless Target Reward Routing - Equal Thirds", () => {
+runTest("12.6", "Permissionless Target Reward Routing - Equal Thirds", () => {
   const feeSinkAmount = 60n * PRECISION;
   const split = distribute_fee_sink_permissionless_target(feeSinkAmount);
   assert(
@@ -2019,7 +1992,7 @@ runTest("Permissionless Target Reward Routing - Equal Thirds", () => {
   );
 });
 
-runTest("Mode-Named Reward Routing - Remainder Conservation", () => {
+runTest("12.7", "Mode-Named Reward Routing - Remainder Conservation", () => {
   const collected = collect_protocol_fee(7n);
   assert(collected.fee_sink === 7n, "Collection must conserve dust amounts");
   const trusted = distribute_fee_sink_trusted_set(collected.fee_sink);
@@ -2044,7 +2017,7 @@ runTest("Mode-Named Reward Routing - Remainder Conservation", () => {
   );
 });
 
-runTest("Economic Incentive Alignment", () => {
+runTest("12.8", "Economic Incentive Alignment", () => {
   const system = create_system({
     tmc: { price_initial: PRECISION / 1_000n, slope: PRECISION / 1_000n },
   });
@@ -2079,7 +2052,8 @@ runTest("Economic Incentive Alignment", () => {
     "Mint-to-XYK sale updates both reserves; no invented Router fee applies");
 });
 
-runTest("Reported Floor Metric Scenario Ratios", () => {
+// Report against the specified reference price, not assumed curve parity.
+runTest("13.1", "Reported Floor Metric Scenario Ratios", () => {
   const reserveNative = 333_333n * PRECISION;
   const referenceCeiling = PRECISION;
   const reserveForeign = BigMath.mul_div(
@@ -2117,7 +2091,8 @@ runTest("Reported Floor Metric Scenario Ratios", () => {
   );
 });
 
-runTest("Ledger Conservation With Burns", () => {
+// After burns, compare outstanding balances against net issuance, not gross mint history.
+runTest("13.2", "Ledger Conservation With Burns", () => {
   const system = create_system({
     tmc: {
       price_initial: PRECISION / 1_000n,
@@ -2136,7 +2111,7 @@ runTest("Ledger Conservation With Burns", () => {
   );
 });
 
-runTest("Burn Liveness Threshold Behavior", () => {
+runTest("13.3", "Burn Liveness Threshold Behavior", () => {
   const system = create_system({
     router: {
       min_initial_foreign: PRECISION,
@@ -2165,7 +2140,7 @@ runTest("Burn Liveness Threshold Behavior", () => {
   );
 });
 
-runTest("Zap Bucket Accounting Conservation", () => {
+runTest("13.4", "Zap Bucket Accounting Conservation", () => {
   const system = create_system();
   const result = system.tmc.mint_native(1_000n * PRECISION);
   const buckets = [
@@ -2201,7 +2176,7 @@ runTest("Zap Bucket Accounting Conservation", () => {
   );
 });
 
-runTest("Stress Floor Monotonicity", () => {
+runTest("13.5", "Stress Floor Monotonicity", () => {
   const reserveNative = 500n * PRECISION;
   const reserveForeign = 1_000n * PRECISION;
   const smallSell = calculateStressFloor(
@@ -2220,7 +2195,8 @@ runTest("Stress Floor Monotonicity", () => {
   );
 });
 
-runTest("PPB Tolerance Negative Controls", () => {
+// Negative controls must reject unit errors as well as accept the inclusive PPB boundary.
+runTest("14.1", "PPB Tolerance Negative Controls", () => {
   assertApprox(101n, 100n, PPB / 100n, "Inclusive one-percent boundary");
   assertApprox(-101n, -100n, PPB / 100n, "Signed expected magnitude");
   for (const [actual, expected] of [[102n, 100n], [1n, 0n],
@@ -2230,6 +2206,240 @@ runTest("PPB Tolerance Negative Controls", () => {
     catch (error) { rejected = error instanceof TestFailure; }
     assert(rejected, "Wrong ratios and thousand-fold fee errors must fail");
   }
+});
+
+// 15. SECOND-ORDER CONTOUR ($BLDR)
+
+/** Parent first-order economy with a live Bucket B, plus a $BLDR contour seeded through its own TMC. */
+const buildEconomy = (/** @type {import("./model.js").SystemConfigOverride} */ override = {}) => {
+  const parent = create_system(override);
+  parent.router.swap_foreign_to_native(20_000n * PRECISION);
+  const builder = create_builder_system(override);
+  builder.router.swap_foreign_to_native(1_000n * PRECISION);
+  return { parent, builder };
+};
+const NO_ROUTER_FEE = { router: { fee_router_ppb: 0n } };
+const bucketB = (/** @type {ReturnType<typeof create_system>} */ parent) => parent.tol.buckets.get("b");
+const netIssuance = (/** @type {{ minted: bigint, burn: bigint }} */ leg) => leg.minted - leg.burn;
+const ONE_THIRD_TOLERANCE_PPB = 10n;
+
+runTest("15.1", "BLDR Mint Split and Anchor-Directed Collateral", () => {
+  const builder = create_builder_system();
+  const result = builder.tmc.mint_native(5_000n * PRECISION);
+  const treasury = builder.tol.treasury_native;
+  const anchor_issuance = result.tol_native - treasury;
+  assert(treasury === result.tol_native / 2n, "Direct treasury is floor(T / 2)");
+  assert(result.user_native + anchor_issuance + treasury === result.total_minted, "U + anchor + treasury = M");
+  for (const share of [result.user_native, anchor_issuance, treasury]) {
+    assertApprox(share * 3n, result.total_minted, ONE_THIRD_TOLERANCE_PPB, "Each BLDR share is one third");
+  }
+  let paid = 5_000n * PRECISION;
+  for (const amount of [700n, 2_500n]) {
+    builder.tmc.mint_native(amount * PRECISION);
+    paid += amount * PRECISION;
+  }
+  assert(
+    builder.xyk.reserve_foreign + builder.tol.buffer_foreign === paid,
+    "All NTVE collateral sits in the pool or the anchor lane buffer",
+  );
+});
+
+runTest("15.2", "Anchor Support Counts Only Live LP Claim", () => {
+  const { builder } = buildEconomy();
+  const support = anchor_support(builder);
+  assert(support.lp === builder.xyk.supply_lp, "BLDR Anchor owns every protocol-created LP");
+  assert(
+    support.bldr <= builder.xyk.reserve_native && support.ntve <= builder.xyk.reserve_foreign,
+    "Claim stays within reserves",
+  );
+  builder.tol.buffer_native += 999n * PRECISION;
+  builder.tol.buffer_foreign += 999n * PRECISION;
+  const padded = anchor_support(builder);
+  assert(padded.bldr === support.bldr && padded.ntve === support.ntve, "Unmatched lane balances add no support");
+});
+
+runTest("15.3", "Contours Share Recipient Share, Not Collateral Custody", () => {
+  const parent = create_system();
+  const builder = create_builder_system();
+  const first = parent.tmc.mint_native(5_000n * PRECISION);
+  const second = builder.tmc.mint_native(5_000n * PRECISION);
+  assertApprox(first.user_native * 3n, first.total_minted, ONE_THIRD_TOLERANCE_PPB, "First-order recipient share");
+  assertApprox(second.user_native * 3n, second.total_minted, ONE_THIRD_TOLERANCE_PPB, "Second-order recipient share");
+  const lp = (/** @type {string} */ key) => parent.tol.buckets.get(key)?.lp_tokens ?? 0n;
+  const parent_lp = ["a", "b", "c", "d"].reduce((sum, key) => sum + lp(key), 0n);
+  assertApprox(lp("a") * 2n, parent_lp, ONE_THIRD_TOLERANCE_PPB, "First-order Bucket A holds half of the LP");
+  assert(builder.tol.anchor_lp() === builder.xyk.supply_lp, "BLDR Anchor holds all of the LP");
+});
+
+runTest("15.4", "Bridge Release and Acquisition Conservation", () => {
+  const { parent, builder } = buildEconomy();
+  const bucket = bucketB(parent);
+  assert(bucket, "Bucket B exists");
+  const before = { lp: bucket.lp_tokens, native: parent.xyk.reserve_native, foreign: parent.xyk.reserve_foreign, supply: parent.xyk.supply_lp };
+  const release = before.lp / 4n;
+  const { released, ntve_leg, foreign_leg } = bridge_round(parent, builder, release);
+  assert(bucket.lp_tokens === before.lp - release, "Bucket B falls by the release");
+  assert(released.native_out === (before.native * release) / before.supply, "Native reserve leaves pro rata");
+  assert(released.foreign_out === (before.foreign * release) / before.supply, "Foreign reserve leaves pro rata");
+  assert(ntve_leg.ntve_routed + ntve_leg.router_fee === released.native_out, "NTVE reserve = routed + fee");
+  assert(foreign_leg.parent.foreign_in === released.foreign_out, "Foreign reserve enters the parent route whole");
+  assert(foreign_leg.ntve_routed + foreign_leg.router_fee === foreign_leg.parent.ntve_out, "Parent proceeds = routed + fee");
+  for (const leg of [ntve_leg, foreign_leg]) {
+    assert(leg.burn === leg.recipient_out / 2n, "Burn is floor(Q / 2)");
+    assert(leg.burn + leg.recycled_treasury === leg.recipient_out, "Burn + recycled treasury = Q");
+  }
+});
+
+runTest("15.5", "Over-Release Fails Before Any Change", () => {
+  const { parent, builder } = buildEconomy();
+  const bucket = bucketB(parent);
+  assert(bucket, "Bucket B exists");
+  const state = () => [parent.xyk.reserve_native, parent.xyk.supply_lp, bucket.lp_tokens, builder.tmc.supply].join(":");
+  const before = state();
+  let rejected = false;
+  try {
+    bridge_round(parent, builder, bucket.lp_tokens + 1n);
+  } catch {
+    rejected = true;
+  }
+  assert(rejected, "Release above the bucket balance is rejected");
+  assert(state() === before, "State is unchanged");
+});
+
+// Full mint issuance precedes the burn; the market leg in 15.7 instead buys existing supply.
+runTest("15.6", "TMC Leg Is Issuance Minus Burn", () => {
+  const { parent, builder } = buildEconomy(NO_ROUTER_FEE);
+  const before = builder.tmc.supply;
+  const { ntve_leg, foreign_leg } = bridge_round(parent, builder, (bucketB(parent)?.lp_tokens ?? 0n) / 50n);
+  // The recipient gets one third of a TMC mint, so the pool wins the first leg; its impact hands the second to the TMC.
+  assert(ntve_leg.route === "XYK" && foreign_leg.route === "TMC", "Routes are chosen by recipient output, leg by leg");
+  assert(foreign_leg.minted > 0n && foreign_leg.direct_treasury > 0n, "A TMC leg issues and funds the direct treasury");
+  assertApprox(foreign_leg.recipient_out * 3n, foreign_leg.minted, ONE_THIRD_TOLERANCE_PPB, "Recipient share is attributable");
+  assertApprox(foreign_leg.direct_treasury * 3n, foreign_leg.minted, ONE_THIRD_TOLERANCE_PPB, "Direct treasury share is attributable");
+  assert(builder.tmc.supply - before === netIssuance(ntve_leg) + netIssuance(foreign_leg), "Supply delta = sum of leg (issuance - burn)");
+});
+
+runTest("15.7", "Market Leg Is Burn Alone", () => {
+  const { parent, builder } = buildEconomy(NO_ROUTER_FEE);
+  // Selling BLDR into the pool pushes its price below the curve, so the market becomes the best route.
+  builder.router.swap_native_to_foreign(builder.xyk.reserve_native / 4n);
+  const before = builder.tmc.supply;
+  const { ntve_leg, foreign_leg } = bridge_round(parent, builder, (bucketB(parent)?.lp_tokens ?? 0n) / 50n);
+  assert(ntve_leg.route === "XYK", "A below-curve pool selects the market route");
+  assert(ntve_leg.minted === 0n && ntve_leg.direct_treasury === 0n, "A market leg issues nothing");
+  assert(netIssuance(ntve_leg) === -ntve_leg.burn, "Its net issuance is -burn");
+  assert(builder.tmc.supply - before === netIssuance(ntve_leg) + netIssuance(foreign_leg), "Supply delta = sum of leg (issuance - burn)");
+});
+
+runTest("15.8", "BLDR Supply Equals the Sum of Its Holders", () => {
+  const { parent, builder } = buildEconomy();
+  const outside = builder.tmc.supply - builder.tol.treasury_native - builder.tol.buffer_native - builder.xyk.reserve_native - builder.fee_manager.buffer_native;
+  const buy = builder.router.swap_foreign_to_native(300n * PRECISION);
+  bridge_round(parent, builder, (bucketB(parent)?.lp_tokens ?? 0n) / 3n);
+  const holders =
+    outside + buy.native_out + builder.tol.treasury_native + builder.xyk.reserve_native + builder.tol.buffer_native + builder.fee_manager.buffer_native;
+  assert(builder.tmc.supply === holders, "No BLDR appears or disappears outside mint and burn");
+});
+
+runTest("15.9", "Composite Floor Falls With Invoice Payout and Parent Stress", () => {
+  const { parent, builder } = buildEconomy();
+  const floorOf = (ntve_pressure = 0n, bldr_pressure = 0n) => {
+    const bldr_in_ntve = calculateStressFloor(builder.xyk.reserve_native, builder.xyk.reserve_foreign, bldr_pressure);
+    const ntve_in_parent = calculateStressFloor(parent.xyk.reserve_native, parent.xyk.reserve_foreign, ntve_pressure);
+    return BigMath.mul_div(bldr_in_ntve, ntve_in_parent, PRECISION);
+  };
+  const payout = builder.tol.treasury_native;
+  const calm = floorOf();
+  const invoice = floorOf(0n, payout);
+  const correlated = floorOf(parent.tmc.supply / 3n, payout);
+  assert(invoice < calm, "Invoice-payout pressure lowers the floor");
+  assert(correlated < invoice, "Correlated first-order stress lowers it further");
+  assert(correlated > 0n, "The stressed floor stays positive");
+});
+
+runTest("15.10", "Floor-to-Curve Ratio: One Sixth Second Order, One Third First Order", () => {
+  const parent = create_system();
+  const builder = create_builder_system();
+  for (let i = 0; i < 60; i++) {
+    parent.tmc.mint_native(1_000n * PRECISION);
+    builder.tmc.mint_native(1_000n * PRECISION);
+  }
+  const ratio = (/** @type {ReturnType<typeof create_system>} */ system) =>
+    BigMath.mul_div(
+      calculateFloorPriceFromState(system.xyk.reserve_native, system.xyk.reserve_foreign, system.tmc.supply),
+      PRECISION,
+      system.tmc.get_price(),
+    );
+  assertApprox(ratio(builder) * 6n, PRECISION, 10_000_000n, "BLDR floor is one sixth of the curve price");
+  assertApprox(ratio(parent) * 3n, PRECISION, 10_000_000n, "First-order floor is one third of the curve price");
+});
+
+runTest("15.11", "Router Buying Pins the Pool at Three Times the Curve", () => {
+  const { builder } = buildEconomy(NO_ROUTER_FEE);
+  const routes = { TMC: 0, XYK: 0 };
+  for (let i = 0; i < 200; i++) {
+    const swap = builder.router.swap_foreign_to_native(200n * PRECISION);
+    routes[/** @type {"TMC" | "XYK"} */ (swap.route)]++;
+  }
+  assert(routes.TMC > 0 && routes.XYK > 0, "Both routes are used");
+  assertApprox(
+    builder.xyk.get_price(),
+    3n * builder.tmc.get_price(),
+    30_000_000n,
+    "Pool price settles at three times the curve price",
+  );
+});
+
+runTest("15.12", "Bridge Trades Parent Floor for BLDR Floor", () => {
+  const parent = create_system();
+  const builder = create_builder_system();
+  parent.router.swap_foreign_to_native(20_000n * PRECISION);
+  for (let i = 0; i < 30; i++) {
+    parent.tmc.mint_native(1_000n * PRECISION);
+    builder.tmc.mint_native(1_000n * PRECISION);
+  }
+  const ratio = (/** @type {ReturnType<typeof create_system>} */ system) =>
+    BigMath.mul_div(
+      calculateFloorPriceFromState(system.xyk.reserve_native, system.xyk.reserve_foreign, system.tmc.supply),
+      PRECISION,
+      system.tmc.get_price(),
+    );
+  const parent_before = ratio(parent);
+  const builder_before = ratio(builder);
+  for (let i = 0; i < 10; i++) {
+    bridge_round(parent, builder, (bucketB(parent)?.lp_tokens ?? 0n) / 10n);
+  }
+  assert(ratio(parent) * 100n < parent_before * 95n, "Releasing Bucket B lowers the first-order floor by more than 5%");
+  assert(ratio(builder) * 100n > builder_before * 105n, "Acquisition and burn raise the BLDR floor by more than 5%");
+});
+
+// Compare equal parent-asset value. The second exit traverses two pools, without borrowing.
+runTest("15.13", "Exit Slippage Scales With Thinner Second-Order Depth", () => {
+  const parent = create_system(NO_ROUTER_FEE);
+  const builder = create_builder_system(NO_ROUTER_FEE);
+  parent.router.swap_foreign_to_native(20_000n * PRECISION);
+  builder.router.swap_foreign_to_native(1_000n * PRECISION);
+  for (let i = 0; i < 30; i++) {
+    parent.tmc.mint_native(1_000n * PRECISION);
+    builder.tmc.mint_native(1_000n * PRECISION);
+  }
+  const ntve_price = parent.xyk.get_price();
+  const bldr_price = BigMath.mul_div(builder.xyk.get_price(), ntve_price, PRECISION);
+  const value = 100n * PRECISION; // the same parent-asset value is sold on each route
+  const slippage = (/** @type {bigint} */ received) => BigMath.mul_div(value - received, PPB, value);
+  const ntve_exit = slippage(parent.xyk.get_out_foreign(BigMath.mul_div(value, PRECISION, ntve_price)));
+  const bldr_to_ntve = builder.xyk.get_out_foreign(BigMath.mul_div(value, PRECISION, bldr_price));
+  const bldr_exit = slippage(parent.xyk.get_out_foreign(bldr_to_ntve));
+  const depth_ratio = BigMath.mul_div(
+    parent.xyk.reserve_foreign,
+    PRECISION,
+    BigMath.mul_div(builder.xyk.reserve_foreign * 2n, ntve_price, PRECISION * 2n),
+  );
+  assert(bldr_exit > ntve_exit, "Exiting BLDR loses more than exiting the base asset");
+  assert(
+    bldr_exit * PRECISION > ntve_exit * depth_ratio * 9n / 10n && bldr_exit * PRECISION < ntve_exit * depth_ratio * 13n / 10n,
+    "For a small sale the extra loss tracks the inverse depth ratio, with the second hop on top",
+  );
 });
 
 // FINAL STATISTICS
@@ -2244,7 +2454,7 @@ if (failedTests.length > 0) {
   failedTests.forEach(({ test, code, name, error }) => {
     console.log(`\n[${test}] ${code} ${name}`);
     console.log(`Error: ${error}`);
-    console.log(`See: simulators/tmctol/tests.md section ${code}`);
+    console.log(`See: simulators/tmctol/tests.js — search for runTest("${code}"`);
   });
   console.log("\n❌ Tests failed");
   process.exitCode = 1;

@@ -548,7 +548,7 @@ fn retained_retry_exhaustion_and_owner_close() {
     )
   });
   let hold_total = |h: pallet_deos_actors::ActorStateHoldBreakdown<u128>| {
-    h.identity + h.contract_head + h.contract_body + h.detector + h.run
+    h.identity + h.contract_head + h.contract_body + h.detector + h.run + h.declarative_lifecycle
   };
   let (cold, cold_funds, cold_hold) =
     externalities_with_bound_code(storage.clone()).execute_with(|| {

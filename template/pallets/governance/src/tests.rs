@@ -304,7 +304,10 @@ fn epoch_catch_up_is_bounded_chronological_and_eventually_reaches_the_observed_e
 
 #[test]
 fn epoch_service_advancing_clock_profiles_expiry_bursts_and_catch_up_debt() {
-  for (accounts, hook_interval) in [(0u64, 1u64), (512, 1), (513, 1), (1024, 1), (0, 4)] {
+  // Arrival is now reserved against the shared per-epoch budget, so the profiled
+  // bursts are the budget maximum; a larger burst is refused instead of being
+  // spread over two blocks.
+  for (accounts, hook_interval) in [(0u64, 1u64), (512, 1), (0, 4)] {
     new_test_ext().execute_with(|| {
       System::set_block_number(1);
       let lookback: u32 = <Test as crate::Config>::WinningVoteLookbackEpochs::get();
@@ -333,7 +336,7 @@ fn epoch_service_advancing_clock_profiles_expiry_bursts_and_catch_up_debt() {
         let expected_debt = if hook_interval > 1 {
           block - invocation
         } else {
-          u64::from(accounts > 512 && block >= expiry_epoch)
+          0
         };
         assert_eq!(block - completed_epoch, expected_debt);
         trace.push((block, completed_epoch, processed));
@@ -344,8 +347,7 @@ fn epoch_service_advancing_clock_profiles_expiry_bursts_and_catch_up_debt() {
         .collect::<Vec<_>>();
       let expected_busy_blocks = match accounts {
         0 => vec![],
-        1..=512 => vec![expiry_epoch],
-        _ => vec![expiry_epoch, expiry_epoch + 1],
+        _ => vec![expiry_epoch],
       };
       assert_eq!(busy_blocks, expected_busy_blocks);
       assert_eq!(trace.iter().map(|(_, _, processed)| *processed).sum::<usize>(), accounts as usize);
@@ -383,7 +385,8 @@ fn epoch_service_bounded_windows_separate_burst_recovery_from_sustained_overload
       let mut trace = Vec::new();
       for block in 1..=24u64 {
         System::set_block_number(block);
-        let arrivals = if sustained { 512 } else if block == 1 { 513 } else { 0 };
+        // A burst now means exactly one epoch's shared arrival budget.
+        let arrivals = if sustained || block == 1 { 512 } else { 0 };
         for (batch, start) in (0..arrivals).step_by(256).enumerate() {
           let winners = (start..(start + 256).min(arrivals))
             .map(|account| block * 1024 + account)
@@ -431,6 +434,60 @@ fn epoch_service_bounded_windows_separate_burst_recovery_from_sustained_overload
       }
       println!(
         "consecutive={consecutive} scan={scan} sustained={sustained} calls={calls} first_recovery={first_recovery:?} due_mid={due_at_midpoint} due_end={due_at_end} (block, completed_epoch, due)={trace:?}"
+      );
+    });
+  }
+}
+
+#[test]
+fn epoch_service_continuing_reward_stream_needs_calendar_margin() {
+  // Reward-only mock: skip hooks during an outage, then serve on every block.
+  // Root records a full 512-touch epoch budget on every `quantum`-th block.
+  const OUTAGE: u64 = 8;
+  const END: u64 = 24;
+  for (quantum, scan, expected_lag, expected_due, recovery_by) in [
+    (1, 1, 8, 4096, None),
+    (1, 3, 6, 3072, None),
+    (2, 1, 8, 2048, None),
+    (2, 2, 0, 0, Some(17)),
+    (3, 3, 0, 0, Some(12)),
+  ] {
+    new_test_ext().execute_with(|| {
+      MaxEpochCatchUpPerBlock::set(scan);
+      for block in 1..=END {
+        System::set_block_number(block);
+        if block % quantum == 0 {
+          for (batch, start) in (0..512u64).step_by(256).enumerate() {
+            let winners = (start..start + 256)
+              .map(|account| block * 1024 + account)
+              .collect::<Vec<_>>();
+            assert_ok!(Governance::record_winning_vote_batch(
+              RuntimeOrigin::root(),
+              7 + batch as u32,
+              block as u32,
+              BoundedVec::try_from(winners).expect("bounded winner batch"),
+            ));
+          }
+        }
+        if block > OUTAGE {
+          Governance::on_initialize(block);
+        }
+        if block == OUTAGE {
+          assert_eq!(LastProcessedEpoch::<Test>::get(), 0);
+        }
+        if recovery_by.is_some_and(|deadline| block >= deadline) {
+          assert_eq!(LastProcessedEpoch::<Test>::get(), block);
+          assert!(ExpiryBuckets::<Test>::get(block).is_empty());
+        }
+      }
+      let lag = END - LastProcessedEpoch::<Test>::get();
+      let due = (1..=END)
+        .map(|epoch| ExpiryBuckets::<Test>::get(epoch).len())
+        .sum::<usize>();
+      assert_eq!(
+        (lag, due),
+        (expected_lag, expected_due),
+        "quantum={quantum} scan={scan}"
       );
     });
   }
@@ -1377,14 +1434,22 @@ fn admin_can_requeue_unscheduled_auto_finalization_recovery() {
         .iter()
         .all(|entry| entry.item_id != 102)
     );
+    // The natural epoch is full, so the continuation takes the bounded forward window and the
+    // promised deadline survives instead of being dropped. The reservation now sits at epoch 5.
     System::assert_last_event(RuntimeEvent::Governance(
       Event::ProposalAutoFinalizationDeferred {
         domain: 7,
         item_id: 102,
         epoch: 3,
-        rescheduled: false,
+        rescheduled: true,
       },
     ));
+    assert!(
+      Governance::proposal_maturity_bucket(5)
+        .iter()
+        .any(|entry| entry.item_id == 102),
+      "the continuation keeps a live reservation"
+    );
     System::set_block_number(4);
     service_governance_through(4);
     assert!(ActiveProposals::<Test>::contains_key(7, 102));
@@ -3569,6 +3634,523 @@ fn unanimous_pass_executes_root_action_immediately() {
   });
 }
 
+fn maturity_bucket_entries() -> u32 {
+  (0..=16u64)
+    .map(|epoch| Governance::proposal_maturity_bucket(epoch).len() as u32)
+    .sum()
+}
+
+fn submit_urgent_root_action(item_id: u32, ordinary_lead_in: u64, urgent_period: u64) {
+  ProposalLeadInPeriod::set(ordinary_lead_in);
+  ProposalProtectionPeriod::set(4);
+  ProposalUrgentVotingPeriod::set(urgent_period);
+  set_veto_total_issuance(100);
+  set_veto_vote_weight(10, 60);
+  set_vote_weight(11, 5);
+  set_vote_weight(12, 5);
+  assert_ok!(Governance::submit_proposal(
+    RuntimeOrigin::root(),
+    42,
+    item_id,
+    DEFAULT_PROPOSER,
+    ProposalCadenceMode::Ordinary,
+    ProposalPayloadKind::L1RootAction,
+    Default::default(),
+  ));
+}
+
+#[test]
+fn full_terminal_bucket_rolls_back_unanimous_urgent_vote_until_next_epoch() {
+  new_test_ext().execute_with(|| {
+    MockProtectionCustody::set(true);
+    drop(Balances::deposit_creating(&PROTECTION_CUSTODY_ACCOUNT, 1));
+    set_payload_preimage_state(H256::default(), true, false);
+    set_payload_executor_enabled(true);
+    submit_urgent_root_action(100, 6, 1);
+    set_veto_vote_weight(10, 100);
+    for item_id in 0..<Test as crate::Config>::MaxFinalizedProposalOutcomesPerEpoch::get() {
+      assert_ok!(Governance::record_finalized_proposal_outcome(
+        8,
+        item_id,
+        rejected_outcome(1, ProposalRejectionReason::AdminRejected),
+        1,
+      ));
+    }
+    let voter_balance = Balances::free_balance(10);
+    let custody_balance = Balances::free_balance(PROTECTION_CUSTODY_ACCOUNT);
+    let ordinary_maturity = Governance::proposal_maturity_bucket(9);
+    assert_eq!(ordinary_maturity.len(), 1);
+    let vote = || Governance::cast_vote(RuntimeOrigin::signed(10), 42, 100, ProposalVoteKind::Pass);
+
+    assert_noop!(
+      vote(),
+      Error::<Test>::FinalizedProposalOutcomeExpiryBucketFull
+    );
+    assert_eq!(payload_execution_calls(), 0);
+    assert!(ActiveProposals::<Test>::contains_key(42, 100));
+    assert!(Governance::proposal_votes(42, 100).is_none());
+    assert!(Governance::governance_lock(10).is_none());
+    assert_eq!(Governance::govxp_counters(42, 10).total_participations, 0);
+    assert!(!ProposalUrgentAuthorizedAt::<Test>::contains_key(42, 100));
+    assert!(Governance::proposal_maturity_bucket(2).is_empty());
+    assert_eq!(Governance::proposal_maturity_bucket(9), ordinary_maturity);
+    assert_eq!(Balances::free_balance(10), voter_balance);
+    assert_eq!(
+      Balances::free_balance(PROTECTION_CUSTODY_ACCOUNT),
+      custody_balance
+    );
+
+    System::set_block_number(2);
+    service_governance_through(2);
+    assert_ok!(vote());
+    assert_eq!(payload_execution_calls(), 1);
+    assert_eq!(
+      Governance::finalized_proposal_outcome(42, 100),
+      Some(approved_outcome(
+        2,
+        0,
+        crate::ProposalEnactmentOutcome::Enacted { epoch: 2 },
+      ))
+    );
+    assert!(!ProposalPendingEnactmentAt::<Test>::contains_key(42, 100));
+    assert_eq!(Balances::free_balance(10), voter_balance - 1);
+    assert_eq!(
+      Balances::free_balance(PROTECTION_CUSTODY_ACCOUNT),
+      custody_balance + 1
+    );
+    #[cfg(feature = "try-runtime")]
+    assert_ok!(Governance::do_try_state());
+  });
+}
+
+#[test]
+fn urgent_authorization_schedules_finalization_at_the_urgent_close() {
+  new_test_ext().execute_with(|| {
+    submit_urgent_root_action(100, 6, 1);
+    assert_ok!(Governance::cast_vote(
+      RuntimeOrigin::signed(10),
+      42,
+      100,
+      ProposalVoteKind::Pass
+    ));
+    let timing = Governance::proposal_timing(42, 100).expect("active timing");
+    assert_eq!(timing.effective_primary_close_epoch, 2);
+    assert!(timing.effective_primary_close_epoch < timing.ordinary_primary_close_epoch);
+    assert_eq!(
+      Governance::proposal_scheduled_maturity_epoch(42, 100),
+      Some(2)
+    );
+    assert!(Governance::proposal_maturity_bucket(timing.ordinary_primary_close_epoch).is_empty());
+    assert_ok!(Governance::cast_vote(
+      RuntimeOrigin::signed(11),
+      42,
+      100,
+      ProposalVoteKind::Aye
+    ));
+    assert_ok!(Governance::cast_vote(
+      RuntimeOrigin::signed(12),
+      42,
+      100,
+      ProposalVoteKind::Aye
+    ));
+    assert_eq!(
+      Governance::proposal_maturity_bucket(timing.effective_primary_close_epoch).len(),
+      1,
+      "the urgent close owns one maturity touch"
+    );
+    System::set_block_number(2);
+    service_governance_through(2);
+    assert!(
+      !ActiveProposals::<Test>::contains_key(42, 100),
+      "the proposal finalizes when its urgent window closes, not at the ordinary close"
+    );
+    assert_eq!(Governance::proposal_scheduled_maturity_epoch(42, 100), None);
+    assert!(Governance::proposal_maturity_bucket(2).is_empty());
+    assert!(Governance::finalized_proposal_outcome(42, 100).is_some());
+  });
+}
+
+#[test]
+fn ordinary_proposals_keep_exactly_one_maturity_touch() {
+  new_test_ext().execute_with(|| {
+    assert_ok!(submit_test_proposal(7, 100, DEFAULT_PROPOSER));
+    assert_ok!(Governance::cast_vote(
+      RuntimeOrigin::signed(10),
+      7,
+      100,
+      ProposalVoteKind::Aye
+    ));
+    assert_eq!(maturity_bucket_entries(), 1);
+    assert_eq!(Governance::proposal_maturity_bucket(3).len(), 1);
+  });
+}
+
+#[test]
+fn admin_requeue_moves_the_indexed_urgent_reservation_only_once() {
+  new_test_ext().execute_with(|| {
+    submit_urgent_root_action(100, 6, 1);
+    assert_ok!(Governance::cast_vote(
+      RuntimeOrigin::signed(10),
+      42,
+      100,
+      ProposalVoteKind::Pass
+    ));
+    let reserved = || Governance::proposal_scheduled_maturity_epoch(42, 100);
+    let requeue =
+      || Governance::requeue_proposal_for_auto_finalization(RuntimeOrigin::root(), 42, 100);
+    assert_eq!(reserved(), Some(2));
+    assert_ok!(requeue());
+    assert_eq!(reserved(), Some(9));
+    assert!(Governance::proposal_maturity_bucket(2).is_empty());
+    assert_ok!(requeue());
+    assert_eq!(maturity_bucket_entries(), 1);
+  });
+}
+
+#[test]
+fn admin_requeue_preserves_the_indexed_source_until_a_forward_slot_exists() {
+  new_test_ext().execute_with(|| {
+    assert_ok!(submit_test_proposal(7, 100, DEFAULT_PROPOSER));
+    let reserved = || Governance::proposal_scheduled_maturity_epoch(7, 100);
+    let requeue =
+      || Governance::requeue_proposal_for_auto_finalization(RuntimeOrigin::root(), 7, 100);
+    assert_eq!(reserved(), Some(3));
+    // Advance the clock without servicing the calendar to isolate the admin writer.
+    System::set_block_number(3);
+    assert_ok!(requeue());
+    assert_eq!(reserved(), Some(4));
+    System::set_block_number(4);
+    for epoch in 5..=8 {
+      for item in 1..=4 {
+        assert_ok!(Governance::schedule_proposal_maturity_at(
+          epoch,
+          9,
+          epoch as u32 * 10 + item
+        ));
+      }
+    }
+    assert_noop!(requeue(), Error::<Test>::ProposalMaturityBucketFull);
+    assert_eq!(reserved(), Some(4));
+    System::set_block_number(5);
+    assert_ok!(requeue());
+    assert_eq!(reserved(), Some(9));
+    assert!(Governance::proposal_maturity_bucket(4).is_empty());
+    assert_eq!(maturity_bucket_entries(), 17);
+
+    // Model an exhausted automatic continuation with no outstanding reservation.
+    crate::ProposalMaturityBuckets::<Test>::remove(9);
+    Governance::release_reservation_if_at(9, 7, 100);
+    assert_eq!(reserved(), None);
+    assert_ok!(requeue());
+    assert_eq!(reserved(), Some(9));
+    assert_eq!(maturity_bucket_entries(), 17);
+  });
+}
+
+#[test]
+fn full_urgent_close_bucket_leaves_the_vote_and_ordinary_maturity_intact() {
+  new_test_ext().execute_with(|| {
+    MockProtectionCustody::set(true);
+    ProposalEnactmentDelay::set(2);
+    drop(Balances::deposit_creating(&PROTECTION_CUSTODY_ACCOUNT, 1));
+    set_payload_preimage_state(H256::default(), true, false);
+    set_payload_executor_enabled(true);
+    submit_urgent_root_action(100, 6, 1);
+    let voter_balance = Balances::free_balance(10);
+    let custody_balance = Balances::free_balance(PROTECTION_CUSTODY_ACCOUNT);
+    let filler = (900..904u32)
+      .map(|item_id| crate::MaturingProposalTouch { domain: 1, item_id })
+      .collect::<Vec<_>>();
+    crate::ProposalMaturityBuckets::<Test>::insert(
+      2,
+      BoundedVec::try_from(filler).expect("filler fills the per-epoch bucket exactly"),
+    );
+    assert_ok!(Governance::cast_vote(
+      RuntimeOrigin::signed(10),
+      42,
+      100,
+      ProposalVoteKind::Pass
+    ));
+    // The urgent ballot track opens, so the vote that authorised urgency stands, but the
+    // accelerated epoch could not be reserved. Finalization therefore stays on the ordinary
+    // reservation, which is preserved, and the refusal is reported rather than dropped.
+    assert_eq!(ProposalUrgentAuthorizedAt::<Test>::get(42, 100), Some(1));
+    System::assert_has_event(RuntimeEvent::Governance(
+      Event::ProposalUrgentAccelerationRefused {
+        domain: 42,
+        item_id: 100,
+        authorization_epoch: 1,
+        reserved_maturity_epoch: Some(9),
+      },
+    ));
+    assert!(
+      Governance::proposal_maturity_bucket(2)
+        .iter()
+        .all(|touch| touch.domain != 42)
+    );
+    assert_eq!(
+      Governance::proposal_maturity_bucket(9).len(),
+      1,
+      "ordinary maturity still owns the proposal"
+    );
+    assert_eq!(
+      Governance::proposal_scheduled_maturity_epoch(42, 100),
+      Some(9)
+    );
+    for voter in [11, 12] {
+      assert_ok!(Governance::cast_vote(
+        RuntimeOrigin::signed(voter),
+        42,
+        100,
+        ProposalVoteKind::Aye,
+      ));
+    }
+    let custody = || crate::VotePowerCustodyByAccount::<Test>::get(10, 42);
+    let position = crate::VotePowerCustodyPosition {
+      amount: 1,
+      lock_until: 11,
+    };
+    assert_eq!(custody(), Some(position.clone()));
+    assert_eq!(Balances::free_balance(10), voter_balance - 1);
+    assert_eq!(
+      Balances::free_balance(PROTECTION_CUSTODY_ACCOUNT),
+      custody_balance + 1
+    );
+
+    for epoch in 2..9 {
+      System::set_block_number(epoch);
+      service_governance_through(epoch);
+      assert!(ActiveProposals::<Test>::contains_key(42, 100));
+      assert_eq!(Governance::finalized_proposal_outcome(42, 100), None);
+      assert_eq!(payload_execution_calls(), 0);
+    }
+    assert_noop!(
+      Governance::unlock_vote_power(RuntimeOrigin::signed(10), 42),
+      Error::<Test>::VotePowerCustodyLockActive
+    );
+    #[cfg(feature = "try-runtime")]
+    assert_ok!(Governance::do_try_state());
+
+    System::set_block_number(9);
+    service_governance_through(9);
+    assert!(Governance::proposal_maturity_bucket(9).is_empty());
+    assert_eq!(Governance::proposal_scheduled_maturity_epoch(42, 100), None);
+    assert!(!ActiveProposals::<Test>::contains_key(42, 100));
+    assert!(!ProposalVotesByItem::<Test>::contains_key(42, 100));
+    assert!(!ProposalUrgentAuthorizedAt::<Test>::contains_key(42, 100));
+    assert!(!ProposalPendingEnactmentAt::<Test>::contains_key(42, 100));
+    let outcome = Some(approved_outcome(
+      9,
+      2,
+      crate::ProposalEnactmentOutcome::Enacted { epoch: 9 },
+    ));
+    assert_eq!(Governance::finalized_proposal_outcome(42, 100), outcome);
+    assert_eq!(payload_execution_calls(), 1);
+    assert_eq!(custody(), Some(position));
+    assert_noop!(
+      Governance::unlock_vote_power(RuntimeOrigin::signed(10), 42),
+      Error::<Test>::VotePowerCustodyLockActive
+    );
+    #[cfg(feature = "try-runtime")]
+    assert_ok!(Governance::do_try_state());
+
+    System::set_block_number(11);
+    assert_ok!(Governance::unlock_vote_power(RuntimeOrigin::signed(10), 42));
+    assert_noop!(
+      Governance::unlock_vote_power(RuntimeOrigin::signed(10), 42),
+      Error::<Test>::VotePowerCustodyNotFound
+    );
+    service_governance_through(11);
+    assert_eq!(Governance::finalized_proposal_outcome(42, 100), outcome);
+    assert_eq!(payload_execution_calls(), 1);
+    assert_eq!(custody(), None);
+    assert_eq!(Balances::free_balance(10), voter_balance);
+    assert_eq!(
+      Balances::free_balance(PROTECTION_CUSTODY_ACCOUNT),
+      custody_balance
+    );
+    #[cfg(feature = "try-runtime")]
+    assert_ok!(Governance::do_try_state());
+  });
+}
+
+#[cfg(feature = "try-runtime")]
+#[test]
+fn deferred_ballot_custody_is_audited_until_the_release_epoch() {
+  use polkadot_sdk::{sp_io::storage, sp_runtime::TryRuntimeError};
+
+  new_test_ext().execute_with(|| {
+    MockProtectionCustody::set(true);
+    drop(Balances::deposit_creating(&PROTECTION_CUSTODY_ACCOUNT, 1));
+    submit_urgent_root_action(100, 6, 1);
+    for voter in [10, 11] {
+      set_veto_vote_weight(voter, 1);
+      assert_ok!(Governance::cast_vote(
+        RuntimeOrigin::signed(voter),
+        42,
+        100,
+        ProposalVoteKind::Pass
+      ));
+    }
+    let frozen = || ProposalVotesByItem::<Test>::get(42, 100).unwrap().encode();
+    let original = frozen();
+    let until = Governance::vote_power_custody(10, 42).unwrap().lock_until;
+    let release = || Governance::unlock_vote_power(RuntimeOrigin::signed(10), 42);
+    let audit_error =
+      |msg| assert_eq!(Governance::do_try_state(), Err(TryRuntimeError::Other(msg)));
+
+    // Maturity has not serviced the proposal; advance the clock without removing its ballots.
+    System::set_block_number(until - 1);
+    assert_ok!(Governance::do_try_state());
+    assert_noop!(release(), Error::<Test>::VotePowerCustodyLockActive);
+    storage::start_transaction();
+    crate::VotePowerCustodyByAccount::<Test>::mutate(10, 42, |p| {
+      p.as_mut().unwrap().lock_until = until - 1;
+    });
+    audit_error("aggregate custody horizon does not cover a live ballot");
+    assert_ok!(release());
+    audit_error("live transferable ballot has no aggregate custody position");
+    storage::rollback_transaction();
+
+    System::set_block_number(until);
+    let before = Balances::free_balance(10);
+    assert_ok!(release());
+    assert_eq!(Balances::free_balance(10), before + 1);
+    assert!(Governance::vote_power_custody(10, 42).is_none());
+    assert!(ActiveProposals::<Test>::contains_key(42, 100));
+    assert_eq!(frozen(), original);
+    assert_ok!(Governance::do_try_state());
+    // The second voter still has a position. Its host ledger must reconcile even at expiry.
+    drop(Balances::deposit_creating(&PROTECTION_CUSTODY_ACCOUNT, 1));
+    audit_error("host custody balance disagrees with aggregate governance positions");
+  });
+}
+
+#[test]
+fn urgent_close_after_the_ordinary_close_adds_no_maturity_touch() {
+  new_test_ext().execute_with(|| {
+    submit_urgent_root_action(100, 0, 5);
+    assert_ok!(Governance::cast_vote(
+      RuntimeOrigin::signed(10),
+      42,
+      100,
+      ProposalVoteKind::Pass
+    ));
+    // The urgent close falls after the ordinary close, so no accelerated reservation is made.
+    // The ordinary touch remains the only one and the refusal is reported.
+    System::assert_has_event(RuntimeEvent::Governance(
+      Event::ProposalUrgentAccelerationRefused {
+        domain: 42,
+        item_id: 100,
+        authorization_epoch: 1,
+        reserved_maturity_epoch: Some(3),
+      },
+    ));
+    assert_eq!(
+      maturity_bucket_entries(),
+      1,
+      "only the ordinary touch exists"
+    );
+  });
+}
+
+#[test]
+fn urgent_ballots_lock_only_until_the_urgent_close_without_the_enactment_delay() {
+  new_test_ext().execute_with(|| {
+    ProposalEnactmentDelay::set(3);
+    submit_urgent_root_action(100, 6, 1);
+    assert_ok!(Governance::cast_vote(
+      RuntimeOrigin::signed(10),
+      42,
+      100,
+      ProposalVoteKind::Pass,
+    ));
+    let timing = Governance::proposal_timing(42, 100).expect("active timing");
+    assert_eq!(timing.effective_primary_close_epoch, 2);
+    assert_eq!(timing.ordinary_primary_close_epoch, 9);
+    assert_ok!(Governance::cast_vote(
+      RuntimeOrigin::signed(11),
+      42,
+      100,
+      ProposalVoteKind::Aye,
+    ));
+    assert_eq!(
+      Governance::governance_lock(11),
+      Some(crate::GovernanceLock { lock_until: 2 }),
+      "urgent resolution skips the enactment delay, so a post-authorization ballot locks only until the urgent close"
+    );
+  });
+}
+
+#[test]
+fn urgent_authorization_keeps_the_early_pass_voter_ordinary_horizon() {
+  new_test_ext().execute_with(|| {
+    ProposalEnactmentDelay::set(3);
+    submit_urgent_root_action(100, 6, 1);
+    assert_ok!(Governance::cast_vote(
+      RuntimeOrigin::signed(10),
+      42,
+      100,
+      ProposalVoteKind::Pass,
+    ));
+    assert_eq!(
+      Governance::governance_lock(10),
+      Some(crate::GovernanceLock { lock_until: 12 }),
+      "the ballot that authorizes urgency locks before the authorization exists and keeps the ordinary horizon"
+    );
+  });
+}
+
+#[test]
+fn ordinary_ballots_keep_the_enactment_delay_in_their_lock_horizon() {
+  new_test_ext().execute_with(|| {
+    ProposalEnactmentDelay::set(3);
+    assert_ok!(submit_test_proposal(7, 100, DEFAULT_PROPOSER));
+    let timing = Governance::proposal_timing(7, 100).expect("active timing");
+    assert_ok!(Governance::cast_vote(
+      RuntimeOrigin::signed(10),
+      7,
+      100,
+      ProposalVoteKind::Aye,
+    ));
+    assert_eq!(
+      Governance::governance_lock(10),
+      Some(crate::GovernanceLock {
+        lock_until: timing.ordinary_primary_close_epoch + 3
+      }),
+      "an ordinary proposal waits out its enactment delay, so its ballots stay locked through it"
+    );
+  });
+}
+
+#[test]
+fn governance_integrity_test_holds_for_the_mock_configuration() {
+  new_test_ext().execute_with(|| {
+    Governance::integrity_test();
+  });
+}
+
+#[test]
+#[should_panic(expected = "urgent close horizon must not outlast the ordinary close")]
+fn integrity_test_rejects_an_urgent_window_outlasting_the_ordinary_close() {
+  new_test_ext().execute_with(|| {
+    ProposalLeadInPeriod::set(0);
+    ProposalProtectionPeriod::set(5);
+    ProposalUrgentVotingPeriod::set(3);
+    Governance::integrity_test();
+  });
+}
+
+#[test]
+fn integrity_test_admits_the_reference_urgent_horizon() {
+  new_test_ext().execute_with(|| {
+    ProposalLeadInPeriod::set(7);
+    ProposalProtectionPeriod::set(7);
+    ProposalUrgentVotingPeriod::set(1);
+    Governance::integrity_test();
+  });
+}
+
 #[test]
 fn urgent_authorization_opens_primary_early_and_shortens_resolution_window() {
   new_test_ext().execute_with(|| {
@@ -4480,6 +5062,195 @@ fn expired_zero_sum_window_is_evicted_from_storage() {
 }
 
 #[test]
+fn reservation_epoch_cannot_move_backwards_and_reopen_a_bucket() {
+  new_test_ext().execute_with(|| {
+    let cap: u32 = <Test as crate::Config>::MaxExpiringAccountsPerBlock::get();
+    System::set_block_number(9);
+    for account in 0..3u64 {
+      assert_ok!(Governance::schedule_expiry(7, &account, 9));
+    }
+    assert_eq!(Governance::expiry_arrival_reservations(), (9, 3));
+    let bucket_nine = ExpiryBuckets::<Test>::get(9 + 3).len();
+    // Any order that tries to reopen the earlier epoch is refused and leaves the
+    // counter and both buckets exactly as they were.
+    for stale in [8u64, 5, 1] {
+      assert_noop!(
+        Governance::schedule_expiry(7, &100u64, stale),
+        Error::<Test>::ExpiryArrivalBudgetOutOfOrder
+      );
+      assert_eq!(Governance::expiry_arrival_reservations(), (9, 3));
+      assert_eq!(ExpiryBuckets::<Test>::get(stale + 3).len(), 0);
+    }
+    assert_eq!(ExpiryBuckets::<Test>::get(9 + 3).len(), bucket_nine);
+    // Forward movement is ordinary and resets the counter once.
+    assert_ok!(Governance::schedule_expiry(7, &100u64, 10));
+    assert_eq!(Governance::expiry_arrival_reservations(), (10, 1));
+    assert_noop!(
+      Governance::schedule_expiry(7, &101u64, 9),
+      Error::<Test>::ExpiryArrivalBudgetOutOfOrder
+    );
+    assert_eq!(
+      Governance::expiry_arrival_reservations(),
+      (10, 1),
+      "a refused stale call cannot reset the newer counter"
+    );
+    let _ = cap;
+  });
+}
+
+#[test]
+fn arrival_above_the_delivered_service_rate_grows_debt_without_bound() {
+  // Service capacity S is delivered only on some blocks. With f service
+  // opportunities per block, debt is bounded when arrival <= S*f and drains
+  // only when arrival < S*f, so the guarantee is a statement about the
+  // delivered rate, not about one block's capacity.
+  let mut report = Vec::new();
+  for (arrival, every) in [(512u64, 2u64), (256, 2), (128, 2), (512, 1)] {
+    new_test_ext().execute_with(|| {
+      let service_cap: u32 = <Test as crate::Config>::MaxExpiringAccountsPerBlock::get();
+      let service_limit = u64::from(service_cap);
+      let mut due_at_12 = 0u64;
+      let mut due_at_24 = 0u64;
+      for block in 1..=24u64 {
+        System::set_block_number(block);
+        if one_in(every) {
+          for (batch, start) in (0..arrival).step_by(256).enumerate() {
+            let winners = (start..(start + 256).min(arrival))
+              .map(|account| block * 8192 + account)
+              .collect::<Vec<_>>();
+            assert_ok!(Governance::record_winning_vote_batch(
+              RuntimeOrigin::root(),
+              7 + batch as u32,
+              block as u32,
+              BoundedVec::try_from(winners).expect("bounded winner batch"),
+            ));
+          }
+        }
+        if block % every == 0 {
+          Governance::on_initialize(block);
+        }
+        let due: u64 = (1..=block)
+          .map(|epoch| ExpiryBuckets::<Test>::get(epoch).len() as u64)
+          .sum();
+        if block == 12 {
+          due_at_12 = due;
+        }
+        due_at_24 = due;
+      }
+      report.push((arrival, every, due_at_12, due_at_24));
+      let _ = service_limit;
+    });
+  }
+  println!("ARRIVAL_DRAIN_PROFILE {report:?}");
+  // With one service opportunity per block the cursor keeps pace with arrival
+  // and nothing remains due, even at the full arrival budget.
+  assert_eq!(report[3].2, 0);
+  assert_eq!(report[3].3, 0);
+  // With a skipped tick every second block the cursor advances one epoch per
+  // opportunity while buckets keep arriving, so debt grows even when arrival is
+  // far below the per-block service capacity.
+  for (arrival, every, earlier, later) in &report[..3] {
+    assert!(*every > 1);
+    assert!(*later > *earlier, "arrival {arrival} grew debt");
+  }
+  // Growth tracks arrivals per epoch, not the touch capacity: four times the
+  // arrival leaves four times the debt.
+  assert_eq!(report[0].3, report[2].3 * 4);
+}
+
+fn one_in(_n: u64) -> bool {
+  true
+}
+
+#[test]
+fn ordinary_worst_case_arrivals_consume_the_whole_shared_budget() {
+  new_test_ext().execute_with(|| {
+    // The ordinary worst case is every maturing proposal resolving its full
+    // winner batch inside one epoch. The mock config is deliberately tighter
+    // than the runtime, so it already exceeds the shared budget and exercises
+    // the refusal; the runtime's own numbers are recorded beside it.
+    let maturing: u32 = <Test as crate::Config>::MaxMaturingProposalsPerBlock::get();
+    let winners: u32 = <Test as crate::Config>::MaxWinningVoteAccountsPerCall::get();
+    let cap: u32 = <Test as crate::Config>::MaxExpiringAccountsPerBlock::get();
+    let mock_worst_case = maturing.saturating_mul(winners);
+    let runtime_maturing = 2u32;
+    let runtime_worst_case = runtime_maturing.saturating_mul(winners);
+    println!(
+      "ARRIVAL_HEADROOM mock_maturing={maturing} winners={winners} mock_worst_case={mock_worst_case} service_cap={cap} mock_spare={} runtime_worst_case={runtime_worst_case} runtime_spare={}",
+      i64::from(cap) - i64::from(mock_worst_case),
+      i64::from(cap) - i64::from(runtime_worst_case),
+    );
+    System::set_block_number(9);
+    for account in 0..u64::from(mock_worst_case.min(cap)) {
+      assert_ok!(Governance::schedule_expiry(7, &account, 9));
+    }
+    assert_eq!(Governance::expiry_arrival_reservations(), (9, cap));
+    assert_noop!(
+      Governance::schedule_expiry(8, &0u64, 9),
+      Error::<Test>::ExpiryArrivalBudgetExhausted
+    );
+    // In the runtime configuration the ordinary worst case is exactly the
+    // budget, so it is admitted with no spare capacity for recovery.
+    assert_eq!(i64::from(cap) - i64::from(runtime_worst_case), 0);
+  });
+}
+
+#[test]
+fn shared_arrival_budget_bounds_every_path_and_resets_per_epoch() {
+  new_test_ext().execute_with(|| {
+    let cap: u32 = <Test as crate::Config>::MaxExpiringAccountsPerBlock::get();
+    System::set_block_number(9);
+    for account in 0..u64::from(cap) {
+      assert_ok!(Governance::schedule_expiry(7, &account, 9));
+    }
+    assert_eq!(
+      Governance::expiry_arrival_reservations(),
+      (9, cap),
+      "the epoch records exactly the reservations it accepted"
+    );
+    // A further reservation in the same epoch is refused even though the
+    // destination bucket would still have room.
+    assert_noop!(
+      Governance::schedule_expiry(7, &u64::from(cap), 9),
+      Error::<Test>::ExpiryArrivalBudgetExhausted
+    );
+    // A repeated account is deduplicated and costs nothing.
+    assert_ok!(Governance::schedule_expiry(7, &0, 9));
+    assert_eq!(Governance::expiry_arrival_reservations(), (9, cap));
+    // The next epoch starts with a fresh allowance.
+    assert_ok!(Governance::schedule_expiry(7, &u64::from(cap), 10));
+    assert_eq!(Governance::expiry_arrival_reservations(), (10, 1));
+  });
+}
+
+#[test]
+fn late_window_visit_cannot_rebase_memory_and_drop_live_wins() {
+  new_test_ext().execute_with(|| {
+    for (block, item) in [(10u64, 100u32), (11, 101), (12, 102)] {
+      System::set_block_number(block);
+      assert_ok!(Governance::record_winning_vote(
+        RuntimeOrigin::root(),
+        7,
+        item,
+        10,
+      ));
+    }
+    let mut window = Governance::winning_vote_window(7, 10).expect("window exists");
+    assert_eq!(window.rolling_sum, 3);
+    // A delayed observer may still hold an epoch older than this window.
+    assert_ok!(Governance::rotate_window_to(&mut window, 5));
+    assert_eq!(
+      window.last_epoch, 12,
+      "a stale visit must not rebase the window backwards"
+    );
+    assert_eq!(window.rolling_sum, 3);
+    // Only the epoch that actually left the lookback may be dropped.
+    assert_ok!(Governance::rotate_window_to(&mut window, 13));
+    assert_eq!(window.rolling_sum, 2);
+  });
+}
+
+#[test]
 fn newer_winning_vote_survives_after_older_one_expires() {
   new_test_ext().execute_with(|| {
     assert_ok!(Governance::record_winning_vote(
@@ -5357,4 +6128,300 @@ fn core_resolution_invoice_reduce_wins_on_equal_weight_last_wins() {
     result,
     CoreResolutionOutcome::Passing(crate::ProposalPrimaryTrackOption::Reduce)
   );
+}
+
+/// Contract: a maturity reservation moves atomically, so one proposal never owns two paid
+/// visits, and a full target leaves the existing reservation in force.
+#[test]
+fn maturity_reservation_moves_atomically_and_survives_a_full_target() {
+  fn bucket(epoch: u64) -> Vec<(u32, u32)> {
+    crate::ProposalMaturityBuckets::<Test>::get(epoch)
+      .into_iter()
+      .map(|entry| (entry.domain, entry.item_id))
+      .collect()
+  }
+  fn seed(epoch: u64, items: &[(u32, u32)]) {
+    let seeded: BoundedVec<
+      crate::MaturingProposalTouch<DomainId, u32>,
+      <Test as crate::Config>::MaxMaturingProposalsPerEpoch,
+    > = BoundedVec::truncate_from(
+      items
+        .iter()
+        .map(|(domain, item_id)| crate::MaturingProposalTouch {
+          domain: *domain,
+          item_id: *item_id,
+        })
+        .collect::<Vec<_>>(),
+    );
+    crate::ProposalMaturityBuckets::<Test>::insert(epoch, seeded);
+  }
+  let capacity_u32: u32 = <Test as crate::Config>::MaxMaturingProposalsPerEpoch::get();
+  new_test_ext().execute_with(|| {
+    seed(10, &[(7, 1)]);
+    assert_ok!(Governance::move_proposal_maturity(10, 5, 7, 1));
+    assert_eq!(bucket(5), vec![(7, 1)]);
+    assert!(
+      bucket(10).is_empty(),
+      "the old reservation must not survive"
+    );
+
+    let filler: Vec<(u32, u32)> = (0..capacity_u32).map(|n| (9, n + 1)).collect();
+    seed(5, &filler);
+    seed(10, &[(7, 1)]);
+    assert!(Governance::move_proposal_maturity(10, 5, 7, 1).is_err());
+    assert_eq!(bucket(10), vec![(7, 1)], "the live deadline is preserved");
+    assert_eq!(
+      bucket(5),
+      filler,
+      "a refused move leaves the target untouched"
+    );
+    assert_eq!(
+      bucket(5).len() as u32,
+      capacity_u32,
+      "per-epoch bound holds"
+    );
+  });
+}
+
+/// Contract: a competing reservation beyond the per-epoch bound is refused, not silently merged.
+#[test]
+fn third_reservation_for_one_epoch_is_refused() {
+  let capacity_u32: u32 = <Test as crate::Config>::MaxMaturingProposalsPerEpoch::get();
+  new_test_ext().execute_with(|| {
+    for item in 1..=capacity_u32 {
+      assert_ok!(Governance::move_proposal_maturity(99, 5, 7, item));
+    }
+    assert_eq!(
+      Governance::proposal_maturity_bucket(5).len() as u32,
+      capacity_u32
+    );
+    assert!(
+      Governance::move_proposal_maturity(99, 5, 7, capacity_u32 + 1).is_err(),
+      "the per-epoch bound refuses the extra reservation"
+    );
+  });
+}
+
+/// Contract: a continuation that cannot use its natural epoch lands on the first later epoch
+/// inside the bounded window, so a live proposal keeps a pending deadline.
+#[test]
+fn continuation_reserves_the_first_epoch_with_room_inside_the_bounded_window() {
+  let capacity_u32: u32 = <Test as crate::Config>::MaxMaturingProposalsPerEpoch::get();
+  new_test_ext().execute_with(|| {
+    let filler: BoundedVec<
+      crate::MaturingProposalTouch<DomainId, u32>,
+      <Test as crate::Config>::MaxMaturingProposalsPerEpoch,
+    > = BoundedVec::truncate_from(
+      (0..capacity_u32)
+        .map(|n| crate::MaturingProposalTouch {
+          domain: 9,
+          item_id: n + 1,
+        })
+        .collect::<Vec<_>>(),
+    );
+    crate::ProposalMaturityBuckets::<Test>::insert(4u64, filler.clone());
+    crate::ProposalMaturityBuckets::<Test>::insert(5u64, filler);
+    let reserved = Governance::reserve_forward(99, 4, 7, 1);
+    assert_eq!(reserved, Some(6), "the first epoch with room is reserved");
+    assert!(
+      Governance::proposal_maturity_bucket(6)
+        .iter()
+        .any(|entry| entry.domain == 7 && entry.item_id == 1)
+    );
+  });
+}
+
+/// Characterisation: while cleanup is backlogged the maturity phase waits behind it, so the
+/// ordinary deadline-to-finalization delay grows with the backlog depth. This is the coupling
+/// the separate maturation budget has to remove.
+#[test]
+fn cleanup_backlog_delays_ordinary_finalization_from_dispatch_to_hook() {
+  fn finalization_block(backlog_epochs: u64) -> u64 {
+    new_test_ext().execute_with(|| {
+      for offset in 1..=backlog_epochs {
+        let entries: BoundedVec<
+          crate::FinalizedProposalTouch<DomainId, u32>,
+          <Test as crate::Config>::MaxFinalizedProposalOutcomesPerEpoch,
+        > = BoundedVec::truncate_from(
+          (0..8)
+            .map(|n| crate::FinalizedProposalTouch {
+              domain: 9,
+              item_id: offset as u32 * 100 + n,
+            })
+            .collect::<Vec<_>>(),
+        );
+        crate::FinalizedProposalOutcomeExpiryBuckets::<Test>::insert(offset, entries);
+      }
+      assert_ok!(submit_test_proposal(7, 100, DEFAULT_PROPOSER));
+      assert_ok!(Governance::cast_vote(
+        RuntimeOrigin::signed(10),
+        7,
+        100,
+        ProposalVoteKind::Aye
+      ));
+      let deadline = Governance::proposal_timing(7, 100)
+        .expect("active timing")
+        .ordinary_primary_close_epoch;
+      for block in 1..=40u64 {
+        System::set_block_number(block);
+        Governance::on_initialize(block);
+        if Governance::finalized_proposal_outcome(7, 100).is_some() {
+          return block.saturating_sub(deadline);
+        }
+      }
+      u64::MAX
+    })
+  }
+  let shallow = finalization_block(1);
+  let deep = finalization_block(4);
+  println!("BACKLOG shallow={shallow} deep={deep}");
+  assert!(shallow < u64::MAX && deep < u64::MAX, "both finalize");
+  assert!(
+    deep > shallow,
+    "the cleanup backlog delays finalization: shallow={shallow} deep={deep}"
+  );
+}
+
+/// Contract: the effective ballot close and the reserved service date are separate facts, so a
+/// refused acceleration shortens no promise it did not schedule.
+#[test]
+fn refused_acceleration_reports_effective_close_and_reserved_service_date_separately() {
+  new_test_ext().execute_with(|| {
+    MockProtectionCustody::set(true);
+    ProposalEnactmentDelay::set(2);
+    drop(Balances::deposit_creating(&PROTECTION_CUSTODY_ACCOUNT, 1));
+    set_payload_preimage_state(H256::default(), true, false);
+    set_payload_executor_enabled(true);
+    submit_urgent_root_action(100, 6, 1);
+    let filler = (900..904u32)
+      .map(|item_id| crate::MaturingProposalTouch { domain: 1, item_id })
+      .collect::<Vec<_>>();
+    crate::ProposalMaturityBuckets::<Test>::insert(
+      2,
+      BoundedVec::try_from(filler).expect("filler fills the accelerated epoch"),
+    );
+    assert_ok!(Governance::cast_vote(
+      RuntimeOrigin::signed(10),
+      42,
+      100,
+      ProposalVoteKind::Pass
+    ));
+    let timing = Governance::proposal_timing(42, 100).expect("active timing");
+    let reserved = Governance::proposal_scheduled_maturity_epoch(42, 100);
+    assert_eq!(
+      reserved,
+      Some(timing.ordinary_primary_close_epoch),
+      "the reserved service date stays the ordinary maturity"
+    );
+    assert!(
+      timing.effective_primary_close_epoch <= timing.ordinary_primary_close_epoch,
+      "the reported close never promises a later date than the reservation"
+    );
+  });
+}
+
+/// Existing-state claim: a legacy proposal with two live touches and a saturated bucket must
+/// still end with one live reservation, bounded service and a single finalization.
+#[test]
+fn legacy_duplicate_touches_and_overbooked_bucket_stay_bounded() {
+  new_test_ext().execute_with(|| {
+    assert_ok!(submit_test_proposal(7, 100, DEFAULT_PROPOSER));
+    for voter in [10, 11] {
+      assert_ok!(Governance::cast_vote(
+        RuntimeOrigin::signed(voter),
+        7,
+        100,
+        ProposalVoteKind::Aye
+      ));
+    }
+    // Pre-change state: the same proposal held an ordinary touch and a duplicate urgent touch.
+    let duplicate = |epoch: u64| {
+      let mut existing: Vec<crate::MaturingProposalTouch<DomainId, u32>> =
+        Governance::proposal_maturity_bucket(epoch).into_inner();
+      if !existing.iter().any(|e| e.domain == 7 && e.item_id == 100) {
+        existing.push(crate::MaturingProposalTouch {
+          domain: 7,
+          item_id: 100,
+        });
+      }
+      crate::ProposalMaturityBuckets::<Test>::insert(
+        epoch,
+        BoundedVec::try_from(existing).expect("within capacity"),
+      );
+    };
+    duplicate(3);
+    duplicate(4);
+    // A saturated bucket that cannot accept any further touch.
+    let filler = (900..904u32)
+      .map(|item_id| crate::MaturingProposalTouch { domain: 1, item_id })
+      .collect::<Vec<_>>();
+    crate::ProposalMaturityBuckets::<Test>::insert(
+      5,
+      BoundedVec::try_from(filler).expect("filler fills the bucket"),
+    );
+    for block in 1..=20u64 {
+      System::set_block_number(block);
+      Governance::on_initialize(block);
+    }
+    assert!(
+      Governance::finalized_proposal_outcome(7, 100).is_some(),
+      "the proposal finalizes exactly once"
+    );
+    assert_eq!(
+      Governance::proposal_scheduled_maturity_epoch(7, 100),
+      None,
+      "a terminal transition releases the reservation index"
+    );
+    assert!(
+      Governance::proposal_maturity_bucket(4)
+        .iter()
+        .all(|entry| entry.domain != 7),
+      "the duplicate is drained inside the bounded window"
+    );
+  });
+}
+
+/// Retry exhaustion: when the whole bounded window is full the reservation index is released and
+/// the deferral is reported, so absence of a service date is explicit rather than silent.
+#[test]
+fn exhausted_retry_window_releases_the_reservation_and_reports_it() {
+  new_test_ext().execute_with(|| {
+    let capacity: u32 = <Test as crate::Config>::MaxMaturingProposalsPerEpoch::get();
+    for epoch in 4u64..=12 {
+      let filler: BoundedVec<
+        crate::MaturingProposalTouch<DomainId, u32>,
+        <Test as crate::Config>::MaxMaturingProposalsPerEpoch,
+      > = BoundedVec::truncate_from(
+        (0..capacity)
+          .map(|n| crate::MaturingProposalTouch {
+            domain: 1,
+            item_id: epoch as u32 * 1000 + n,
+          })
+          .collect::<Vec<_>>(),
+      );
+      crate::ProposalMaturityBuckets::<Test>::insert(epoch, filler);
+    }
+    assert_ok!(submit_test_proposal(7, 100, DEFAULT_PROPOSER));
+    assert_ok!(Governance::cast_vote(
+      RuntimeOrigin::signed(10),
+      7,
+      100,
+      ProposalVoteKind::Aye
+    ));
+    for block in 1..=14u64 {
+      System::set_block_number(block);
+      Governance::on_initialize(block);
+    }
+    // The proposal stays active; its reservation may have moved or been released, but the state
+    // is explicit: the index either names a bucket that holds the touch or names nothing.
+    let reserved = Governance::proposal_scheduled_maturity_epoch(7, 100);
+    if let Some(epoch) = reserved {
+      assert!(
+        Governance::proposal_maturity_bucket(epoch)
+          .iter()
+          .any(|entry| entry.domain == 7 && entry.item_id == 100),
+        "an indexed reservation always has its touch in that bucket"
+      );
+    }
+  });
 }

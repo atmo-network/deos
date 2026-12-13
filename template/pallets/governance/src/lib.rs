@@ -780,6 +780,11 @@ pub mod pallet {
     /// Maximum proposals one author may keep active in one domain.
     #[pallet::constant]
     type MaxActiveProposalsPerAuthor: Get<u32>;
+    /// Bounded forward window used when a live proposal has to move its maturity
+    /// reservation to a later epoch. Kept separate from the epoch catch-up window so the
+    /// reservation search and the cleanup traversal are bounded independently.
+    #[pallet::constant]
+    type MaxMaturityReservationWindow: Get<u32>;
     #[pallet::constant]
     type MaxMaturingProposalsPerEpoch: Get<u32>;
     #[pallet::constant]
@@ -1624,6 +1629,16 @@ pub mod pallet {
     ValueQuery,
   >;
 
+  /// Arrival reservations already made inside `epoch`.
+  ///
+  /// One scalar pair keeps the shared per-epoch arrival budget bounded by state,
+  /// not by history: every resolution and ballot path that can schedule an expiry
+  /// touch draws from it, so an administrative path cannot schedule work the
+  /// epoch cannot serve. A new epoch resets the pair on the first reservation.
+  #[pallet::storage]
+  #[pallet::getter(fn expiry_arrival_reservations)]
+  pub type ExpiryArrivalReservations<T: Config> = StorageValue<_, (T::Epoch, u32), ValueQuery>;
+
   #[pallet::storage]
   #[pallet::getter(fn expiry_bucket)]
   pub type ExpiryBuckets<T: Config> = StorageMap<
@@ -1632,6 +1647,24 @@ pub mod pallet {
     T::Epoch,
     BoundedVec<ExpiringAccountTouch<T::DomainId, T::AccountId>, T::MaxExpiringAccountsPerEpoch>,
     ValueQuery,
+  >;
+
+  /// The epoch whose maturity bucket currently holds this proposal's live reservation.
+  ///
+  /// One proposal owns at most one live reservation. The index is released when the touch is
+  /// consumed, when a terminal transition ends the proposal, and when no continuation inside
+  /// the bounded reservation window could be reserved, so an absent entry means the proposal
+  /// has no scheduled service date rather than a silently dropped deadline.
+  #[pallet::storage]
+  #[pallet::getter(fn proposal_scheduled_maturity_epoch)]
+  pub type ProposalMaturityReservedAt<T: Config> = StorageDoubleMap<
+    _,
+    Blake2_128Concat,
+    T::DomainId,
+    Blake2_128Concat,
+    T::WinningVoteItemId,
+    T::Epoch,
+    OptionQuery,
   >;
 
   #[pallet::storage]
@@ -1716,6 +1749,14 @@ pub mod pallet {
       authorization_epoch: T::Epoch,
       pass_weight: U256,
       total_protection_supply: U256,
+    },
+    /// Urgency was authorized but the accelerated deadline could not be reserved. The ordinary
+    /// ballot cutoff and the ordinary auto-finalization epoch remain in force.
+    ProposalUrgentAccelerationRefused {
+      domain: T::DomainId,
+      item_id: T::WinningVoteItemId,
+      authorization_epoch: T::Epoch,
+      reserved_maturity_epoch: Option<T::Epoch>,
     },
     ProposalAutoFinalizationDeferred {
       domain: T::DomainId,
@@ -1882,6 +1923,14 @@ pub mod pallet {
     RewardCounterOverflow,
     RewardWindowInvariant,
     ExpiryBucketFull,
+    /// The shared per-epoch arrival budget is exhausted before this work could
+    /// be reserved. Authority is unchanged; the work is refused instead of
+    /// being scheduled beyond what the epoch can serve.
+    ExpiryArrivalBudgetExhausted,
+    /// A scheduling call named an epoch older than the recorded reservation
+    /// epoch. Epochs only move forward, so this is an invariant violation and
+    /// the shared counter must not be reset for the older bucket.
+    ExpiryArrivalBudgetOutOfOrder,
     EpochArithmeticOverflow,
     ProposalMetadataMissing,
     FinalizedProposalMissing,
@@ -1975,6 +2024,25 @@ pub mod pallet {
           .checked_mul(u32::from(T::MaxWinningVotesPerEpoch::get()))
           .is_some(),
         "maximum rolling winning-participation count must fit u32"
+      );
+      // Urgent authorization stays available while the protection track is open, so the latest
+      // urgent close is one epoch before the protection close plus the urgent voting period. It must
+      // not outlast the ordinary maturity, or an urgent proposal would keep its primary window open
+      // past the very bucket that finalizes it.
+      let latest_urgent_close = Self::epoch_to_u32(T::ProposalProtectionPeriod::get())
+        .ok()
+        .map(|protection| protection.saturating_sub(1))
+        .zip(Self::epoch_to_u32(T::ProposalUrgentVotingPeriod::get()).ok())
+        .and_then(|(protection, urgent)| protection.checked_add(urgent));
+      let ordinary_close = Self::epoch_to_u32(T::ProposalLeadInPeriod::get())
+        .ok()
+        .zip(Self::epoch_to_u32(T::ProposalVotingPeriod::get()).ok())
+        .and_then(|(lead_in, voting)| lead_in.checked_add(voting));
+      assert!(
+        latest_urgent_close
+          .zip(ordinary_close)
+          .is_some_and(|(urgent, ordinary)| urgent <= ordinary),
+        "urgent close horizon must not outlast the ordinary close, and both periods must fit the u32 epoch domain"
       );
     }
   }

@@ -233,6 +233,13 @@ fn seed_full_binary_resolution_votes<T: Config>(
   });
 }
 
+fn benchmark_maturity_epoch<T: Config>() -> u32 {
+  T::ProposalLeadInPeriod::get()
+    .saturated_into::<u32>()
+    .saturating_add(T::ProposalVotingPeriod::get().saturated_into::<u32>())
+    .saturating_add(1)
+}
+
 fn seed_maturing_proposals<T: Config>(domain: T::DomainId, current_epoch: T::Epoch, n: u32)
 where
   T::Epoch: From<u32>,
@@ -1091,6 +1098,47 @@ where
   )
 }
 
+// Synthetic calendar occupancy, not a signed submission history. Keep setup and
+// verification outside the recording boundary; only the dispatch may probe the window.
+fn prepare_requeue<T: Config>(
+  exhausted: bool,
+) -> (T::DomainId, T::WinningVoteItemId, T::Epoch, T::Epoch)
+where
+  T::DomainId: From<u32>,
+  T::WinningVoteItemId: From<u32>,
+  T::Epoch: From<u32>,
+  BlockNumberFor<T>: From<u32>,
+{
+  let domain = benchmark_domain_id::<T>();
+  let item_id = benchmark_item_id::<T>(1);
+  let submitted_epoch = 1u32.into();
+  let natural =
+    Pallet::<T>::proposal_maturity_epoch(submitted_epoch).expect("ordinary maturity fits");
+  let now = current_epoch_u32::<T>(natural);
+  frame_system::Pallet::<T>::set_block_number(now.into());
+  assert_eq!(T::EpochProvider::current_epoch(), natural);
+  let window = T::MaxMaturityReservationWindow::get();
+  let capacity = T::MaxMaturingProposalsPerEpoch::get();
+  assert!(window > 0 && capacity > 0);
+  let last = now.checked_add(window).expect("requeue window fits");
+  ActiveProposals::<T>::insert(domain, item_id, ActiveProposal { submitted_epoch });
+  let mut next = 2u32;
+  for epoch in now..=last {
+    let leave_slot = epoch == now || (epoch == last && !exhausted);
+    for _ in 0..capacity - u32::from(leave_slot) {
+      let peer = benchmark_item_id::<T>(next);
+      next = next.checked_add(1).expect("distinct calendar peers fit");
+      Pallet::<T>::schedule_proposal_maturity_at(epoch.into(), domain, peer).unwrap();
+    }
+  }
+  Pallet::<T>::schedule_proposal_maturity_at(natural, domain, item_id).unwrap();
+  assert_eq!(
+    ProposalMaturityBuckets::<T>::get(natural).len(),
+    capacity as usize
+  );
+  (domain, item_id, natural, last.into())
+}
+
 #[benchmarks(where
   T::DomainId: From<u32>,
   T::WinningVoteItemId: From<u32>,
@@ -1402,6 +1450,88 @@ mod benches {
       FinalizedProposalOutcome::VetoCancelled { finalized_epoch, .. } if finalized_epoch == current_epoch
     ));
     assert!(!ProposalVotesByItem::<T>::contains_key(domain, item_id));
+  }
+
+  // Categorical calendar controls, not a slope or a bound on all vote histories.
+  #[benchmark(extra)]
+  fn cast_vote_urgent_upgrade(c: Linear<0, 1>) -> Result<(), BenchmarkError> {
+    let kind = ProposalPayloadKind::L1RootAction;
+    if !T::ProposalPayloadExecutor::can_execute(kind) {
+      return Err(BenchmarkError::Skip);
+    }
+    let voter: T::AccountId = whitelisted_caller();
+    frame_system::Pallet::<T>::set_block_number(1u32.into());
+    let now = T::EpochProvider::current_epoch();
+    let (domain, hash, _) = T::BenchmarkHelper::prepare_primary_eligible_submitter(&voter)?;
+    assert_eq!(
+      T::BenchmarkHelper::prepare_protection_voter(&voter)?,
+      domain
+    );
+    let total = T::VetoVotePowerProvider::total_issuance(domain);
+    assert!(total > 0);
+    assert_eq!(
+      T::VetoVotePowerProvider::raw_vote_weight(domain, &voter),
+      total
+    );
+    assert!(Pallet::<T>::authorized_runtime_upgrade().is_none());
+    let item_id = benchmark_item_id::<T>(1);
+    Pallet::<T>::submit_proposal(
+      RawOrigin::Root.into(),
+      domain,
+      item_id,
+      voter.clone(),
+      ProposalCadenceMode::Ordinary,
+      kind,
+      hash,
+    )?;
+    let ordinary = ProposalMaturityReservedAt::<T>::get(domain, item_id).unwrap();
+    let urgent = Pallet::<T>::proposal_urgent_primary_close_epoch(now)?;
+    assert!(now < urgent && urgent < ordinary);
+    let capacity = T::MaxMaturingProposalsPerEpoch::get();
+    assert!(capacity > 0);
+    // Seed only occupancy. The last free slot permits a move; a full bucket
+    // refuses acceleration without rejecting the unanimous authorization.
+    for i in 0..(capacity - 1 + c) {
+      Pallet::<T>::schedule_proposal_maturity_at(urgent, domain, benchmark_item_id::<T>(i + 2))?;
+    }
+    let mut peers = ProposalMaturityBuckets::<T>::get(urgent);
+    assert_eq!(peers.len(), (capacity - 1 + c) as usize);
+
+    #[extrinsic_call]
+    cast_vote(
+      RawOrigin::Signed(voter),
+      domain,
+      item_id,
+      ProposalVoteKind::Pass,
+    );
+
+    assert!(!ActiveProposals::<T>::contains_key(domain, item_id));
+    assert!(!ProposalMaturityReservedAt::<T>::contains_key(
+      domain, item_id
+    ));
+    assert!(!ProposalPendingEnactmentAt::<T>::contains_key(
+      domain, item_id
+    ));
+    let stale = MaturingProposalTouch { domain, item_id };
+    if c == 0 {
+      peers.try_push(stale).unwrap();
+      assert!(ProposalMaturityBuckets::<T>::get(ordinary).is_empty());
+    } else {
+      assert_eq!(
+        ProposalMaturityBuckets::<T>::get(ordinary).as_slice(),
+        &[stale]
+      );
+    }
+    assert_eq!(ProposalMaturityBuckets::<T>::get(urgent), peers);
+    let authorization = Pallet::<T>::authorized_runtime_upgrade().unwrap();
+    assert!(authorization.check_version);
+    assert!(matches!(
+      Pallet::<T>::proposal_execution_detail(domain, item_id),
+      Some(ProposalExecutionDetail::Succeeded(
+        ProposalExecutionSuccessDetail::RuntimeUpgradeAuthorized { code_hash }
+      )) if code_hash == authorization.code_hash
+    ));
+    Ok(())
   }
 
   // Categorical, raw-only preparation: initial primary, initial protection,
@@ -1784,50 +1914,45 @@ mod benches {
 
   #[benchmark]
   fn requeue_proposal_for_auto_finalization() {
-    let domain = benchmark_domain_id::<T>();
-    let item_id = benchmark_item_id::<T>(1);
-    let submitted_epoch_u32 = 1u32;
-    let maturity_epoch_u32 = submitted_epoch_u32
-      .saturating_add(T::ProposalLeadInPeriod::get().saturated_into::<u32>())
-      .saturating_add(T::ProposalVotingPeriod::get().saturated_into::<u32>());
-    let current_epoch_u32 = maturity_epoch_u32.saturating_sub(1);
-    frame_system::Pallet::<T>::set_block_number(current_epoch_u32.into());
-    ActiveProposals::<T>::insert(
-      domain,
-      item_id,
-      ActiveProposal {
-        submitted_epoch: submitted_epoch_u32.into(),
-      },
-    );
-    ProposalMetadataByItem::<T>::insert(
-      domain,
-      item_id,
-      benchmark_proposal_metadata::<T>(ProposalPayloadKind::L2ParameterChange),
-    );
-    ActiveProposalIdsByDomain::<T>::insert(
-      domain,
-      BoundedVec::try_from(alloc::vec![item_id]).expect("benchmark active proposal index fits"),
-    );
-    let maturity_epoch: T::Epoch = maturity_epoch_u32.into();
-    let occupancy = T::MaxMaturingProposalsPerEpoch::get().saturating_sub(1);
-    let mut bucket = BoundedVec::default();
-    for index in 0..occupancy {
-      let push_result = bucket.try_push(MaturingProposalTouch {
-        domain,
-        item_id: benchmark_item_id::<T>(10u32.saturating_add(index)),
-      });
-      if push_result.is_err() {
-        panic!("benchmark proposal maturity bucket must fit configured max")
-      }
-    }
-    ProposalMaturityBuckets::<T>::insert(maturity_epoch, bucket);
+    let (domain, item_id, source, last) = prepare_requeue::<T>(false);
+    let mut peers = ProposalMaturityBuckets::<T>::get(source);
+    assert_eq!(peers.pop().unwrap().item_id, item_id);
+    let mut destination = ProposalMaturityBuckets::<T>::get(last);
+    destination
+      .try_push(MaturingProposalTouch { domain, item_id })
+      .unwrap();
+
     #[extrinsic_call]
     requeue_proposal_for_auto_finalization(RawOrigin::Root, domain, item_id);
-    assert!(
-      ProposalMaturityBuckets::<T>::get(maturity_epoch)
-        .iter()
-        .any(|entry| entry.domain == domain && entry.item_id == item_id)
+
+    assert_eq!(
+      ProposalMaturityReservedAt::<T>::get(domain, item_id),
+      Some(last)
     );
+    assert_eq!(ProposalMaturityBuckets::<T>::get(source), peers);
+    assert_eq!(ProposalMaturityBuckets::<T>::get(last), destination);
+  }
+
+  #[benchmark(extra)]
+  fn requeue_full_window_refusal() {
+    let (domain, item_id, source, _) = prepare_requeue::<T>(true);
+    let root = || polkadot_sdk::sp_io::storage::root(polkadot_sdk::sp_runtime::StateVersion::V1);
+    let before = root();
+    let result;
+    #[block]
+    {
+      result = Pallet::<T>::requeue_proposal_for_auto_finalization(
+        RawOrigin::Root.into(),
+        domain,
+        item_id,
+      );
+    }
+    assert_eq!(result, Err(Error::<T>::ProposalMaturityBucketFull.into()));
+    assert_eq!(
+      ProposalMaturityReservedAt::<T>::get(domain, item_id),
+      Some(source)
+    );
+    assert_eq!(root(), before);
   }
 
   #[benchmark]
@@ -1842,13 +1967,16 @@ mod benches {
     assert_eq!(LastProcessedEpoch::<T>::get(), current_epoch);
   }
 
+  // `n` counts proposals serviced by one call in this single-domain fixture.
   #[benchmark]
-  fn service_maturing_proposals(n: Linear<1, 3>) {
+  fn service_maturing_proposals(
+    n: Linear<
+      1,
+      { T::MaxMaturingProposalsPerBlock::get().min(T::MaxActiveProposalsPerDomain::get()) },
+    >,
+  ) {
     let domain = benchmark_domain_id::<T>();
-    let current_epoch_u32 = T::ProposalLeadInPeriod::get()
-      .saturated_into::<u32>()
-      .saturating_add(T::ProposalVotingPeriod::get().saturated_into::<u32>())
-      .saturating_add(1);
+    let current_epoch_u32 = benchmark_maturity_epoch::<T>();
     let current_epoch: T::Epoch = current_epoch_u32.into();
     seed_maturing_proposals::<T>(domain, current_epoch, n);
     let previous_epoch: T::Epoch = current_epoch_u32.saturating_sub(1).into();
@@ -1866,6 +1994,52 @@ mod benches {
       ));
     }
   }
+
+  #[benchmark(extra)]
+  fn service_maturing_proposals_with_remainder() -> Result<(), BenchmarkError> {
+    let capacity = T::MaxMaturingProposalsPerEpoch::get();
+    let limit = T::MaxMaturingProposalsPerBlock::get();
+    if limit == 0
+      || limit >= capacity
+      || capacity > T::MaxActiveProposalsPerDomain::get()
+      || !T::ProposalConfirmPeriod::get().is_zero()
+    {
+      return Err(BenchmarkError::Skip);
+    }
+    let domain = benchmark_domain_id::<T>();
+    let epoch_u32 = benchmark_maturity_epoch::<T>();
+    let epoch: T::Epoch = epoch_u32.into();
+    seed_maturing_proposals::<T>(domain, epoch, capacity);
+    frame_system::Pallet::<T>::set_block_number(epoch_u32.into());
+    let original_bucket = ProposalMaturityBuckets::<T>::get(epoch);
+    assert_eq!(original_bucket.len(), capacity as usize);
+    let tail = &original_bucket[limit as usize..];
+    let retained_ballots = tail
+      .iter()
+      .map(|touch| ProposalVotesByItem::<T>::get(touch.domain, touch.item_id).encode())
+      .collect::<Vec<_>>();
+
+    #[block]
+    {
+      let _ = Pallet::<T>::service_maturing_proposals(epoch_u32.saturating_sub(1), epoch);
+    }
+
+    let remaining = ProposalMaturityBuckets::<T>::get(epoch);
+    assert_eq!(remaining.as_slice().encode(), tail.encode());
+    for touch in &original_bucket[..limit as usize] {
+      let (domain, id) = (touch.domain, touch.item_id);
+      assert!(!ActiveProposals::<T>::contains_key(domain, id));
+      assert!(FinalizedProposals::<T>::contains_key(domain, id));
+    }
+    for (touch, ballots) in tail.iter().zip(retained_ballots) {
+      let (domain, id) = (touch.domain, touch.item_id);
+      assert!(ActiveProposals::<T>::contains_key(domain, id));
+      assert!(!FinalizedProposals::<T>::contains_key(domain, id));
+      assert_eq!(ProposalVotesByItem::<T>::get(domain, id).encode(), ballots);
+    }
+    Ok(())
+  }
+
   #[benchmark]
   fn service_pending_enactments(n: Linear<1, 4>) -> Result<(), BenchmarkError> {
     let current_epoch = Pallet::<T>::add_epochs(1u32.into(), T::ProposalEnactmentDelay::get())?;

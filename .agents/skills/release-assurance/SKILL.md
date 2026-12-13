@@ -102,6 +102,10 @@ Use `references/runtime-threat-boundaries.md` as an assurance checklist, not as 
 
 If a claim is already owned by a package specification, architecture document, code, or test, link to that owner rather than duplicating its implementation detail here.
 
+## Rechecking Artifact Claims
+
+When an input changes, split the old decision by claim. Compare source, lock, producer, output bytes, role and launch configuration against the trusted receipt, not a digest supplied by the caller. For each changed dependency require an authorized equivalence criterion and replay its comparisons; otherwise mark that claim unverified and name the check to repeat. Record retained scope separately from fresh execution. Identical metadata can preserve a schema decision while changed Wasm still needs execution evidence. A fixture comparison cannot renew an expired approval.
+
 ## Completion Evidence
 
 A local assurance pass may claim only:

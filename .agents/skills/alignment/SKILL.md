@@ -90,7 +90,7 @@ Narrow leaves are available under:
 ./.agents/skills/alignment/scripts/<audit-name>.sh --help
 ```
 
-Current audit families cover Rust architecture drift plus full-tree and changed-scope panic ownership, architecture-document readability, economic-claim anchors/falsification inventory, script entrypoint and skill-metadata contracts, template readiness, numeric parsing, simulator determinism/mirror sync, code suppressions, backlog shape, release-line/package-marker consistency, strategic-governance ingress and shortcut absence, protocol-coherence semantic-owner regressions, repository portability, wiki trust/consolidation, dependency posture, runtime-source test gating, and the repo-local completion gate.
+Current audit families cover Rust architecture drift plus full-tree and changed-scope panic ownership, architecture-document readability, economic-claim anchors/falsification inventory, script entrypoint and skill-metadata contracts, template readiness, numeric parsing, deterministic simulator regression checks, code suppressions, backlog shape, release-line/package-marker consistency, strategic-governance ingress and shortcut absence, protocol-coherence semantic-owner regressions, repository portability, wiki trust/consolidation, dependency posture, runtime-source test gating, and the repo-local completion gate.
 
 ### Intensive Evolution Rule
 
@@ -140,3 +140,7 @@ Useful flags:
 ./.agents/skills/alignment/scripts/completion-gate.sh --skip-runtime-tests
 ./.agents/skills/alignment/scripts/completion-gate.sh --allow-no-context-sync
 ```
+
+The default compares the worktree (including untracked paths) to HEAD. For a clean committed candidate, pass `--base REF` to validate the exact base-to-HEAD diff, or add `--plan` to inspect the behavioral selection without running suites. Git collection and crate-mapping failures abort selection instead of skipping checks.
+
+An in-workspace Rust or package manifest change selects workspace check and the owning library suite; the runtime suite uses `try-runtime`. A changed pallet manifest also selects its standalone native feature check. A shared workspace manifest or lock change runs all workspace library suites, including the separately selected runtime suite, and each standalone native pallet check. Explicit skips still apply. Standalone guest, vendor and tool checks remain with the unpacked framework profile.

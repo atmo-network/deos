@@ -18,6 +18,9 @@ function readRegular(file, encoding) {
     } finally { fs.closeSync(fd); }
 }
 const expected = JSON.parse(readRegular(sourcePath, 'utf8'));
+// Fixture-only approval window: self-tests must not depend on the calendar, while real
+// approvals stay fail-closed through beforeExpiry against the recorded review date.
+const FIXTURE_EXPIRY = '2099-12-31';
 const digest = value => crypto.createHash('sha256').update(value).digest('hex');
 const hash = file => digest(readRegular(file));
 const json = file => JSON.parse(readRegular(file, 'utf8'));
@@ -292,7 +295,7 @@ function sourceAdmission(work, captured = snapshot(work)) {
     const review = maintenanceInputs().contract.sourceReview;
     const basis = constructionBasis(work, captured);
     requireThat(review.status === 'accepted' && expected.targets.includes(captured.environment.CARGO_BUILD_TARGET) && review.targets.includes(captured.environment.CARGO_BUILD_TARGET), 'Independent target-specific Builder19 composed-source review is required BEFORE compilation; use --builder-source-only');
-    requireThat(beforeExpiry(review.expiresAt) && review.expiresAt === '2026-12-12', 'Missing, invalid or expired Builder source approval');
+    requireThat(beforeExpiry(review.expiresAt), 'Missing, invalid or expired Builder source approval');
     requireThat(/^[a-f0-9]{64}$/.test(review.constructionBasisSha256) && basisDigest(basis) === review.constructionBasisSha256, 'Builder construction basis differs from independently reviewed project approval');
     return basis;
 }
@@ -319,9 +322,9 @@ function checkReceipt(receipt, binary, acceptance, requireSecurity = true) {
     requireThat(receipt.subject.target === receipt.inputs.environment.CARGO_BUILD_TARGET, 'Subject target mismatch');
     if (requireSecurity) {
         requireThat(acceptance.securityQualified === true, 'Builder provenance/source review is not independent artifact security qualification; reference execution refused');
-        requireThat(beforeExpiry(acceptance.expiresAt) && acceptance.expiresAt === '2026-12-12', 'Missing, invalid or expired Builder security approval');
+        requireThat(beforeExpiry(acceptance.expiresAt), 'Missing, invalid or expired Builder security approval');
         const review = maintenanceInputs().contract.sourceReview;
-        requireThat(review.status === 'accepted' && review.targets.includes(receipt.subject.target) && beforeExpiry(review.expiresAt) && review.expiresAt === '2026-12-12', 'Current target-specific source review required');
+        requireThat(review.status === 'accepted' && review.targets.includes(receipt.subject.target) && beforeExpiry(review.expiresAt) && review.expiresAt === acceptance.expiresAt, 'Current target-specific source review required');
         requireThat(/^[a-f0-9]{64}$/.test(review.constructionBasisSha256) && acceptance.constructionBasisSha256 === review.constructionBasisSha256 && receipt.inputs.constructionBasisSha256 === acceptance.constructionBasisSha256, 'Artifact/source reviewed construction basis mismatch');
         assert.deepEqual(receipt.inputs.callerClosure, acceptance.callerClosure, 'Artifact caller closure differs from producer receipt');
         assert.deepEqual(callerClosure(), acceptance.callerClosure, 'Canonical caller/helper closure drift; a reviewed receipt for this caller is required');
@@ -394,7 +397,7 @@ function receiptBoundaryTests(dir) {
     const project = privateProject(path.join(dir, 'receipt-fixture'));
     const contractFile = path.join(project.input, 'maintenance.json');
     const contract = json(contractFile);
-    contract.sourceReview = { ...contract.sourceReview, status: 'accepted', targets: [expected.targets[0]], constructionBasisSha256: 'b'.repeat(64) };
+    contract.sourceReview = { ...contract.sourceReview, status: 'accepted', expiresAt: FIXTURE_EXPIRY, targets: [expected.targets[0]], constructionBasisSha256: 'b'.repeat(64) };
     fs.writeFileSync(contractFile, JSON.stringify(contract));
     const sourceFile = path.join(project.input, 'source.json');
     const closure = Object.fromEntries(Object.keys(callerClosure()).map(file => [file, hash(path.join(project.root, file))]));
@@ -413,7 +416,7 @@ function receiptBoundaryTests(dir) {
     }, subject: { sha256: hash(binary), target: expected.targets[0] } };
     const receiptFile = `${binary}.producer.json`;
     fs.writeFileSync(receiptFile, JSON.stringify(receipt));
-    const accepted = { schema: 1, role: expected.role, receiptSha256: hash(receiptFile), subjectSha256: hash(binary), securityQualified: true, expiresAt: '2026-12-12', constructionBasisSha256: receipt.inputs.constructionBasisSha256, callerClosure: closure };
+    const accepted = { schema: 1, role: expected.role, receiptSha256: hash(receiptFile), subjectSha256: hash(binary), securityQualified: true, expiresAt: FIXTURE_EXPIRY, constructionBasisSha256: receipt.inputs.constructionBasisSha256, callerClosure: closure };
     fs.writeFileSync(path.join(project.input, 'accepted.json'), JSON.stringify(accepted));
     const caller = path.join(project.root, 'scripts/04-generate-chain-spec.sh');
     const verifyPoint = (point, pass) => {
@@ -637,8 +640,9 @@ function selfTest(preparedWork) {
         }
         assert.throws(() => checkReceipt(receipt, binary, { ...acceptance, receiptSha256: 'arbitrary' }, false));
         assert.throws(() => checkReceipt(receipt, binary, acceptance));
-        assert.equal(beforeExpiry('2026-12-12', Date.parse('2026-12-11T23:59:59Z')), true);
+        assert.equal(beforeExpiry(FIXTURE_EXPIRY, Date.parse('2026-12-11T23:59:59Z')), true);
         for (const expiresAt of [undefined, 'invalid', '2026-02-31', '2026-12-12']) assert.equal(beforeExpiry(expiresAt, Date.parse('2026-12-12T00:00:00Z')), false);
+        assert.equal(beforeExpiry(FIXTURE_EXPIRY, Date.parse('2026-12-12T00:00:00Z')), true);
         const maintenance = maintenanceInputs();
         assert.ok(['unreviewed', 'accepted'].includes(maintenance.contract.sourceReview.status));
         assert.match(maintainedManifest('[package]\nname = "fixture"\n', maintenance.patches), /\[patch\.crates-io\]/);
@@ -704,7 +708,7 @@ try {
     else if (action === 'source-review') {
         const review = maintenanceInputs().contract.sourceReview;
         requireThat(review.status === 'accepted' && expected.targets.includes(work) && review.targets.includes(work), 'Independent target-specific Builder19 composed-source review is required BEFORE compilation; use --builder-source-only');
-        requireThat(beforeExpiry(review.expiresAt) && review.expiresAt === '2026-12-12' && /^[a-f0-9]{64}$/.test(review.constructionBasisSha256), 'Missing, invalid or expired Builder source approval/basis');
+        requireThat(beforeExpiry(review.expiresAt) && /^[a-f0-9]{64}$/.test(review.constructionBasisSha256), 'Missing, invalid or expired Builder source approval/basis');
     } else if (action === 'build-admission') {
         const current = snapshot(work);
         assert.deepEqual(current, json(path.join(work, 'before.json')), 'Pre-build attempt drift');

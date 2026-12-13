@@ -3,11 +3,11 @@ Domain: Wiki corpus and routes
 Owns: Declared plane loading, canonical page identity, localized manifests and build-time provenance.
 Excludes: HTML presentation, hosting, browser state and hosting policy.
 */
-import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { existsSync, lstatSync, readFileSync, readdirSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseFrontmatter, readConcept, splitFrontmatter } from './frontmatter.mjs';
-import { assertTrustedMarkdown } from './trust.mjs';
+import { assertTrustedMarkdown, assertTrustedSvg } from './trust.mjs';
 
 const atom = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 export const defaultWikiRoot = fileURLToPath(new URL('../../layers/', import.meta.url));
@@ -58,6 +58,20 @@ function concepts(root) {
   return paths;
 }
 
+function loadDiagrams(body, path) {
+  const diagrams = new Map();
+  for (const [, alt, name] of body.matchAll(/^!\[([^\]\r\n]*)\]\(([a-z0-9]+(?:-[a-z0-9]+)*\.svg)\)[ \t]*$/gm)) {
+    if (!alt.trim()) throw new Error(`${path}: empty diagram alternative text`);
+    if (diagrams.has(name)) continue;
+    const file = join(dirname(path), name);
+    if (!lstatSync(file).isFile()) throw new Error(`${file}: expected a regular sibling diagram`);
+    const svg = readFileSync(file, 'utf8');
+    assertTrustedSvg(svg, file);
+    diagrams.set(name, svg);
+  }
+  return diagrams;
+}
+
 function loadPlane(wikiRoot, declaration) {
   const id = requireAtom(declaration.id);
   if (typeof declaration.title !== 'string' || !declaration.title || typeof declaration.required !== 'boolean') throw new Error(`Invalid plane declaration: ${id}`);
@@ -95,7 +109,7 @@ function loadPlane(wikiRoot, declaration) {
     }
     const key = `${locale}/${pageId}`;
     if (plane.pages.has(key)) throw new Error(`${id}: duplicate page identity ${key}`);
-    const page = { id: pageId, locale, sourcePath, meta, body };
+    const page = { id: pageId, locale, sourcePath, meta, body, diagrams: loadDiagrams(body, path) };
     plane.pages.set(key, page);
     plane.byPath.set(sourcePath, page);
     identities.add(pageId);
@@ -109,10 +123,16 @@ function loadPlane(wikiRoot, declaration) {
   for (const locale of plane.locales) if (!plane.pages.has(`${locale}/index`)) throw new Error(`${id}: missing ${locale} landing`);
   plane.navigation = json(join(root, '_meta/navigation.json'));
   plane.graph = json(join(root, '_meta/graph.json'));
+  const iconManifest = json(join(root, '_meta/icons.json'));
+  plane.icons = new Map(Object.entries(iconManifest.pages ?? {}));
+  plane.chrome = assertChromeIcons(id, iconManifest.chrome, plane.icons);
+  assertPageIcons(id, identities, plane.icons);
   const graphIds = new Set(plane.graph.nodes.map(node => node.id));
   if (graphIds.size !== identities.size || plane.graph.nodes.length !== graphIds.size || [...graphIds].some(key => !identities.has(key))) throw new Error(`${id}: graph/page identity drift`);
   for (const edge of plane.graph.edges) if (!graphIds.has(edge.from) || !graphIds.has(edge.to) || typeof edge.type !== 'string' || !edge.type) throw new Error(`${id}: invalid graph edge`);
   for (const section of plane.navigation.sections) {
+    // A titled group needs at least three distinct pages; fewer are listed ungrouped, without a title.
+    if (section.title && new Set(section.items.map(item => item.id)).size < 3) throw new Error(`${id}: navigation group ${section.id} has fewer than three pages; remove its title`);
     for (const item of section.items) {
       for (const locale of plane.locales) {
         const page = plane.pages.get(`${locale}/${item.id}`);
@@ -121,6 +141,33 @@ function loadPlane(wikiRoot, declaration) {
     }
   }
   return plane;
+}
+
+// One presentation glyph per page identity: unique, complete and never invented for a page that does
+// not exist. The glyph travels with the page id, so both locales show the same icon.
+// Navigation furniture is not an article: the contents page reads as an article to a reader, so it
+// carries its own mark, and a section group carries a folder. Neither may reuse a page glyph, or a
+// page would look like furniture.
+export function assertChromeIcons(planeId, chrome, icons) {
+  const required = ['contents', 'group'];
+  const keys = Object.keys(chrome ?? {});
+  if (keys.length !== required.length || required.some(key => !keys.includes(key))) throw new Error(`${planeId}: chrome icons must declare exactly ${required.join('/')}`);
+  for (const key of required) {
+    const glyph = chrome[key];
+    if (typeof glyph !== 'string' || !glyph.trim() || glyph.trim().length > 8) throw new Error(`${planeId}: invalid ${key} chrome icon`);
+  }
+  if (chrome.contents === chrome.group) throw new Error(`${planeId}: contents and group need distinct icons`);
+  const shared = [...icons.values()].filter(glyph => required.some(key => chrome[key] === glyph));
+  if (shared.length) throw new Error(`${planeId}: chrome icon ${shared[0]} collides with a page icon`);
+  return { contents: chrome.contents, group: chrome.group };
+}
+
+export function assertPageIcons(planeId, identities, icons) {
+  const glyphs = [...icons.values()];
+  if (glyphs.length !== identities.size || [...identities].some(id => !icons.has(id))) throw new Error(`${planeId}: icon/page identity drift`);
+  if (new Set(glyphs).size !== glyphs.length) throw new Error(`${planeId}: duplicate page icon`);
+  for (const [pageId, glyph] of icons) if (typeof glyph !== 'string' || !glyph.trim() || glyph.trim().length > 8) throw new Error(`${planeId}: invalid icon for ${pageId}`);
+  return icons;
 }
 
 export function loadCorpus(wikiRoot = defaultWikiRoot) {

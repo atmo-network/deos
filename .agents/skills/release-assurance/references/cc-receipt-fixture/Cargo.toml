@@ -1,0 +1,16 @@
+[package]
+name = "receipt-fixture"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[build-dependencies]
+cc = { version = "=1.2.58", features = ["parallel"] }
+
+[lib]
+name = "bridge"
+path = "bridge.rs"
+
+[[bin]]
+name = "sample"
+path = "main.rs"

@@ -382,7 +382,7 @@ Properties:
 
 - Both mechanisms contribute comparably
 - Floor elevation accelerates
-- Bootstrap gravity well forms (~15% TOL/market-cap)
+- A 15% TOL/market-cap share is a proposed screening level, not a sufficient condition for stability or Gravity Well formation.
 
 `Maturation Regime` (high TOL/supply ratio):
 
@@ -532,7 +532,7 @@ P_stress ≥ P_ceiling
 - `dF/dS > dC/dS`: absolute-gap compression; `C - F` narrows
 - `F(S) ≥ C(S)`: arbitrage reversal / overtake
 
-`Test Scope Clarification`: The simulator's `Supply Elasticity Inversion Point` test targets the first threshold only. It validates that floor deterioration can stop and reverse after a critical boundary; it does not by itself prove relative compression, absolute-gap compression, or immediate floor/ceiling crossover.
+A higher sampled floor at a larger supply does not locate a zero derivative or establish a prior decline. Inversion, relative compression, absolute-gap compression and crossover require separate tests on the same pressure basis.
 
 ### 3.5 Equilibrium Analysis
 
@@ -614,15 +614,7 @@ where burn_rate = f_router × V_trade
 
 ### 4.2 Infrastructure Premium
 
-`Theorem`: For equal liquidity depth, protocol-owned liquidity provides better execution than mercenary LP capital.
-
-`Proof Sketch`:
-
-1. Mercenary LPs extract fees (dilute reserves over time)
-2. Protocol TOL grows from mints (accumulates over time)
-3. For equal starting liquidity, TOL provides tighter spreads long-term
-
-`Implication`: Zero XYK fees (default) optimal when TOL provides all liquidity. No need to compensate external LPs; protocol benefits from tight spreads and user convenience.
+At identical reserves, fee and input, XYK output is independent of LP ownership. A long-term execution advantage is a hypothesis about subsequent reserve flows: compare retained mint allocations, liquidity withdrawals and fees under matched demand. A TMC versus XYK recipient quote compares routes, not ownership regimes. Zero XYK fees remove the direct pool fee but do not establish an optimal long-term policy.
 
 ### 4.3 Value Flows
 

@@ -6125,6 +6125,7 @@ mod benches {
         breakdown.contract_body,
         breakdown.detector,
         breakdown.run,
+        breakdown.declarative_lifecycle,
       ]
       .into_iter()
       .try_fold(T::Balance::zero(), |sum, part| sum.checked_add(&part))

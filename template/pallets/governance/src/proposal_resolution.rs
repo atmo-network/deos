@@ -79,6 +79,7 @@ impl<T: Config> Pallet<T> {
     ActiveProposals::<T>::remove(domain, item_id);
     ProposalConfirmStartedAt::<T>::remove(domain, item_id);
     ProposalUrgentAuthorizedAt::<T>::remove(domain, item_id);
+    ProposalMaturityReservedAt::<T>::remove(domain, item_id);
     if remove_pending_enactment {
       ProposalPendingEnactmentAt::<T>::remove(domain, item_id);
     }
@@ -468,6 +469,10 @@ impl<T: Config> Pallet<T> {
     }
   }
 
+  /// Governance lock horizon for ballots on one proposal. Urgent resolution executes without the
+  /// enactment delay, so an urgent proposal locks its ballots only until the urgent primary close,
+  /// the same epoch its payload may enact. Ballots cast before urgent authorization keep the longer
+  /// ordinary horizon; the asymmetry is deliberate and never releases power before the primary close.
   pub(crate) fn proposal_governance_lock_until(
     domain: T::DomainId,
     item_id: T::WinningVoteItemId,
@@ -475,6 +480,9 @@ impl<T: Config> Pallet<T> {
   ) -> Result<T::Epoch, DispatchError> {
     let primary_close_epoch =
       Self::proposal_effective_primary_close_epoch(domain, item_id, submitted_epoch)?;
+    if ProposalUrgentAuthorizedAt::<T>::contains_key(domain, item_id) {
+      return Ok(primary_close_epoch);
+    }
     Self::add_epochs(primary_close_epoch, T::ProposalEnactmentDelay::get())
   }
 
@@ -869,7 +877,13 @@ impl<T: Config> Pallet<T> {
     authorization_epoch: T::Epoch,
     urgent_authorization: UrgentAuthorization,
   ) {
+    // The urgent ballot track opens as soon as urgency is authorized, so votes already cast
+    // against the shorter window stay valid. Acceleration is a separate promise: it takes
+    // effect only when the accelerated epoch is actually reserved. A refused reservation keeps
+    // the ordinary maturity reservation and the ordinary finalization epoch in force, and says
+    // so, instead of silently dropping the acceleration.
     ProposalUrgentAuthorizedAt::<T>::insert(domain, item_id, authorization_epoch);
+    let accelerated = Self::schedule_urgent_maturity(domain, item_id, authorization_epoch);
     Self::deposit_event(Event::ProposalUrgentAuthorized {
       domain,
       item_id,
@@ -877,6 +891,45 @@ impl<T: Config> Pallet<T> {
       pass_weight: urgent_authorization.pass_weight,
       total_protection_supply: urgent_authorization.total_protection_supply,
     });
+    if !accelerated {
+      Self::deposit_event(Event::ProposalUrgentAccelerationRefused {
+        domain,
+        item_id,
+        authorization_epoch,
+        reserved_maturity_epoch: ProposalMaturityReservedAt::<T>::get(domain, item_id),
+      });
+    }
+  }
+
+  /// Move the ordinary reservation only after securing the earlier service epoch.
+  /// A full destination preserves the ordinary touch without rejecting the authorizing vote.
+  /// Immediate resolution can leave a stale bucket entry, not a live reservation.
+  fn schedule_urgent_maturity(
+    domain: T::DomainId,
+    item_id: T::WinningVoteItemId,
+    authorization_epoch: T::Epoch,
+  ) -> bool {
+    let Some(proposal) = ActiveProposals::<T>::get(domain, item_id) else {
+      return false;
+    };
+    let Ok(ordinary_close) = Self::proposal_ordinary_primary_close_epoch(proposal.submitted_epoch)
+    else {
+      return false;
+    };
+    let Ok(urgent_close) = Self::proposal_urgent_primary_close_epoch(authorization_epoch) else {
+      return false;
+    };
+    // An epoch already served would never be revisited, so schedule no earlier than the next epoch.
+    let Ok(next_epoch) = Self::add_epochs(authorization_epoch, 1u32.into()) else {
+      return false;
+    };
+    let service_epoch = urgent_close.max(next_epoch);
+    if service_epoch < ordinary_close {
+      // Reserve the urgent epoch first and move the reservation, so exactly one paid maturity
+      // visit remains and a full target leaves the ordinary deadline in force.
+      return Self::move_proposal_maturity(ordinary_close, service_epoch, domain, item_id).is_ok();
+    }
+    false
   }
 
   pub(crate) fn proposal_has_any_votes(

@@ -1,0 +1,336 @@
+{
+  "purpose": "Read-only comparison inputs; NOT an approved capture profile or producer receipt",
+  "repoBaseline": "ec1724a0645048a8f59e0d9e56d5b518ace7e1d0fcd18c5",
+  "profileRevision": "0fcbedef437fe9c282a9ce10a997da991961e34d",
+  "linuxTarget": "x86_64-unknown-linux-gnu",
+  "stock": {
+    "liveLock": "84f701e7f87d8c21b31583b9dfaac8d13069401cea6e9a42c83f8a67dad55459",
+    "maintenance": "8f2d7d1358a997363c40c59de09c0a3a4dabed639df2a4e9d242eec9b3022708",
+    "acceptance": "eee992db00b19b688e3e75bb2711cfa1a1899980b2da2957186362ab0848c2da",
+    "callerSha256": {
+      "scripts/02-install-tools.sh": "3f31390c2efd0e62d759bf882611925b62d53604ed4a079192b565fd214d190b",
+      "scripts/04-generate-chain-spec.sh": "15d5a89fb2572399cdd528cf36afe59bb2e1b76dbac9ea2f3ab012eafb06bc0a",
+      "scripts/_common.sh": "94573c77d470b74c7fc129526c75ceb439f23eb10e510b780310db316e210fe3",
+      "scripts/inputs/chain-spec-builder/provenance.mjs": "042e5dc39fa38fb8dd3b9ee9001718e560ef171c0be5423f16cecd32f9a5b9c3",
+      "scripts/inputs/chain-spec-builder/source.json": "7e1997cba02e354d47ed9c126bc310a5bc7903075e45721b87185165aa421a63",
+      ".node-version": "b2afc67902c3f2fda89443fd46f58866d10ae3313e6b23257ecf6d4b322cfc90"
+    }
+  },
+  "proposedSourceOnly": {
+    "builder": "staging-chain-spec-builder@19.0.0",
+    "revision": "8ee7713ab4c1665ed777cfd52063c28b05a431ba",
+    "archiveSha256": "2d0eaaa88ded7ea3d7257bbcd0e96bd70c030680ef2ca93874a21915d94af9fd",
+    "originalLock": "5f013f0ebaecb2a186bc53251a19a54274211ceddd564dbfc809367eaa76de2e",
+    "originalManifest": "08e69984c843253f99234136ae7e7e0b203384fd63addb3ce019bd13c2164b1a",
+    "preparedManifest": "6db79cb0177a8e16aa00b461412fd9b1cbf9ee5c974dd7f7d82f1a0eb81aa2d9",
+    "preparedRoot": "b50fc618c40d0b1d3b6bbe72762dc96cd5f489d573637ae1a41661444930a5e7",
+    "rootBuildRs": "6ca6b233cb7924829dcaaef6343eace52813bf512350b957c5a744f87f8da412",
+    "trialLock": "e7ecca7cce3f80e3504def96349ac1057e473b0f4ae2619b4868c6c0c59328eb",
+    "trialPatch": "6d317bee2ca1f8db6ff63e6a51be4d84ab084d81e5cc956684bdbc8faf7695f1",
+    "trialMaintenance": "b813ae30d08927f2869abe9b5440985b871307473cf0f7cadedb18c60d62828b",
+    "patchTrees": {
+      "template/vendor/hickory-proto": "5dc493b97ad48a7ac5e5ac8e4a4b1dd1d0cdb9a5ce300e3dc1b90733a284b639",
+      "template/vendor/lru-0.12.3": "dc3a43ddf480a4a36e7b81a148f955a8d9fb4a1049d01f89872691b21130f1ae",
+      "template/vendor/webpki-roots": "9dd455307cc720aeb88700369638ae2849c18b7eca15fe421582e319fae96458"
+    },
+    "basisFileSha256": "a25bb19b622d2d8173e7ceb092a688b0d455f20dc24e4fa024240559811a6571",
+    "compactBasisSha256": "1eef1dbd6b5b1eff7fc96384bb1f033f09a88d3ba1bbe5487aa0c2f65e5cbc18",
+    "sourceReceiptFileSha256": [
+      "ad6e53732e80dc3b2408217ce8c9e3af67e2fb2ae53368b55c338d0d47fa275d",
+      "338da0e0c419edc1ac1de34c25e670b314ea7a9525cf48edcc631eb5579fb3f8"
+    ],
+    "sourceReview": "unreviewed",
+    "networkCaptureCaveat": "prior source acquisition is not a network-disabled producer launch"
+  },
+  "expectedBuild": {
+    "rust": "rustc 1.94.1 (e408947bf 2026-03-25)",
+    "cargo": "cargo 1.94.1 (29ea6fb6a 2026-03-24)",
+    "node": "22.23.5",
+    "imageId": "1f1453fb64adc905678ae5cbd13e2c99b48c9513ba7726b3126b4b0090700e2d",
+    "hostname": "deos-builder19-review",
+    "environmentBeforeInstrumentation": {
+      "CARGO_BUILD_JOBS": "2",
+      "CARGO_BUILD_TARGET": "x86_64-unknown-linux-gnu",
+      "CARGO_HOME": "/builder-cargo",
+      "CARGO_PROFILE_RELEASE_CODEGEN_UNITS": "16",
+      "CARGO_PROFILE_RELEASE_DEBUG": "false",
+      "CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS": "false",
+      "CARGO_PROFILE_RELEASE_INCREMENTAL": "false",
+      "CARGO_PROFILE_RELEASE_LTO": "false",
+      "CARGO_PROFILE_RELEASE_OPT_LEVEL": "3",
+      "CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS": "false",
+      "CARGO_PROFILE_RELEASE_PANIC": "unwind",
+      "CARGO_PROFILE_RELEASE_STRIP": "none",
+      "CARGO_TARGET_DIR": "$WORK/target",
+      "HOME": "$WORK/home",
+      "LANG": "C",
+      "LC_ALL": "C",
+      "PATH": "/tool-rustup/toolchains/1.94.1-x86_64-unknown-linux-gnu/bin:/usr/bin:/bin",
+      "PERL5LIB": "/native/perl5",
+      "PROTOC": "/usr/bin/protoc",
+      "RUSTFLAGS": "",
+      "TZ": "UTC"
+    },
+    "commandBeforeInstrumentation": [
+      "cargo",
+      "build",
+      "--frozen",
+      "--release",
+      "--bin",
+      "chain-spec-builder",
+      "--message-format=json"
+    ],
+    "toolFilesFromSourceCapture": {
+      "rustc": {
+        "invocationPath": "/tool-rustup/toolchains/1.94.1-x86_64-unknown-linux-gnu/bin/rustc",
+        "path": "/tool-rustup/toolchains/1.94.1-x86_64-unknown-linux-gnu/bin/rustc",
+        "sha256": "ef6d716e5d1c6c93def277c0afa037c21e7a74f7de3aed4ee0700646c3301b1d"
+      },
+      "cargo": {
+        "invocationPath": "/tool-rustup/toolchains/1.94.1-x86_64-unknown-linux-gnu/bin/cargo",
+        "path": "/tool-rustup/toolchains/1.94.1-x86_64-unknown-linux-gnu/bin/cargo",
+        "sha256": "b7561ebe947acf816451536f19871ea4810f6be3f82fd252feab6ca7be8396f5"
+      },
+      "node": {
+        "invocationPath": "/home/llb/.local/share/fnm/node-versions/v22.23.5/installation/bin/node",
+        "path": "/home/llb/.local/share/fnm/node-versions/v22.23.5/installation/bin/node",
+        "sha256": "2f822d544601dfff107f57d945b649d15c5bf6302595735a6bd9cdc7ee9669bd"
+      },
+      "cc": {
+        "invocationPath": "/usr/bin/cc",
+        "path": "/usr/bin/x86_64-linux-gnu-gcc-13",
+        "sha256": "1b99826121ae6682a634e5efe09bd3e3df58ce58e0b28f849114ab5b89139c26"
+      },
+      "c++": {
+        "invocationPath": "/usr/bin/c++",
+        "path": "/usr/bin/x86_64-linux-gnu-g++-13",
+        "sha256": "1353e9bdd29a7295c7226bf6c63abccce056d8cac31f112e5cdbecc3f28c2769"
+      },
+      "perl": {
+        "invocationPath": "/usr/bin/perl",
+        "path": "/usr/bin/perl",
+        "sha256": "3c035de4fbf090969421d4d5d5ec06ad939e342e79351e4f817906ff7e7e8dc8"
+      },
+      "make": {
+        "invocationPath": "/usr/bin/make",
+        "path": "/usr/bin/make",
+        "sha256": "d78b8f1d099fbcfb6f2f49ab87223b9b68fb3956642f92d6ec6de812e8afa965"
+      }
+    },
+    "imagePackages": {
+      "gcc": "13.3.0-6ubuntu2~24.04.1",
+      "binutils": "2.42-4ubuntu2.10",
+      "perl": "5.38.2-3.2ubuntu0.7",
+      "make": "4.3-4.1build2",
+      "protobufCompiler": "3.21.12-8.2ubuntu0.4",
+      "clang18": "1:18.1.3-1ubuntu1"
+    },
+    "nativeFiles": {
+      "cc1": {
+        "path": "/usr/libexec/gcc/x86_64-linux-gnu/13/cc1",
+        "sha256": "5d1679131184e2de4435b426eb264bf13472fe026db8e5c6bc97445814e8e2f4"
+      },
+      "as": {
+        "path": "/usr/bin/as",
+        "sha256": "21aff249b692b5c31a44007491f922dcb49f41323e362c57d2ada3f52eddb7f0"
+      },
+      "ar": {
+        "path": "/usr/bin/ar",
+        "sha256": "6452af2eea333b8c65e1adb92964fc8f97863ab003fa13f9d12bff5345cd7dbe"
+      },
+      "collect2": {
+        "path": "/usr/libexec/gcc/x86_64-linux-gnu/13/collect2",
+        "sha256": "4d1f341ae5b763b513258ee2812422a45e063c30a2f1924a0cf63d3699f3a158"
+      },
+      "ld.lld": {
+        "path": "/tool-rustup/toolchains/1.94.1-x86_64-unknown-linux-gnu/lib/rustlib/x86_64-unknown-linux-gnu/bin/rust-lld",
+        "sha256": "c30db53247911b065bf8b279bbbcdf8f516702750233a6e6ef815c1826b7ee53"
+      }
+    },
+    "protocSha256": "95bb3996d5b48f94929ee510cfddb57fb543ae4d8d335909972cfb32347203fc",
+    "perlSupplementDebSha256": "8473881900e54a4b75f270e7a6d265fbbbb97ad535fede97ee801fa07886060f"
+  },
+  "nativePackages": [
+    {
+      "id": "cc@1.2.58",
+      "archiveSha256": "e1e928d4b69e3077709075a938a05ffbedfa53a84c8f766efbf8220bb1ff60e1",
+      "features": [
+        "parallel"
+      ]
+    },
+    {
+      "id": "find-msvc-tools@0.1.9",
+      "archiveSha256": "5baebc0774151f905a1a2cc41989300b1e6fbb29aff0ceffa1064fdd3088d582",
+      "features": []
+    },
+    {
+      "id": "jobserver@0.1.32",
+      "archiveSha256": "48d1dbcbbeb6a7fec7e059840aa538bd62aaccf972c7346c4d9d2059312853d0",
+      "features": []
+    },
+    {
+      "id": "shlex@1.3.0",
+      "archiveSha256": "0fda2ff0d084019ba4d7c6f371c95d8fd75ce3524c3cb8fb653a3023f6323e64",
+      "features": [
+        "default",
+        "std"
+      ]
+    },
+    {
+      "id": "libc@0.2.191",
+      "archiveSha256": "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a",
+      "features": [
+        "default",
+        "extra_traits",
+        "std"
+      ]
+    },
+    {
+      "id": "zstd-sys@2.1.2+zstd.1.5.7",
+      "archiveSha256": "481ada9c543b2323cbb7bbdbb5249177fbf0188ed959ed2c15e4b22421c84ed3",
+      "features": [
+        "std"
+      ]
+    },
+    {
+      "id": "zstd-safe@6.0.6",
+      "archiveSha256": "ee98ffd0b48ee95e6c5168188e44a54550b1564d9d530ee21d5f0eaed1069581",
+      "features": [
+        "std"
+      ]
+    },
+    {
+      "id": "zstd-safe@7.4.0",
+      "archiveSha256": "1c8ea04668f5de8d8d51051714ba560c9536519cadcdb8829bba4fe2ad159b03",
+      "features": [
+        "std"
+      ]
+    },
+    {
+      "id": "zstd@0.12.4",
+      "archiveSha256": "1a27595e173641171fc74a1232b7b1c7a7cb6e18222c11e9dfb9888fa424c53c",
+      "features": []
+    },
+    {
+      "id": "zstd@0.13.4",
+      "archiveSha256": "cdb02c3132d251ab1606e9fc913a7da6c6ed08cc263df15edf082e1dc497d157",
+      "features": []
+    }
+  ],
+  "expectedZstdInputs": {
+    "format": "[crate-relative path, SHA-256], sorted C in build-script directory order then assembly",
+    "sha256": "7182179f32a9b2b54c0052b31c1ca5a5e0d6b735551d19a8cd857799af46cf13",
+    "members": [
+      [
+        "zstd/lib/common/debug.c",
+        "7ab1ea104acf3243fc1cd4e6d2514046f1dfc1101c7c676145c8da080e8c24ca"
+      ],
+      [
+        "zstd/lib/common/entropy_common.c",
+        "7dfce29c6bc807645b1f0c373dad94bbb49603b175a84e72d1739bf9df65feb8"
+      ],
+      [
+        "zstd/lib/common/error_private.c",
+        "3f5873b2626ca1cdf554b7ec7b04ea0ef296fd0f6882d7fad42448b7e2dbb41c"
+      ],
+      [
+        "zstd/lib/common/fse_decompress.c",
+        "84eba7030a036b36363a5108e760428ce549f1a833bec6464dc755f6ed51a6fb"
+      ],
+      [
+        "zstd/lib/common/pool.c",
+        "9431e26cf7ca46ffb878f17df31198046664d592ae208dfbe3715e82b87af79d"
+      ],
+      [
+        "zstd/lib/common/threading.c",
+        "50448323b46a8e1bde042ee88ec44fcfc646f3d4aeba8a06be54d26a710ed78d"
+      ],
+      [
+        "zstd/lib/common/zstd_common.c",
+        "f49eb8023a90d3de925373bd9ee0d36ed46b26c529840b64220397446cd73795"
+      ],
+      [
+        "zstd/lib/compress/fse_compress.c",
+        "5070807a489757b87c1e1f50332b099e8ffe22971228218111eef64d3321ae82"
+      ],
+      [
+        "zstd/lib/compress/hist.c",
+        "1a613082642b9cabdeecd3b5929f7230cbb2f8344a28f5010f3aec12cb647ab8"
+      ],
+      [
+        "zstd/lib/compress/huf_compress.c",
+        "0be78471f5175e49bbacb898d8b107bb8f7e13adc84780e0625be5861f016086"
+      ],
+      [
+        "zstd/lib/compress/zstd_compress.c",
+        "10c315ae609d49b2fc431521aa95908086e69fd917991c5ed9a875af3d1208e8"
+      ],
+      [
+        "zstd/lib/compress/zstd_compress_literals.c",
+        "a8f25f1bd4c0d2d9dda3355d2103c9dfbd0b7056bfd373e29e923662bfea5596"
+      ],
+      [
+        "zstd/lib/compress/zstd_compress_sequences.c",
+        "3f4334c19ed770c4007bc12df4098026d4eb1a6fbebfbf36df58054e7babc3e9"
+      ],
+      [
+        "zstd/lib/compress/zstd_compress_superblock.c",
+        "dd62ed79ee1feec78b2e5bfc63417ccbdcda426f4220d112b0fcd8a9d0c7e667"
+      ],
+      [
+        "zstd/lib/compress/zstd_double_fast.c",
+        "9f6d003c2fe1208737bec685910324220424ba47d0323fa30d9d5f53c50e91da"
+      ],
+      [
+        "zstd/lib/compress/zstd_fast.c",
+        "8037320f321836652e73ab6cbf7b8f1f4c97cef38835ac6b4aaf0af716aa398d"
+      ],
+      [
+        "zstd/lib/compress/zstd_lazy.c",
+        "dd6ccf357165dc8cb574ea56a34ff1db57b7b31728b32103d0c6b72319fd45b1"
+      ],
+      [
+        "zstd/lib/compress/zstd_ldm.c",
+        "4a2bef3612ae4a9e15a78a55541a152091fa8ba160410db24d495bd6dd57249e"
+      ],
+      [
+        "zstd/lib/compress/zstd_opt.c",
+        "625936ee3fb02d789abb894c1fbc2918ee47582434094c963b630da13532c876"
+      ],
+      [
+        "zstd/lib/compress/zstd_preSplit.c",
+        "8d7da15de31318ebb7dfe2f2e2c79f05b0d0563dcb92d4525814d05a279d0d64"
+      ],
+      [
+        "zstd/lib/compress/zstdmt_compress.c",
+        "c83db699b4041bf4db89c5558db490dd295635f1eeefd60b643fbc862bbac7b5"
+      ],
+      [
+        "zstd/lib/decompress/huf_decompress.c",
+        "710a88d877d5dc5c83a4f839392996f337ec81cf38006c4a5be6042de5b54828"
+      ],
+      [
+        "zstd/lib/decompress/zstd_ddict.c",
+        "38bf812283d61f4cd1f6aea30f84b43317418257c4e6fc198b09b436bd484397"
+      ],
+      [
+        "zstd/lib/decompress/zstd_decompress.c",
+        "029580818b7e9cd38d9d07c63516b00ceaa943ffcfbd099fc5ccbe3628fa362f"
+      ],
+      [
+        "zstd/lib/decompress/zstd_decompress_block.c",
+        "9cb8bcb07aeb87e4717a9c8a86d20832dc525dde2c1b72efdaaab7c937f43b87"
+      ],
+      [
+        "zstd/lib/decompress/huf_decompress_amd64.S",
+        "7fe53316261517a8f877b793f3bfba8305a3f9ff05c5947f1d709aaff346f1dc"
+      ]
+    ]
+  },
+  "stillMissing": [
+    "final project-owned launcher/observer/verifier bytes and complete dependency/tool mount pins",
+    "two matching source-only captures of the modified candidate",
+    "independent acceptance of that candidate construction digest",
+    "actual producer ELF/receipt and separate caller qualification"
+  ]
+}

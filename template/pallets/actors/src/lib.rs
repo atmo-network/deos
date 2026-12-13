@@ -80,12 +80,13 @@ pub mod adapters;
 pub use adapters::{
   AddressEventIngress, AdmissionCertificateAuthority, AdmissionCertificateAuthorityProvider,
   AssetOps, BalanceTransitionIngress, BehaviorControlWeightContext,
-  BehaviorServiceInspectionWeightContext, CanonicalObservationState, DexOps, DexSwapOutcome,
-  ExecutionContext, FinancialWaitBackingProvider, FundingAuthority, IngressFailure, LiquidityOps,
-  ObservationProvider, PipelineControlWeightProvider, RetryClass, ScalarObservationState,
-  SovereignAccountDeriver, StakingOps, StepControlExecution, StepControlOutcome, StepControlPhase,
-  StepControlPlacement, StepControlWeightContext, StepControlWeightProvider,
-  SystemActorContractValidator, TaskEffectExecution, TaskEffectWeightProvider, TaskFailure,
+  BehaviorServiceInspectionWeightContext, CanonicalObservationState, DeclarativeLifecycleGate,
+  DexOps, DexSwapOutcome, ExecutionContext, FinancialWaitBackingProvider, FundingAuthority,
+  IngressFailure, LiquidityOps, ObservationProvider, PipelineControlWeightProvider, RetryClass,
+  ScalarObservationState, SovereignAccountDeriver, StakingOps, StepControlExecution,
+  StepControlOutcome, StepControlPhase, StepControlPlacement, StepControlWeightContext,
+  StepControlWeightProvider, SystemActorContractValidator, TaskEffectExecution,
+  TaskEffectWeightProvider, TaskFailure,
 };
 pub use types::{
   ActorStepResourceReservation, AddressEvent, BlockResourceBudget, BlockResourceDomain,
@@ -642,8 +643,8 @@ pub mod pallet {
     contract_steps_bound_is_valid,
   };
   use crate::adapters::{
-    FinancialWaitBackingProvider as _, RetryClass, SovereignAccountDeriver as _,
-    SovereignAccountPolicy, SystemActorContractValidator as _,
+    DeclarativeLifecycleGate as _, FinancialWaitBackingProvider as _, RetryClass,
+    SovereignAccountDeriver as _, SovereignAccountPolicy, SystemActorContractValidator as _,
   };
   use crate::scheduler::{CyclePass, ServiceCutoff};
   use alloc::vec::Vec;
@@ -816,6 +817,9 @@ pub mod pallet {
     type FeeCollector: FeeCollector<Self::AccountId, Self::AssetId, Self::Balance>;
     /// Installation-paid backing for a User's one potentially unpaid AtTime occurrence.
     type FinancialWaitBacking: crate::FinancialWaitBackingProvider<Self::AccountId, Self::Balance>;
+    /// Host capability gate for the opt-in declarative Actor lifecycle profile. `()` refuses, so the
+    /// profile stays unreachable until a host explicitly qualifies its complete envelope.
+    type DeclarativeLifecycleGate: crate::DeclarativeLifecycleGate;
     #[pallet::constant]
     type MaxConsecutiveFailures: Get<u32>;
     #[pallet::constant]
@@ -1269,6 +1273,9 @@ pub mod pallet {
 
   pub type ActorIdentityOf<T> =
     ActorIdentity<<T as frame_system::Config>::AccountId, BlockNumberFor<T>>;
+
+  pub type DeclarativeLifecycleStateOf<T> =
+    DeclarativeLifecycleState<<T as Config>::Balance, BlockNumberFor<T>>;
 
   pub type ActorStateHoldBreakdownOf<T> = ActorStateHoldBreakdown<<T as Config>::Balance>;
   pub type ActorStateHoldRecordOf<T> =
@@ -5032,7 +5039,13 @@ pub mod pallet {
       if node.last_considered == now {
         return Ok(ServiceRoundEncounter::Closed);
       }
-      if node.eligible_from > now {
+      // An existing slot converted outside Service is still due for consideration in
+      // this round. Only its new cleanup work is deferred; closing the round here would
+      // skip the unvisited suffix. Fresh appends already stopped at last_considered.
+      if node.eligible_from > now
+        && !(node.kind.is_cleanup_only()
+          && now.checked_add(&One::one()) == Some(node.eligible_from))
+      {
         return Err(ServiceRoundError::FutureMemberUnmarked);
       }
       match process.last_attempted {
@@ -9520,6 +9533,117 @@ pub mod pallet {
       Some(ActorStepResourceEnvelope { control, effect })
     }
 
+    /// Cleanup has no Trigger to classify. Authenticate its reason before selecting the
+    /// ordinary terminal Control path, preserving the same machine Freeze as live Service.
+    pub(crate) fn classify_declarative_cleanup(
+      actor: ActorRef,
+    ) -> Result<
+      (
+        DeclarativeTerminalReason,
+        ActorClassification<BlockNumberFor<T>>,
+      ),
+      ActorClassificationError,
+    > {
+      if !T::DeclarativeLifecycleGate::enabled() {
+        return Err(ActorClassificationError::ActorInvariant);
+      }
+      let intent = ActorDeclarativeLifecycles::<T>::get(actor.actor_id)
+        .and_then(|state| state.closing_intent)
+        .ok_or(ActorClassificationError::ActorInvariant)?;
+      let node = ServiceNodes::<T>::get(actor.actor_id)
+        .filter(|node| node.generation == actor.generation && node.kind.is_cleanup_only())
+        .ok_or(ActorClassificationError::ActorInvariant)?;
+      let execution_phase = if GlobalCircuitBreaker::<T>::get() {
+        ActorExecutionPhase::GlobalCircuitBreaker
+      } else if node.eligible_from > frame_system::Pallet::<T>::block_number() {
+        ActorExecutionPhase::WaitingBlock(node.eligible_from)
+      } else {
+        ActorExecutionPhase::Ready
+      };
+      Ok((
+        intent,
+        ActorClassification {
+          terminal_reason: Some(intent.close_reason()),
+          execution_phase,
+        },
+      ))
+    }
+
+    /// This pre-Step boundary owns automatic sampling only immediately before Opening.
+    /// A continuation or retry is not a Cycle exit. Independent terminals still apply.
+    fn declarative_service_boundary(
+      actor_id: ActorId,
+      instance: &ActiveActorViewOf<T>,
+      classification: ActorClassification<BlockNumberFor<T>>,
+      opening_cycle_affordable: bool,
+    ) -> Result<Option<DeclarativeServiceBoundary>, ServiceRoundError> {
+      if !T::DeclarativeLifecycleGate::enabled() {
+        return Ok(None);
+      }
+      let Some(mut state) = ActorDeclarativeLifecycles::<T>::get(actor_id) else {
+        return Ok(None);
+      };
+      if state.closing_intent.is_some() {
+        return Err(ServiceRoundError::ProcessResidenceMismatch);
+      }
+      let terminal_reason = classification.terminal_reason;
+      let opening = terminal_reason.is_none()
+        && instance.cycle_state == CycleState::Idle
+        && instance.pending_signal
+        && classification.execution_phase == ActorExecutionPhase::Ready;
+      let admit = DeclarativeServiceBoundary::Admit {
+        cycle_limit_nonce: state
+          .cycle_limit_nonce
+          .filter(|target| instance.cycle_nonce.checked_add(1) == Some(*target)),
+        sample_funding: state.policy.funding_threshold.is_some(),
+      };
+      if !opening && terminal_reason.is_none() {
+        return Ok(Some(admit));
+      }
+      let threshold_crossed = if opening && state.policy.funding_threshold.is_some() {
+        let balance = T::AssetOps::balance(&instance.sovereign_account, T::FeeNativeAssetId::get());
+        let crossed = state
+          .sample_funding_threshold_inter_cycle(balance, T::MinUserBalance::get())
+          .map_err(|_| ServiceRoundError::ProcessResidenceMismatch)?;
+        ActorDeclarativeLifecycles::<T>::insert(actor_id, state);
+        crossed
+      } else {
+        false
+      };
+      let window_expired = terminal_reason == Some(CloseReason::WindowExpired);
+      let independent_safety =
+        terminal_reason.filter(|reason| *reason != CloseReason::WindowExpired);
+      let decision = reduce_declarative_boundary(DeclarativeBoundaryInput {
+        existing_closing: None,
+        window_expired,
+        owner_close_requested: false,
+        independent_safety_terminal: independent_safety,
+        cycle_limit_reached: opening
+          && state
+            .cycle_limit_nonce
+            .is_some_and(|target| instance.cycle_nonce >= target),
+        funding_threshold_crossed: threshold_crossed,
+        opening_cycle_affordable,
+      });
+      Ok(Some(match decision {
+        DeclarativeBoundaryDecision::EnterClosing(reason) => {
+          DeclarativeServiceBoundary::Commit(reason)
+        }
+        // Declarative pre-Opening park stays unadmitted: the canonical Park residence is serviced
+        // only through dependency-owned timed reviews, which the profile does not own. The stock
+        // chain therefore keeps its own `CycleAdmissionInsufficient` fallback.
+        DeclarativeBoundaryDecision::ParkPreOpening | DeclarativeBoundaryDecision::AdmitOpening => {
+          admit
+        }
+      }))
+    }
+
+    fn closing_intent_control() -> Result<Weight, ServiceRoundError> {
+      T::DeclarativeLifecycleGate::closing_intent_control()
+        .filter(|weight| weight.ref_time() > 0 && weight.proof_size() > 0)
+        .ok_or(ServiceRoundError::ResourceUnavailable)
+    }
+
     pub(crate) fn service_canonical_round_head_inner(
       meter: &mut WeightMeter,
       now: BlockNumberFor<T>,
@@ -9788,12 +9912,19 @@ pub mod pallet {
                   UnpaidActorService::AtTimeTrigger { due_tick } => Some(due_tick),
                   _ => None,
                 });
-            let classification = Self::classify_actor_loaded_with_unpaid_trigger(
-              &instance,
-              state.run_state.as_ref(),
-              unpaid_trigger_due,
-            )
-            .map_err(|_| ServiceRoundError::ProcessResidenceMismatch)?;
+            let (committed, classification) = if service_kind.is_cleanup_only() {
+              let (intent, classification) = Self::classify_declarative_cleanup(actor)
+                .map_err(|_| ServiceRoundError::ProcessResidenceMismatch)?;
+              (Some(intent), classification)
+            } else {
+              let classification = Self::classify_actor_loaded_with_unpaid_trigger(
+                &instance,
+                state.run_state.as_ref(),
+                unpaid_trigger_due,
+              )
+              .map_err(|_| ServiceRoundError::ProcessResidenceMismatch)?;
+              (None, classification)
+            };
             if classification.execution_phase
               == crate::types::ActorExecutionPhase::GlobalCircuitBreaker
             {
@@ -9809,7 +9940,7 @@ pub mod pallet {
             // Service would only advance the ring cursor and leave the Actor active past its
             // window. Close through the same atomic owner used by authored entry points.
             let terminal_reason = classification.terminal_reason;
-            let execution_deferred = terminal_reason.is_none()
+            let execution_deferred = (terminal_reason.is_none() || committed.is_some())
               && classification.execution_phase != crate::types::ActorExecutionPhase::Ready;
             // A latched User Idle opening must own the same admission-time insolvency decision as
             // the legacy admission path: when the sovereign balance cannot cover the ledger floor
@@ -9879,25 +10010,82 @@ pub mod pallet {
                   .map_err(|_| ServiceRoundError::ProcessResidenceMismatch)
               })
               .transpose()?;
-            let close_reason = terminal_reason
-              .or_else(|| {
-                (financial_decision == Some(FinancialWaitDecision::GraceExpired))
-                  .then_some(CloseReason::FundingGraceExpired)
-              })
-              .or_else(|| {
-                (instance.on_unfunded == OnUnfunded::Close && admission_insufficient)
-                  .then_some(CloseReason::CycleAdmissionInsufficient)
-              })
-              .or_else(|| {
-                (instance.on_unfunded == OnUnfunded::Close && retry_action_insufficient)
-                  .then_some(CloseReason::CycleAdmissionInsufficient)
-              });
+            // The opt-in declarative profile owns its own terminal precedence at this admitted
+            // boundary and, once committed, admits nothing but final Close.
+            let declarative_boundary = match committed {
+              Some(intent) => Some(DeclarativeServiceBoundary::Committed(intent)),
+              None => Self::declarative_service_boundary(
+                actor.actor_id,
+                &instance,
+                classification,
+                !admission_insufficient,
+              )?,
+            };
+            let close_reason = match declarative_boundary {
+              Some(DeclarativeServiceBoundary::Committed(_)) if execution_deferred => None,
+              Some(
+                DeclarativeServiceBoundary::Commit(reason)
+                | DeclarativeServiceBoundary::Committed(reason),
+              ) => Some(reason.close_reason()),
+              _ => terminal_reason
+                .or_else(|| {
+                  (financial_decision == Some(FinancialWaitDecision::GraceExpired))
+                    .then_some(CloseReason::FundingGraceExpired)
+                })
+                .or_else(|| {
+                  (instance.on_unfunded == OnUnfunded::Close && admission_insufficient)
+                    .then_some(CloseReason::CycleAdmissionInsufficient)
+                })
+                .or_else(|| {
+                  (instance.on_unfunded == OnUnfunded::Close && retry_action_insufficient)
+                    .then_some(CloseReason::CycleAdmissionInsufficient)
+                }),
+            };
             let idle_no_work = state.hot.cycle_state == CycleState::Idle
               && !state.hot.pending_signal
               && state.run_state.is_none();
+            let attempting = close_reason.is_none() && !execution_deferred && !idle_no_work;
+            let (cycle_limit_nonce, sample_funding) = match declarative_boundary {
+              Some(DeclarativeServiceBoundary::Admit {
+                cycle_limit_nonce,
+                sample_funding,
+              }) if attempting => (cycle_limit_nonce, sample_funding),
+              _ => (None, false),
+            };
+            let failure_intent_admitted = attempting
+              && declarative_boundary.is_some()
+              && loaded_step
+                .as_ref()
+                .is_some_and(|loaded| Self::step_failure_may_close(&state, &loaded.step));
+            let sample_control = if sample_funding {
+              T::DeclarativeLifecycleGate::settlement_sample_control()
+                .filter(|weight| weight.ref_time() > 0 && weight.proof_size() > 0)
+                .ok_or(ServiceRoundError::ResourceUnavailable)?
+            } else {
+              Weight::zero()
+            };
+            // All terminal causes share one publication. A non-crossing sample pays no intent.
+            let intent_control =
+              if sample_funding || cycle_limit_nonce.is_some() || failure_intent_admitted {
+                Self::closing_intent_control()?
+              } else {
+                Weight::zero()
+              };
+            let boundary_control = sample_control
+              .checked_add(&intent_control)
+              .ok_or(ServiceRoundError::ResourceUnavailable)?;
+            let turn = crate::scheduler::AdmittedServiceTurn {
+              kind: service_kind,
+              cycle_limit_nonce,
+              failure_intent_admitted,
+              sample_funding,
+            };
             if let Some(reason) = close_reason {
-              let close_envelope = Self::close_control_weight_for_contract(&state.contract)
-                .ok_or(ServiceRoundError::ResourceUnavailable)?;
+              let close_envelope = match declarative_boundary {
+                Some(DeclarativeServiceBoundary::Commit(_)) => Self::closing_intent_control()?,
+                _ => Self::close_control_weight_for_contract(&state.contract)
+                  .ok_or(ServiceRoundError::ResourceUnavailable)?,
+              };
               let mut reservation =
                 if let Some((resource_state, limits)) = resource_authority.as_mut() {
                   Some(
@@ -9916,24 +10104,35 @@ pub mod pallet {
                 } else {
                   None
                 };
-              if !can_consume(
-                inspection_envelope.saturating_add(close_envelope),
-                Weight::zero(),
-              ) {
+              let complete = inspection_envelope
+                .checked_add(&close_envelope)
+                .ok_or(ServiceRoundError::ResourceUnavailable)?;
+              if !can_consume(complete, Weight::zero()) {
                 return Err(ServiceRoundError::InsufficientWeight);
               }
               incurred = Some(ActorStepResourceEnvelope {
                 control: close_envelope,
                 effect: Weight::zero(),
               });
-              // The service view repeats only the current Step; full authored authority belongs
-              // to destruction and is loaded only after its complete Control admission.
-              let LoadedActorStateOf::Active(full) = Self::load_actor_state(actor.actor_id) else {
-                return Err(ServiceRoundError::ProcessResidenceMismatch);
-              };
-              let run = full.run_state.clone();
-              Self::remove_actor_publication_and_finalize(actor, full, run.as_ref(), reason)
-                .map_err(|_| ServiceRoundError::ProcessResidenceMismatch)?;
+              encounter =
+                if let Some(DeclarativeServiceBoundary::Commit(intent)) = declarative_boundary {
+                  Self::enter_declarative_closing(actor.actor_id, intent)
+                    .map_err(|_| ServiceRoundError::ProcessResidenceMismatch)?;
+                  // Retain links but consume the round slot without recording a Step. Otherwise
+                  // the next scan (including same-block Drain) can immediately destroy this head.
+                  Self::advance_idle_service_head(actor, now)?;
+                  ServiceRoundEncounter::DeclarativeClosingCommitted(actor)
+                } else {
+                  // Only destruction needs the full authored body after Control admission.
+                  let LoadedActorStateOf::Active(full) = Self::load_actor_state(actor.actor_id)
+                  else {
+                    return Err(ServiceRoundError::ProcessResidenceMismatch);
+                  };
+                  let run = full.run_state.clone();
+                  Self::remove_actor_publication_and_finalize(actor, full, run.as_ref(), reason)
+                    .map_err(|_| ServiceRoundError::ProcessResidenceMismatch)?;
+                  ServiceRoundEncounter::TerminallyClosed(reason)
+                };
               if let (Some((resource_state, _)), Some(reservation)) =
                 (resource_authority.as_mut(), reservation.as_mut())
               {
@@ -9949,7 +10148,6 @@ pub mod pallet {
                   .map_err(|_| ServiceRoundError::ResourceUnavailable)?;
               }
               execution_weight = close_envelope;
-              encounter = ServiceRoundEncounter::TerminallyClosed(reason);
             } else if financial.is_none()
               && instance.on_unfunded == OnUnfunded::AwaitFunding
               && admission_insufficient
@@ -10173,6 +10371,7 @@ pub mod pallet {
                   ),
                 )
                 .checked_add(&refusal_control)
+                .and_then(|control| control.checked_add(&boundary_control))
                 .ok_or(ServiceRoundError::ResourceUnavailable)?;
               #[cfg(all(feature = "runtime-benchmarks", feature = "std"))]
               let observation_head = crate::benchmark_observation::enter(
@@ -10192,10 +10391,10 @@ pub mod pallet {
                   required_effect: [resources.effect.ref_time(), resources.effect.proof_size()],
                 },
               );
-              if !can_consume(
-                inspection_envelope.saturating_add(effectful_control),
-                resources.effect,
-              ) {
+              let complete_control = inspection_envelope
+                .checked_add(&effectful_control)
+                .ok_or(ServiceRoundError::ResourceUnavailable)?;
+              if !can_consume(complete_control, resources.effect) {
                 return Err(ServiceRoundError::InsufficientWeight);
               }
               #[cfg(all(feature = "runtime-benchmarks", feature = "std"))]
@@ -10297,7 +10496,7 @@ pub mod pallet {
               drop(observation_preflight);
               let mut evidence = match Self::execute_effectful_step_on_service_with_deadline(
                 actor,
-                service_kind,
+                turn,
                 state,
                 plan,
                 &admission,
@@ -10391,6 +10590,8 @@ pub mod pallet {
                   .actual_control_weight
                   .saturating_add(suffix)
                   .saturating_add(refusal_control)
+                  .checked_add(&evidence.boundary_control(sample_control, boundary_control))
+                  .ok_or(ServiceRoundError::ResourceUnavailable)?
               };
               if evidence.attempt.is_none() {
                 encounter = ServiceRoundEncounter::NoWork(actor);
@@ -10424,11 +10625,12 @@ pub mod pallet {
               let zero_step_envelope = zero_step_base
                 .saturating_add(terminal_control)
                 .checked_add(&refusal_control)
+                .and_then(|control| control.checked_add(&boundary_control))
                 .ok_or(ServiceRoundError::ResourceUnavailable)?;
-              if !can_consume(
-                inspection_envelope.saturating_add(zero_step_envelope),
-                Weight::zero(),
-              ) {
+              let complete_control = inspection_envelope
+                .checked_add(&zero_step_envelope)
+                .ok_or(ServiceRoundError::ResourceUnavailable)?;
+              if !can_consume(complete_control, Weight::zero()) {
                 return Err(ServiceRoundError::InsufficientWeight);
               }
               let mut reservation =
@@ -10454,57 +10656,52 @@ pub mod pallet {
                 effect: Weight::zero(),
               });
               let refusal_source = refusal_completion.map(|_| state.clone());
-              let evidence = match Self::execute_zero_step_on_service(
-                actor,
-                service_kind,
-                state,
-                &admission,
-                now,
-              ) {
-                Ok(evidence) => Ok(evidence),
-                Err(cause) => {
-                  if let Some(source) = refusal_source.as_ref().filter(|_| {
-                    matches!(
-                      cause,
-                      crate::scheduler::AttemptTransactionError::FeeCollection
-                    )
-                  }) {
-                    Self::complete_refused_service_turn(actor, source, &admission, process, now)?;
-                    if let (Some((resource_state, _)), Some(reservation)) =
-                      (resource_authority.as_mut(), reservation.as_mut())
-                    {
-                      resource_state
-                        .settle(
-                          reservation,
-                          if control_owned_by_caller {
-                            Weight::zero()
-                          } else {
-                            zero_step_envelope
-                          },
-                        )
-                        .map_err(|_| ServiceRoundError::ResourceUnavailable)?;
+              let evidence =
+                match Self::execute_zero_step_on_service(actor, turn, state, &admission, now) {
+                  Ok(evidence) => Ok(evidence),
+                  Err(cause) => {
+                    if let Some(source) = refusal_source.as_ref().filter(|_| {
+                      matches!(
+                        cause,
+                        crate::scheduler::AttemptTransactionError::FeeCollection
+                      )
+                    }) {
+                      Self::complete_refused_service_turn(actor, source, &admission, process, now)?;
+                      if let (Some((resource_state, _)), Some(reservation)) =
+                        (resource_authority.as_mut(), reservation.as_mut())
+                      {
+                        resource_state
+                          .settle(
+                            reservation,
+                            if control_owned_by_caller {
+                              Weight::zero()
+                            } else {
+                              zero_step_envelope
+                            },
+                          )
+                          .map_err(|_| ServiceRoundError::ResourceUnavailable)?;
+                      }
+                      return Ok((
+                        ServiceRoundEncounter::ConsumedRefusal(actor),
+                        zero_step_envelope,
+                        None,
+                      ));
                     }
-                    return Ok((
-                      ServiceRoundEncounter::ConsumedRefusal(actor),
-                      zero_step_envelope,
-                      None,
-                    ));
+                    Self::finalize_service_namespace_rollback(actor, cause, terminal_control).map(
+                      |attempt| crate::scheduler::StepCommitEvidence {
+                        actual_control_weight: zero_step_control,
+                        actual_effect_weight: Weight::zero(),
+                        attempt: Some(attempt),
+                      },
+                    )
                   }
-                  Self::finalize_service_namespace_rollback(actor, cause, terminal_control).map(
-                    |attempt| crate::scheduler::StepCommitEvidence {
-                      actual_control_weight: zero_step_control,
-                      actual_effect_weight: Weight::zero(),
-                      attempt: Some(attempt),
-                    },
-                  )
                 }
-              }
-              .map_err(|cause| match cause {
-                crate::scheduler::AttemptTransactionError::FeeCollection => {
-                  ServiceRoundError::FeeCollection
-                }
-                _ => ServiceRoundError::ProcessResidenceMismatch,
-              })?;
+                .map_err(|cause| match cause {
+                  crate::scheduler::AttemptTransactionError::FeeCollection => {
+                    ServiceRoundError::FeeCollection
+                  }
+                  _ => ServiceRoundError::ProcessResidenceMismatch,
+                })?;
               let actual_control = if evidence
                 .attempt
                 .as_ref()
@@ -10516,6 +10713,8 @@ pub mod pallet {
                   .actual_control_weight
                   .saturating_add(zero_step_suffix)
                   .saturating_add(refusal_control)
+                  .checked_add(&evidence.boundary_control(sample_control, boundary_control))
+                  .ok_or(ServiceRoundError::ResourceUnavailable)?
               };
               attempt = evidence.attempt;
               if let (Some((resource_state, _)), Some(reservation)) =
@@ -12438,6 +12637,16 @@ pub mod pallet {
   #[pallet::getter(fn configured_active_actor_limit)]
   pub type ActiveActorLimit<T: Config> = StorageValue<_, u32, ValueQuery>;
 
+  /// Opt-in declarative lifecycle sidecar for one Mutable User Actor.
+  ///
+  /// Absent for every non-declarative User, every System Actor, and every Immutable Actor, so the
+  /// common no-policy path pays no companion read. A present entry requires the host gate and an
+  /// exact Mutable User owner; `do_try_state` refuses every other shape.
+  #[pallet::storage]
+  #[pallet::getter(fn actor_declarative_lifecycle)]
+  pub type ActorDeclarativeLifecycles<T: Config> =
+    StorageMap<_, Blake2_128Concat, ActorId, DeclarativeLifecycleStateOf<T>, OptionQuery>;
+
   /// New User identities fail closed unless the host explicitly admits them.
   #[pallet::storage]
   #[pallet::getter(fn user_creation_enabled)]
@@ -13420,6 +13629,10 @@ pub mod pallet {
     PrepassDuplicateOrStale,
     ResourceProtocolFailed,
     PrepassContextIncomplete,
+    /// The host has not admitted the opt-in declarative lifecycle profile.
+    DeclarativeLifecycleUnavailable,
+    /// Declarative lifecycle state disagrees with its owner, generation or fee reservation.
+    DeclarativeLifecycleInvariant,
   }
 
   impl<T: Config> Pallet<T> {}
@@ -13502,7 +13715,7 @@ pub mod pallet {
         return Ok(());
       }
       let now = frame_system::Pallet::<T>::block_number();
-      Self::ensure_control_mutation_allowed(&snapshot, now)?;
+      Self::ensure_control_mutation_allowed(actor_id, &snapshot, now)?;
       Self::with_control_transaction(|| {
         let Some(ActorSemanticState::Active(record)) = ActorSemanticStates::<T>::get(actor_id)
         else {
@@ -13572,7 +13785,7 @@ pub mod pallet {
         return Ok(());
       }
       let now = frame_system::Pallet::<T>::block_number();
-      Self::ensure_control_mutation_allowed(&snapshot, now)?;
+      Self::ensure_control_mutation_allowed(actor_id, &snapshot, now)?;
       Self::with_control_transaction(|| {
         let Some(ActorSemanticState::Active(record)) = ActorSemanticStates::<T>::get(actor_id)
         else {
@@ -13718,13 +13931,21 @@ pub mod pallet {
     }
 
     #[pallet::call_index(9)]
-    #[pallet::weight(T::WeightInfo::update_contract().saturating_add(Pallet::<T>::close_dispatch_weight_upper()))]
+    #[pallet::weight(Pallet::<T>::cancellation_dispatch_weight(T::WeightInfo::update_contract(), Pallet::<T>::close_dispatch_weight_upper()).unwrap_or(Weight::MAX))]
     pub fn update_contract(
       origin: OriginFor<T>,
       actor_id: ActorId,
       mut contract: ActorContractOf<T>,
     ) -> DispatchResult {
       Self::ensure_machine_unfrozen()?;
+      ensure!(
+        Self::cancellation_dispatch_weight(
+          T::WeightInfo::update_contract(),
+          Self::close_dispatch_weight_upper()
+        )
+        .is_some(),
+        Error::<T>::DeclarativeLifecycleUnavailable
+      );
       Self::canonicalize_preconditions(&mut contract.steps)?;
       Self::validate_trigger(&contract.trigger, contract.cooldown_blocks)?;
       if let Some(ref window) = contract.window {
@@ -13761,7 +13982,7 @@ pub mod pallet {
         || current_contract.window != contract.window;
       let steps_changed = current_contract.steps != contract.steps;
       let now = frame_system::Pallet::<T>::block_number();
-      Self::ensure_control_mutation_allowed(&snapshot, now)?;
+      Self::ensure_control_mutation_allowed(actor_id, &snapshot, now)?;
       Self::validate_contract_steps_shape(snapshot.actor_class.actor_type(), &contract.steps)?;
       Self::validate_parked_balance_activation(&contract)?;
       if snapshot.actor_class.actor_type() == ActorType::System {
@@ -13780,13 +14001,36 @@ pub mod pallet {
           Error::<T>::MintNotAllowedForUserActor
         );
       }
-      if let Some(target_nonce) = contract.auto_close_at_cycle_nonce {
-        Self::ensure_auto_close_target(snapshot.cycle_nonce, target_nonce)?;
+      // Reject incompatible successors before installation payments or Run cancellation.
+      let declarative = T::DeclarativeLifecycleGate::enabled()
+        && snapshot.actor_class.actor_type() == ActorType::User
+        && Self::ensure_declarative_replacement_allowed(actor_id)?.is_some();
+      if declarative {
+        ensure!(
+          DeclarativeLifecyclePolicy::<T::Balance>::accepts_contract(
+            contract.on_unfunded,
+            contract.close_when.is_some(),
+            contract.parked_balance_activation.is_some()
+          ),
+          Error::<T>::DeclarativeLifecycleInvariant
+        );
+      }
+      // Cancellation terminates the loaded Run, not the last completed identity nonce.
+      // Only a declarative cancellation can substitute Closing for installation here.
+      let validate_successor = || -> DispatchResult {
+        if let Some(target) = contract.auto_close_at_cycle_nonce {
+          let terminated = continuation
+            .as_ref()
+            .map_or(snapshot.cycle_nonce, |run| run.cycle_nonce);
+          Self::ensure_auto_close_target(terminated, target)?;
+        }
+        Ok(())
+      };
+      let may_substitute = declarative && continuation.is_some();
+      if !may_substitute {
+        validate_successor()?;
       }
       Self::build_admission_certificate(&contract).ok_or(Error::<T>::AdmissionBoundOverflow)?;
-      // Every non-no-op Contract update rotates semantic and admission authority, so an open run
-      // cannot remain bound to the replaced Contract even when only completion policy changes.
-      let cancellation_reason = Some(CancellationReason::ContractReplaced);
       let schedule_anchor = Self::schedule_anchor_at(contract.window, now);
       let temporal_anchor_tick =
         Self::temporal_anchor_tick(&contract.trigger).map_err(Self::placement_error)?;
@@ -13816,21 +14060,34 @@ pub mod pallet {
             &contract,
           )?;
         }
-        if let Some(reason) = cancellation_reason {
-          if let Some(state) = stored_cancellation_state {
-            let admission =
-              Self::load_control_admission(actor_id).ok_or(Error::<T>::ActorRunInvariant)?;
-            let identity = state.identity.clone();
-            Self::cancel_run_internal_loaded(
-              actor_id,
-              &identity,
-              reason,
-              None,
-              crate::execution::LoadedCancellationContext::RetainedFrame { admission, state },
-            )?;
-          } else {
-            Self::cancel_run_internal(actor_id, reason, None)?;
-          }
+        let reason = CancellationReason::ContractReplaced;
+        let cancelled = if let Some(state) = stored_cancellation_state {
+          let admission =
+            Self::load_control_admission(actor_id).ok_or(Error::<T>::ActorRunInvariant)?;
+          let identity = state.identity.clone();
+          Self::cancel_run_internal_loaded(
+            actor_id,
+            &identity,
+            reason,
+            None,
+            crate::execution::LoadedCancellationContext::RetainedFrame { admission, state },
+          )?
+        } else {
+          Self::cancel_run_internal(actor_id, reason, None)?
+        };
+        // A terminal summary owns the original generation. Do not rotate its authority,
+        // re-arm the proposed Trigger or announce a Contract that was never installed.
+        if declarative
+          && cancelled
+          && ActorDeclarativeLifecycles::<T>::get(actor_id)
+            .ok_or(Error::<T>::DeclarativeLifecycleInvariant)?
+            .closing_intent
+            .is_some()
+        {
+          return Self::record_control_mutation_with_authority(actor_id, now);
+        }
+        if may_substitute {
+          validate_successor()?;
         }
         let legacy_authority = ActorControlLocators::<T>::contains_key(actor_id)
           || ActorUnsignaledControlCells::<T>::contains_key(actor_id);
@@ -14000,8 +14257,14 @@ pub mod pallet {
     }
 
     #[pallet::call_index(18)]
-    #[pallet::weight(T::WeightInfo::deactivate_actor())]
+    #[pallet::weight(Pallet::<T>::cancellation_dispatch_weight(T::WeightInfo::deactivate_actor(), Weight::zero()).unwrap_or(Weight::MAX))]
     pub fn deactivate_actor(origin: OriginFor<T>, actor_id: ActorId) -> DispatchResult {
+      // Deactivation may publish intent, but never executes the final destructor.
+      ensure!(
+        Self::cancellation_dispatch_weight(T::WeightInfo::deactivate_actor(), Weight::zero())
+          .is_some(),
+        Error::<T>::DeclarativeLifecycleUnavailable
+      );
       let instance = match Self::load_actor_state_for_frame_control(actor_id) {
         LoadedActorStateOf::Active(state) => {
           Self::derive_active_actor_view(state.identity, state.hot, state.contract)
@@ -14016,13 +14279,25 @@ pub mod pallet {
         instance.mutability == Mutability::Mutable,
         Error::<T>::ImmutableActor
       );
-      Self::ensure_control_mutation_allowed(&instance, frame_system::Pallet::<T>::block_number())?;
+      Self::ensure_control_mutation_allowed(
+        actor_id,
+        &instance,
+        frame_system::Pallet::<T>::block_number(),
+      )?;
       Self::do_deactivate_actor(actor_id, instance)
     }
 
     #[pallet::call_index(19)]
-    #[pallet::weight(T::WeightInfo::run_cancel().saturating_add(Pallet::<T>::close_dispatch_weight_upper()))]
+    #[pallet::weight(Pallet::<T>::cancellation_dispatch_weight(T::WeightInfo::run_cancel(), Pallet::<T>::close_dispatch_weight_upper()).unwrap_or(Weight::MAX))]
     pub fn cancel_run(origin: OriginFor<T>, actor_id: ActorId) -> DispatchResult {
+      ensure!(
+        Self::cancellation_dispatch_weight(
+          T::WeightInfo::run_cancel(),
+          Self::close_dispatch_weight_upper()
+        )
+        .is_some(),
+        Error::<T>::DeclarativeLifecycleUnavailable
+      );
       let state = Self::active_actor_state_for_frame_control(actor_id)?;
       let run_state = state.run_state;
       let instance = Self::derive_active_actor_view(state.identity, state.hot, state.contract);
@@ -14043,7 +14318,13 @@ pub mod pallet {
         Error::<T>::ActorRunNotFound
       );
       let now = frame_system::Pallet::<T>::block_number();
-      Self::ensure_control_mutation_allowed(&instance, now)?;
+      Self::ensure_control_mutation_allowed(actor_id, &instance, now)?;
+      // Do not turn an unsettled fee obligation into a placement error or erase it with the Run.
+      if T::DeclarativeLifecycleGate::enabled()
+        && instance.actor_class.actor_type() == ActorType::User
+      {
+        Self::ensure_declarative_replacement_allowed(actor_id)?;
+      }
       Self::with_control_transaction(|| {
         ensure!(
           Self::cancel_run_internal(actor_id, CancellationReason::Explicit, None)?,
@@ -14127,6 +14408,16 @@ pub mod pallet {
         ActorTask::Unstake { .. } => T::WeightInfo::task_unstake(),
         ActorTask::StopCycle => T::WeightInfo::task_stop_cycle(),
       }
+    }
+
+    fn cancellation_dispatch_weight(control: Weight, cleanup: Weight) -> Option<Weight> {
+      let base = control.saturating_add(cleanup);
+      if !T::DeclarativeLifecycleGate::enabled() {
+        return Some(base);
+      }
+      let additional = T::DeclarativeLifecycleGate::cancel_run_additional_weight()
+        .filter(|weight| weight.ref_time() > 0 && weight.proof_size() > 0)?;
+      base.checked_add(&additional)
     }
 
     /// Conservative FRAME dispatch weight for explicit or lifecycle-touch pure cleanup.
@@ -14483,6 +14774,7 @@ pub mod pallet {
         breakdown.contract_body,
         breakdown.detector,
         breakdown.run,
+        breakdown.declarative_lifecycle,
       ]
       .into_iter()
       .try_fold(T::Balance::zero(), |total, component| {
@@ -14506,6 +14798,7 @@ pub mod pallet {
           contract_body: T::Balance::zero(),
           detector: T::Balance::zero(),
           run: T::Balance::zero(),
+          declarative_lifecycle: T::Balance::zero(),
         }
       } else {
         ActorStateHolds::<T>::get(actor_id)
@@ -14533,6 +14826,10 @@ pub mod pallet {
       Ok(())
     }
 
+    fn may_have_declarative_state() -> bool {
+      T::DeclarativeLifecycleGate::MAY_HAVE_STATE || T::DeclarativeLifecycleGate::enabled()
+    }
+
     fn derive_actor_state_hold_with_authority(
       actor_id: ActorId,
       identity: &ActorIdentityOf<T>,
@@ -14555,6 +14852,7 @@ pub mod pallet {
         contract_body: T::Balance::zero(),
         detector: T::Balance::zero(),
         run: T::Balance::zero(),
+        declarative_lifecycle: T::Balance::zero(),
       };
       if identity.actor_class.actor_type() == ActorType::System {
         return Ok(ActorStateHoldBreakdown {
@@ -14562,6 +14860,18 @@ pub mod pallet {
           ..breakdown
         });
       }
+
+      // A switchable host still needs the key when admission is disabled.
+      breakdown.declarative_lifecycle = if Self::may_have_declarative_state()
+        && ActorDeclarativeLifecycles::<T>::contains_key(actor_id)
+      {
+        ensure!(authority.is_some(), Error::<T>::StateHoldInvariant);
+        Self::state_hold_component(
+          <DeclarativeLifecycleStateOf<T> as codec::MaxEncodedLen>::max_encoded_len(),
+        )?
+      } else {
+        T::Balance::zero()
+      };
 
       let Some((hot, admission)) = authority else {
         ensure!(
@@ -14660,6 +14970,14 @@ pub mod pallet {
 
     pub(crate) fn reconcile_actor_state_hold_with_authority(actor_id: ActorId) -> DispatchResult {
       let existing = ActorStateHolds::<T>::get(actor_id);
+      // Never release recorded backing on a host that excludes the companion key.
+      ensure!(
+        Self::may_have_declarative_state()
+          || existing
+            .as_ref()
+            .is_none_or(|record| record.breakdown.declarative_lifecycle.is_zero()),
+        Error::<T>::StateHoldInvariant
+      );
       let target = if ActorControlLocators::<T>::contains_key(actor_id) {
         let (_, identity, hot, admission) =
           Self::load_frame_control_authority(actor_id).ok_or(Error::<T>::StateHoldInvariant)?;
@@ -14715,6 +15033,7 @@ pub mod pallet {
             contract_body: T::Balance::zero(),
             detector: T::Balance::zero(),
             run: T::Balance::zero(),
+            declarative_lifecycle: T::Balance::zero(),
           },
         ),
         (None, None) => return Ok(()),
@@ -14872,6 +15191,10 @@ pub mod pallet {
           let process = ActorProcesses::<T>::get(actor.actor_id)
             .filter(|process| process.generation == actor.generation)
             .ok_or(Error::<T>::ActorInvariant)?;
+          ensure!(
+            process.residence != Some(ProcessResidence::Service(ServiceResidenceKind::Closing)),
+            Error::<T>::DeclarativeLifecycleInvariant
+          );
           let plan = plan_canonical_occurrence(
             state.hot.cycle_state,
             state.hot.pending_signal,
@@ -15911,9 +16234,68 @@ pub mod pallet {
       })
     }
 
-    fn do_deactivate_actor(actor_id: ActorId, _instance: ActiveActorViewOf<T>) -> DispatchResult {
+    /// A terminal cancellation retains the Active epoch for Service cleanup. Otherwise
+    /// retire the policy with the epoch, without publishing an intermediate Idle Actor.
+    fn retire_declarative_epoch(
+      actor_id: ActorId,
+      now: BlockNumberFor<T>,
+    ) -> Result<bool, DispatchError> {
+      let Some(sidecar) = Self::ensure_declarative_replacement_allowed(actor_id)? else {
+        return Ok(false);
+      };
+      let record = Self::validate_declarative_lifecycle_owner(actor_id)?;
+      if record.hot.cycle_state != CycleState::Idle {
+        let LoadedActorStateOf::Active(mut successor) =
+          Self::load_active_actor_state(actor_id, record.clone())
+        else {
+          return Err(Error::<T>::ActorInvariant.into());
+        };
+        let run = successor
+          .run_state
+          .take()
+          .ok_or(Error::<T>::ActorRunInvariant)?;
+        ensure!(
+          record.identity.cycle_nonce.checked_add(1) == Some(run.cycle_nonce),
+          Error::<T>::ActorRunInvariant
+        );
+        let actor = ActorRef {
+          actor_id,
+          generation: record.generation,
+        };
+        successor.identity.cycle_nonce = run.cycle_nonce;
+        successor.identity.last_control_mutation_block = now;
+        successor.hot.cycle_state = CycleState::Idle;
+        successor.hot.queue_ticket = None;
+        successor.hot.wakeup_pointer = None;
+        if Self::publish_cancelled_cycle_terminal(actor, &record, &successor, sidecar)
+          .map_err(Self::placement_error)?
+        {
+          Self::emit_cancelled_cycle(
+            actor_id,
+            run.cycle_nonce,
+            CancellationReason::Deactivated,
+            run.cumulative_outcomes,
+          );
+          return Ok(true);
+        }
+      }
+      ActorDeclarativeLifecycles::<T>::remove(actor_id);
+      Ok(false)
+    }
+
+    fn do_deactivate_actor(actor_id: ActorId, instance: ActiveActorViewOf<T>) -> DispatchResult {
       let now = frame_system::Pallet::<T>::block_number();
       polkadot_sdk::frame_support::storage::with_transaction(|| {
+        if T::DeclarativeLifecycleGate::enabled()
+          && instance.actor_class.actor_type() == ActorType::User
+        {
+          use polkadot_sdk::frame_support::storage::TransactionOutcome;
+          match Self::retire_declarative_epoch(actor_id, now) {
+            Ok(true) => return TransactionOutcome::Commit(Ok(())),
+            Ok(false) => {}
+            Err(error) => return TransactionOutcome::Rollback(Err(error)),
+          }
+        }
         // Canonical deactivation owns one removal transition. Publishing an intermediate Idle
         // successor before detaching it would compose two independently validated scheduler
         // transitions inside this transaction and reject the second against provisional state.
@@ -15973,17 +16355,12 @@ pub mod pallet {
             state.hot.queue_ticket = None;
             state.hot.wakeup_pointer = None;
             state.identity.cycle_nonce = run.cycle_nonce;
-            Self::deposit_event(Event::CycleCancelled {
+            Self::emit_cancelled_cycle(
               actor_id,
-              cycle_nonce: run.cycle_nonce,
-              reason: CancellationReason::Deactivated,
-            });
-            Self::deposit_event(Event::CycleSummary {
-              actor_id,
-              cycle_nonce: run.cycle_nonce,
-              result: CycleResult::Cancelled,
-              outcomes: run.cumulative_outcomes,
-            });
+              run.cycle_nonce,
+              CancellationReason::Deactivated,
+              run.cumulative_outcomes,
+            );
           }
           state.identity.last_control_mutation_block = now;
         } else {
@@ -16569,10 +16946,30 @@ pub mod pallet {
       Ok(())
     }
 
+    // Only the admitted Service turn may consume a committed cleanup obligation.
+    fn ensure_no_committed_cleanup(
+      actor_id: ActorId,
+      instance: &ActiveActorViewOf<T>,
+    ) -> DispatchResult {
+      if T::DeclarativeLifecycleGate::enabled()
+        && instance.actor_class.actor_type() == ActorType::User
+        && instance.mutability == Mutability::Mutable
+      {
+        ensure!(
+          !ActorDeclarativeLifecycles::<T>::get(actor_id)
+            .is_some_and(|state| state.closing_intent.is_some()),
+          Error::<T>::DeclarativeLifecycleInvariant
+        );
+      }
+      Ok(())
+    }
+
     fn ensure_control_mutation_allowed(
+      actor_id: ActorId,
       instance: &ActiveActorViewOf<T>,
       now: BlockNumberFor<T>,
     ) -> DispatchResult {
+      Self::ensure_no_committed_cleanup(actor_id, instance)?;
       ensure!(
         instance.last_control_mutation_block != now,
         Error::<T>::ControlMutationRateLimited
@@ -16663,6 +17060,7 @@ pub mod pallet {
         state.contract.clone(),
       );
       ensure!(current == *instance, Error::<T>::ActorNotFound);
+      Self::ensure_no_committed_cleanup(actor_id, instance)?;
       // Canonical publication is generation-bound; a legacy primary uses its retained owner.
       if !ActorControlLocators::<T>::contains_key(actor_id)
         && !ActorUnsignaledControlCells::<T>::contains_key(actor_id)
@@ -16800,6 +17198,14 @@ pub mod pallet {
       reason: CloseReason,
       mut cancellation_context: crate::execution::LoadedCancellationContext<T>,
     ) -> DispatchResult {
+      // A switchable host can retain state even if the recorded hold component is zero.
+      let declarative_enabled = T::DeclarativeLifecycleGate::enabled();
+      if T::DeclarativeLifecycleGate::MAY_HAVE_STATE && !declarative_enabled {
+        ensure!(
+          !ActorDeclarativeLifecycles::<T>::contains_key(actor_id),
+          Error::<T>::DeclarativeLifecycleUnavailable
+        );
+      }
       let admission = cancellation_context.admission().clone();
       ensure!(
         ActiveActorCount::<T>::get() > 0,
@@ -16926,6 +17332,10 @@ pub mod pallet {
               SovereignIndex::<T>::remove(&instance.sovereign_account);
               SystemSovereigns::<T>::insert(sovereign_id, SystemSovereignState::Vacant);
             }
+          }
+          // Retire the companion and its hold in the same transaction as the Active owner.
+          if declarative_enabled {
+            ActorDeclarativeLifecycles::<T>::remove(actor_id);
           }
           Self::reconcile_actor_state_hold_with_authority(actor_id)?;
           Self::deposit_event(Event::ActorClosed { actor_id, reason });
@@ -17108,6 +17518,382 @@ pub mod pallet {
       }
     }
 
+    /// Rejects every declarative lifecycle path while the host has not admitted the profile.
+    fn ensure_declarative_lifecycle_gate() -> DispatchResult {
+      ensure!(
+        T::DeclarativeLifecycleGate::enabled(),
+        Error::<T>::DeclarativeLifecycleUnavailable
+      );
+      Ok(())
+    }
+
+    /// Canonical declarative invariants shared by admission, update and `try_state`.
+    ///
+    /// A sidecar is valid only for an admitted Active Mutable User Actor, only while the host gate
+    /// is enabled, and only while its Cycle reservation, pre-Opening park and committed Closing
+    /// intent stay disjoint. Every other shape is refused rather than reinterpreted.
+    fn validate_declarative_lifecycle_owner(
+      actor_id: ActorId,
+    ) -> Result<ActorSemanticRecordOf<T>, DispatchError> {
+      Self::ensure_declarative_lifecycle_gate()?;
+      let ActorSemanticState::Active(record) =
+        ActorSemanticStates::<T>::get(actor_id).ok_or(Error::<T>::DeclarativeLifecycleInvariant)?
+      else {
+        return Err(Error::<T>::DeclarativeLifecycleInvariant.into());
+      };
+      ensure!(
+        record.identity.actor_class.actor_type() == ActorType::User,
+        Error::<T>::DeclarativeLifecycleInvariant
+      );
+      ensure!(
+        record.identity.mutability == Mutability::Mutable,
+        Error::<T>::DeclarativeLifecycleInvariant
+      );
+      Ok(record)
+    }
+
+    fn validate_declarative_lifecycle_state(
+      actor_id: ActorId,
+      state: &DeclarativeLifecycleStateOf<T>,
+    ) -> Result<ActorSemanticRecordOf<T>, DispatchError> {
+      let record = Self::validate_declarative_lifecycle_owner(actor_id)?;
+      // A committed terminal intent owns the whole Cycle exit: no reservation may survive it.
+      ensure!(
+        state.closing_intent.is_none() || state.cycle_fee_reservation.is_zero(),
+        Error::<T>::DeclarativeLifecycleInvariant
+      );
+      // Pre-Opening park retains no Run and therefore no Cycle reservation.
+      ensure!(
+        state.parked_generation.is_none() || state.cycle_fee_reservation.is_zero(),
+        Error::<T>::DeclarativeLifecycleInvariant
+      );
+      // Park and Closing are mutually exclusive lifecycle residencies.
+      ensure!(
+        state.parked_generation.is_none() || state.closing_intent.is_none(),
+        Error::<T>::DeclarativeLifecycleInvariant
+      );
+      Ok(record)
+    }
+
+    /// Reuse the installed base for an unchanged limit. Reapplying a policy must not
+    /// postpone its terminal; a new N starts at the latest terminated nonce.
+    fn resolve_declarative_cycle_limit(
+      actor_id: ActorId,
+      record: &ActorSemanticRecordOf<T>,
+      policy: DeclarativeLifecyclePolicy<T::Balance>,
+      previous: Option<&DeclarativeLifecycleStateOf<T>>,
+    ) -> Result<Option<u64>, DispatchError> {
+      let header = ActorContractHeads::<T>::get(actor_id)
+        .filter(|head| head.header.admission_identity == record.admission.admission_identity)
+        .ok_or(Error::<T>::DeclarativeLifecycleInvariant)?
+        .header;
+      let latest = record.identity.cycle_nonce;
+      let base = match (policy.max_cycles, previous) {
+        (Some(n), Some(old)) if old.policy.max_cycles == Some(n) => old
+          .cycle_limit_nonce
+          .filter(|target| *target >= latest)
+          .and_then(|target| target.checked_sub(n))
+          .filter(|base| *base <= latest)
+          .ok_or(Error::<T>::DeclarativeLifecycleInvariant)?,
+        _ => latest,
+      };
+      policy
+        .validate(
+          record.identity.actor_class.actor_type(),
+          record.identity.mutability,
+          header.on_unfunded,
+          header.has_close_when,
+          header.parked_balance_activation.is_some(),
+          base,
+          T::MaxAutoCloseNonceHorizon::get(),
+        )
+        .map_err(|_| Error::<T>::DeclarativeLifecycleInvariant.into())
+    }
+
+    fn ensure_declarative_replacement_allowed(
+      actor_id: ActorId,
+    ) -> Result<Option<DeclarativeLifecycleStateOf<T>>, DispatchError> {
+      let current = ActorDeclarativeLifecycles::<T>::get(actor_id);
+      if let Some(existing) = current {
+        ensure!(
+          existing.closing_intent.is_none() && existing.cycle_fee_reservation.is_zero(),
+          Error::<T>::DeclarativeLifecycleInvariant
+        );
+      }
+      Ok(current)
+    }
+
+    /// Gate-checked declarative sidecar write, owned by the host admission/update owner.
+    ///
+    /// The caller MUST run this inside its own committing transaction so a later refusal in the
+    /// same transition rolls the sidecar back with the rest of the Actor. It re-validates the
+    /// complete declarative ownership shape instead of trusting the caller's intent.
+    pub fn put_declarative_lifecycle_state(
+      actor_id: ActorId,
+      mut state: DeclarativeLifecycleStateOf<T>,
+    ) -> DispatchResult {
+      let record = Self::validate_declarative_lifecycle_state(actor_id, &state)?;
+      // Only terminal publication may create an intent, atomically with its ring position.
+      ensure!(
+        state.closing_intent.is_none() && !ActorRunStateStore::<T>::contains_key(actor_id),
+        Error::<T>::DeclarativeLifecycleInvariant
+      );
+      let previous = Self::ensure_declarative_replacement_allowed(actor_id)?;
+      state.cycle_limit_nonce =
+        Self::resolve_declarative_cycle_limit(actor_id, &record, state.policy, previous.as_ref())?;
+      if let Some(old) = previous
+        && old.policy.funding_threshold == state.policy.funding_threshold
+      {
+        state.funding_monitor = old.funding_monitor;
+      }
+      if previous != Some(state) {
+        ActorDeclarativeLifecycles::<T>::insert(actor_id, state);
+      }
+      Ok(())
+    }
+
+    /// Gate-checked declarative sidecar removal; the common path keeps no companion key.
+    pub fn remove_declarative_lifecycle_state(actor_id: ActorId) -> DispatchResult {
+      Self::ensure_declarative_lifecycle_gate()?;
+      Self::ensure_declarative_replacement_allowed(actor_id)?;
+      ActorDeclarativeLifecycles::<T>::remove(actor_id);
+      Ok(())
+    }
+
+    /// Admission and update owner for the opt-in declarative sidecar.
+    ///
+    /// Policy replacement is refused while an admitted Cycle still owns a reservation or a Run is
+    /// open, so a policy change can neither orphan fee backing nor rewrite an in-flight Cycle. The
+    /// state hold is reconciled in the same transaction, so retained sidecar bytes are backed from
+    /// the first committed block while the common no-policy path keeps a zero component.
+    pub fn set_declarative_lifecycle(
+      actor_id: ActorId,
+      close_backing: T::Balance,
+      policy: DeclarativeLifecyclePolicy<T::Balance>,
+    ) -> DispatchResult {
+      let sovereign = Self::validate_declarative_lifecycle_owner(actor_id)?
+        .identity
+        .sovereign_account;
+      let balance = T::AssetOps::balance(&sovereign, T::FeeNativeAssetId::get());
+      let preservable = declarative_preservable_fee_native(
+        balance,
+        T::MinUserBalance::get(),
+        T::Balance::zero(),
+        close_backing,
+      );
+      let state = DeclarativeLifecycleState::<T::Balance, BlockNumberFor<T>>::new(
+        policy,
+        close_backing,
+        preservable,
+      );
+      polkadot_sdk::frame_support::storage::with_transaction(|| {
+        let result = Self::put_declarative_lifecycle_state(actor_id, state)
+          .and_then(|()| Self::reconcile_actor_state_hold_with_authority(actor_id));
+        match result {
+          Ok(()) => polkadot_sdk::frame_support::storage::TransactionOutcome::Commit(Ok(())),
+          Err(error) => {
+            polkadot_sdk::frame_support::storage::TransactionOutcome::Rollback(Err(error))
+          }
+        }
+      })
+    }
+
+    /// Update owner that retires a declarative sidecar and its state hold exactly once.
+    pub fn clear_declarative_lifecycle(actor_id: ActorId) -> DispatchResult {
+      polkadot_sdk::frame_support::storage::with_transaction(|| {
+        let result = Self::remove_declarative_lifecycle_state(actor_id)
+          .and_then(|()| Self::reconcile_actor_state_hold_with_authority(actor_id));
+        match result {
+          Ok(()) => polkadot_sdk::frame_support::storage::TransactionOutcome::Commit(Ok(())),
+          Err(error) => {
+            polkadot_sdk::frame_support::storage::TransactionOutcome::Rollback(Err(error))
+          }
+        }
+      })
+    }
+
+    /// Commits the irreversible cleanup-only declarative terminal without destroying state.
+    ///
+    /// The Cycle reservation returns to its source, the protected Close backing stays untouched
+    /// until final cleanup. Retain a Service member in place or atomically replace an Idle
+    /// source with one ordinary B+1 cleanup member. The caller owns transition admission.
+    pub fn enter_declarative_closing(
+      actor_id: ActorId,
+      reason: DeclarativeTerminalReason,
+    ) -> DispatchResult {
+      let generation = Self::validate_declarative_lifecycle_owner(actor_id)?.generation;
+      Self::ensure_machine_unfrozen()?;
+      polkadot_sdk::frame_support::storage::with_transaction(|| {
+        let result = (|| -> DispatchResult {
+          let mut state = ActorDeclarativeLifecycles::<T>::get(actor_id)
+            .ok_or(Error::<T>::DeclarativeLifecycleInvariant)?;
+          state
+            .commit_closing_intent(reason)
+            .map_err(|_| Error::<T>::DeclarativeLifecycleInvariant)?;
+          Self::validate_declarative_lifecycle_state(actor_id, &state)?;
+          let actor = ActorRef {
+            actor_id,
+            generation,
+          };
+          if ServiceNodes::<T>::contains_key(actor_id) {
+            Self::mark_service_member_closing(actor).map_err(|_| Error::<T>::ActorInvariant)?;
+          } else {
+            Self::append_declarative_cleanup(actor)?;
+          }
+          ActorDeclarativeLifecycles::<T>::insert(actor_id, state);
+          Self::reconcile_actor_state_hold_with_authority(actor_id)?;
+          Ok(())
+        })();
+        match result {
+          Ok(()) => polkadot_sdk::frame_support::storage::TransactionOutcome::Commit(Ok(())),
+          Err(error) => {
+            polkadot_sdk::frame_support::storage::TransactionOutcome::Rollback(Err(error))
+          }
+        }
+      })
+    }
+
+    /// Exchange an Idle publication for one tail slot in the intent transaction.
+    /// Only a canonical Block Deadline can carry paid readiness outside Service here.
+    fn append_declarative_cleanup(actor: ActorRef) -> DispatchResult {
+      let (record, process) =
+        Self::load_canonical_actor_semantic_state(actor).map_err(|_| Error::<T>::ActorInvariant)?;
+      ensure!(
+        record.hot.cycle_state == CycleState::Idle
+          && match (process.status, process.residence) {
+            (ProcessStatus::Disabled(_), None) => !record.hot.pending_signal,
+            (
+              ProcessStatus::Serving,
+              Some(ProcessResidence::Deadline {
+                key: WakeupKey::Block(_),
+                ..
+              }),
+            ) => true,
+            _ => false,
+          },
+        Error::<T>::DeclarativeLifecycleInvariant
+      );
+      let LoadedActorStateOf::Active(source) = Self::load_actor_state(actor.actor_id) else {
+        return Err(Error::<T>::ActorInvariant.into());
+      };
+      let mut hot = Self::detach_actor_publication(actor, source, None)?.hot;
+      if hot.pending_signal {
+        // Retire the latch with its Deadline. The original Trigger payment stays final.
+        hot.pending_signal = false;
+        Self::try_store_control_hot_with_authority(actor.actor_id, hot)
+          .map_err(|_| Error::<T>::ActorInvariant)?;
+      }
+      ActorProcesses::<T>::insert(
+        actor.actor_id,
+        ActorProcess {
+          status: ProcessStatus::Serving,
+          residence: Some(ProcessResidence::Service(ServiceResidenceKind::Closing)),
+          ..process
+        },
+      );
+      Self::insert_service_member(
+        actor,
+        ServiceResidenceKind::Closing,
+        frame_system::Pallet::<T>::block_number(),
+      )
+      .map_err(|_| Error::<T>::ActorInvariant.into())
+    }
+
+    /// Rewrites one existing Service membership into cleanup-only `Closing` in place.
+    fn mark_service_member_closing(actor: ActorRef) -> Result<(), ServiceRingMutationError> {
+      if !polkadot_sdk::frame_support::storage::transactional::is_transactional() {
+        return Err(ServiceRingMutationError::TransactionRequired);
+      }
+      let mut node =
+        ServiceNodes::<T>::get(actor.actor_id).ok_or(ServiceRingMutationError::MemberMissing)?;
+      if node.generation != actor.generation {
+        return Err(ServiceRingMutationError::StaleGeneration);
+      }
+      if node.kind.is_cleanup_only() {
+        return Err(ServiceRingMutationError::ProcessResidenceMismatch);
+      }
+      let mut process =
+        ActorProcesses::<T>::get(actor.actor_id).ok_or(ServiceRingMutationError::ProcessMissing)?;
+      if process.status != ProcessStatus::Serving
+        || !Self::process_has_service_authority(actor, &process, node.kind)
+      {
+        return Err(ServiceRingMutationError::ProcessResidenceMismatch);
+      }
+      // Do not touch the cursor or the round marker here. A Service caller advances its
+      // own admitted turn; an external publication leaves the existing slot to that round.
+      let now = frame_system::Pallet::<T>::block_number();
+      let cleanup_from = now
+        .checked_add(&One::one())
+        .ok_or(ServiceRingMutationError::BlockNumberOverflow)?;
+      if node.last_considered > now || node.eligible_from > cleanup_from {
+        return Err(ServiceRingMutationError::CorruptRing);
+      }
+      let mut record = Self::load_service_actor_semantic_state(actor, node.kind)
+        .map_err(|_| ServiceRingMutationError::ProcessResidenceMismatch)?;
+      if record.hot.trigger_wakeup_pointer.is_some()
+        != TriggerDeadlineHandles::<T>::contains_key(actor.actor_id)
+      {
+        return Err(ServiceRingMutationError::ProcessResidenceMismatch);
+      }
+      if record.hot.trigger_wakeup_pointer.is_some() {
+        Self::remove_trigger_deadline_member(actor)
+          .map_err(|_| ServiceRingMutationError::ProcessResidenceMismatch)?;
+        record.hot.trigger_wakeup_pointer = None;
+      }
+      record.hot.pending_signal = false;
+      ActorSemanticStates::<T>::insert(actor.actor_id, ActorSemanticState::Active(record));
+      node.eligible_from = cleanup_from;
+      node.kind = ServiceResidenceKind::Closing;
+      process.residence = Some(ProcessResidence::Service(ServiceResidenceKind::Closing));
+      ServiceNodes::<T>::insert(actor.actor_id, node);
+      ActorProcesses::<T>::insert(actor.actor_id, process);
+      Ok(())
+    }
+
+    #[cfg(any(feature = "try-runtime", all(test, feature = "runtime-benchmarks")))]
+    fn do_try_state_declarative_lifecycle() -> Result<(), polkadot_sdk::sp_runtime::TryRuntimeError>
+    {
+      use polkadot_sdk::sp_runtime::TryRuntimeError;
+      let gate = T::DeclarativeLifecycleGate::enabled();
+      for (actor_id, state) in ActorDeclarativeLifecycles::<T>::iter(/* deos-bypass: bounded-iter -- Test/TryRuntime-only companion audit. */)
+      {
+        if !gate {
+          return Err(TryRuntimeError::Other(
+            "declarative lifecycle sidecar exists while the host gate refuses the profile",
+          ));
+        }
+        let record = Self::validate_declarative_lifecycle_state(actor_id, &state).map_err(|_| {
+          TryRuntimeError::Other(
+            "declarative lifecycle sidecar has no Active Mutable User owner or overlaps lifecycle authority",
+          )
+        })?;
+        if Self::resolve_declarative_cycle_limit(actor_id, &record, state.policy, Some(&state))
+          != Ok(state.cycle_limit_nonce)
+        {
+          return Err(TryRuntimeError::Other(
+            "invalid declarative policy or Cycle target",
+          ));
+        }
+        if state.closing_intent.is_some()
+          && Self::actor_hot(actor_id)
+            .is_none_or(|hot| hot.pending_signal || hot.trigger_wakeup_pointer.is_some())
+        {
+          return Err(TryRuntimeError::Other(
+            "declarative cleanup retains Trigger authority",
+          ));
+        }
+        // A committed intent and the Service membership must agree on cleanup-only authority.
+        if ServiceNodes::<T>::get(actor_id).is_some_and(|node| node.kind.is_cleanup_only())
+          != state.closing_intent.is_some()
+        {
+          return Err(TryRuntimeError::Other(
+            "declarative Service membership disagrees with its committed Close intent",
+          ));
+        }
+      }
+      Ok(())
+    }
+
     #[cfg(any(feature = "try-runtime", all(test, feature = "runtime-benchmarks")))]
     fn do_try_state_service_ring() -> Result<(), polkadot_sdk::sp_runtime::TryRuntimeError> {
       use alloc::collections::{BTreeMap, BTreeSet};
@@ -17123,6 +17909,11 @@ pub mod pallet {
         ));
       }
       for (actor_id, node) in &nodes {
+        if node.kind.is_cleanup_only() && !ActorDeclarativeLifecycles::<T>::contains_key(actor_id) {
+          return Err(TryRuntimeError::Other(
+            "cleanup-only Service node has no declarative owner",
+          ));
+        }
         if !matches!(ActorSemanticStates::<T>::get(actor_id),
           Some(ActorSemanticState::Active(record)) if record.generation == node.generation)
           || !ActorProcesses::<T>::get(actor_id).is_some_and(|process| {
@@ -17667,8 +18458,11 @@ pub mod pallet {
             if !hot.lifecycle.is_paused()
               && !hot.pending_signal
               && hot.trigger_wakeup_pointer.is_none()
-              && ActorProcesses::<T>::get(actor_id)
-                .is_none_or(|process| process.status != ProcessStatus::AwaitingFunding) =>
+              && ActorProcesses::<T>::get(actor_id).is_none_or(|process| {
+                process.status != ProcessStatus::AwaitingFunding
+                  && process.residence
+                    != Some(ProcessResidence::Service(ServiceResidenceKind::Closing))
+              }) =>
           {
             return Err(TryRuntimeError::Other(
               "unlatched temporal actor has no Trigger temporal membership",
@@ -18418,6 +19212,7 @@ pub mod pallet {
           }
         }
       }
+      Self::do_try_state_declarative_lifecycle()?;
       Self::do_try_state_service_ring()?;
       Self::do_try_state_deadline_carrier()?;
       let next_id = NextActorId::<T>::get();

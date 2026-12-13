@@ -193,14 +193,74 @@ Excludes: Markdown rendering, membership inference, search ranking and parent-wi
     }
     return any;
   }
+  // One glyph identifies an article everywhere it appears: the sidebar row, the article heading and
+  // a list entry that opens it. The mark is decoration inside the link, so the title stays the
+  // readable, focusable, searchable and linkable text.
+  // The contents page reads as an article to a reader, so it answers with its own mark; a section
+  // group answers with the folder, because it opens a set of pages rather than one page.
+  const chrome = graph.chrome ?? {};
+  function glyphFor(href) {
+    const path = relative(href);
+    if (path === null) return undefined;
+    const node = paths.get(path);
+    if (node) return node.icon;
+    return locale && path === `${locale}/index.html` ? chrome.contents : undefined;
+  }
+  // The glyph belongs to the first word of the link, never to the line alone: both are wrapped in one
+  // non-breaking unit, so a wrapped title keeps its mark beside the word it introduces.
+  function decorate(link, glyph) {
+    if (!glyph || link.querySelector(':scope > .wiki-icon-first, :scope > .wiki-icon')) return;
+    const unit = document.createElement('span');
+    unit.className = 'wiki-icon-first';
+    const icon = document.createElement('span');
+    icon.className = 'wiki-icon';
+    icon.setAttribute('aria-hidden', 'true');
+    icon.textContent = glyph;
+    unit.append(icon);
+    // The first word may live inside a nested element, so the leading text node is found by walking.
+    const walker = document.createTreeWalker(link, NodeFilter.SHOW_TEXT);
+    const first = walker.nextNode();
+    const match = first ? first.textContent.match(/^\s*(\S+)/) : null;
+    if (match) {
+      first.textContent = first.textContent.slice(match[0].length);
+      unit.append(document.createTextNode(match[0].endsWith(' ') ? `${match[1]} ` : match[1]));
+    }
+    link.prepend(unit);
+  }
+  const contentsPage = locale !== null && currentPath === `${locale}/index.html`;
+  // The tab, the window list and the history entry name the same article the reader is in, so they
+  // carry the same identity mark instead of a second, unmarked name for it.
+  const pageGlyph = current?.icon ?? (contentsPage ? chrome.contents : undefined);
+  if (pageGlyph && !document.title.includes(pageGlyph)) document.title = `${pageGlyph} ${document.title}`;
+  for (const heading of main.querySelectorAll('h1 > a.header')) decorate(heading, pageGlyph);
+  // On the contents page every section heading opens a group of pages, so each carries the folder.
+  if (contentsPage) for (const heading of main.querySelectorAll('h2 > a.header')) decorate(heading, chrome.group);
+  // Every mention of an article carries that article's glyph, in a list row and in running text
+  // alike: the mark answers "which page is this" wherever the link appears. Heading anchors and
+  // layer tags are not article mentions, so they stay plain.
+  for (const link of main.querySelectorAll('a[href]')) {
+    if (link.classList.contains('header') || link.classList.contains('wiki-tag')) continue;
+    decorate(link, glyphFor(link.href));
+  }
+  // Search results name articles as well, and the renderer rebuilds them on every query, so the mark
+  // follows the rendered list instead of a one-time pass.
+  const results = document.getElementById('mdbook-searchresults');
+  if (results) {
+    const mark = () => { for (const link of results.querySelectorAll('a[href]')) decorate(link, glyphFor(link.href)); };
+    new MutationObserver(mark).observe(results, { childList: true, subtree: true });
+    mark();
+  }
   const sidebar = document.querySelector('.sidebar-scrollbox .chapter');
   if (sidebar) {
     filterTree(sidebar);
+    for (const label of sidebar.querySelectorAll('.wiki-group > span[role="button"]')) decorate(label, chrome.group);
     // mdBook marks the current chapter by comparing against location, which misses a directory index
     // served without its trailing slash. The rendered chapter is known exactly, so mark it from that.
     for (const link of sidebar.querySelectorAll('.chapter-link-wrapper > a:not(.chapter-fold-toggle)')) {
+      const path = relative(link.href);
+      decorate(link, glyphFor(link.href));
       const raw = link.getAttribute('href');
-      if (!raw || raw.startsWith('#') || relative(link.href) !== currentPath || link.classList.contains('active')) continue;
+      if (!raw || raw.startsWith('#') || path !== currentPath || link.classList.contains('active')) continue;
       link.classList.add('active');
       for (let parent = link.parentElement; parent; parent = parent.parentElement) if (parent.matches?.('li.chapter-item')) parent.classList.add('expanded');
     }
@@ -210,12 +270,19 @@ Excludes: Markdown rendering, membership inference, search ranking and parent-wi
     const position = sequence.indexOf(currentPath);
     for (const [direction, offset] of [['previous', -1], ['next', 1]]) {
       const destination = position < 0 ? undefined : sequence[position + offset];
+      // A generic "next chapter" says nothing about where the reader lands, so the label names the
+      // destination under the same glyph that page carries everywhere else. Graph titles are per
+      // locale, and a destination outside the graph keeps the plain direction word.
+      const target = destination ? paths.get(destination) : undefined;
+      const label = direction === 'next' ? labels.next : labels.previous;
+      const targetTitle = typeof target?.title === 'string' ? target.title : target?.title?.[locale];
+      const described = targetTitle ? `${label} — ${target.icon ? `${target.icon} ` : ''}${targetTitle}` : label;
       for (const link of document.querySelectorAll(`.nav-chapters.${direction}, .mobile-nav-chapters.${direction}`)) {
         if (!destination) link.remove();
         else {
           link.href = withLayer(resolve(destination), selection);
-          link.title = direction === 'next' ? labels.next : labels.previous;
-          link.setAttribute('aria-label', link.title);
+          link.title = described;
+          link.setAttribute('aria-label', described);
         }
       }
     }

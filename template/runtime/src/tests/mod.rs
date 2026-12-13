@@ -44,6 +44,8 @@ pub mod economic_metrics;
 pub mod fee_integration_tests;
 #[cfg(test)]
 pub mod governance_integration_tests;
+#[cfg(test)]
+mod governance_reward_expiry_witness;
 #[cfg(all(test, feature = "runtime-benchmarks", feature = "try-runtime"))]
 mod governance_root_carrier;
 #[cfg(all(test, not(feature = "runtime-benchmarks")))]

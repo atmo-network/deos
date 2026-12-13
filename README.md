@@ -14,7 +14,7 @@ The Deterministic Economic Operating System is a FRAME framework for on-chain au
 - **A working reference composition:** The [runtime](template/runtime) brings those mechanisms together with development genesis presets and regression tests. [TMCTOL](simulators/tmctol/) is the reference economic model, not a kernel requirement.
 - **Build and verification tools:** [Scripts](scripts/README.md) for validation, Wasm, metadata, chain-spec preparation and PVF; [SDK backports](template/vendor/README.md) and the [independently locked PVF Host](template/tools/README.md). See the [license](LICENSE) and [third-party notices](notices/).
 
-The [framework documentation](docs/deos/README.md) is the technical index for contracts, architecture and integration guides.
+The [framework documentation](docs/deos/README.md) indexes contracts, architecture and integration guides. [DEOS Vision](docs/deos/vision.strategy.en.md) explains how to choose between finishing an existing guarantee and adding a new capability.
 
 ## Build and validate
 
