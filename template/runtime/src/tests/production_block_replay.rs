@@ -22129,11 +22129,113 @@ fn check_signed_proof_corrections(authored: &AuthoredBlock, split: usize, charge
   });
 }
 
+fn with_host_rollback<T>(
+  overlay: &mut polkadot_sdk::sp_state_machine::OverlayedChanges<
+    polkadot_sdk::sp_core::Blake2Hasher,
+  >,
+  extensions: &mut polkadot_sdk::sp_externalities::Extensions,
+  recorder: &Recorder<polkadot_sdk::sp_core::Blake2Hasher>,
+  provider: &RecordingProofSizeProvider,
+  run: impl FnOnce(
+    &mut polkadot_sdk::sp_state_machine::OverlayedChanges<polkadot_sdk::sp_core::Blake2Hasher>,
+    &mut polkadot_sdk::sp_externalities::Extensions,
+  ) -> T,
+) -> T {
+  use polkadot_sdk::{sp_externalities::TransactionType, sp_state_machine::OverlayedChanges};
+  let proof = recorder.to_storage_proof();
+  let keys = recorder.recorded_keys();
+  let before = recorder.estimate_encoded_size();
+  let samples = provider.recorded_estimations();
+  let delta = |changes: &OverlayedChanges<polkadot_sdk::sp_core::Blake2Hasher>| {
+    changes
+      .changes()
+      .map(|(key, entry)| (key.clone(), entry.clone().value().cloned()))
+      .collect::<BTreeMap<_, _>>()
+  };
+  let prior = delta(overlay);
+  overlay.start_transaction();
+  recorder.start_transaction();
+  extensions.start_transaction(TransactionType::Host);
+  let result = run(overlay, extensions);
+  recorder.rollback_transaction().unwrap();
+  overlay.rollback_transaction().unwrap();
+  extensions.rollback_transaction(TransactionType::Host);
+  assert_eq!(overlay.transaction_depth(), 0);
+  assert_eq!(delta(overlay), prior);
+  assert_eq!(recorder.to_storage_proof(), proof);
+  assert_eq!(recorder.recorded_keys(), keys);
+  assert_eq!(recorder.estimate_encoded_size(), before);
+  assert_eq!(provider.recorded_estimations(), samples);
+  result
+}
+
+#[cfg(not(feature = "runtime-benchmarks"))]
+fn check_host_inherent_construction(authored: &AuthoredBlock, expected: &[usize]) {
+  use polkadot_sdk::{
+    sp_block_builder::runtime_decl_for_block_builder::BlockBuilder,
+    sp_externalities::{Extensions, set_and_run_with_externalities},
+    sp_state_machine::{Ext, OverlayedChanges, TrieBackendBuilder},
+  };
+  let source = externalities_with_bound_code(authored.pre_state.clone());
+  let recorder = Recorder::<polkadot_sdk::sp_core::Blake2Hasher>::default();
+  let provider = RecordingProofSizeProvider::new(recorder.clone());
+  let backend = TrieBackendBuilder::wrap(&source.backend)
+    .with_recorder(recorder.clone())
+    .build();
+  let mut overlay = OverlayedChanges::default();
+  let mut extensions = Extensions::default();
+  extensions.register(ProofSizeExt::new(provider.clone()));
+  set_and_run_with_externalities(
+    &mut Ext::new(&mut overlay, &backend, Some(&mut extensions)),
+    || {
+      Executive::initialize_block(&authored.block.header);
+    },
+  );
+  let before = recorder.estimate_encoded_size();
+  let calls = with_host_rollback(
+    &mut overlay,
+    &mut extensions,
+    &recorder,
+    &provider,
+    |overlay, extensions| {
+      set_and_run_with_externalities(&mut Ext::new(overlay, &backend, Some(extensions)), || {
+        let calls =
+          <Runtime as BlockBuilder<Block>>::inherent_extrinsics(authored.inherent_data.clone());
+        let during = recorder.estimate_encoded_size();
+        assert!(
+          during > before,
+          "construction must exercise recorder rollback"
+        );
+        println!(
+          "Host construction: block={} before={before} during={during}",
+          authored.block.header.number()
+        );
+        calls
+      })
+    },
+  );
+  assert_eq!(calls.encode(), authored.block.extrinsics[..3].encode());
+  let header = set_and_run_with_externalities(
+    &mut Ext::new(&mut overlay, &backend, Some(&mut extensions)),
+    || {
+      for xt in calls
+        .into_iter()
+        .chain(authored.block.extrinsics[3..].iter().cloned())
+      {
+        Executive::apply_extrinsic(xt).unwrap().unwrap();
+      }
+      Executive::finalize_block()
+    },
+  );
+  assert_eq!(provider.recorded_estimations(), expected);
+  assert_eq!(header, authored.block.header);
+}
+
 // Mirror the SDK runtime API host transaction around an excluded extrinsic.
 // Direct native Executive calls do not exercise a node or a Wasm executor.
 fn check_host_rejected_remark(authored: &AuthoredBlock) {
   use polkadot_sdk::{
-    sp_externalities::{Extensions, TransactionType, set_and_run_with_externalities},
+    sp_externalities::{Extensions, set_and_run_with_externalities},
     sp_state_machine::{Ext, OverlayedChanges, TrieBackendBuilder},
   };
   let replay = |attempts: usize| {
@@ -22205,40 +22307,28 @@ fn check_host_rejected_remark(authored: &AuthoredBlock) {
           .unwrap();
       });
     }
-    let proof = recorder.to_storage_proof();
-    let keys = recorder.recorded_keys();
-    let before = recorder.estimate_encoded_size();
-    let samples = provider.recorded_estimations();
-    let delta = |changes: &OverlayedChanges<polkadot_sdk::sp_core::Blake2Hasher>| {
-      changes
-        .changes()
-        .map(|(key, entry)| (key.clone(), entry.clone().value().cloned()))
-        .collect::<BTreeMap<_, _>>()
-    };
-    let prior = delta(&overlay);
     for _ in 0..attempts {
-      overlay.start_transaction();
-      recorder.start_transaction();
-      extensions.start_transaction(TransactionType::Host);
-      let result = set_and_run_with_externalities(
-        &mut Ext::new(&mut overlay, &backend, Some(&mut extensions)),
-        || Executive::apply_extrinsic(candidate.clone()),
+      let before = recorder.estimate_encoded_size();
+      let keys = recorder.recorded_keys();
+      let samples = provider.recorded_estimations();
+      with_host_rollback(
+        &mut overlay,
+        &mut extensions,
+        &recorder,
+        &provider,
+        |overlay, extensions| {
+          let result = set_and_run_with_externalities(
+            &mut Ext::new(overlay, &backend, Some(extensions)),
+            || Executive::apply_extrinsic(candidate.clone()),
+          );
+          assert_eq!(result, Err(InvalidTransaction::ExhaustsResources.into()));
+          let during = recorder.estimate_encoded_size();
+          assert!(during > before);
+          assert_ne!(recorder.recorded_keys(), keys);
+          assert_eq!(&provider.recorded_estimations()[samples.len()..], &[before]);
+          println!("Host refusal: before={before} during={during}");
+        },
       );
-      assert_eq!(result, Err(InvalidTransaction::ExhaustsResources.into()));
-      let during = recorder.estimate_encoded_size();
-      assert!(during > before);
-      assert_ne!(recorder.recorded_keys(), keys);
-      assert_eq!(&provider.recorded_estimations()[samples.len()..], &[before]);
-      recorder.rollback_transaction().unwrap();
-      overlay.rollback_transaction().unwrap();
-      extensions.rollback_transaction(TransactionType::Host);
-      assert_eq!(overlay.transaction_depth(), 0);
-      assert_eq!(delta(&overlay), prior);
-      assert_eq!(recorder.to_storage_proof(), proof);
-      assert_eq!(recorder.recorded_keys(), keys);
-      assert_eq!(recorder.estimate_encoded_size(), before);
-      assert_eq!(provider.recorded_estimations(), samples);
-      println!("Host refusal: before={before} during={during} restored={before}");
     }
     let header = set_and_run_with_externalities(
       &mut Ext::new(&mut overlay, &backend, Some(&mut extensions)),
@@ -22580,6 +22670,7 @@ fn check_window_mortal_demand(authored: &AuthoredBlock, signer: &sr25519::Pair, 
     assert!(polluted[0] > baseline[0]);
     assert_ne!(header.state_root(), signed.block.header.state_root());
   }
+  check_host_inherent_construction(&signed, &provider.recorded_estimations());
   assert_complete_block_replays_with_aura(&signed);
 }
 
