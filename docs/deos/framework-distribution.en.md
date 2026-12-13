@@ -1,6 +1,8 @@
-# DEOS 0.7.28 framework distribution
+# DEOS 0.7.29 framework distribution
 
-This is a pre-1.0 source/development release for downstream instance builders, not a production-network release. The [framework/instance contract](framework-instance.contract.en.md) defines which decisions a fork owns. The reference runtime is not cut down for this distribution; the fresh-genesis ABI and storage may change before 1.0. No downstream production network may launch from 0.7.28.
+This is a pre-1.0 source/development release for downstream instance builders, not a production-network release. The [framework/instance contract](framework-instance.contract.en.md) defines which decisions a fork owns. The reference runtime is not cut down for this distribution; the fresh-genesis ABI and storage may change before 1.0. No downstream production network may launch from 0.7.29.
+
+0.7.29 is a development checkpoint of an actively changing framework: it publishes the accumulated kernel, tooling and evidence state. It certifies neither complete kernel guarantees nor a controllable network profile. [Vision](../../docs/deos/vision.strategy.en.md) separates checkpoint, qualified integration and launch authority; the [backlog](../../BACKLOG.md#next-executable-work) carries the unfinished investigations into 0.7.30 rather than closing them here.
 
 | Scope | Support and limits |
 | --- | --- |
@@ -12,6 +14,7 @@ This is a pre-1.0 source/development release for downstream instance builders, n
 | Optional or unavailable | Browser/PAPI, network compositions, research campaigns and Wiki stay in the full repository. No production fee/cost certificates, production Wasm acceptance or runnable canonical node bundle are supplied. User Actor admission capacity, public AwaitFunding and production genesis are not declared by this package. |
 | Source-bound security | Framework checks are not security approval. The earlier finite Root and isolated Host source decisions do not apply to the current inputs; the installed routes refuse. This package does not attest current security applicability, Native secret-bearing callers or external producers. |
 | Production qualification | Requires complete resource/Weight and witness envelopes, supported host/profile transfer, exact artifact binding, independently qualified external producer/platform inputs and final composite acceptance. Neither packaging nor finite replay satisfies these gates. |
+| Unproved at this checkpoint | Inbound XCMP can advance transport heads without publishing custody into the message queue, and no admissible two-axis allowance funds the first sender on the selected stock configuration ([one-block budget](actors.integration.en.md#xcmp-one-block-budget)). The normative quarter and a universal Drain invocation floor remain unproved beyond the finite parents exercised ([assurance](actors-performance-assurance.specification.en.md)). Governance urgent and requeue pricing, the six-field Actor hold with its consumer cohort, and declarative lifecycle admission stay open with the disabled profile refusing ([host boundary](actors.integration.en.md#declarative-host-boundary)). Cite these as bounded observations, not as qualified guarantees. |
 
 ## Artifacts and qualification
 
