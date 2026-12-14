@@ -5186,7 +5186,9 @@ fn assert_complete_block_replays_natively(authored: &AuthoredBlock, wasm: &[u8])
   let recorder = Recorder::<polkadot_sdk::sp_core::Blake2Hasher>::default();
   let proof_size = RecordingProofSizeProvider::new(recorder.clone());
   replay.register_extension(ProofSizeExt::new(proof_size));
-  replay.execute_with_recorder(recorder, || {
+  // Match `validate_block`: auxiliary prechecks decide before execution recording starts, so they
+  // cannot move the first proof baseline and the replay root sees only block execution.
+  replay.execute_with(|| {
     crate::apis::validate_context_inherent_geometry(&authored.inherent_data)
       .expect("full block context geometry is bounded");
     assert!(
@@ -5195,6 +5197,8 @@ fn assert_complete_block_replays_natively(authored: &AuthoredBlock, wasm: &[u8])
         .check_extrinsics(&authored.block.clone().into())
         .ok()
     );
+  });
+  replay.execute_with_recorder(recorder, || {
     Executive::execute_block(authored.block.clone().into());
   });
 }
