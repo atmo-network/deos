@@ -2840,7 +2840,7 @@ fn xcmp_status_witness_is_shared_only_within_one_recorded_parent() {
           let used = <crate::XcmpQueue as XcmpMessageHandler>::handle_xcmp_messages(
             core::iter::once(item),
             limit,
-          );
+          ).1;
           assert_eq!(used, limit);
           recorder.estimate_encoded_size()
         };
@@ -10787,9 +10787,17 @@ fn full_hash_windows_survive_sealed_native_pruning_and_horizon() {
       assert_eq!(aggregate.encode(), bytes);
       parachain::AggregatedUnincludedSegment::<Runtime>::put(aggregate);
       parachain::HrmpWatermark::<Runtime>::put(number - 1);
-      let mut last = parachain::LastProcessedHrmpMessage::<Runtime>::get().unwrap();
-      assert_eq!(last.reverse_idx, 0);
-      last.sent_at = number - 1;
+      // 0.33 replaces the flat id with a Generic/Specific enum; keep the same intent:
+      // the stored id names a specific sender, starts at reverse index zero and is
+      // advanced to the previous relay block.
+      let last = parachain::LastProcessedHrmpMessage::<Runtime>::get().unwrap();
+      let last = match last {
+        polkadot_sdk::cumulus_pallet_parachain_system::parachain_inherent::InboundHrmpMessageId::Specific { sender, reverse_idx, .. } => {
+          assert_eq!(reverse_idx, 0);
+          polkadot_sdk::cumulus_pallet_parachain_system::parachain_inherent::InboundHrmpMessageId::Specific { sent_at: number - 1, sender, reverse_idx }
+        },
+        _ => panic!("expected a specific HRMP message id"),
+      };
       parachain::LastProcessedHrmpMessage::<Runtime>::put(last);
       let mut tracker = parachain::PoVMessagesTracker::<Runtime>::get().unwrap();
       assert_eq!(tracker.core_selector, 0);
@@ -22186,7 +22194,7 @@ fn check_host_inherent_construction(authored: &AuthoredBlock, expected: &[usize]
   let mut extensions = Extensions::default();
   extensions.register(ProofSizeExt::new(provider.clone()));
   set_and_run_with_externalities(
-    &mut Ext::new(&mut overlay, &backend, Some(&mut extensions)),
+    &mut Ext::new(&mut overlay, &backend, Some(&mut extensions), crate::VERSION.state_version()),
     || {
       Executive::initialize_block(&authored.block.header);
     },
@@ -22198,7 +22206,7 @@ fn check_host_inherent_construction(authored: &AuthoredBlock, expected: &[usize]
     &recorder,
     &provider,
     |overlay, extensions| {
-      set_and_run_with_externalities(&mut Ext::new(overlay, &backend, Some(extensions)), || {
+      set_and_run_with_externalities(&mut Ext::new(overlay, &backend, Some(extensions), crate::VERSION.state_version()), || {
         let calls =
           <Runtime as BlockBuilder<Block>>::inherent_extrinsics(authored.inherent_data.clone());
         let during = recorder.estimate_encoded_size();
@@ -22216,7 +22224,7 @@ fn check_host_inherent_construction(authored: &AuthoredBlock, expected: &[usize]
   );
   assert_eq!(calls.encode(), authored.block.extrinsics[..3].encode());
   let header = set_and_run_with_externalities(
-    &mut Ext::new(&mut overlay, &backend, Some(&mut extensions)),
+    &mut Ext::new(&mut overlay, &backend, Some(&mut extensions), crate::VERSION.state_version()),
     || {
       for xt in calls
         .into_iter()
@@ -22253,7 +22261,7 @@ fn check_host_rejected_remark(authored: &AuthoredBlock) {
     let mut extensions = Extensions::default();
     extensions.register(ProofSizeExt::new(provider.clone()));
     let candidate = set_and_run_with_externalities(
-      &mut Ext::new(&mut overlay, &backend, Some(&mut extensions)),
+      &mut Ext::new(&mut overlay, &backend, Some(&mut extensions), crate::VERSION.state_version()),
       || {
         Executive::initialize_block(&authored.block.header);
         for xt in &authored.block.extrinsics {
@@ -22318,7 +22326,7 @@ fn check_host_rejected_remark(authored: &AuthoredBlock) {
         &provider,
         |overlay, extensions| {
           let result = set_and_run_with_externalities(
-            &mut Ext::new(overlay, &backend, Some(extensions)),
+            &mut Ext::new(overlay, &backend, Some(extensions), crate::VERSION.state_version()),
             || Executive::apply_extrinsic(candidate.clone()),
           );
           assert_eq!(result, Err(InvalidTransaction::ExhaustsResources.into()));
@@ -22331,7 +22339,7 @@ fn check_host_rejected_remark(authored: &AuthoredBlock) {
       );
     }
     let header = set_and_run_with_externalities(
-      &mut Ext::new(&mut overlay, &backend, Some(&mut extensions)),
+      &mut Ext::new(&mut overlay, &backend, Some(&mut extensions), crate::VERSION.state_version()),
       Executive::finalize_block,
     );
     assert_eq!(header, authored.block.header);

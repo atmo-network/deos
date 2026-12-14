@@ -1,11 +1,11 @@
 //! The relay packet count is not the number of programs handed to MQ.
 use super::*;
+use polkadot_sdk::cumulus_pallet_xcmp_queue::weights::WeightInfo as _;
 use polkadot_sdk::pallet_message_queue::Event;
 
 #[test]
 fn one_or_eight_hrmp_packets_admit_the_same_ordered_paid_programs() {
   type Xcmp = <Runtime as polkadot_sdk::cumulus_pallet_xcmp_queue::Config>::WeightInfo;
-  type MaxPage = <Runtime as polkadot_sdk::cumulus_pallet_xcmp_queue::Config>::MaxInboundPageSize;
   const PEER: u32 = 1000;
   const COUNT: usize = 8;
   // The split arm represents distinct relay heights from successive sender candidates,
@@ -39,10 +39,12 @@ fn one_or_eight_hrmp_packets_admit_the_same_ordered_paid_programs() {
       false,
     )
   };
+  // 0.36 has no stored inbound page and no page-access owner; each message is decoded by
+  // `take_first_concatenated_xcm` and published through the batch quote below.
   let mut ingress = Xcmp::uncached_enqueue_xcmp_messages()
-    + enqueue_quote(COUNT, total_bytes)
-    + Xcmp::enqueue_xcmp_page_access(MaxPage::get(), false) * (COUNT - 1) as u64;
+    + enqueue_quote(COUNT, total_bytes);
   for (_, body) in &payloads {
+    ingress += Xcmp::take_first_concatenated_xcm(body.len().try_into().unwrap());
     ingress += enqueue_quote(1, body.len());
   }
   let (genesis, balance) = TestExternalities::new(genesis).execute_with(|| {

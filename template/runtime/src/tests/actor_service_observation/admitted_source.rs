@@ -759,7 +759,7 @@ fn verify_original_and_compact(
   let mut overlay = OverlayedChanges::default();
   let mut extensions = polkadot_sdk::sp_externalities::Extensions::default();
   extensions.register(ProofSizeExt::new(RecordingProofSizeProvider::new(recorder)));
-  let mut ext = Ext::new(&mut overlay, &backend, Some(&mut extensions));
+  let mut ext = Ext::new(&mut overlay, &backend, Some(&mut extensions), crate::VERSION.state_version());
   let checked = polkadot_sdk::sp_externalities::set_and_run_with_externalities(&mut ext, || {
     import(block);
     H256::from_slice(&polkadot_sdk::sp_io::storage::root(StateVersion::V1))

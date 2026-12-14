@@ -64,13 +64,13 @@ pallet-session-rotation = { package = "pallet-deos-session-rotation", path = "./
 pallet-staking = { package = "pallet-deos-staking", path = "./pallets/staking", default-features = false }
 pallet-tmc = { package = "pallet-deos-tmc", path = "./pallets/tmc", default-features = false }
 
-# Polkadot SDK polkadot-stable2609-2 umbrella crate
-polkadot-sdk = { version = "=2609.3.0", default-features = false }
+# Polkadot SDK polkadot-stable2611 umbrella crate
+polkadot-sdk = { version = "=2611.0.0", default-features = false }
 
 # Polkadot SDK individual crates
-frame = { package = "polkadot-sdk-frame", version = "0.19.0", default-features = false }
-cumulus-pallet-parachain-system = { version = "=0.32.0", default-features = false }
-substrate-wasm-builder = "=35.0.0"
+frame = { package = "polkadot-sdk-frame", version = "0.20.0", default-features = false }
+cumulus-pallet-parachain-system = { version = "=0.33.0", default-features = false }
+substrate-wasm-builder = "=36.0.0"
 
 # External crates
 cid = { version = "=0.11.3", default-features = false, features = ["alloc"] }
@@ -83,16 +83,13 @@ scale-info = { version = "2.11", default-features = false, features = ["derive"]
 serde = { version = "1.0", default-features = false }
 serde_json = { version = "1.0", default-features = false, features = ["alloc"] }
 smallvec = "1.11"
-sp-api = { version = "44.0.0", default-features = false }
+sp-api = { version = "45.0.0", default-features = false }
 sp-arithmetic = { version = "29.0.0", default-features = false }
 
 [patch.crates-io]
 # Preserve the selected SDK Assets version; use existing-token provenance for transfer credit.
+# Re-vendored at 55.0.0 for polkadot-stable2611; see the vendor index.
 pallet-assets = { path = "vendor/pallet-assets" }
-# stable2609-2 still needs generated client transaction-depth restoration after explicit scopes.
-sp-api-proc-macro = { path = "vendor/sp-api-proc-macro" }
-# Source-bound XCMP admission repair; retains the selected stable2609 package version.
-cumulus-pallet-xcmp-queue = { path = "vendor/cumulus-pallet-xcmp-queue" }
 # API-compatible upstream security backports; see each vendor package SECURITY-BACKPORT.md.
 hickory-proto = { path = "vendor/hickory-proto" }
 webpki-roots = { path = "vendor/webpki-roots" }

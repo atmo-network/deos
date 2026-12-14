@@ -206,7 +206,7 @@ fn replay_block_inner<H: sc_executor::HostFunctions>(
     encoded_block,
     &mut extensions,
     &runtime_code,
-    IMPORT_CONTEXT,
+    IMPORT_CONTEXT, crate::VERSION.state_version()
   )
   .set_parent_hash(*block.header().parent_hash())
   .execute();
@@ -291,7 +291,7 @@ fn replay_block_inner<H: sc_executor::HostFunctions>(
     encoded_block,
     &mut verifier_extensions,
     &runtime_code,
-    IMPORT_CONTEXT,
+    IMPORT_CONTEXT, crate::VERSION.state_version()
   )
   .set_parent_hash(*block.header().parent_hash())
   .execute()
@@ -390,7 +390,7 @@ pub(crate) fn replay_prepass_framing(
       input,
       &mut extensions,
       &runtime_code,
-      CallContext::Onchain { import: false },
+      CallContext::Onchain { import: false }, crate::VERSION.state_version()
     )
     .set_parent_hash(parent_hash)
     .execute()
@@ -406,7 +406,7 @@ pub(crate) fn replay_prepass_framing(
     };
     let body_proof = recorder.to_storage_proof();
     let root = H256::decode_all(
-      &mut polkadot_sdk::sp_state_machine::Ext::new(&mut overlay, &proving, None)
+      &mut polkadot_sdk::sp_state_machine::Ext::new(&mut overlay, &proving, None, crate::VERSION.state_version())
         .storage_root(state_version)
         .as_slice(),
     )
@@ -456,13 +456,13 @@ pub(crate) fn replay_prepass_framing(
         input,
         &mut verifier_extensions,
         &runtime_code,
-        CallContext::Onchain { import: false },
+        CallContext::Onchain { import: false }, crate::VERSION.state_version()
       )
       .set_parent_hash(parent_hash)
       .execute()
       .map_err(|error| error.to_string());
       let root = H256::decode_all(
-        &mut polkadot_sdk::sp_state_machine::Ext::new(&mut verifier_overlay, &checking, None)
+        &mut polkadot_sdk::sp_state_machine::Ext::new(&mut verifier_overlay, &checking, None, crate::VERSION.state_version())
           .storage_root(state_version)
           .as_slice(),
       )
@@ -629,7 +629,7 @@ fn check_inherents<B: Backend<Blake2Hasher>, H: sc_executor::HostFunctions>(
     &(block, inherent_data).encode(),
     &mut extensions,
     runtime_code,
-    IMPORT_CONTEXT,
+    IMPORT_CONTEXT, crate::VERSION.state_version()
   )
   .set_parent_hash(*block.header().parent_hash())
   .execute()

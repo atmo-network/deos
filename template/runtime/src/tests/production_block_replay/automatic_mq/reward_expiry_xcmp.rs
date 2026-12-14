@@ -4,7 +4,7 @@ use crate::tests::production_block_replay::automatic_mq::channel_snapshot::{
   RelayQueues, context_with_sibling_packets,
 };
 use polkadot_sdk::{
-  cumulus_pallet_xcmp_queue::WeightInfoExt, frame_support::traits::BatchFootprint,
+  cumulus_pallet_xcmp_queue::{WeightInfo, WeightInfoExt}, frame_support::traits::BatchFootprint,
 };
 
 use std::collections::VecDeque;
@@ -91,7 +91,7 @@ fn assert_parent_custody(pending: &VecDeque<([u8; 32], usize)>) {
 #[test]
 fn mixed_reward_expiry_with_cold_and_ready_tail_xcmp_in_one_context() {
   type X = <Runtime as polkadot_sdk::cumulus_pallet_xcmp_queue::Config>::WeightInfo;
-  type Page = <Runtime as polkadot_sdk::cumulus_pallet_xcmp_queue::Config>::MaxInboundPageSize;
+  type Page = <Runtime as polkadot_sdk::pallet_message_queue::Config>::HeapSize;
   let stock_mq = crate::configs::MessageQueueServiceWeight::get();
   assert_eq!(stock_mq, Weight::from_parts(350_000_000_000, 875_000));
   let signer = polkadot_sdk::sp_keyring::Sr25519Keyring::Alice.pair();
@@ -115,7 +115,7 @@ fn mixed_reward_expiry_with_cold_and_ready_tail_xcmp_in_one_context() {
   // Price both first-sender bootstraps and the ready tail access before reading its page.
   // Both packets are opaque, so their bodies aren't decoded here. This SDK allowance is not a physical tariff.
   let bootstrap = X::uncached_enqueue_xcmp_messages();
-  let tail_access = X::enqueue_xcmp_page_access(Page::get(), true);
+  let tail_access = X::take_first_concatenated_xcm(Page::get());
   let allowance =
     bootstrap * 2 + tail_access + publication(&cold_body, 1) + publication(&warm_body, 0);
   assert!(tail_access.proof_size() > 0);
@@ -271,7 +271,7 @@ fn mixed_reward_expiry_with_cold_and_ready_tail_xcmp_in_one_context() {
               .iter()
               .map(|&peer| (para_id(peer), due - 1, wire.as_slice())),
             limit,
-          ),
+          ).1,
           limit
         );
         current_top_storage()

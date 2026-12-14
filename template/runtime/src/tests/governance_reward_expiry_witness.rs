@@ -123,7 +123,7 @@ fn record_expiry(
   assert_eq!(decoded_root, parent_root);
   let proof_backend = create_proof_check_backend::<Blake2Hasher>(parent_root, decoded).unwrap();
   let mut overlay = OverlayedChanges::default();
-  let mut ext = Ext::new(&mut overlay, &proof_backend, None);
+  let mut ext = Ext::new(&mut overlay, &proof_backend, None, crate::VERSION.state_version());
   set_and_run_with_externalities(&mut ext, || {
     assert_eq!(service(), charged);
     assert_eq!(root(), plain_root);

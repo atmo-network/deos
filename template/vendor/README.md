@@ -10,9 +10,7 @@ Two independent Cargo workspaces consume this directory: the runtime workspace (
 
 | Package | Runtime workspace | PVF host | Pulled in by | Note |
 | --- | :---: | :---: | --- | --- |
-| `pallet-assets` 54.1.0 | ✓ | — | `parachains-common` / SDK umbrella → runtime | [`DEOS-BACKPORT.md`](pallet-assets/DEOS-BACKPORT.md) |
-| `sp-api-proc-macro` 29.0.0 | ✓ | — | SDK umbrella → runtime API generation | [`README.md`](sp-api-proc-macro/README.md) |
-| `cumulus-pallet-xcmp-queue` 0.35.0 | ✓ | — | SDK umbrella → runtime XCMP queue | [`README.md`](cumulus-pallet-xcmp-queue/README.md) |
+| `pallet-assets` 55.0.0 | ✓ | — | `parachains-common` / SDK umbrella → runtime | [`DEOS-BACKPORT.md`](pallet-assets/DEOS-BACKPORT.md) |
 | `crypto-bigint` 0.5.5 | ✓ | ✓ | `elliptic-curve` 0.13 → `k256` / `ecdsa` (and `p256` in the host) | [`SECURITY-BACKPORT.md`](crypto-bigint/SECURITY-BACKPORT.md) |
 | `hickory-proto` 0.24.4 | lock only | ✓ | `hickory-resolver` 0.24 → `libp2p-dns`, `libp2p-mdns` | [`SECURITY-BACKPORT.md`](hickory-proto/SECURITY-BACKPORT.md) |
 | `webpki-roots` 0.25.4 | lock only | ✓ | `libp2p-websocket` → `sc-network`, `sc-telemetry` | [`SECURITY-BACKPORT.md`](webpki-roots/SECURITY-BACKPORT.md) |
@@ -29,9 +27,8 @@ The host additionally patches `tracing-subscriber` 0.3.19 from its own [`tools/p
 ## What each correction is for
 
 - **SDK behavior corrections.** These packages are used only by the runtime workspace.
-  - `pallet-assets`: `transfer_all` credits already-issued units without demanding fresh issuance capacity, and zero mint or burn still requires the issuer or admin.
-  - `sp-api-proc-macro`: restores the client transaction-depth counter after explicit commit or rollback inside `execute_in_transaction`.
-  - `cumulus-pallet-xcmp-queue`: pays for decoder and page work up front, before admitting it. It also backports upstream PR #13816, which checks outbound channel capacity before marking a notification as sent.
+  - `pallet-assets`: `transfer_all` and fungible transfers credit already-issued units without demanding fresh issuance capacity, and zero mint or burn still requires the issuer or admin. Re-vendored at 55.0.0 for the `polkadot-stable2611` line.
+  - The former `sp-api-proc-macro` and `cumulus-pallet-xcmp-queue` corrections are retired: `stable2611` ships the transaction-depth write-back (`#13439`) and the outbound XCMP capacity check (`#13816`), and the inbound page storage the XCMP admission correction priced no longer exists. The one remaining inbound question, a conservative refusal when the affordable budget cannot cover the complete concatenated suffix, belongs to the [M3 inbound card](../../../BACKLOG.md#enabled-runtime-correctness).
 - **Security backports to old version lines.** Dependents pin these lines, so the published fixed versions are unreachable.
   - `crypto-bigint`: RUSTSEC-2026-0387.
   - `hickory-proto` 0.24: RUSTSEC-2026-0119 and RUSTSEC-2026-0491.

@@ -12795,7 +12795,7 @@ fn message_queue_backlog_service_exceeds_context_quarter_headroom() {
       let frame_before_handler = System::block_weight();
       let handler_weight = <XcmpQueue as XcmpMessageHandler>::handle_xcmp_messages(
         core::iter::once((sender, 1, wire.as_slice())), xcmp_limit,
-      );
+      ).1;
       assert_eq!(handler_weight, Weight::zero());
       assert_eq!(MessageQueue::footprint(cold_origin.clone()).storage.count, 0);
       assert_eq!(System::block_weight(), frame_before_handler);
@@ -12896,10 +12896,10 @@ fn xcmp_sdk_candidate_allowance_exposes_internal_and_outer_boundaries() {
     assert_eq!(root(), baseline_root);
     let bootstrap = W::uncached_enqueue_xcmp_messages();
     let decode = W::take_first_concatenated_xcm(payload.len().try_into().unwrap());
-    let page_bound = <Runtime as polkadot_sdk::cumulus_pallet_xcmp_queue::Config>::MaxInboundPageSize::get();
+    let page_bound = <Runtime as polkadot_sdk::pallet_message_queue::Config>::HeapSize::get();
     let queue_heap: u32 = <Runtime as polkadot_sdk::pallet_message_queue::Config>::HeapSize::get();
     assert_eq!(page_bound, queue_heap);
-    let warm_access = W::enqueue_xcmp_page_access(page_bound, false);
+    let warm_access = W::take_first_concatenated_xcm(page_bound);
     let allowance = bootstrap.checked_add(&decode).and_then(|w| w.checked_add(&decode)).and_then(|w| w.checked_add(&cold_publication)).and_then(|w| w.checked_add(&warm_publication)).and_then(|w| w.checked_add(&warm_access)).unwrap();
     assert!(allowance.proof_size() > 0);
     // This finite SDK-meter model is not a legal-domain/physical production bound.
@@ -12954,7 +12954,7 @@ fn xcmp_sdk_candidate_allowance_exposes_internal_and_outer_boundaries() {
     // A funded decoder with no publication capacity must not manufacture an empty queue.
     polkadot_sdk::sp_io::storage::start_transaction();
     let empty_limit = bootstrap.checked_add(&decode).unwrap();
-    let empty_used = <XcmpQueue as XcmpMessageHandler>::handle_xcmp_messages(core::iter::once((sender, 1, wire.as_slice())), empty_limit);
+    let empty_used = <XcmpQueue as XcmpMessageHandler>::handle_xcmp_messages(core::iter::once((sender, 1, wire.as_slice())), empty_limit).1;
     assert_eq!(empty_used, empty_limit);
     assert_eq!(MessageQueue::footprint(sibling.clone()).storage.count, 0);
     assert_eq!(root(), baseline_root);
@@ -12962,7 +12962,7 @@ fn xcmp_sdk_candidate_allowance_exposes_internal_and_outer_boundaries() {
     polkadot_sdk::sp_io::storage::start_transaction();
     <MessageQueue as EnqueueMessage<AggregateMessageOrigin>>::enqueue_message(bounded, sibling.clone());
     let prefix_root = root();
-    let initialization = bootstrap.checked_add(&W::enqueue_xcmp_page_access(page_bound, true)).unwrap();
+    let initialization = bootstrap.checked_add(&W::take_first_concatenated_xcm(page_bound)).unwrap();
     // Same context, old MQ registration and packets; only the target queue now starts with a ready tail.
     let with_ready_tail = initialization
       + decode + decode + persisted_publication + warm_publication + warm_access;
@@ -12991,7 +12991,7 @@ fn xcmp_sdk_candidate_allowance_exposes_internal_and_outer_boundaries() {
       ("publication-ref-1", publication_edge.checked_sub(&Weight::from_parts(1, 0)).unwrap(), false),
     ] {
       polkadot_sdk::sp_io::storage::start_transaction();
-      let returned = <XcmpQueue as XcmpMessageHandler>::handle_xcmp_messages(core::iter::once((sender, 1, wire.as_slice())), limit);
+      let returned = <XcmpQueue as XcmpMessageHandler>::handle_xcmp_messages(core::iter::once((sender, 1, wire.as_slice())), limit).1;
       assert!(returned.all_lte(limit));
       assert_eq!(MessageQueue::footprint(sibling.clone()).storage.count, 1 + u64::from(publishes));
       if publishes { assert_eq!(returned, publication_edge); }
@@ -13008,7 +13008,7 @@ fn xcmp_sdk_candidate_allowance_exposes_internal_and_outer_boundaries() {
     invalid_wire.extend_from_slice(truncated);
     let invalid_decode = W::take_first_concatenated_xcm(truncated.len().try_into().unwrap());
     let recovery_limit = publication_edge.checked_add(&invalid_decode).unwrap();
-    let recovery_used = <XcmpQueue as XcmpMessageHandler>::handle_xcmp_messages([(sender, 1, invalid_wire.as_slice()), (sender, 1, wire.as_slice())].into_iter(), recovery_limit);
+    let recovery_used = <XcmpQueue as XcmpMessageHandler>::handle_xcmp_messages([(sender, 1, invalid_wire.as_slice()), (sender, 1, wire.as_slice())].into_iter(), recovery_limit).1;
     assert_eq!(recovery_used, recovery_limit);
     assert_eq!(MessageQueue::footprint(sibling.clone()).storage.count, 2);
     polkadot_sdk::sp_io::storage::rollback_transaction();
@@ -13068,7 +13068,7 @@ fn xcmp_failed_bootstrap_cache_reuse_exposes_unpaid_sender_initialization() {
     let root = || polkadot_sdk::sp_io::storage::root(crate::VERSION.state_version());
     let before = root();
     polkadot_sdk::sp_io::storage::start_transaction();
-    let returned = <XcmpQueue as XcmpMessageHandler>::handle_xcmp_messages(core::iter::repeat_n((sender, 1, wire.as_slice()), 2), limit);
+    let returned = <XcmpQueue as XcmpMessageHandler>::handle_xcmp_messages(core::iter::repeat_n((sender, 1, wire.as_slice()), 2), limit).1;
     assert_eq!(returned, Weight::zero());
     assert!(returned.all_lte(limit));
     assert_eq!(MessageQueue::footprint(origin.clone()).storage.count, 0);

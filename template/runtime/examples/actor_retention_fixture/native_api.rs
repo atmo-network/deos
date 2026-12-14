@@ -247,6 +247,20 @@ impl ReadRuntimeVersion for NativeExecutor {
 impl CodeExecutor for NativeExecutor {
   type Error = std::io::Error;
 
+  /// The fixture never sets `StateMachine::with_timeout`, so the SDK cannot reach this
+  /// method; delegate to `call` rather than inventing timeout semantics.
+  fn call_with_execution_timeout(
+    &self,
+    ext: &mut dyn Externalities,
+    code: &RuntimeCode,
+    method: &str,
+    data: &[u8],
+    context: CallContext,
+    _timeout: std::time::Duration,
+  ) -> Result<Vec<u8>, Self::Error> {
+    self.call(ext, code, method, data, context).0
+  }
+
   fn call(
     &self,
     ext: &mut dyn Externalities,
@@ -544,6 +558,7 @@ impl CallApiAt<Block> for NativeClient {
       &mut extensions,
       &code,
       params.call_context,
+      polkadot_sdk::sp_version::StateVersion::V1,
     )
     .set_parent_hash(params.at)
     .execute();

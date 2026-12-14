@@ -996,7 +996,7 @@ fn replay_caller_captured(
   }
   let backend = polkadot_sdk::sp_state_machine::TrieBackendBuilder::new(db, parent_root).build();
   let mut overlay = OverlayedChanges::default();
-  let mut ext = Ext::new(&mut overlay, &backend, None);
+  let mut ext = Ext::new(&mut overlay, &backend, None, crate::VERSION.state_version());
   ACTIVE.with_borrow_mut(|active| {
     assert!(active.is_none());
     *active = Some(Observation {

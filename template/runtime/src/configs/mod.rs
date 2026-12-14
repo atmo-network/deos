@@ -18,7 +18,7 @@ use frame_support::{
   dispatch::DispatchClass,
   parameter_types,
   traits::{
-    ConstBool, ConstU8, ConstU32, ConstU64, EitherOfDiverse, Get, TransformOrigin, VariantCountOf,
+    ConstBool, ConstU8, ConstU32, ConstU64, EitherOfDiverse, Get, TransformOrigin,
     fungible::{Balanced, Credit},
     fungibles::Inspect as FungiblesInspect,
   },
@@ -197,8 +197,6 @@ impl pallet_balances::Config for Runtime {
   type ReserveIdentifier = [u8; 8];
   type RuntimeHoldReason = RuntimeHoldReason;
   type RuntimeFreezeReason = RuntimeFreezeReason;
-  type FreezeIdentifier = RuntimeFreezeReason;
-  type MaxFreezes = VariantCountOf<RuntimeFreezeReason>;
   type DoneSlashHandler = ();
 }
 
@@ -331,7 +329,6 @@ impl cumulus_pallet_xcmp_queue::Config for Runtime {
   type VersionWrapper = ();
   // Enqueue XCMP messages from siblings for later processing.
   type XcmpQueue = TransformOrigin<MessageQueue, AggregateMessageOrigin, ParaId, ParaIdToSibling>;
-  type MaxInboundPageSize = <Runtime as pallet_message_queue::Config>::HeapSize;
   type MaxInboundSuspended = sp_core::ConstU32<1_000>;
   type MaxActiveOutboundChannels = ConstU32<128>;
   type MaxPageSize = ConstU32<{ 1 << 16 }>;
