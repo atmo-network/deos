@@ -245,10 +245,13 @@ parameter_types! {
     pub ReservedDmpWeight: Weight = DmpFixedWeight::get();
     /// Legacy compatibility allowance; subtraction does not qualify an XCMP owner.
     /// Its zero ProofSize cannot fund cold bootstrap. No provisional replacement is installed.
+    /// `polkadot-stable2611` does not guarantee inbound work stays inside it: the handler settles
+    /// the byte-scaled decoder extra through a saturating, debug-only check, so the M3 card owns
+    /// the missing refusal before this allowance can be read as an upper bound.
     pub ReservedXcmpWeight: Weight =
       MaximumContextMeasuredWeight::get().saturating_sub(DmpFixedWeight::get());
     /// Candidate allowance plus explicit outer DB increments, not a complete context bound.
-    /// The local SDK backport repairs meter admission; full context qualification remains open.
+    /// The former SDK backport is retired, so full context qualification remains open.
     pub XcmpRegisteredFixedWeight: Weight = ReservedXcmpWeight::get().saturating_add(
       <Runtime as frame_system::Config>::DbWeight::get().reads_writes(2, 3),
     );
