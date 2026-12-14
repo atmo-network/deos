@@ -6,7 +6,7 @@ This is the draft distribution statement for the 0.7.30 development checkpoint; 
 
 | Scope | Support and limits |
 | --- | --- |
-| Selected SDK | `polkadot-stable2611` (umbrella `polkadot-sdk 2611.0.0`, frame `0.20.0`, parachain-system `0.33.0`, wasm-builder `36.0.0`, `sp-api 45.0.0`). The lock resolves to one SDK generation with no duplicated crates. |
+| Selected SDK | `polkadot-stable2611` (umbrella `polkadot-sdk 2611.0.0`, frame `0.20.0`, parachain-system `0.33.0`, wasm-builder `36.0.0`, `sp-api 45.0.0`). The lock resolves to one SDK generation with no duplicated SDK crates; the retired vendor patches leave `sp-api-proc-macro` and `cumulus-pallet-xcmp-queue` present only as transitive dependencies. |
 | Reusable components | Primitives, FRAME pallets, specifications, embedding contracts, vendored SDK corrections, external-consumer fixtures and TMCTOL mathematics. |
 | Reference runtime | Runtime-owned `development` and `local_testnet` presets; Actors, routing, TMC, staking, governance, Oracle, local asset accounting and XCM composition. User Actor creation starts disabled; no `Live` preset. |
 | Configuration | Fork the reference runtime's configuration, adapters and genesis code, or embed individual pallets using their host traits and embedding fixtures. Instance policy is not part of the reusable pallet contract. |

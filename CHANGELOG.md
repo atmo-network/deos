@@ -6,8 +6,8 @@
 
 ## 0.7.30: Stable SDK Line
 
-- `Runtime / SDK Line`: Moved the runtime and every reusable package from `polkadot-stable2609-2` to `polkadot-stable2611` (umbrella `2611.0.0`, frame `0.20.0`, parachain-system `0.33.0`, wasm-builder `36.0.0`, `sp-api` `45.0.0`); the lock resolves to one SDK generation with no duplicated crates. Balances freezes now count from `RuntimeFreezeReason`, inbound page storage left `cumulus-pallet-xcmp-queue`, and `Ext`/`StateMachine` take the state version.
-- `Vendor / SDK Patches`: `pallet-assets` re-vendored at `55.0.0` with the DEOS fungible-transfer credit and zero-amount guards, its own suite green at 116 tests; `sp-api-proc-macro` retired because `#13439` ships upstream and `cumulus-pallet-xcmp-queue` leaves the graph because `0.36` stores no inbound page. The conservative complete-suffix refusal stays an M3 question.
+- `Runtime / SDK Line`: Moved the runtime and every reusable package from `polkadot-stable2609-2` to `polkadot-stable2611` (umbrella `2611.0.0`, frame `0.20.0`, parachain-system `0.33.0`, wasm-builder `36.0.0`, `sp-api` `45.0.0`); the lock resolves to one SDK generation with no duplicated SDK crates. Balances freezes now count from `RuntimeFreezeReason`, inbound page storage left `cumulus-pallet-xcmp-queue`, and `Ext`/`StateMachine` take the state version.
+- `Vendor / SDK Patches`: `pallet-assets` re-vendored at `55.0.0` with the DEOS fungible-transfer credit and zero-amount guards, its own suite green at 116 tests; the `sp-api-proc-macro` patch is retired because `#13439` ships upstream and the `cumulus-pallet-xcmp-queue` patch is retired because `0.36` keeps no inbound page; both crates now remain only as transitive dependencies. The conservative complete-suffix refusal stays an M3 question.
 
 ## 0.7.29: Blockchain Maturity
 
