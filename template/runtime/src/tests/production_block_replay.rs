@@ -2840,7 +2840,8 @@ fn xcmp_status_witness_is_shared_only_within_one_recorded_parent() {
           let used = <crate::XcmpQueue as XcmpMessageHandler>::handle_xcmp_messages(
             core::iter::once(item),
             limit,
-          ).1;
+          )
+          .1;
           assert_eq!(used, limit);
           recorder.estimate_encoded_size()
         };
@@ -22194,7 +22195,12 @@ fn check_host_inherent_construction(authored: &AuthoredBlock, expected: &[usize]
   let mut extensions = Extensions::default();
   extensions.register(ProofSizeExt::new(provider.clone()));
   set_and_run_with_externalities(
-    &mut Ext::new(&mut overlay, &backend, Some(&mut extensions), crate::VERSION.state_version()),
+    &mut Ext::new(
+      &mut overlay,
+      &backend,
+      Some(&mut extensions),
+      crate::VERSION.state_version(),
+    ),
     || {
       Executive::initialize_block(&authored.block.header);
     },
@@ -22206,25 +22212,38 @@ fn check_host_inherent_construction(authored: &AuthoredBlock, expected: &[usize]
     &recorder,
     &provider,
     |overlay, extensions| {
-      set_and_run_with_externalities(&mut Ext::new(overlay, &backend, Some(extensions), crate::VERSION.state_version()), || {
-        let calls =
-          <Runtime as BlockBuilder<Block>>::inherent_extrinsics(authored.inherent_data.clone());
-        let during = recorder.estimate_encoded_size();
-        assert!(
-          during > before,
-          "construction must exercise recorder rollback"
-        );
-        println!(
-          "Host construction: block={} before={before} during={during}",
-          authored.block.header.number()
-        );
-        calls
-      })
+      set_and_run_with_externalities(
+        &mut Ext::new(
+          overlay,
+          &backend,
+          Some(extensions),
+          crate::VERSION.state_version(),
+        ),
+        || {
+          let calls =
+            <Runtime as BlockBuilder<Block>>::inherent_extrinsics(authored.inherent_data.clone());
+          let during = recorder.estimate_encoded_size();
+          assert!(
+            during > before,
+            "construction must exercise recorder rollback"
+          );
+          println!(
+            "Host construction: block={} before={before} during={during}",
+            authored.block.header.number()
+          );
+          calls
+        },
+      )
     },
   );
   assert_eq!(calls.encode(), authored.block.extrinsics[..3].encode());
   let header = set_and_run_with_externalities(
-    &mut Ext::new(&mut overlay, &backend, Some(&mut extensions), crate::VERSION.state_version()),
+    &mut Ext::new(
+      &mut overlay,
+      &backend,
+      Some(&mut extensions),
+      crate::VERSION.state_version(),
+    ),
     || {
       for xt in calls
         .into_iter()
@@ -22261,7 +22280,12 @@ fn check_host_rejected_remark(authored: &AuthoredBlock) {
     let mut extensions = Extensions::default();
     extensions.register(ProofSizeExt::new(provider.clone()));
     let candidate = set_and_run_with_externalities(
-      &mut Ext::new(&mut overlay, &backend, Some(&mut extensions), crate::VERSION.state_version()),
+      &mut Ext::new(
+        &mut overlay,
+        &backend,
+        Some(&mut extensions),
+        crate::VERSION.state_version(),
+      ),
       || {
         Executive::initialize_block(&authored.block.header);
         for xt in &authored.block.extrinsics {
@@ -22326,7 +22350,12 @@ fn check_host_rejected_remark(authored: &AuthoredBlock) {
         &provider,
         |overlay, extensions| {
           let result = set_and_run_with_externalities(
-            &mut Ext::new(overlay, &backend, Some(extensions), crate::VERSION.state_version()),
+            &mut Ext::new(
+              overlay,
+              &backend,
+              Some(extensions),
+              crate::VERSION.state_version(),
+            ),
             || Executive::apply_extrinsic(candidate.clone()),
           );
           assert_eq!(result, Err(InvalidTransaction::ExhaustsResources.into()));
@@ -22339,7 +22368,12 @@ fn check_host_rejected_remark(authored: &AuthoredBlock) {
       );
     }
     let header = set_and_run_with_externalities(
-      &mut Ext::new(&mut overlay, &backend, Some(&mut extensions), crate::VERSION.state_version()),
+      &mut Ext::new(
+        &mut overlay,
+        &backend,
+        Some(&mut extensions),
+        crate::VERSION.state_version(),
+      ),
       Executive::finalize_block,
     );
     assert_eq!(header, authored.block.header);

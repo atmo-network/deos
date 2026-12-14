@@ -4,7 +4,8 @@ use crate::tests::production_block_replay::automatic_mq::channel_snapshot::{
   RelayQueues, context_with_sibling_packets,
 };
 use polkadot_sdk::{
-  cumulus_pallet_xcmp_queue::{WeightInfo, WeightInfoExt}, frame_support::traits::BatchFootprint,
+  cumulus_pallet_xcmp_queue::{WeightInfo, WeightInfoExt},
+  frame_support::traits::BatchFootprint,
 };
 
 use std::collections::VecDeque;
@@ -271,7 +272,8 @@ fn mixed_reward_expiry_with_cold_and_ready_tail_xcmp_in_one_context() {
               .iter()
               .map(|&peer| (para_id(peer), due - 1, wire.as_slice())),
             limit,
-          ).1,
+          )
+          .1,
           limit
         );
         current_top_storage()

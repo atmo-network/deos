@@ -41,8 +41,7 @@ fn one_or_eight_hrmp_packets_admit_the_same_ordered_paid_programs() {
   };
   // 0.36 has no stored inbound page and no page-access owner; each message is decoded by
   // `take_first_concatenated_xcm` and published through the batch quote below.
-  let mut ingress = Xcmp::uncached_enqueue_xcmp_messages()
-    + enqueue_quote(COUNT, total_bytes);
+  let mut ingress = Xcmp::uncached_enqueue_xcmp_messages() + enqueue_quote(COUNT, total_bytes);
   for (_, body) in &payloads {
     ingress += Xcmp::take_first_concatenated_xcm(body.len().try_into().unwrap());
     ingress += enqueue_quote(1, body.len());

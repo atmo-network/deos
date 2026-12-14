@@ -84,7 +84,12 @@ fn assert_import_from_serialized_witness(
     replay_recorder,
   )));
   let mut overlay = OverlayedChanges::default();
-  let mut ext = Ext::new(&mut overlay, &recording_backend, Some(&mut extensions), crate::VERSION.state_version());
+  let mut ext = Ext::new(
+    &mut overlay,
+    &recording_backend,
+    Some(&mut extensions),
+    crate::VERSION.state_version(),
+  );
   set_and_run_with_externalities(&mut ext, execute);
   assert_eq!(overlay.transaction_depth(), 0);
   println!(

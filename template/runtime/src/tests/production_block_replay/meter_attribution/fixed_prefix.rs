@@ -348,7 +348,12 @@ fn capture(
   extensions.register(ProofSizeExt::new(RecordingProofSizeProvider::new(
     recorder.clone(),
   )));
-  let mut ext = Ext::new(&mut overlay, &host, Some(&mut extensions), crate::VERSION.state_version());
+  let mut ext = Ext::new(
+    &mut overlay,
+    &host,
+    Some(&mut extensions),
+    crate::VERSION.state_version(),
+  );
   let run = || {
     set_and_run_with_externalities(&mut ext, || {
       if observe {
@@ -441,7 +446,12 @@ fn replay(authored: &AuthoredBlock, block: Block, proof: &StorageProof) -> bool 
   let mut extensions = Extensions::default();
   extensions.register(ProofSizeExt::new(RecordingProofSizeProvider::new(recorder)));
   let mut overlay = OverlayedChanges::default();
-  let mut ext = Ext::new(&mut overlay, &backend, Some(&mut extensions), crate::VERSION.state_version());
+  let mut ext = Ext::new(
+    &mut overlay,
+    &backend,
+    Some(&mut extensions),
+    crate::VERSION.state_version(),
+  );
   set_and_run_with_externalities(&mut ext, || {
     let (accepted, root) = execute(block, original_root);
     let expected = if accepted {
