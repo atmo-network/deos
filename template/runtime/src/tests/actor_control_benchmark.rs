@@ -1961,6 +1961,7 @@ mod wasm_frozen {
       &mut extensions,
       code,
       CallContext::Offchain,
+      crate::VERSION.state_version(),
     )
     .execute()
     .unwrap_or_else(|error| panic!("Wasm {method} execution: {error}"));

@@ -824,6 +824,7 @@ fn run_call_captured(
     &mut overlay,
     &host,
     record_proof_size.then_some(&mut extensions),
+    crate::VERSION.state_version(),
   );
   let mut capture_start = None;
   let (elapsed_ns, root_ns, root, body_proof) = {
