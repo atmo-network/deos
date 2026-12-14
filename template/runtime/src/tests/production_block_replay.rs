@@ -10788,18 +10788,19 @@ fn full_hash_windows_survive_sealed_native_pruning_and_horizon() {
       assert_eq!(aggregate.encode(), bytes);
       parachain::AggregatedUnincludedSegment::<Runtime>::put(aggregate);
       parachain::HrmpWatermark::<Runtime>::put(number - 1);
-      // 0.33 replaces the flat id with a Generic/Specific enum; keep the same intent:
-      // the stored id names a specific sender, starts at reverse index zero and is
-      // advanced to the previous relay block.
-      let last = parachain::LastProcessedHrmpMessage::<Runtime>::get().unwrap();
-      let last = match last {
-        polkadot_sdk::cumulus_pallet_parachain_system::parachain_inherent::InboundHrmpMessageId::Specific { sender, reverse_idx, .. } => {
-          assert_eq!(reverse_idx, 0);
-          polkadot_sdk::cumulus_pallet_parachain_system::parachain_inherent::InboundHrmpMessageId::Specific { sent_at: number - 1, sender, reverse_idx }
-        },
-        _ => panic!("expected a specific HRMP message id"),
-      };
-      parachain::LastProcessedHrmpMessage::<Runtime>::put(last);
+      // 0.33 replaces the flat id with a Generic/Specific enum, and genesis no longer
+      // seeds the item. Keep the intent: when a specific sender id exists it starts at
+      // reverse index zero and is advanced to the previous relay block.
+      if let Some(last) = parachain::LastProcessedHrmpMessage::<Runtime>::get() {
+        let advanced = match last {
+          polkadot_sdk::cumulus_pallet_parachain_system::parachain_inherent::InboundHrmpMessageId::Specific { sender, reverse_idx, .. } => {
+            assert_eq!(reverse_idx, 0);
+            polkadot_sdk::cumulus_pallet_parachain_system::parachain_inherent::InboundHrmpMessageId::Specific { sent_at: number - 1, sender, reverse_idx }
+          },
+          _ => panic!("expected a specific HRMP message id"),
+        };
+        parachain::LastProcessedHrmpMessage::<Runtime>::put(advanced);
+      }
       let mut tracker = parachain::PoVMessagesTracker::<Runtime>::get().unwrap();
       assert_eq!(tracker.core_selector, 0);
       assert_eq!(tracker.bundle_index, 0);
