@@ -58,9 +58,9 @@ Each numbered command is independently callable by a human or CI from any workin
   All spawn routes pass the maintained CLI's global `--dir <NETWORK_WORK_DIR>/zombienet-network` option. The work parent must be an existing plain absolute canonical, owned, non-symlink directory without group/world write permission; the output child must be absent, including dangling symlinks. Existing network roots/databases are never overwritten: select a fresh work directory for a new invocation. Diagnostic preflight freezes the output path and parent device/inode/owner alongside config/spec/executable identities. The wrapper consumes only that exact machine path, verifies the regular owned `zombie.json` and both stored directory bindings, and never parses console tables for identity. Cleanup uses captured live descendants, never arbitrary map PIDs; pause/restart also require live owner ancestry.
 - [06-network-smoke.sh](https://github.com/atmo-network/deos/blob/main/scripts/06-network-smoke.sh)
   Observe bounded finalized progression from the relay chain and both configured collator RPC views without submitting state transitions. This smoke check never substitutes for collator-author participation or the open composed-path acceptance contract.
-- [07-network-e2e.sh](./07-network-e2e.sh)
+- [07-network-e2e.sh](https://github.com/atmo-network/deos/blob/main/scripts/07-network-e2e.sh)
   Submit one signed Alice-to-Bob native transfer through a running node and verify finalized dispatch success, the live transfer event, and finalized recipient storage. This proves the network assertion path but not the open Router/Oracle/Actors composed scenario.
-- [08-session-transition.sh](./08-session-transition.sh)
+- [08-session-transition.sh](https://github.com/atmo-network/deos/blob/main/scripts/08-session-transition.sh)
   Observe one finalized session-index transition through both collator RPC views, requiring continued finalized progress and an equal non-empty validator set. The read-only proof may run for several hours.
 - [09-composed-economic-path.sh](./09-composed-economic-path.sh)
   Prepare local pool state, execute one finalized Native-to-foreign Router swap, and reconcile Router and Oracle events, exact pool and balance deltas, one Burn Actor cycle, no duplicate execution, and native issuance reduction from finalized storage.
