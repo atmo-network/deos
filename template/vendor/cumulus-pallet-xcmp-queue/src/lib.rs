@@ -757,11 +757,24 @@ impl<T: Config> Pallet<T> {
 			}
 		});
 
-		meter.consume(T::WeightInfo::enqueue_xcmp_messages(
-			batches_footprints.first_page_pos.saturated_into(),
-			best_batch_footprint,
-			is_first_sender_batch,
-		));
+		// DEOS correction: when no batch fits, `search_best_by` returns an empty footprint and
+		// the enqueue base weight can still exceed the meter; settle it fallibly instead of
+		// saturating past the limit.
+		if meter
+			.try_consume(T::WeightInfo::enqueue_xcmp_messages(
+				batches_footprints.first_page_pos.saturated_into(),
+				best_batch_footprint,
+				is_first_sender_batch,
+			))
+			.is_err()
+		{
+			tracing::error!(
+				target: LOG_TARGET,
+				"Out of weight: cannot pay for the enqueue attempt; dropping the batch."
+			);
+			result.has_out_of_weight_msgs = true;
+			return result;
+		}
 		T::XcmpQueue::enqueue_messages(
 			xcms.iter().take(best_batch_footprint.msgs_count).copied(),
 			sender,

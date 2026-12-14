@@ -12827,7 +12827,7 @@ fn message_queue_backlog_service_exceeds_context_quarter_headroom() {
 }
 
 #[cfg(not(feature = "runtime-benchmarks"))]
-#[ignore = "polkadot-stable2611 over-consumes a funded-decoder/no-publication page and trips its own WeightMeter debug assertion; the exact 2611 XCMP price and refusal shape belong to the M3 inbound decision"]
+#[ignore = "after the vendored fallible settles the meter assertion no longer fires, but this witness still encodes the stock 2611 price model (one page-bound decode charge) instead of the corrected per-message settle; re-derive its ledger under the M3 inbound decision"]
 #[test]
 fn xcmp_sdk_candidate_allowance_exposes_internal_and_outer_boundaries() {
   use codec::DecodeAll;

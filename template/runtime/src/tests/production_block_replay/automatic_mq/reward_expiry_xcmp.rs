@@ -89,7 +89,7 @@ fn assert_parent_custody(pending: &VecDeque<([u8; 32], usize)>) {
   assert_eq!(footprint.ready_pages > 0, !pending.is_empty());
 }
 
-#[ignore = "polkadot-stable2611 over-consumes this stimulus-model allowance because the handler no longer refuses on an unaffordable suffix; re-derive under the M3 inbound decision before restoring it"]
+#[ignore = "this witness encodes the stock 2611 stimulus-model allowance; with the vendored fallible settles the handler refuses where the model expects acceptance, so its ledger must be re-derived under the M3 inbound decision"]
 #[test]
 fn mixed_reward_expiry_with_cold_and_ready_tail_xcmp_in_one_context() {
   type X = <Runtime as polkadot_sdk::cumulus_pallet_xcmp_queue::Config>::WeightInfo;
