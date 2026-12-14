@@ -22085,3 +22085,93 @@ fn reference_parked_watch_bound_is_one_and_two_watch_encoding_is_rejected() {
     ParkedBalanceActivation::<AssetKind, Balance, ConstU32<2>>::try_from_rules(rules).unwrap();
   assert!(ReferenceActivation::decode(&mut &oversized.encode()[..]).is_err());
 }
+
+/// `polkadot-stable2611` settles the byte-scaled decoder extra through a saturating,
+/// debug-only check (`cumulus-pallet-xcmp-queue-0.36.0/src/lib.rs::take_first_concatenated_xcm`)
+/// and `parachain_system` charges the returned weight without comparing it to the reservation.
+/// This witness pins that behaviour so the M3 correction has a failing-before control.
+#[test]
+fn xcmp_decoder_extra_can_exceed_the_reserved_allowance() {
+  use polkadot_sdk::sp_io::TestExternalities;
+  use polkadot_sdk::{
+    cumulus_pallet_xcmp_queue::{WeightInfo as _, WeightInfoExt as _},
+    cumulus_primitives_core::{XcmpMessageFormat, XcmpMessageHandler},
+    staging_xcm::{
+      VersionedXcm,
+      latest::{Instruction::ClearOrigin, Xcm},
+    },
+  };
+  type W = <Runtime as polkadot_sdk::cumulus_pallet_xcmp_queue::Config>::WeightInfo;
+  let payload = VersionedXcm::from(Xcm::<RuntimeCall>(vec![ClearOrigin])).encode();
+  let mut wire = XcmpMessageFormat::ConcatenatedVersionedXcm.encode();
+  wire.extend_from_slice(&payload);
+  let bootstrap = W::uncached_enqueue_xcmp_messages();
+  let base = W::take_first_concatenated_xcm(0);
+  let full = W::take_first_concatenated_xcm(payload.len().try_into().unwrap());
+  assert!(
+    full.any_gt(base),
+    "this payload must charge a positive decoder extra"
+  );
+  // Fund the bootstrap and the decoder base, plus one picosecond: the extra cannot fit.
+  let allowance = bootstrap
+    .saturating_add(base)
+    .saturating_add(Weight::from_parts(1, 0));
+  assert!(
+    full.any_gt(base.saturating_add(Weight::from_parts(1, 0))),
+    "the decoder extra must exceed the one-picosecond remainder"
+  );
+  let sender = ParaId::from(1000u32);
+  TestExternalities::default().execute_with(|| {
+    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+      <crate::XcmpQueue as XcmpMessageHandler>::handle_xcmp_messages(
+        core::iter::once((sender, 1, wire.as_slice())),
+        allowance,
+      )
+      .1
+    }));
+    match outcome {
+      Ok(used) => {
+        // Release builds silently charge past the reservation.
+        assert!(
+          used.any_gt(allowance),
+          "the handler must report more weight than the reservation allowed"
+        );
+        println!(
+          "XCMP_DECODER_EXTRA_OVERRUN_V1 {}",
+          serde_json::json!({
+            "allowance": [allowance.ref_time(), allowance.proof_size()],
+            "reported": [used.ref_time(), used.proof_size()],
+            "bootstrap": [bootstrap.ref_time(), bootstrap.proof_size()],
+            "decoderBase": [base.ref_time(), base.proof_size()],
+            "decoderExtra": [
+              full.ref_time().saturating_sub(base.ref_time()),
+              full.proof_size().saturating_sub(base.proof_size())
+            ],
+            "payloadBytes": payload.len(),
+            "debugAssertion": false, "qualifiesPrice": false,
+          })
+        );
+      }
+      Err(panic) => {
+        // Debug builds trip the SDK's own assertion instead of refusing the page.
+        let message = panic
+          .downcast_ref::<String>()
+          .map(String::as_str)
+          .or_else(|| panic.downcast_ref::<&str>().copied())
+          .unwrap_or_default();
+        assert!(
+          message.contains("Weight counter overflow"),
+          "unexpected debug failure: {message}"
+        );
+        println!(
+          "XCMP_DECODER_EXTRA_OVERRUN_V1 {}",
+          serde_json::json!({
+            "allowance": [allowance.ref_time(), allowance.proof_size()],
+            "payloadBytes": payload.len(),
+            "debugAssertion": true, "message": message, "qualifiesPrice": false,
+          })
+        );
+      }
+    }
+  });
+}
