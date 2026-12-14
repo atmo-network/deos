@@ -95,7 +95,10 @@ test('terminal and Park reasons exactly match the selected runtime metadata', ()
   assert(parkReason, 'Park reason must remain reachable from Actors metadata');
   assert.deepEqual(
     parkReason.def.value.map(({ name, index }) => ({ name, index })),
-    [{ name: 'ParkedBalanceBelowThreshold', index: 0 }],
+    [
+      { name: 'ParkedBalanceBelowThreshold', index: 0 },
+      { name: 'OpeningFundingInsufficient', index: 1 },
+    ],
   );
 });
 

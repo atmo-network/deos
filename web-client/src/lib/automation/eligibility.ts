@@ -31,6 +31,7 @@ export const ACTOR_CLOSE_REASONS = [
   'BehaviorPolicySatisfied',
   'FundingGraceExpired',
   'SchedulerIndexExhausted',
+  'FundingThresholdCrossed',
 ] as const;
 
 export type ActorCloseReason = (typeof ACTOR_CLOSE_REASONS)[number];
@@ -52,7 +53,9 @@ export type ActorActivationResidence =
   | { type: 'Disabled' };
 
 export type ActorServiceKind = 'Live' | 'Pending';
-export type ActorParkReason = 'ParkedBalanceBelowThreshold';
+export type ActorParkReason =
+  | 'ParkedBalanceBelowThreshold'
+  | 'OpeningFundingInsufficient';
 
 export function projectActorServiceKind(value: unknown): ActorServiceKind {
   const kind = asVariant(value, 'Service residence kind');

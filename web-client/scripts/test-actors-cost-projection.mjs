@@ -84,6 +84,7 @@ function activeUserQuote() {
           contract_body: 0n,
           detector: 13n,
           run: 0n,
+          declarative_lifecycle: 0n,
         },
         total: 36n,
       },
@@ -291,11 +292,9 @@ test(
       ]);
       const result = await readActorCost(api, at, 7);
       if (changed) {
-        assert.equal(result.projection, null);
-        assert.match(
-          result.unavailableReason,
-          /Unsupported Actor state hold component/,
-        );
+        // The uniform six-component record is supported now; only unknown components refuse.
+        assert.equal(result.projection?.stateHold.components.declarativeLifecycle, 36n);
+        assert.equal(result.unavailableReason, null);
       } else {
         assert.deepEqual(
           result.projection,
@@ -328,10 +327,10 @@ test('typed fee identities require exactly 32 hex bytes', () => {
   }
 });
 
-test('cost projection refuses unbound hold components even when totals appear consistent', () => {
+test('cost projection refuses unknown hold components even when totals appear consistent', () => {
   for (const amount of [0n, 7n]) {
     const quote = activeUserQuote();
-    quote.value.actor_state_hold.breakdown.declarative_lifecycle = amount;
+    quote.value.actor_state_hold.breakdown.unbound_component = amount;
     assert.throws(
       () => projectActorCostQuote(quote),
       /Unsupported Actor state hold component/,
@@ -473,7 +472,7 @@ test('finalized cost transport invokes the typed API once at the requested block
 
   typedApi.apis.ActorCostApi.actor_cost_quote = async () => {
     const quote = activeUserQuote();
-    quote.value.actor_state_hold.breakdown.declarative_lifecycle = 0n;
+    quote.value.actor_state_hold.breakdown.unbound_component = 0n;
     return quote;
   };
   const drift = await readActorCost(typedApi, '0x1234', 7);
@@ -632,7 +631,7 @@ test('generated cost vector parser fails closed on drift and malformed ownership
   }
 
   const unknownHold = structuredClone(costVectorArtifact);
-  unknownHold.vectors[0].quote.stateHold.components.declarativeLifecycle = '0';
+  unknownHold.vectors[0].quote.stateHold.components.unboundComponent = '0';
   assert.throws(
     () => parseActorCostVectors(unknownHold),
     /unsupported hold component/,
