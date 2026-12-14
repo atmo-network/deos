@@ -22086,16 +22086,12 @@ fn reference_parked_watch_bound_is_one_and_two_watch_encoding_is_rejected() {
   assert!(ReferenceActivation::decode(&mut &oversized.encode()[..]).is_err());
 }
 
-/// `polkadot-stable2611` settles the byte-scaled decoder extra through a saturating,
-/// debug-only check (`cumulus-pallet-xcmp-queue-0.36.0/src/lib.rs::take_first_concatenated_xcm`)
-/// and `parachain_system` charges the returned weight without comparing it to the reservation.
-/// This witness pins that behaviour so the M3 correction has a failing-before control.
-///
-/// It proves: with the bootstrap and the decoder base funded plus one picosecond, a three-byte
-/// payload is decoded and the SDK's own weight meter trips instead of the page being refused.
-/// It does not prove: the release-build over-report, which is read from the saturating settle in
-/// the source rather than executed here. The witness therefore passes today on purpose and must
-/// fail once a fallible settle refuses the page.
+/// The vendored `cumulus-pallet-xcmp-queue 0.36.0` carries the DEOS fallible decoder settle, so a
+/// page that cannot pay for its decided message is retried or dropped instead of reporting more
+/// weight than the allowance. This witness is the guard for that correction: it funds the bootstrap
+/// and the decoder base plus one picosecond, delivers a payload whose extra cannot fit, and fails
+/// if the handler reports more than the allowance again (the pre-correction behaviour, which a
+/// saturating `WeightMeter::consume` produced together with an SDK debug assertion).
 #[test]
 fn xcmp_decoder_extra_can_exceed_the_reserved_allowance() {
   use polkadot_sdk::sp_io::TestExternalities;
@@ -22137,13 +22133,13 @@ fn xcmp_decoder_extra_can_exceed_the_reserved_allowance() {
     }));
     match outcome {
       Ok(used) => {
-        // Release builds silently charge past the reservation.
+        // The correction refuses the page, so the reported weight stays inside the allowance.
         assert!(
-          used.any_gt(allowance),
-          "the handler must report more weight than the reservation allowed"
+          used.all_lte(allowance),
+          "the handler reported more weight than the allowance"
         );
         println!(
-          "XCMP_DECODER_EXTRA_OVERRUN_V1 {}",
+          "XCMP_DECODER_SETTLE_GUARD_V1 {}",
           serde_json::json!({
             "allowance": [allowance.ref_time(), allowance.proof_size()],
             "reported": [used.ref_time(), used.proof_size()],
@@ -22154,29 +22150,17 @@ fn xcmp_decoder_extra_can_exceed_the_reserved_allowance() {
               full.proof_size().saturating_sub(base.proof_size())
             ],
             "payloadBytes": payload.len(),
-            "debugAssertion": false, "qualifiesPrice": false,
+            "overReport": false, "qualifiesPrice": false,
           })
         );
       }
       Err(panic) => {
-        // Debug builds trip the SDK's own assertion instead of refusing the page.
         let message = panic
           .downcast_ref::<String>()
           .map(String::as_str)
           .or_else(|| panic.downcast_ref::<&str>().copied())
           .unwrap_or_default();
-        assert!(
-          message.contains("Weight counter overflow"),
-          "unexpected debug failure: {message}"
-        );
-        println!(
-          "XCMP_DECODER_EXTRA_OVERRUN_V1 {}",
-          serde_json::json!({
-            "allowance": [allowance.ref_time(), allowance.proof_size()],
-            "payloadBytes": payload.len(),
-            "debugAssertion": true, "message": message, "qualifiesPrice": false,
-          })
-        );
+        panic!("the corrected handler must refuse the page without panicking: {message}");
       }
     }
   });

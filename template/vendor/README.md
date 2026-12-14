@@ -11,6 +11,7 @@ Two independent Cargo workspaces consume this directory: the runtime workspace (
 | Package | Runtime workspace | PVF host | Pulled in by | Note |
 | --- | :---: | :---: | --- | --- |
 | `pallet-assets` 55.0.0 | ✓ | — | `parachains-common` / SDK umbrella → runtime | [`DEOS-BACKPORT.md`](pallet-assets/DEOS-BACKPORT.md) |
+| `cumulus-pallet-xcmp-queue` 0.36.0 | ✓ | — | `cumulus-pallet-parachain-system` → runtime inbound XCMP | [`DEOS-CORRECTION.md`](cumulus-pallet-xcmp-queue/DEOS-CORRECTION.md) |
 | `crypto-bigint` 0.5.5 | ✓ | ✓ | `elliptic-curve` 0.13 → `k256` / `ecdsa` (and `p256` in the host) | [`SECURITY-BACKPORT.md`](crypto-bigint/SECURITY-BACKPORT.md) |
 | `hickory-proto` 0.24.4 | lock only | ✓ | `hickory-resolver` 0.24 → `libp2p-dns`, `libp2p-mdns` | [`SECURITY-BACKPORT.md`](hickory-proto/SECURITY-BACKPORT.md) |
 | `webpki-roots` 0.25.4 | lock only | ✓ | `libp2p-websocket` → `sc-network`, `sc-telemetry` | [`SECURITY-BACKPORT.md`](webpki-roots/SECURITY-BACKPORT.md) |
