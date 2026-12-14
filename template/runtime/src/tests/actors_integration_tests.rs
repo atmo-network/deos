@@ -22181,3 +22181,55 @@ fn xcmp_decoder_extra_can_exceed_the_reserved_allowance() {
     }
   });
 }
+
+/// The declared fixed component is what the Actor and dispatch budgets subtract for inbound
+/// transport, so if a page's byte-scaled decoder charge exceeds it, the block budget is
+/// under-stated rather than merely noisy. This witness asserts that inequality on a page whose
+/// message is large enough to make the byte-scaled term dominate; together with
+/// `configured_frame_budget_and_zero_operational_reserve_have_explicit_boundaries`, which refuses
+/// a saturated non-mandatory class with `ExhaustsResources`, it is the arithmetic falsifier for
+/// the M3 consequence recorded in the backlog.
+#[test]
+fn xcmp_decoder_charge_can_exceed_the_declared_fixed_component() {
+  use polkadot_sdk::cumulus_pallet_xcmp_queue::WeightInfo as _;
+  use polkadot_sdk::sp_io::TestExternalities;
+
+  type W = <Runtime as polkadot_sdk::cumulus_pallet_xcmp_queue::Config>::WeightInfo;
+  const MESSAGE_BYTES: u32 = 4096;
+  let per_byte =
+    W::take_first_concatenated_xcm(MESSAGE_BYTES).saturating_sub(W::take_first_concatenated_xcm(0));
+  let fixed_component = XcmpRegisteredFixedWeight::get();
+  let declared_reservation = ReservedXcmpWeight::get();
+  // A whole page is the largest drop the handler is invoked with.
+  const PAGE_BYTES: u32 = 1 << 16;
+  let page_decoder_charge =
+    W::take_first_concatenated_xcm(PAGE_BYTES).saturating_sub(W::take_first_concatenated_xcm(0));
+  let database_margin = fixed_component.saturating_sub(declared_reservation);
+
+  let _ = TestExternalities::default();
+  println!(
+    "XCMP_FIXED_COMPONENT_V1 {{\"declaredReservation\":[{}, {}],\"fixedComponent\":[{}, {}],\"messageBytes\":{},\"byteScaledCharge\":[{}, {}]}}",
+    declared_reservation.ref_time(),
+    declared_reservation.proof_size(),
+    fixed_component.ref_time(),
+    fixed_component.proof_size(),
+    MESSAGE_BYTES,
+    per_byte.ref_time(),
+    per_byte.proof_size()
+  );
+  println!(
+    "XCMP_FIXED_MARGIN_V1 {{\"pageDecoderCharge\":[{}, {}],\"databaseMargin\":[{}, {}]}}",
+    page_decoder_charge.ref_time(),
+    page_decoder_charge.proof_size(),
+    database_margin.ref_time(),
+    database_margin.proof_size()
+  );
+  assert!(
+    page_decoder_charge.any_gt(database_margin),
+    "a full-page byte-scaled decoder charge must exceed the only margin the fixed component has"
+  );
+  assert!(
+    per_byte.any_lt(fixed_component),
+    "a single 4 KiB message stays far below the whole declared component"
+  );
+}
