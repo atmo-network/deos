@@ -2,7 +2,7 @@
 
 This is the draft distribution statement for the 0.7.30 development checkpoint; it is published only with that release. The 0.7.29 statement remains the record for the published checkpoint. This is a pre-1.0 source/development release for downstream instance builders, not a production-network release. The [framework/instance contract](framework-instance.contract.en.md) defines which decisions a fork owns. The reference runtime is not cut down for this distribution; the fresh-genesis ABI and storage may change before 1.0. No downstream production network may launch from 0.7.29.
 
-0.7.30 is a development checkpoint of an actively changing framework: it moves the runtime and every reusable package to `polkadot-stable2611` and publishes the resulting kernel, tooling and evidence state. It certifies neither complete kernel guarantees nor a controllable network profile. [Vision](../../docs/deos/vision.strategy.en.md) separates checkpoint, qualified integration and launch authority; the [backlog](../../BACKLOG.md#next-executable-work) carries the unfinished investigations into 0.7.30 rather than closing them here.
+0.7.30 is a development checkpoint of an actively changing framework: it moves the runtime and every reusable package to `polkadot-stable2611` and publishes the resulting kernel, tooling and evidence state. It certifies neither complete kernel guarantees nor a controllable network profile. [Vision](../../docs/deos/vision.strategy.en.md) separates checkpoint, qualified integration and launch authority; the [repository backlog](https://github.com/atmo-network/deos/blob/main/BACKLOG.md#next-executable-work) carries the unfinished investigations into 0.7.30 rather than closing them here.
 
 | Scope | Support and limits |
 | --- | --- |

@@ -28,7 +28,7 @@ The host additionally patches `tracing-subscriber` 0.3.19 from its own [`tools/p
 
 - **SDK behavior corrections.** These packages are used only by the runtime workspace.
   - `pallet-assets`: `transfer_all` and fungible transfers credit already-issued units without demanding fresh issuance capacity, and zero mint or burn still requires the issuer or admin. Re-vendored at 55.0.0 for the `polkadot-stable2611` line.
-  - The former `sp-api-proc-macro` and `cumulus-pallet-xcmp-queue` corrections are retired: `stable2611` ships the transaction-depth write-back (`#13439`) and the outbound XCMP capacity check (`#13816`), and the inbound page storage the XCMP admission correction priced no longer exists. The one remaining inbound question, a conservative refusal when the affordable budget cannot cover the complete concatenated suffix, belongs to the [M3 inbound card](../../../BACKLOG.md#enabled-runtime-correctness).
+  - The former `sp-api-proc-macro` and `cumulus-pallet-xcmp-queue` corrections are retired: `stable2611` ships the transaction-depth write-back (`#13439`) and the outbound XCMP capacity check (`#13816`), and the inbound page storage the XCMP admission correction priced no longer exists. The one remaining inbound question, a conservative refusal when the affordable budget cannot cover the complete concatenated suffix, belongs to the [M3 inbound card](https://github.com/atmo-network/deos/blob/main/BACKLOG.md#enabled-runtime-correctness).
 - **Security backports to old version lines.** Dependents pin these lines, so the published fixed versions are unreachable.
   - `crypto-bigint`: RUSTSEC-2026-0387.
   - `hickory-proto` 0.24: RUSTSEC-2026-0119 and RUSTSEC-2026-0491.
