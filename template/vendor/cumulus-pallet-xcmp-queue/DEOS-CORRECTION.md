@@ -16,6 +16,14 @@ The correction settles the extra through `try_consume` and returns `TakeXcmError
 the page is retried or dropped under the existing retry policy instead of over-reporting. The batch
 enqueue search is unchanged.
 
+A second site carries the same defect: when no batch fits, `search_best_by` returns an empty
+footprint and the enqueue attempt still charged its base through `consume`, tripping the SDK meter.
+That settle is fallible too and drops the batch with `has_out_of_weight_msgs` when it cannot pay.
+
+Audit (pass 43): no saturating `meter.consume` remains in this crate; every weight settlement on a
+path reachable from `handle_xcmp_messages` or the enqueue path is a `try_consume` whose failure has a
+defined outcome (refuse the page, refuse the signal, or drop the batch).
+
 ## Evidence
 
 - `xcmp_decoder_extra_can_exceed_the_reserved_allowance` is the guard: it funds the bootstrap and
