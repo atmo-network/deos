@@ -8932,9 +8932,12 @@ fn replay_signed_admission_with_pvf(
     importer.register_extension(ProofSizeExt::new(RecordingProofSizeProvider::new(
       recorder.clone(),
     )));
-    importer.execute_with_recorder(recorder.clone(), || {
+    // Prechecks decide before recording starts; the recorder sees admission and execution only.
+    importer.execute_with(|| {
       crate::apis::validate_context_inherent_geometry(&data).unwrap();
       assert!(data.check_extrinsics(&block.clone().into()).ok());
+    });
+    importer.execute_with_recorder(recorder.clone(), || {
       if end == SignedAdmissionReplayEnd::SealedPreparation {
         use polkadot_sdk::{
           cumulus_pallet_aura_ext::BlockExecutor, frame_support::traits::ExecuteBlock,
@@ -10117,7 +10120,8 @@ fn sealed_aura_blocks_preserve_native_parachain_context_and_custody() {
       replay.register_extension(ProofSizeExt::new(RecordingProofSizeProvider::new(
         recorder.clone(),
       )));
-      replay.execute_with_recorder(recorder, || {
+      // Prechecks decide before recording starts; the recorder sees the sealed execution only.
+      replay.execute_with(|| {
         crate::apis::validate_context_inherent_geometry(&authored.inherent_data).unwrap();
         assert!(
           authored
@@ -10125,6 +10129,8 @@ fn sealed_aura_blocks_preserve_native_parachain_context_and_custody() {
             .check_extrinsics(&sealed.clone().into())
             .ok()
         );
+      });
+      replay.execute_with_recorder(recorder, || {
         <AuraExecutor as ExecuteBlock<Block>>::execute_block(sealed.clone().into());
       });
       // Diagnostics run after the complete recorded import, never inside its proof accounting.
