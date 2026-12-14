@@ -2872,9 +2872,16 @@ fn xcmp_status_witness_is_shared_only_within_one_recorded_parent() {
         .changes()
         .map(|(k, entry)| (k.clone(), entry.clone().value().cloned()))
         .collect::<Vec<_>>();
-      assert_eq!(delta.len(), 1);
-      assert_eq!(delta[0].0.as_slice(), key.as_slice());
-      original = delta[0].1.clone();
+      // `polkadot-stable2611` runs the signal handler inside a FRAME transactional layer, so the
+      // overlay also carries the framework bookkeeping key `:transaction_level:` (removed again at
+      // commit). Only `XcmpQueue::OutboundXcmpStatus` is protocol state.
+      let protocol: Vec<_> = delta
+        .iter()
+        .filter(|(changed, _)| changed.as_slice() != b":transaction_level:")
+        .collect();
+      assert_eq!(protocol.len(), 1);
+      assert_eq!(protocol[0].0.as_slice(), key.as_slice());
+      original = protocol[0].1.clone();
       assert_eq!(
         original.as_ref().unwrap().len(),
         1 + 36 * (round as usize + 1)
