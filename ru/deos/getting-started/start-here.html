@@ -22,7 +22,7 @@
         })();
         </script>
 
-        <meta name="description" content="Короткий вводный маршрут: понять DEOS, запустить его локально или безопасно создать на его основе собственную экономику.">
+        <meta name="description" content="Сборка и проверка среды исполнения DEOS из исходников и запуск локальной сети при наличии отдельно принятых операторских артефактов.">
         <meta name="viewport" content="width=device-width, initial-scale=1">
         <meta name="theme-color" content="#ffffff">
 
@@ -41,7 +41,8 @@
         <link rel="stylesheet" id="mdbook-ayu-highlight-css" href="../../ayu-highlight-3fdfc3ac.css">
 
         <!-- Custom theme stylesheets -->
-        <link rel="stylesheet" href="../../theme/wiki-8681db3c.css">
+        <link rel="stylesheet" href="../../theme/wiki-3f3c62d8.css">
+        <link rel="stylesheet" href="../../theme/katex/katex-1a181552.min.css">
 
 
         <!-- Provide site root and default themes to javascript -->
@@ -49,12 +50,12 @@
             const path_to_root = "../../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../../searchindex-unicode-64be3128.js";
+            window.path_to_searchindex_js = "../../searchindex-unicode-980fc070.js";
         window.wikiRequiresContext = true;
  document.documentElement.dataset.wikiLayer = "pending";
-</script><script src="../../layer-context-6c33f8dd.js"></script>
+</script><script src="../../layer-context-850c7adf.js"></script>
         <!-- Start loading toc.js asap -->
-        <script src="../../toc-1bd607b6.js"></script>
+        <script src="../../toc-398da6be.js"></script>
             <link rel="canonical" href="https://atmo-network.github.io/deos/ru/deos/getting-started/start-here.html">
         <link rel="alternate" hreflang="en" href="https://atmo-network.github.io/deos/en/deos/getting-started/start-here.html">
         <link rel="alternate" hreflang="ru" href="https://atmo-network.github.io/deos/ru/deos/getting-started/start-here.html">
@@ -138,6 +139,15 @@
             <div class="page">
                 <script>
                 (() => {
+                  const clampWidth = value => {
+                    const width = Number.parseInt(value, 10);
+                    if (!Number.isFinite(width) || width < 150 || width > 2000) return null;
+                    return Math.min(width, Math.max(150, window.innerWidth - 100));
+                  };
+                  try {
+                    const savedWidth = clampWidth(localStorage.getItem('mdbook-sidebar-width'));
+                    if (savedWidth !== null) document.documentElement.style.setProperty('--sidebar-target-width', savedWidth + 'px');
+                  } catch {}
                   const toggle = document.getElementById('mdbook-sidebar-toggle-anchor');
                   let saved = null;
                   try { saved = localStorage.getItem('mdbook-sidebar'); } catch {}
@@ -207,131 +217,32 @@
                         <p class="wiki-tags" aria-label="Слой знаний"><a class="wiki-tag" href="../../index.html#!layer=deos">#deos</a></p>
 
 <h1 id="с-чего-начать"><a class="header" href="#с-чего-начать">С чего начать</a></h1>
-<h2 id="кратко"><a class="header" href="#кратко">Кратко</a></h2>
-<p>DEOS включает глубокие слои среды исполнения, экономики, клиента, документации и средств работы агентов. Чтобы начать, не нужно изучать их все.</p>
-<p>Выберите путь по своей цели. Для каждого пути ниже указан короткий маршрут, ясное условие завершения и минимальная проверка, подтверждающая, что вы работаете на нужном уровне.</p>
-<p>Для оценки DEOS или создания производного проекта читать <code>AGENTS.md</code> не требуется. Этот файл предназначен для сопровождающих проект и агентов. Человеку следует начинать с этой страницы, вики и README соответствующей рабочей области.</p>
-<h2 id="путь-а--понять-deos-за-10-минут"><a class="header" href="#путь-а--понять-deos-за-10-минут">Путь А — понять DEOS за 10 минут</a></h2>
-<p>Этот путь предназначен для представителей экосистем, партнёров, инвесторов и разработчиков, которые хотят понять, стоит ли изучать DEOS глубже.</p>
-<p>Если вы оцениваете партнёрство или собственный проект на базе DEOS, начните с <a href="partner-pitch.html">Предложения для партнёров</a>. Оно сначала объясняет практический смысл DEOS, а затем направляет к архитектуре.</p>
-<p>Прочитайте:</p>
-<ol>
-<li><a href="partner-pitch.html">Предложение для партнёров</a>, если вы оцениваете применение DEOS во внешнем проекте;</li>
-<li><a href="deos-in-60-seconds.html">DEOS за 60 секунд</a>;</li>
-<li><a href="../comparisons/physics-vs-politics.html">Экономическая физика прежде политики</a>;</li>
-<li><a href="../concepts/tmctol-standard.html">Стандарт TMCTOL</a>, начав с краткого описания и основных механизмов;</li>
-<li><a href="../concepts/economic-claim-levels.html">Уровни экономических утверждений</a>, чтобы отличить свойства механизма от обещаний о рынке.</li>
-</ol>
-<p>Путь завершён, если вы можете ответить:</p>
-<ul>
-<li>Что DEOS предлагает вместо ситуативного управления казной DAO?</li>
-<li>Почему TMCTOL — стандарт на базе DEOS, а не весь фреймворк?</li>
-<li>Какие утверждения описывают детерминированное поведение протокола, а какие зависят от рынка и работоспособности исполнителей?</li>
-</ul>
-<p>Если интерес сохранился, продолжите по маршруту из <a href="partner-pitch.html">Предложения для партнёров</a>.</p>
-<h2 id="путь-б--запустить-deos-локально-за-30-минут"><a class="header" href="#путь-б--запустить-deos-локально-за-30-минут">Путь Б — запустить DEOS локально за 30 минут</a></h2>
-<p>Этот путь предназначен для разработчика, который проверяет, запускается ли репозиторий на его компьютере.</p>
-<p>Предварительные условия:</p>
-<ul>
-<li>Установлен Rust;</li>
-<li>Установлен Node.js;</li>
-<li>На диске достаточно места, а на сборку рабочей области Polkadot SDK отведено достаточно времени.</li>
-</ul>
-<p>В первом терминале из корня репозитория:</p>
-<pre><code class="language-sh">./scripts/bootstrap-local-network.sh
+<p>Из исходников можно собрать и проверить эталонную среду исполнения без локальной ретрансляционной цепи и веб-клиента. Запуск сети — отдельная задача оператора.</p>
+<h2 id="собрать-среду-исполнения-и-проверить-метаданные"><a class="header" href="#собрать-среду-исполнения-и-проверить-метаданные">Собрать среду исполнения и проверить метаданные</a></h2>
+<p>На Linux x86-64 установите системные инструменты, указанные в исходной поставке. Затем выполните из её корня:</p>
+<pre><code class="language-bash">./scripts/setup-environment.sh framework
+./scripts/03-build-runtime.sh --output "$PWD/deos-development.wasm"
+./scripts/export-papi-metadata.sh \
+  --wasm "$PWD/deos-development.wasm" --output "$PWD/deos.scale"
 </code></pre>
-<p>Ожидаемый результат:</p>
-<ul>
-<li>Локальные исполняемые файлы Polkadot SDK доступны;</li>
-<li>Эталонная среда исполнения собрана;</li>
-<li>Создана спецификация локальной цепи;</li>
-<li>Zombienet запускает локальную сеть на основе Omni Node;</li>
-<li>Парачейн начинает создавать блоки.</li>
-</ul>
-<p>Во втором терминале из корня репозитория:</p>
-<pre><code class="language-sh">npm --prefix web-client install
+<p>Укажите новый выходной файл Wasm. Скрипт обращается к API метаданных выбранного Wasm, проверяет побайтовое совпадение и не подменяет результат метаданными нативной сборки. На выходе — Wasm для разработки и его метаданные, а не артефакт, допущенный к запуску сети. Для проверки исходников и независимого встраивания пакетов используйте <code>./scripts/validate-local.sh framework</code>.</p>
+<h2 id="запустить-локальную-сеть-с-принятыми-входными-данными"><a class="header" href="#запустить-локальную-сеть-с-принятыми-входными-данными">Запустить локальную сеть с принятыми входными данными</a></h2>
+<p>Для запуска нужны полный репозиторий и отдельно принятый операторский комплект для Linux. Сборка из исходников не заменяет этот комплект. Проверьте его командой скрипта 01 с <code>--check-reference-bundle</code>, затем установите через <code>--import-reference-bundle</code> с <code>--bundle-output</code>. Используйте входящие в комплект среду Node, командный интерфейс Zombienet, узел Omni Node и спецификацию цепи с начальным хранилищем и принятым Wasm. Отдельно установите закреплённые исполняемые файлы ретрансляционной цепи и рабочих процессов. Совпадение номера версии или свежая сборка Wasm для разработки не заменяют принятые файлы.</p>
+<p>После выбора этих входных данных укажите существующий рабочий каталог, который принадлежит вам и не содержит <code>zombienet-network</code>, и новый путь для результатов проверки. Точные переменные окружения перечислены в <code>./scripts/05-spawn-zombienet.sh --help</code>. Запустите скрипт 05 в эталонном режиме по умолчанию, не отправляя процесс в фон. Из другого терминала проверьте настроенные локальные RPC командой <code>./scripts/06-network-smoke.sh</code>. Она наблюдает ограниченное продвижение финализации ретрансляционной цепи и парачейна и не отправляет транзакции.</p>
+<h2 id="открыть-необязательный-веб-клиент"><a class="header" href="#открыть-необязательный-веб-клиент">Открыть необязательный веб-клиент</a></h2>
+<p>В полном репозитории можно отдельно запустить клиент для разработки. Сначала выберите в своём терминале закреплённые в репозитории версии Node и npm:</p>
+<pre><code class="language-bash">./scripts/setup-environment.sh client
+npm --prefix web-client run papi:generate
 npm --prefix web-client run dev
 </code></pre>
-<p>Ожидаемый результат:</p>
-<ul>
-<li>Vite выводит локальный адрес;</li>
-<li>Открывается эталонный клиент;</li>
-<li>Загружается раздел вики;</li>
-<li>После готовности локальной сети можно подключить кошелёк, состояние цепи и ограниченные оперативные данные.</li>
-</ul>
-<p>При желании добавьте демонстрационное состояние:</p>
-<pre><code class="language-sh">./scripts/seed-web-client-state.sh
-</code></pre>
-<p>Если возникли трудности:</p>
-<ul>
-<li><a href="../usage/scripts-layer.html">Слой скриптов</a> объясняет назначение каждого сценария;</li>
-<li><a href="../development/three-layer-validation.html">Трёхуровневая проверка</a> помогает выбрать объём проверок и понять, когда его расширять;</li>
-<li><code>./scripts/teardown-local-network.sh</code> останавливает локальные службы;</li>
-<li><code>./scripts/clean-local-artifacts.sh</code> удаляет созданные локальные артефакты.</li>
-</ul>
-<p>Путь завершён, когда локальная сеть создаёт блоки, а веб-клиент работает с ней.</p>
-<h2 id="путь-в--безопасно-изменить-экономику-в-производном-проекте"><a class="header" href="#путь-в--безопасно-изменить-экономику-в-производном-проекте">Путь В — безопасно изменить экономику в производном проекте</a></h2>
-<p>Этот путь предназначен для партнёрской команды или разработчика протокола, который хочет создать на основе DEOS собственную экосистему.</p>
-<p>Сначала прочитайте:</p>
-<ol>
-<li><a href="../usage/forking-deos.html">Создание форка DEOS</a>;</li>
-<li><a href="../math/tmctol-formulas.html">Формулы TMCTOL</a>;</li>
-<li><a href="../development/three-layer-validation.html">Трёхуровневая проверка</a>.</li>
-</ol>
-<p>Первый экономический эксперимент проведите в симуляторе до изменения кода среды исполнения:</p>
-<pre><code class="language-sh">node simulators/tmctol/tests.js
-</code></pre>
-<p>С чего безопасно начинать изменения:</p>
-<div class="table-wrapper">
-<table>
-<thead>
-<tr><th>Изменение</th><th>Начальная точка</th><th>Что менять затем</th><th>Минимальная проверка</th></tr>
-</thead>
-<tbody>
-<tr><td>Цена или наклон TMC</td><td>Симулятор и формулы</td><td>Настройки среды исполнения после подтверждения математики</td><td>Симулятор, затем тесты TMC</td></tr>
-<tr><td>Распределение или резервы TOL</td><td>Спецификация TMCTOL и симулятор</td><td>Схема Actors, настройки среды исполнения, документация</td><td>Симулятор и тесты среды исполнения</td></tr>
-<tr><td>Правила комиссий DEOS Router</td><td>DEOS Router</td><td>Настройки маршрутизатора, границы управления</td><td>Тесты маршрутизатора и проверка утверждений</td></tr>
-<tr><td>Домены управления или типы предложений</td><td>Обзор управления</td><td>Пакет и настройки управления, клиент</td><td>Проверки управления и клиента</td></tr>
-<tr><td>Тексты интерфейса и введение</td><td><code>web-client/</code> и <code>wiki/</code></td><td>Среда исполнения, только если меняется контракт данных</td><td>Проверка клиента и доверенного содержимого вики</td></tr>
-</tbody>
-</table>
-</div>
-<p>Не меняйте без тщательной проверки:</p>
-<ul>
-<li>Начальные параметры кривой после её создания;</li>
-<li>Формулировки о нижней границе, сжатии или гарантиях без пересмотра условий соответствующих утверждений;</li>
-<li>Инварианты учёта по корзинам;</li>
-<li>Разделение ограниченных проекций в блокчейне и материализованных либо индексированных представлений;</li>
-<li>Границы полномочий защитного контура управления.</li>
-</ul>
-<p>Путь завершён, когда вы понимаете, какие решения относятся к идее продукта, параметрам симулятора, константам среды исполнения, правилам управления, представлению в клиенте или данным, материализованным вне блокчейна.</p>
-<h2 id="минимальная-проверка-для-каждого-пути"><a class="header" href="#минимальная-проверка-для-каждого-пути">Минимальная проверка для каждого пути</a></h2>
-<p>Начинайте с наименьшей осмысленной проверки. Не каждое изменение требует всех проверок.</p>
-<div class="table-wrapper">
-<table>
-<thead>
-<tr><th>Путь или изменение</th><th>Минимальная проверка</th></tr>
-</thead>
-<tbody>
-<tr><td>Только знакомство</td><td>Команды не требуются</td></tr>
-<tr><td>Текст вики или введения</td><td>Редакторская проверка источников, ссылок, локалей и происхождения сведений</td></tr>
-<tr><td>Поведение необязательного веб-клиента</td><td><code>./scripts/validate-local.sh client</code></td></tr>
-<tr><td>Токеномика или формулы</td><td><code>node simulators/tmctol/tests.js</code></td></tr>
-<tr><td>TMC в среде исполнения</td><td><code>cargo test --manifest-path template/Cargo.toml -p pallet-deos-tmc --locked</code></td></tr>
-<tr><td>Широкие изменения среды исполнения</td><td><code>cargo test --manifest-path template/Cargo.toml --workspace --locked</code></td></tr>
-<tr><td>Исходный код фреймворка и встраивание</td><td><code>./scripts/validate-local.sh framework</code></td></tr>
-</tbody>
-</table>
-</div>
+<p>Клиент открывается и без сети. Для просмотра актуального состояния нужна доступная цепь с совместимыми метаданными.</p>
 <h2 id="связанные-страницы"><a class="header" href="#связанные-страницы">Связанные страницы</a></h2>
 <ul>
 <li><a href="deos-in-60-seconds.html">DEOS за 60 секунд</a></li>
-<li><a href="../usage/forking-deos.html">Создание форка DEOS</a></li>
-<li><a href="../development/three-layer-validation.html">Трёхуровневая проверка</a></li>
+<li><a href="../scripts-layer.html">Слой скриптов</a></li>
+<li><a href="../forking-deos.html">Создание форка DEOS</a></li>
+<li><a href="../three-layer-validation.html">Трёхуровневая проверка</a></li>
 </ul>
-<hr>
-<p class="wiki-meta">Статус: Стабильно. Указано источников: 6.</p>
-
 
                     </main>
 
@@ -377,15 +288,17 @@ npm --prefix web-client run dev
 
         <script src="../../elasticlunr-ef4e11c1.min.js"></script>
         <script src="../../mark-09e88c2c.min.js"></script>
-        <script src="../../searcher-urls-7e1647bd.js"></script>
+        <script src="../../searcher-urls-d94885bb.js"></script>
 
         <script src="../../clipboard-1626706a.min.js"></script>
         <script src="../../highlight-abc7f01d.js"></script>
         <script src="../../book-reader-8b337289.js"></script>
 
         <!-- Custom JS scripts -->
-        <script src="../../theme/wiki-cf6e24b4.js"></script>
-        <script src="../../theme/layers-85ce5298.js"></script>
+        <script src="../../theme/wiki-7850b05d.js"></script>
+        <script src="../../theme/layers-ff0a68c6.js"></script>
+        <script src="../../theme/wiki-mermaid-da569d54.js"></script>
+        <script src="../../theme/wiki-code-ced5756f.js"></script>
 
 
 

@@ -41,7 +41,8 @@
         <link rel="stylesheet" id="mdbook-ayu-highlight-css" href="../../ayu-highlight-3fdfc3ac.css">
 
         <!-- Custom theme stylesheets -->
-        <link rel="stylesheet" href="../../theme/wiki-8681db3c.css">
+        <link rel="stylesheet" href="../../theme/wiki-3f3c62d8.css">
+        <link rel="stylesheet" href="../../theme/katex/katex-1a181552.min.css">
 
 
         <!-- Provide site root and default themes to javascript -->
@@ -49,12 +50,12 @@
             const path_to_root = "../../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../../searchindex-unicode-64be3128.js";
+            window.path_to_searchindex_js = "../../searchindex-unicode-980fc070.js";
         window.wikiRequiresContext = true;
  document.documentElement.dataset.wikiLayer = "pending";
-</script><script src="../../layer-context-6c33f8dd.js"></script>
+</script><script src="../../layer-context-850c7adf.js"></script>
         <!-- Start loading toc.js asap -->
-        <script src="../../toc-1bd607b6.js"></script>
+        <script src="../../toc-398da6be.js"></script>
             <link rel="canonical" href="https://atmo-network.github.io/deos/ru/deos/concepts/end-to-end-flows.html">
         <link rel="alternate" hreflang="en" href="https://atmo-network.github.io/deos/en/deos/concepts/end-to-end-flows.html">
         <link rel="alternate" hreflang="ru" href="https://atmo-network.github.io/deos/ru/deos/concepts/end-to-end-flows.html">
@@ -138,6 +139,15 @@
             <div class="page">
                 <script>
                 (() => {
+                  const clampWidth = value => {
+                    const width = Number.parseInt(value, 10);
+                    if (!Number.isFinite(width) || width < 150 || width > 2000) return null;
+                    return Math.min(width, Math.max(150, window.innerWidth - 100));
+                  };
+                  try {
+                    const savedWidth = clampWidth(localStorage.getItem('mdbook-sidebar-width'));
+                    if (savedWidth !== null) document.documentElement.style.setProperty('--sidebar-target-width', savedWidth + 'px');
+                  } catch {}
                   const toggle = document.getElementById('mdbook-sidebar-toggle-anchor');
                   let saved = null;
                   try { saved = localStorage.getItem('mdbook-sidebar'); } catch {}
@@ -221,13 +231,22 @@
 </ol>
 <p>Страницы-владельцы: <a href="routing-and-minting-loop.html">Контур маршрутизации и эмиссии</a>, <a href="../overview/router.html">DEOS Router</a>, <a href="read-model-split.html">Разделение данных для чтения</a>, <a href="../overview/reference-client.html">Эталонный клиент</a>.</p>
 <h2 id="цепочка-пробуждения-акторов"><a class="header" href="#цепочка-пробуждения-акторов">Цепочка пробуждения акторов</a></h2>
-<ol>
-<li>Для System Actor выполняется настроенное условие запуска: поступление баланса у всеядного актора либо ограниченное расписание у актора с таймером.</li>
-<li>Планировщик Actors допускает актор только при соблюдении правил жизненного цикла, периода ожидания, комиссии и ограниченного исполнения.</li>
-<li>Актор выполняет типизированный план: обмен, сжигание, добавление или снятие ликвидности, перевод, внесение или снятие ставки. Распределение состоит из отдельных шагов <code>Transfer</code>, использующих один снимок объёма на цикл.</li>
-<li>Результат может поступить на аккаунт другого актора и зафиксировать готовность к запуску, пока тот находится в состоянии <code>Idle</code>. В состояниях <code>Running</code> и <code>Suspended</code> поступление меняет баланс, но не создаёт заявку на следующий цикл.</li>
-<li>Крупное поведение протокола складывается из малых ограниченных шагов, но остаётся доступным для проверки как граф акторов.</li>
-</ol>
+<figure class="wiki-diagram">
+<div class="wiki-mermaid" data-diagram="1">flowchart TD
+  T["Таймер в блоке N"] --&gt; R{"Актор Idle и проверка готовности пройдена?"}
+  I["Успешное поступление в блоке N"] --&gt; C["Средства зачислены на баланс"]
+  C --&gt;|"поступление подходит"| R
+  R --&gt;|"нет"| Q["Нового цикла нет"]
+  R --&gt;|"да"| L["Зафиксирована готовность к одному циклу"]
+  L --&gt; S["Ход обслуживания не раньше N+1"]
+  S --&gt; O["Открытие цикла допущено"]
+  O --&gt; P["Шаг допущен отдельно"]
+  P --&gt;|"действие успешно"| E["Результат зафиксирован"]
+  E --&gt; H["Перевод может подать сигнал другому актору"]</div>
+
+</figure>
+<p><strong>1 Сигнал → 2 готовность → 3 обслуживание → 4 результат.</strong> Таймер или подходящее поступление может подать сигнал актору в состоянии <code>Idle</code> в блоке <code>N</code>. При успешной проверке фиксируется готовность к одному циклу; повторные сигналы не ставят в очередь ещё один. Ход возможен не раньше блока <code>N + 1</code>, а открытие цикла и его шаги проходят отдельные проверки допуска. Полезная работа выполнена, когда нужный результат зафиксирован, а не просто при появлении готовности или завершении цикла.</p>
+<p><strong>Передача сигнала и 5 только баланс.</strong> Зафиксированный перевод может стать подходящим поступлением для другого актора и зафиксировать его готовность, если тот в состоянии <code>Idle</code>. В состояниях <code>Running</code> и <code>Suspended</code> успешное поступление меняет баланс, не запрашивая новый цикл.</p>
 <p>Страницы-владельцы: <a href="../overview/actor-system.html">Система Actors</a>, <a href="../overview/actor.html">AA-Актор</a>, <a href="token-driven-automation.html">Токен-управляемая автоматизация</a>.</p>
 <h2 id="временный-сбой-промежуточного-шага"><a class="header" href="#временный-сбой-промежуточного-шага">Временный сбой промежуточного шага</a></h2>
 <ol>
@@ -252,7 +271,7 @@
 <li>Высвобождённые активы направляются в парные казначейские линии, а не смешиваются в одном неразличимом аккаунте.</li>
 <li>Управление может рассматривать разделённые казначейские полномочия, не присваивая себе исходные экономические законы кривой.</li>
 </ol>
-<p>Это обзор доменного процесса. Доли корзин и формулы принадлежат <a href="tmctol-standard.html">Стандарту TMCTOL</a> и <a href="../math/tmctol-formulas.html">Формулам TMCTOL</a>.</p>
+<p>Это обзор доменного процесса. Доли корзин и формулы принадлежат <a href="tmctol-standard.html">Стандарту TMCTOL</a> и <a href="../tmctol-formulas.html">Формулам TMCTOL</a>.</p>
 <h2 id="нативный-стейкинг-и-безопасность-коллаторов"><a class="header" href="#нативный-стейкинг-и-безопасность-коллаторов">Нативный стейкинг и безопасность коллаторов</a></h2>
 <ol>
 <li>Пользователь размещает <code>$NTVE</code> в стейкинге и получает ликвидные доли-квитанции <code>stNTVE</code>.</li>
@@ -271,7 +290,7 @@
 <li>Изменилось представление в клиенте — проверки веб-клиента и честности данных для чтения;</li>
 <li>Изменилось объяснение в вики — проверка доверенного содержимого вики.</li>
 </ul>
-<p>См. <a href="../development/three-layer-validation.html">Трёхуровневую проверку</a>.</p>
+<p>См. <a href="../three-layer-validation.html">Трёхуровневую проверку</a>.</p>
 <h2 id="связанные-страницы"><a class="header" href="#связанные-страницы">Связанные страницы</a></h2>
 <ul>
 <li><a href="domain-map.html">Карта доменов</a></li>
@@ -282,9 +301,6 @@
 <li><a href="../overview/staking.html">Стейкинг</a></li>
 <li><a href="read-model-split.html">Разделение данных для чтения</a></li>
 </ul>
-<hr>
-<p class="wiki-meta">Статус: Стабильно. Указано источников: 4.</p>
-
 
                     </main>
 
@@ -330,15 +346,17 @@
 
         <script src="../../elasticlunr-ef4e11c1.min.js"></script>
         <script src="../../mark-09e88c2c.min.js"></script>
-        <script src="../../searcher-urls-7e1647bd.js"></script>
+        <script src="../../searcher-urls-d94885bb.js"></script>
 
         <script src="../../clipboard-1626706a.min.js"></script>
         <script src="../../highlight-abc7f01d.js"></script>
         <script src="../../book-reader-8b337289.js"></script>
 
         <!-- Custom JS scripts -->
-        <script src="../../theme/wiki-cf6e24b4.js"></script>
-        <script src="../../theme/layers-85ce5298.js"></script>
+        <script src="../../theme/wiki-7850b05d.js"></script>
+        <script src="../../theme/layers-ff0a68c6.js"></script>
+        <script src="../../theme/wiki-mermaid-da569d54.js"></script>
+        <script src="../../theme/wiki-code-ced5756f.js"></script>
 
 
 

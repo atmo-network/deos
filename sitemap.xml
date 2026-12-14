@@ -85,52 +85,28 @@
     <xhtml:link rel="alternate" hreflang="x-default" href="https://atmo-network.github.io/deos/en/deos/overview/deos-framework.html"/>
   </url>
   <url>
-    <loc>https://atmo-network.github.io/deos/en/deos/getting-started/first-steps.html</loc>
-    <xhtml:link rel="alternate" hreflang="en" href="https://atmo-network.github.io/deos/en/deos/getting-started/first-steps.html"/>
-    <xhtml:link rel="alternate" hreflang="ru" href="https://atmo-network.github.io/deos/ru/deos/getting-started/first-steps.html"/>
-    <xhtml:link rel="alternate" hreflang="x-default" href="https://atmo-network.github.io/deos/en/deos/getting-started/first-steps.html"/>
+    <loc>https://atmo-network.github.io/deos/en/deos/core-terms.html</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://atmo-network.github.io/deos/en/deos/core-terms.html"/>
+    <xhtml:link rel="alternate" hreflang="ru" href="https://atmo-network.github.io/deos/ru/deos/core-terms.html"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://atmo-network.github.io/deos/en/deos/core-terms.html"/>
   </url>
   <url>
-    <loc>https://atmo-network.github.io/deos/ru/deos/getting-started/first-steps.html</loc>
-    <xhtml:link rel="alternate" hreflang="en" href="https://atmo-network.github.io/deos/en/deos/getting-started/first-steps.html"/>
-    <xhtml:link rel="alternate" hreflang="ru" href="https://atmo-network.github.io/deos/ru/deos/getting-started/first-steps.html"/>
-    <xhtml:link rel="alternate" hreflang="x-default" href="https://atmo-network.github.io/deos/en/deos/getting-started/first-steps.html"/>
+    <loc>https://atmo-network.github.io/deos/ru/deos/core-terms.html</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://atmo-network.github.io/deos/en/deos/core-terms.html"/>
+    <xhtml:link rel="alternate" hreflang="ru" href="https://atmo-network.github.io/deos/ru/deos/core-terms.html"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://atmo-network.github.io/deos/en/deos/core-terms.html"/>
   </url>
   <url>
-    <loc>https://atmo-network.github.io/deos/en/deos/glossary/core-terms.html</loc>
-    <xhtml:link rel="alternate" hreflang="en" href="https://atmo-network.github.io/deos/en/deos/glossary/core-terms.html"/>
-    <xhtml:link rel="alternate" hreflang="ru" href="https://atmo-network.github.io/deos/ru/deos/glossary/core-terms.html"/>
-    <xhtml:link rel="alternate" hreflang="x-default" href="https://atmo-network.github.io/deos/en/deos/glossary/core-terms.html"/>
+    <loc>https://atmo-network.github.io/deos/en/deos/newcomer-faq.html</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://atmo-network.github.io/deos/en/deos/newcomer-faq.html"/>
+    <xhtml:link rel="alternate" hreflang="ru" href="https://atmo-network.github.io/deos/ru/deos/newcomer-faq.html"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://atmo-network.github.io/deos/en/deos/newcomer-faq.html"/>
   </url>
   <url>
-    <loc>https://atmo-network.github.io/deos/ru/deos/glossary/core-terms.html</loc>
-    <xhtml:link rel="alternate" hreflang="en" href="https://atmo-network.github.io/deos/en/deos/glossary/core-terms.html"/>
-    <xhtml:link rel="alternate" hreflang="ru" href="https://atmo-network.github.io/deos/ru/deos/glossary/core-terms.html"/>
-    <xhtml:link rel="alternate" hreflang="x-default" href="https://atmo-network.github.io/deos/en/deos/glossary/core-terms.html"/>
-  </url>
-  <url>
-    <loc>https://atmo-network.github.io/deos/en/deos/getting-started/reading-paths.html</loc>
-    <xhtml:link rel="alternate" hreflang="en" href="https://atmo-network.github.io/deos/en/deos/getting-started/reading-paths.html"/>
-    <xhtml:link rel="alternate" hreflang="ru" href="https://atmo-network.github.io/deos/ru/deos/getting-started/reading-paths.html"/>
-    <xhtml:link rel="alternate" hreflang="x-default" href="https://atmo-network.github.io/deos/en/deos/getting-started/reading-paths.html"/>
-  </url>
-  <url>
-    <loc>https://atmo-network.github.io/deos/ru/deos/getting-started/reading-paths.html</loc>
-    <xhtml:link rel="alternate" hreflang="en" href="https://atmo-network.github.io/deos/en/deos/getting-started/reading-paths.html"/>
-    <xhtml:link rel="alternate" hreflang="ru" href="https://atmo-network.github.io/deos/ru/deos/getting-started/reading-paths.html"/>
-    <xhtml:link rel="alternate" hreflang="x-default" href="https://atmo-network.github.io/deos/en/deos/getting-started/reading-paths.html"/>
-  </url>
-  <url>
-    <loc>https://atmo-network.github.io/deos/en/deos/faq/newcomer-faq.html</loc>
-    <xhtml:link rel="alternate" hreflang="en" href="https://atmo-network.github.io/deos/en/deos/faq/newcomer-faq.html"/>
-    <xhtml:link rel="alternate" hreflang="ru" href="https://atmo-network.github.io/deos/ru/deos/faq/newcomer-faq.html"/>
-    <xhtml:link rel="alternate" hreflang="x-default" href="https://atmo-network.github.io/deos/en/deos/faq/newcomer-faq.html"/>
-  </url>
-  <url>
-    <loc>https://atmo-network.github.io/deos/ru/deos/faq/newcomer-faq.html</loc>
-    <xhtml:link rel="alternate" hreflang="en" href="https://atmo-network.github.io/deos/en/deos/faq/newcomer-faq.html"/>
-    <xhtml:link rel="alternate" hreflang="ru" href="https://atmo-network.github.io/deos/ru/deos/faq/newcomer-faq.html"/>
-    <xhtml:link rel="alternate" hreflang="x-default" href="https://atmo-network.github.io/deos/en/deos/faq/newcomer-faq.html"/>
+    <loc>https://atmo-network.github.io/deos/ru/deos/newcomer-faq.html</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://atmo-network.github.io/deos/en/deos/newcomer-faq.html"/>
+    <xhtml:link rel="alternate" hreflang="ru" href="https://atmo-network.github.io/deos/ru/deos/newcomer-faq.html"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://atmo-network.github.io/deos/en/deos/newcomer-faq.html"/>
   </url>
   <url>
     <loc>https://atmo-network.github.io/deos/en/deos/concepts/tmctol-standard.html</loc>
@@ -143,6 +119,18 @@
     <xhtml:link rel="alternate" hreflang="en" href="https://atmo-network.github.io/deos/en/deos/concepts/tmctol-standard.html"/>
     <xhtml:link rel="alternate" hreflang="ru" href="https://atmo-network.github.io/deos/ru/deos/concepts/tmctol-standard.html"/>
     <xhtml:link rel="alternate" hreflang="x-default" href="https://atmo-network.github.io/deos/en/deos/concepts/tmctol-standard.html"/>
+  </url>
+  <url>
+    <loc>https://atmo-network.github.io/deos/en/deos/tmctol-formulas.html</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://atmo-network.github.io/deos/en/deos/tmctol-formulas.html"/>
+    <xhtml:link rel="alternate" hreflang="ru" href="https://atmo-network.github.io/deos/ru/deos/tmctol-formulas.html"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://atmo-network.github.io/deos/en/deos/tmctol-formulas.html"/>
+  </url>
+  <url>
+    <loc>https://atmo-network.github.io/deos/ru/deos/tmctol-formulas.html</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://atmo-network.github.io/deos/en/deos/tmctol-formulas.html"/>
+    <xhtml:link rel="alternate" hreflang="ru" href="https://atmo-network.github.io/deos/ru/deos/tmctol-formulas.html"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://atmo-network.github.io/deos/en/deos/tmctol-formulas.html"/>
   </url>
   <url>
     <loc>https://atmo-network.github.io/deos/en/deos/concepts/token-driven-automation.html</loc>
@@ -179,6 +167,18 @@
     <xhtml:link rel="alternate" hreflang="en" href="https://atmo-network.github.io/deos/en/deos/concepts/governance-domains.html"/>
     <xhtml:link rel="alternate" hreflang="ru" href="https://atmo-network.github.io/deos/ru/deos/concepts/governance-domains.html"/>
     <xhtml:link rel="alternate" hreflang="x-default" href="https://atmo-network.github.io/deos/en/deos/concepts/governance-domains.html"/>
+  </url>
+  <url>
+    <loc>https://atmo-network.github.io/deos/en/deos/physics-vs-politics.html</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://atmo-network.github.io/deos/en/deos/physics-vs-politics.html"/>
+    <xhtml:link rel="alternate" hreflang="ru" href="https://atmo-network.github.io/deos/ru/deos/physics-vs-politics.html"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://atmo-network.github.io/deos/en/deos/physics-vs-politics.html"/>
+  </url>
+  <url>
+    <loc>https://atmo-network.github.io/deos/ru/deos/physics-vs-politics.html</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://atmo-network.github.io/deos/en/deos/physics-vs-politics.html"/>
+    <xhtml:link rel="alternate" hreflang="ru" href="https://atmo-network.github.io/deos/ru/deos/physics-vs-politics.html"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://atmo-network.github.io/deos/en/deos/physics-vs-politics.html"/>
   </url>
   <url>
     <loc>https://atmo-network.github.io/deos/en/deos/concepts/generated-wiki.html</loc>
@@ -457,111 +457,87 @@
     <xhtml:link rel="alternate" hreflang="x-default" href="https://atmo-network.github.io/deos/en/deos/overview/reference-client.html"/>
   </url>
   <url>
-    <loc>https://atmo-network.github.io/deos/en/deos/implementation/repository-structure.html</loc>
-    <xhtml:link rel="alternate" hreflang="en" href="https://atmo-network.github.io/deos/en/deos/implementation/repository-structure.html"/>
-    <xhtml:link rel="alternate" hreflang="ru" href="https://atmo-network.github.io/deos/ru/deos/implementation/repository-structure.html"/>
-    <xhtml:link rel="alternate" hreflang="x-default" href="https://atmo-network.github.io/deos/en/deos/implementation/repository-structure.html"/>
+    <loc>https://atmo-network.github.io/deos/en/deos/repository-structure.html</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://atmo-network.github.io/deos/en/deos/repository-structure.html"/>
+    <xhtml:link rel="alternate" hreflang="ru" href="https://atmo-network.github.io/deos/ru/deos/repository-structure.html"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://atmo-network.github.io/deos/en/deos/repository-structure.html"/>
   </url>
   <url>
-    <loc>https://atmo-network.github.io/deos/ru/deos/implementation/repository-structure.html</loc>
-    <xhtml:link rel="alternate" hreflang="en" href="https://atmo-network.github.io/deos/en/deos/implementation/repository-structure.html"/>
-    <xhtml:link rel="alternate" hreflang="ru" href="https://atmo-network.github.io/deos/ru/deos/implementation/repository-structure.html"/>
-    <xhtml:link rel="alternate" hreflang="x-default" href="https://atmo-network.github.io/deos/en/deos/implementation/repository-structure.html"/>
+    <loc>https://atmo-network.github.io/deos/ru/deos/repository-structure.html</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://atmo-network.github.io/deos/en/deos/repository-structure.html"/>
+    <xhtml:link rel="alternate" hreflang="ru" href="https://atmo-network.github.io/deos/ru/deos/repository-structure.html"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://atmo-network.github.io/deos/en/deos/repository-structure.html"/>
   </url>
   <url>
-    <loc>https://atmo-network.github.io/deos/en/deos/implementation/tech-stack.html</loc>
-    <xhtml:link rel="alternate" hreflang="en" href="https://atmo-network.github.io/deos/en/deos/implementation/tech-stack.html"/>
-    <xhtml:link rel="alternate" hreflang="ru" href="https://atmo-network.github.io/deos/ru/deos/implementation/tech-stack.html"/>
-    <xhtml:link rel="alternate" hreflang="x-default" href="https://atmo-network.github.io/deos/en/deos/implementation/tech-stack.html"/>
+    <loc>https://atmo-network.github.io/deos/en/deos/tech-stack.html</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://atmo-network.github.io/deos/en/deos/tech-stack.html"/>
+    <xhtml:link rel="alternate" hreflang="ru" href="https://atmo-network.github.io/deos/ru/deos/tech-stack.html"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://atmo-network.github.io/deos/en/deos/tech-stack.html"/>
   </url>
   <url>
-    <loc>https://atmo-network.github.io/deos/ru/deos/implementation/tech-stack.html</loc>
-    <xhtml:link rel="alternate" hreflang="en" href="https://atmo-network.github.io/deos/en/deos/implementation/tech-stack.html"/>
-    <xhtml:link rel="alternate" hreflang="ru" href="https://atmo-network.github.io/deos/ru/deos/implementation/tech-stack.html"/>
-    <xhtml:link rel="alternate" hreflang="x-default" href="https://atmo-network.github.io/deos/en/deos/implementation/tech-stack.html"/>
+    <loc>https://atmo-network.github.io/deos/ru/deos/tech-stack.html</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://atmo-network.github.io/deos/en/deos/tech-stack.html"/>
+    <xhtml:link rel="alternate" hreflang="ru" href="https://atmo-network.github.io/deos/ru/deos/tech-stack.html"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://atmo-network.github.io/deos/en/deos/tech-stack.html"/>
   </url>
   <url>
-    <loc>https://atmo-network.github.io/deos/en/deos/math/tmctol-formulas.html</loc>
-    <xhtml:link rel="alternate" hreflang="en" href="https://atmo-network.github.io/deos/en/deos/math/tmctol-formulas.html"/>
-    <xhtml:link rel="alternate" hreflang="ru" href="https://atmo-network.github.io/deos/ru/deos/math/tmctol-formulas.html"/>
-    <xhtml:link rel="alternate" hreflang="x-default" href="https://atmo-network.github.io/deos/en/deos/math/tmctol-formulas.html"/>
+    <loc>https://atmo-network.github.io/deos/en/deos/scripts-layer.html</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://atmo-network.github.io/deos/en/deos/scripts-layer.html"/>
+    <xhtml:link rel="alternate" hreflang="ru" href="https://atmo-network.github.io/deos/ru/deos/scripts-layer.html"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://atmo-network.github.io/deos/en/deos/scripts-layer.html"/>
   </url>
   <url>
-    <loc>https://atmo-network.github.io/deos/ru/deos/math/tmctol-formulas.html</loc>
-    <xhtml:link rel="alternate" hreflang="en" href="https://atmo-network.github.io/deos/en/deos/math/tmctol-formulas.html"/>
-    <xhtml:link rel="alternate" hreflang="ru" href="https://atmo-network.github.io/deos/ru/deos/math/tmctol-formulas.html"/>
-    <xhtml:link rel="alternate" hreflang="x-default" href="https://atmo-network.github.io/deos/en/deos/math/tmctol-formulas.html"/>
+    <loc>https://atmo-network.github.io/deos/ru/deos/scripts-layer.html</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://atmo-network.github.io/deos/en/deos/scripts-layer.html"/>
+    <xhtml:link rel="alternate" hreflang="ru" href="https://atmo-network.github.io/deos/ru/deos/scripts-layer.html"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://atmo-network.github.io/deos/en/deos/scripts-layer.html"/>
   </url>
   <url>
-    <loc>https://atmo-network.github.io/deos/en/deos/usage/scripts-layer.html</loc>
-    <xhtml:link rel="alternate" hreflang="en" href="https://atmo-network.github.io/deos/en/deos/usage/scripts-layer.html"/>
-    <xhtml:link rel="alternate" hreflang="ru" href="https://atmo-network.github.io/deos/ru/deos/usage/scripts-layer.html"/>
-    <xhtml:link rel="alternate" hreflang="x-default" href="https://atmo-network.github.io/deos/en/deos/usage/scripts-layer.html"/>
+    <loc>https://atmo-network.github.io/deos/en/deos/contributing.html</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://atmo-network.github.io/deos/en/deos/contributing.html"/>
+    <xhtml:link rel="alternate" hreflang="ru" href="https://atmo-network.github.io/deos/ru/deos/contributing.html"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://atmo-network.github.io/deos/en/deos/contributing.html"/>
   </url>
   <url>
-    <loc>https://atmo-network.github.io/deos/ru/deos/usage/scripts-layer.html</loc>
-    <xhtml:link rel="alternate" hreflang="en" href="https://atmo-network.github.io/deos/en/deos/usage/scripts-layer.html"/>
-    <xhtml:link rel="alternate" hreflang="ru" href="https://atmo-network.github.io/deos/ru/deos/usage/scripts-layer.html"/>
-    <xhtml:link rel="alternate" hreflang="x-default" href="https://atmo-network.github.io/deos/en/deos/usage/scripts-layer.html"/>
+    <loc>https://atmo-network.github.io/deos/ru/deos/contributing.html</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://atmo-network.github.io/deos/en/deos/contributing.html"/>
+    <xhtml:link rel="alternate" hreflang="ru" href="https://atmo-network.github.io/deos/ru/deos/contributing.html"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://atmo-network.github.io/deos/en/deos/contributing.html"/>
   </url>
   <url>
-    <loc>https://atmo-network.github.io/deos/en/deos/usage/forking-deos.html</loc>
-    <xhtml:link rel="alternate" hreflang="en" href="https://atmo-network.github.io/deos/en/deos/usage/forking-deos.html"/>
-    <xhtml:link rel="alternate" hreflang="ru" href="https://atmo-network.github.io/deos/ru/deos/usage/forking-deos.html"/>
-    <xhtml:link rel="alternate" hreflang="x-default" href="https://atmo-network.github.io/deos/en/deos/usage/forking-deos.html"/>
+    <loc>https://atmo-network.github.io/deos/en/deos/three-layer-validation.html</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://atmo-network.github.io/deos/en/deos/three-layer-validation.html"/>
+    <xhtml:link rel="alternate" hreflang="ru" href="https://atmo-network.github.io/deos/ru/deos/three-layer-validation.html"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://atmo-network.github.io/deos/en/deos/three-layer-validation.html"/>
   </url>
   <url>
-    <loc>https://atmo-network.github.io/deos/ru/deos/usage/forking-deos.html</loc>
-    <xhtml:link rel="alternate" hreflang="en" href="https://atmo-network.github.io/deos/en/deos/usage/forking-deos.html"/>
-    <xhtml:link rel="alternate" hreflang="ru" href="https://atmo-network.github.io/deos/ru/deos/usage/forking-deos.html"/>
-    <xhtml:link rel="alternate" hreflang="x-default" href="https://atmo-network.github.io/deos/en/deos/usage/forking-deos.html"/>
+    <loc>https://atmo-network.github.io/deos/ru/deos/three-layer-validation.html</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://atmo-network.github.io/deos/en/deos/three-layer-validation.html"/>
+    <xhtml:link rel="alternate" hreflang="ru" href="https://atmo-network.github.io/deos/ru/deos/three-layer-validation.html"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://atmo-network.github.io/deos/en/deos/three-layer-validation.html"/>
   </url>
   <url>
-    <loc>https://atmo-network.github.io/deos/en/deos/development/three-layer-validation.html</loc>
-    <xhtml:link rel="alternate" hreflang="en" href="https://atmo-network.github.io/deos/en/deos/development/three-layer-validation.html"/>
-    <xhtml:link rel="alternate" hreflang="ru" href="https://atmo-network.github.io/deos/ru/deos/development/three-layer-validation.html"/>
-    <xhtml:link rel="alternate" hreflang="x-default" href="https://atmo-network.github.io/deos/en/deos/development/three-layer-validation.html"/>
+    <loc>https://atmo-network.github.io/deos/en/deos/status.html</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://atmo-network.github.io/deos/en/deos/status.html"/>
+    <xhtml:link rel="alternate" hreflang="ru" href="https://atmo-network.github.io/deos/ru/deos/status.html"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://atmo-network.github.io/deos/en/deos/status.html"/>
   </url>
   <url>
-    <loc>https://atmo-network.github.io/deos/ru/deos/development/three-layer-validation.html</loc>
-    <xhtml:link rel="alternate" hreflang="en" href="https://atmo-network.github.io/deos/en/deos/development/three-layer-validation.html"/>
-    <xhtml:link rel="alternate" hreflang="ru" href="https://atmo-network.github.io/deos/ru/deos/development/three-layer-validation.html"/>
-    <xhtml:link rel="alternate" hreflang="x-default" href="https://atmo-network.github.io/deos/en/deos/development/three-layer-validation.html"/>
+    <loc>https://atmo-network.github.io/deos/ru/deos/status.html</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://atmo-network.github.io/deos/en/deos/status.html"/>
+    <xhtml:link rel="alternate" hreflang="ru" href="https://atmo-network.github.io/deos/ru/deos/status.html"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://atmo-network.github.io/deos/en/deos/status.html"/>
   </url>
   <url>
-    <loc>https://atmo-network.github.io/deos/en/deos/development/status.html</loc>
-    <xhtml:link rel="alternate" hreflang="en" href="https://atmo-network.github.io/deos/en/deos/development/status.html"/>
-    <xhtml:link rel="alternate" hreflang="ru" href="https://atmo-network.github.io/deos/ru/deos/development/status.html"/>
-    <xhtml:link rel="alternate" hreflang="x-default" href="https://atmo-network.github.io/deos/en/deos/development/status.html"/>
+    <loc>https://atmo-network.github.io/deos/en/deos/forking-deos.html</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://atmo-network.github.io/deos/en/deos/forking-deos.html"/>
+    <xhtml:link rel="alternate" hreflang="ru" href="https://atmo-network.github.io/deos/ru/deos/forking-deos.html"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://atmo-network.github.io/deos/en/deos/forking-deos.html"/>
   </url>
   <url>
-    <loc>https://atmo-network.github.io/deos/ru/deos/development/status.html</loc>
-    <xhtml:link rel="alternate" hreflang="en" href="https://atmo-network.github.io/deos/en/deos/development/status.html"/>
-    <xhtml:link rel="alternate" hreflang="ru" href="https://atmo-network.github.io/deos/ru/deos/development/status.html"/>
-    <xhtml:link rel="alternate" hreflang="x-default" href="https://atmo-network.github.io/deos/en/deos/development/status.html"/>
-  </url>
-  <url>
-    <loc>https://atmo-network.github.io/deos/en/deos/comparisons/physics-vs-politics.html</loc>
-    <xhtml:link rel="alternate" hreflang="en" href="https://atmo-network.github.io/deos/en/deos/comparisons/physics-vs-politics.html"/>
-    <xhtml:link rel="alternate" hreflang="ru" href="https://atmo-network.github.io/deos/ru/deos/comparisons/physics-vs-politics.html"/>
-    <xhtml:link rel="alternate" hreflang="x-default" href="https://atmo-network.github.io/deos/en/deos/comparisons/physics-vs-politics.html"/>
-  </url>
-  <url>
-    <loc>https://atmo-network.github.io/deos/ru/deos/comparisons/physics-vs-politics.html</loc>
-    <xhtml:link rel="alternate" hreflang="en" href="https://atmo-network.github.io/deos/en/deos/comparisons/physics-vs-politics.html"/>
-    <xhtml:link rel="alternate" hreflang="ru" href="https://atmo-network.github.io/deos/ru/deos/comparisons/physics-vs-politics.html"/>
-    <xhtml:link rel="alternate" hreflang="x-default" href="https://atmo-network.github.io/deos/en/deos/comparisons/physics-vs-politics.html"/>
-  </url>
-  <url>
-    <loc>https://atmo-network.github.io/deos/en/deos/community/contributing.html</loc>
-    <xhtml:link rel="alternate" hreflang="en" href="https://atmo-network.github.io/deos/en/deos/community/contributing.html"/>
-    <xhtml:link rel="alternate" hreflang="ru" href="https://atmo-network.github.io/deos/ru/deos/community/contributing.html"/>
-    <xhtml:link rel="alternate" hreflang="x-default" href="https://atmo-network.github.io/deos/en/deos/community/contributing.html"/>
-  </url>
-  <url>
-    <loc>https://atmo-network.github.io/deos/ru/deos/community/contributing.html</loc>
-    <xhtml:link rel="alternate" hreflang="en" href="https://atmo-network.github.io/deos/en/deos/community/contributing.html"/>
-    <xhtml:link rel="alternate" hreflang="ru" href="https://atmo-network.github.io/deos/ru/deos/community/contributing.html"/>
-    <xhtml:link rel="alternate" hreflang="x-default" href="https://atmo-network.github.io/deos/en/deos/community/contributing.html"/>
+    <loc>https://atmo-network.github.io/deos/ru/deos/forking-deos.html</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://atmo-network.github.io/deos/en/deos/forking-deos.html"/>
+    <xhtml:link rel="alternate" hreflang="ru" href="https://atmo-network.github.io/deos/ru/deos/forking-deos.html"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://atmo-network.github.io/deos/en/deos/forking-deos.html"/>
   </url>
 </urlset>

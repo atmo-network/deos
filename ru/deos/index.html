@@ -41,7 +41,8 @@
         <link rel="stylesheet" id="mdbook-ayu-highlight-css" href="../ayu-highlight-3fdfc3ac.css">
 
         <!-- Custom theme stylesheets -->
-        <link rel="stylesheet" href="../theme/wiki-8681db3c.css">
+        <link rel="stylesheet" href="../theme/wiki-3f3c62d8.css">
+        <link rel="stylesheet" href="../theme/katex/katex-1a181552.min.css">
 
 
         <!-- Provide site root and default themes to javascript -->
@@ -49,12 +50,12 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-unicode-64be3128.js";
+            window.path_to_searchindex_js = "../searchindex-unicode-980fc070.js";
         window.wikiRequiresContext = true;
  document.documentElement.dataset.wikiLayer = "pending";
-</script><script src="../layer-context-6c33f8dd.js"></script>
+</script><script src="../layer-context-850c7adf.js"></script>
         <!-- Start loading toc.js asap -->
-        <script src="../toc-1bd607b6.js"></script>
+        <script src="../toc-398da6be.js"></script>
             <link rel="canonical" href="https://atmo-network.github.io/deos/ru/deos/index.html">
         <link rel="alternate" hreflang="en" href="https://atmo-network.github.io/deos/en/deos/index.html">
         <link rel="alternate" hreflang="ru" href="https://atmo-network.github.io/deos/ru/deos/index.html">
@@ -138,6 +139,15 @@
             <div class="page">
                 <script>
                 (() => {
+                  const clampWidth = value => {
+                    const width = Number.parseInt(value, 10);
+                    if (!Number.isFinite(width) || width < 150 || width > 2000) return null;
+                    return Math.min(width, Math.max(150, window.innerWidth - 100));
+                  };
+                  try {
+                    const savedWidth = clampWidth(localStorage.getItem('mdbook-sidebar-width'));
+                    if (savedWidth !== null) document.documentElement.style.setProperty('--sidebar-target-width', savedWidth + 'px');
+                  } catch {}
                   const toggle = document.getElementById('mdbook-sidebar-toggle-anchor');
                   let saved = null;
                   try { saved = localStorage.getItem('mdbook-sidebar'); } catch {}
@@ -208,93 +218,23 @@
 
 <h1 id="вики-deos"><a class="header" href="#вики-deos">Вики DEOS</a></h1>
 <h2 id="кратко"><a class="header" href="#кратко">Кратко</a></h2>
-<p>DEOS — фреймворк среды исполнения для программируемых экономик, на основе которого можно создавать собственные экосистемы. Он объединяет выпуск токенов, ликвидность во владении протокола, маршрутизацию, стейкинг, управление и автоматизированных Actors в единую систему с детерминированными правилами. TMCTOL — первый стандарт на базе DEOS: однонаправленная эмиссия по кривой, ликвидность, принадлежащая казне, сжигание комиссий, правила распределения по корзинам и управление в чётко заданных пределах.</p>
-<p>Главная идея: DEOS заменяет ситуативное управление казной DAO детерминированными экономическими контурами.</p>
-<p>Эта вики — самостоятельная карта знаний о фреймворке. Она собрана из источников, в которых хранится истина проекта, но основной путь чтения остаётся внутри вики: страницы объясняют понятия напрямую и ведут к связанным страницам, не вынуждая читателя постоянно обращаться к исходным документам.</p>
-<h2 id="с-чего-начать"><a class="header" href="#с-чего-начать">С чего начать</a></h2>
+<p>DEOS — фреймворк среды исполнения для экономик с явными правилами эмиссии, ликвидности, стейкинга, управления и автоматизации. TMCTOL — эталонный экономический стандарт DEOS, а не требование к каждой сети.</p>
+<h2 id="знакомство-с-deos"><a class="header" href="#знакомство-с-deos">Знакомство с DEOS</a></h2>
 <ul>
-<li><a href="getting-started/start-here.html">С чего начать</a> — выберите цель: понять DEOS за 10 минут, запустить его локально или безопасно изменить экономику в производном проекте;</li>
-<li><a href="getting-started/deos-in-60-seconds.html">DEOS за 60 секунд</a> — краткая главная идея перед знакомством с архитектурой;</li>
-<li><a href="getting-started/first-steps.html">Первые шаги</a> — более широкий вводный маршрут;</li>
-<li><a href="getting-started/reading-paths.html">Маршруты чтения</a> — подбор страниц по роли и задаче;</li>
-<li><a href="concepts/domain-map.html">Карта доменов</a> — основная карта предметных областей;</li>
-<li><a href="glossary/core-terms.html">Базовые термины</a> — словарь для всего графа.</li>
+<li><a href="overview/deos-framework.html">Обзор фреймворка DEOS</a> — Что предоставляет фреймворк и что определяет команда форка.</li>
+<li><a href="overview/actor-system.html">Система Actors</a> — Как DEOS допускает и выполняет ограниченную работу протокола.</li>
+<li><a href="concepts/end-to-end-flows.html">Сквозные сценарии</a> — Примеры маршрутизации, пробуждения акторов, повторных попыток и стейкинга.</li>
+<li><a href="concepts/tmctol-standard.html">Стандарт TMCTOL</a> — Как связаны однонаправленная эмиссия и ликвидность, принадлежащая казне.</li>
+<li><a href="concepts/domain-map.html">Карта доменов</a> — Как связаны экономика, среда исполнения, управление и клиент.</li>
 </ul>
-<h2 id="для-быстрой-оценки"><a class="header" href="#для-быстрой-оценки">Для быстрой оценки</a></h2>
+<p>Незнакомые понятия объясняет словарь <a href="core-terms.html">Базовые термины</a>. Ответы на частые вопросы собраны на странице <a href="newcomer-faq.html">Вопросы новичков</a>.</p>
+<h2 id="работа-с-deos"><a class="header" href="#работа-с-deos">Работа с DEOS</a></h2>
 <ul>
-<li><a href="getting-started/partner-pitch.html">Предложение для партнёров</a> — зачем DEOS может быть нужен партнёрской команде;</li>
-<li><a href="getting-started/executive-summary.html">Краткое резюме</a> — одностраничный обзор для представителей экосистемы и инвесторов;</li>
-<li><a href="concepts/end-to-end-flows.html">Сквозные сценарии</a> — конкретные процессы маршрутизации, Actors, корзин, стейкинга и проверки;</li>
-<li><a href="concepts/architecture-diagrams.html">Архитектурные схемы</a> — компактные текстовые карты связей между подсистемами;</li>
-<li><a href="overview/deos-framework.html">Обзор фреймворка DEOS</a> — что представляет собой фреймворк.</li>
+<li><a href="getting-started/start-here.html">С чего начать</a> — Сборка из исходников или запуск локальной сети при наличии отдельно принятых артефактов.</li>
+<li><a href="forking-deos.html">Создание форка DEOS</a> — Настройка своей экономики с сохранением заявленных гарантий.</li>
+<li><a href="contributing.html">Руководство участника</a> — Куда вносить изменения и чем их проверять.</li>
+<li><a href="status.html">Статус разработки</a> — Что уже доступно, а что пока нет.</li>
 </ul>
-<h2 id="основные-предметные-области"><a class="header" href="#основные-предметные-области">Основные предметные области</a></h2>
-<ul>
-<li><a href="concepts/tmctol-standard.html">Стандарт TMCTOL</a> — экономический стандарт и правила обращения токена;</li>
-<li><a href="concepts/tol-bucket-scenarios.html">Сценарии корзин TOL</a> — конкретные пробуждения корзин A/B/C/D и направления средств казны;</li>
-<li><a href="concepts/builder-economy.html">Экономика созидателей $BLDR</a> — оплата полезной работы, целевое финансирование и модель основателя как первого участника труда;</li>
-<li><a href="concepts/token-surfaces.html">Роли токенов</a> — назначение Native, <code>$VETO</code>, <code>$BLDR</code>, расписок и LP;</li>
-<li><a href="overview/actor-system.html">Система Actors</a> — автономные исполнители протокола;</li>
-<li><a href="overview/router.html">DEOS Router</a> — маршрутизация, комиссии и выбор ликвидности;</li>
-<li><a href="overview/typed-observations.html">Типизированные наблюдения</a> — актуальные скалярные данные и доставка изменений;</li>
-<li><a href="overview/governance.html">Управление</a> — полномочия и защита по отдельным доменам;</li>
-<li><a href="overview/staking.html">Стейкинг</a> — расписки, назначение LP и вознаграждения;</li>
-<li><a href="overview/reference-client.html">Эталонный клиент</a> — браузерный продукт с приоритетом данных из блокчейна и средством чтения вики.</li>
-</ul>
-<h2 id="экономика-и-среда-исполнения"><a class="header" href="#экономика-и-среда-исполнения">Экономика и среда исполнения</a></h2>
-<ul>
-<li><a href="concepts/token-driven-automation.html">Токен-управляемая автоматизация</a></li>
-<li><a href="concepts/routing-and-minting-loop.html">Контур маршрутизации и эмиссии</a></li>
-<li><a href="overview/token-minting-curve.html">Token Minting Curve</a></li>
-<li><a href="math/tmctol-formulas.html">Формулы TMCTOL</a></li>
-<li><a href="concepts/economic-thresholds.html">Экономические пороги</a></li>
-<li><a href="concepts/economic-claim-levels.html">Уровни экономических утверждений</a></li>
-<li><a href="concepts/invariant-map.html">Карта инвариантов и угроз</a></li>
-<li><a href="overview/asset-identity.html">Идентичность активов</a></li>
-<li><a href="overview/runtime-patterns.html">Принципы среды исполнения</a></li>
-<li><a href="concepts/parachain-context.html">DEOS в экосистеме парачейнов</a></li>
-<li><a href="overview/randomness-strategy.html">Стратегия использования случайности</a></li>
-</ul>
-<h2 id="управление-данные-для-чтения-и-клиент"><a class="header" href="#управление-данные-для-чтения-и-клиент">Управление, данные для чтения и клиент</a></h2>
-<ul>
-<li><a href="concepts/governance-domains.html">Домены управления</a></li>
-<li><a href="comparisons/physics-vs-politics.html">Экономическая физика прежде политики</a></li>
-<li><a href="concepts/read-model-split.html">Разделение данных для чтения</a></li>
-<li><a href="concepts/generated-wiki.html">Собранная вики</a></li>
-</ul>
-<h2 id="работа-с-проектом-и-его-состояние"><a class="header" href="#работа-с-проектом-и-его-состояние">Работа с проектом и его состояние</a></h2>
-<ul>
-<li><a href="development/status.html">Статус разработки</a></li>
-<li><a href="development/three-layer-validation.html">Трёхуровневая проверка</a></li>
-<li><a href="usage/scripts-layer.html">Слой скриптов</a></li>
-<li><a href="usage/forking-deos.html">Создание форка DEOS</a></li>
-<li><a href="implementation/repository-structure.html">Структура репозитория</a></li>
-<li><a href="implementation/tech-stack.html">Технологический стек</a></li>
-<li><a href="community/contributing.html">Руководство участника</a></li>
-<li><a href="faq/newcomer-faq.html">Вопросы новичков</a></li>
-</ul>
-<h2 id="как-читать-эту-вики"><a class="header" href="#как-читать-эту-вики">Как читать эту вики</a></h2>
-<ul>
-<li>Сначала переходите по ссылкам внутри вики: она должна быть понятна сама по себе;</li>
-<li>Возвращайтесь к <a href="concepts/domain-map.html">Карте доменов</a>, если отдельная страница кажется слишком узкой;</li>
-<li>Открывайте <a href="glossary/core-terms.html">Базовые термины</a>, когда встречаете много новых понятий;</li>
-<li>Сверяйтесь со <a href="development/status.html">Статусом разработки</a>, чтобы отличать реализованную основу от работы, зависящей от будущих условий;</li>
-<li>Метаданные страницы указывают происхождение сведений, но не задают обязательный путь чтения.</li>
-</ul>
-<h2 id="связанные-страницы"><a class="header" href="#связанные-страницы">Связанные страницы</a></h2>
-<ul>
-<li><a href="concepts/domain-map.html">Карта доменов</a></li>
-<li><a href="overview/deos-framework.html">Обзор фреймворка DEOS</a></li>
-<li><a href="getting-started/first-steps.html">Первые шаги</a></li>
-<li><a href="overview/actor-system.html">Система Actors</a></li>
-<li><a href="overview/governance.html">Управление</a></li>
-<li><a href="concepts/builder-economy.html">Экономика созидателей $BLDR</a></li>
-<li><a href="glossary/core-terms.html">Базовые термины</a></li>
-<li><a href="faq/newcomer-faq.html">Вопросы новичков</a></li>
-</ul>
-<hr>
-<p class="wiki-meta">Статус: Стабильно. Указано источников: 2.</p>
-
 
                     </main>
 
@@ -340,15 +280,17 @@
 
         <script src="../elasticlunr-ef4e11c1.min.js"></script>
         <script src="../mark-09e88c2c.min.js"></script>
-        <script src="../searcher-urls-7e1647bd.js"></script>
+        <script src="../searcher-urls-d94885bb.js"></script>
 
         <script src="../clipboard-1626706a.min.js"></script>
         <script src="../highlight-abc7f01d.js"></script>
         <script src="../book-reader-8b337289.js"></script>
 
         <!-- Custom JS scripts -->
-        <script src="../theme/wiki-cf6e24b4.js"></script>
-        <script src="../theme/layers-85ce5298.js"></script>
+        <script src="../theme/wiki-7850b05d.js"></script>
+        <script src="../theme/layers-ff0a68c6.js"></script>
+        <script src="../theme/wiki-mermaid-da569d54.js"></script>
+        <script src="../theme/wiki-code-ced5756f.js"></script>
 
 
 

@@ -41,7 +41,8 @@
         <link rel="stylesheet" id="mdbook-ayu-highlight-css" href="ayu-highlight-3fdfc3ac.css">
 
         <!-- Custom theme stylesheets -->
-        <link rel="stylesheet" href="theme/wiki-8681db3c.css">
+        <link rel="stylesheet" href="theme/wiki-3f3c62d8.css">
+        <link rel="stylesheet" href="theme/katex/katex-1a181552.min.css">
 
 
         <!-- Provide site root and default themes to javascript -->
@@ -49,12 +50,12 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-unicode-fec9db8e.js";
+            window.path_to_searchindex_js = "searchindex-unicode-5326965b.js";
         window.wikiRequiresContext = true;
  document.documentElement.dataset.wikiLayer = "pending";
-</script><script src="layer-context-3d6ae73a.js"></script>
+</script><script src="layer-context-e3aaaafb.js"></script>
         <!-- Start loading toc.js asap -->
-        <script src="toc-ec969454.js"></script>
+        <script src="toc-ec68ab81.js"></script>
             <link rel="canonical" href="https://atmo-network.github.io/deos/en/index.html">
         <link rel="alternate" hreflang="en" href="https://atmo-network.github.io/deos/en/index.html">
         <link rel="alternate" hreflang="ru" href="https://atmo-network.github.io/deos/ru/index.html">
@@ -138,6 +139,15 @@
             <div class="page">
                 <script>
                 (() => {
+                  const clampWidth = value => {
+                    const width = Number.parseInt(value, 10);
+                    if (!Number.isFinite(width) || width < 150 || width > 2000) return null;
+                    return Math.min(width, Math.max(150, window.innerWidth - 100));
+                  };
+                  try {
+                    const savedWidth = clampWidth(localStorage.getItem('mdbook-sidebar-width'));
+                    if (savedWidth !== null) document.documentElement.style.setProperty('--sidebar-target-width', savedWidth + 'px');
+                  } catch {}
                   const toggle = document.getElementById('mdbook-sidebar-toggle-anchor');
                   let saved = null;
                   try { saved = localStorage.getItem('mdbook-sidebar'); } catch {}
@@ -212,22 +222,22 @@
 </ul>
 <h2 id="start-here"><a class="header" href="#start-here">Start Here</a></h2>
 <ul>
-<li><a href="deos/getting-started/start-here.html">Start Here</a> <span class="wiki-summary">— Choose one route: understand DEOS in 10 minutes, run it locally, or fork and change the economy safely.</span></li>
+<li><a href="deos/getting-started/start-here.html">Start Here</a> <span class="wiki-summary">— Build and inspect the runtime from source, or run a local network with separately accepted operator inputs.</span></li>
 <li><a href="deos/getting-started/deos-in-60-seconds.html">DEOS in 60 Seconds</a> <span class="wiki-summary">— The external-facing hook before the full architecture graph.</span></li>
 <li><a href="deos/getting-started/partner-pitch.html">Partner Pitch</a> <span class="wiki-summary">— External-facing pitch for partner teams evaluating DEOS as a forkable foundation for deterministic protocol economies.</span></li>
 <li><a href="deos/getting-started/executive-summary.html">Executive Summary</a> <span class="wiki-summary">— One-page external summary of what DEOS is, why it matters, what is shipped, what is not shipped, and how adoption starts.</span></li>
 <li><a href="deos/overview/deos-framework.html">DEOS Framework Overview</a> <span class="wiki-summary">— DEOS is the framework identity, while TMCTOL is the current standard running on top of it.</span></li>
-<li><a href="deos/getting-started/first-steps.html">First Steps</a> <span class="wiki-summary">— Start with the docs hub, understand the framework-versus-standard split, then choose the right working surface for your task.</span></li>
-<li><a href="deos/glossary/core-terms.html">Core Terms</a> <span class="wiki-summary">— A compact glossary for the main DEOS and TMCTOL terms, including framework, runtime, governance, read-model, frontend ownership, wiki vocabulary, and release/status document roles.</span></li>
-<li><a href="deos/getting-started/reading-paths.html">Reading Paths</a> <span class="wiki-summary">— Role-based reading paths for newcomers, economics work, runtime changes, governance work, web-client changes, and local tooling.</span></li>
-<li><a href="deos/faq/newcomer-faq.html">Newcomer FAQ</a> <span class="wiki-summary">— Quick orientation for recurring newcomer questions about DEOS, TMCTOL, Actors, governance, docs/wiki navigation, UI Kit, Domain DAG, and the reference client.</span></li>
+<li><a href="deos/core-terms.html">Core Terms</a> <span class="wiki-summary">— A compact glossary for the main DEOS and TMCTOL terms, including framework, runtime, governance, read-model, frontend ownership, wiki vocabulary, and release/status document roles.</span></li>
+<li><a href="deos/newcomer-faq.html">Newcomer FAQ</a> <span class="wiki-summary">— Quick orientation for recurring newcomer questions about DEOS, TMCTOL, Actors, governance, docs/wiki navigation, UI Kit, Domain DAG, and the reference client.</span></li>
 </ul>
 <h2 id="core-concepts"><a class="header" href="#core-concepts">Core Concepts</a></h2>
 <ul>
 <li><a href="deos/concepts/tmctol-standard.html">TMCTOL Standard</a> <span class="wiki-summary">— The flagship tokenomic standard that combines a mint-only curve, treasury-owned liquidity, and fee burning.</span></li>
+<li><a href="deos/tmctol-formulas.html">TMCTOL Formulas</a> <span class="wiki-summary">— Mathematical models defining the Token Minting Curve and TOL.</span></li>
 <li><a href="deos/concepts/token-driven-automation.html">Token-Driven Automation</a> <span class="wiki-summary">— How DEOS expresses recurring protocol behavior through bounded Actor Contracts, ordered Steps, an optional Precondition, and typed Tasks.</span></li>
 <li><a href="deos/concepts/read-model-split.html">Read-Model Split</a> <span class="wiki-summary">— How DEOS separates bounded on-chain truth from indexed or materialized views.</span></li>
 <li><a href="deos/concepts/governance-domains.html">Governance Domains</a> <span class="wiki-summary">— One typed governance cell inside DEOS Governance: it binds together the governed subject, power surfaces, valid payload families, cadence, and execution authority.</span></li>
+<li><a href="deos/physics-vs-politics.html">Physics-First vs Politics-First</a> <span class="wiki-summary">— The manifesto-level contrast between structural Economic Physics and politics-by-default.</span></li>
 <li><a href="deos/concepts/generated-wiki.html">Generated Wiki</a> <span class="wiki-summary">— How `/wiki` works as a self-contained domain graph with localized pages, metadata manifests, and a trusted rendering boundary.</span></li>
 <li><a href="deos/concepts/domain-map.html">Domain Map</a> <span class="wiki-summary">— A self-contained map of the major DEOS knowledge domains and how they link together inside the wiki.</span></li>
 <li><a href="deos/concepts/end-to-end-flows.html">End-to-End Flows</a> <span class="wiki-summary">— Concrete walkthroughs that connect user actions, runtime routing, Actor wakeups, buckets, read-model surfaces, and validation choices.</span></li>
@@ -255,32 +265,15 @@
 <li><a href="deos/overview/staking.html">Staking</a> <span class="wiki-summary">— How DEOS staking uses share-vault pools, liquid `stNTVE`, locked `NTVE/stNTVE` LP nomination, and native-specific reward settlement.</span></li>
 <li><a href="deos/overview/reference-client.html">Reference Client</a> <span class="wiki-summary">— The on-chain-first browser client and its discipline around widgets, layout, UI Kit primitives, Domain DAG ownership, execution feedback, wiki rendering, and data provenance.</span></li>
 </ul>
-<h2 id="technical-implementation"><a class="header" href="#technical-implementation">Technical Implementation</a></h2>
-<ul>
-<li><a href="deos/implementation/repository-structure.html">Repository Structure</a> <span class="wiki-summary">— Detailed description of the DEOS framework repository directories and their purpose.</span></li>
-<li><a href="deos/implementation/tech-stack.html">Tech Stack</a> <span class="wiki-summary">— Overview of the underlying technologies that power the DEOS framework.</span></li>
-</ul>
-<h2 id="mathematical-models"><a class="header" href="#mathematical-models">Mathematical Models</a></h2>
-<ul>
-<li><a href="deos/math/tmctol-formulas.html">TMCTOL Formulas</a> <span class="wiki-summary">— Mathematical models defining the Token Minting Curve and TOL.</span></li>
-</ul>
-<h2 id="practical-usage"><a class="header" href="#practical-usage">Practical Usage</a></h2>
-<ul>
-<li><a href="deos/usage/scripts-layer.html">Scripts Layer</a> <span class="wiki-summary">— Operator and developer automation, including local bootstrap, metadata export, authorized-upgrade checks, and native staking bootstrap call preparation.</span></li>
-<li><a href="deos/usage/forking-deos.html">Forking DEOS</a> <span class="wiki-summary">— What downstream teams change, preserve, validate, and contribute back when turning DEOS into a concrete ecosystem.</span></li>
-</ul>
 <h2 id="development"><a class="header" href="#development">Development</a></h2>
 <ul>
-<li><a href="deos/development/three-layer-validation.html">Three-Layer Validation</a> <span class="wiki-summary">— The required testing strategy for validating protocol and economic changes in DEOS.</span></li>
-<li><a href="deos/development/status.html">Development Status</a> <span class="wiki-summary">— Current implementation status with shipped framework, reference-client, wiki, and backlog boundaries summarized for newcomers without turning wiki into release notes.</span></li>
-</ul>
-<h2 id="philosophy-and-orientation"><a class="header" href="#philosophy-and-orientation">Philosophy and Orientation</a></h2>
-<ul>
-<li><a href="deos/comparisons/physics-vs-politics.html">Physics-First vs Politics-First</a> <span class="wiki-summary">— The manifesto-level contrast between structural Economic Physics and politics-by-default.</span></li>
-</ul>
-<h2 id="community-and-governance"><a class="header" href="#community-and-governance">Community and Governance</a></h2>
-<ul>
-<li><a href="deos/community/contributing.html">Contributing Guidelines</a> <span class="wiki-summary">— How to contribute to the DEOS framework, understand the philosophy, and navigate validation gates.</span></li>
+<li><a href="deos/repository-structure.html">Repository Structure</a> <span class="wiki-summary">— Detailed description of the DEOS framework repository directories and their purpose.</span></li>
+<li><a href="deos/tech-stack.html">Tech Stack</a> <span class="wiki-summary">— Overview of the underlying technologies that power the DEOS framework.</span></li>
+<li><a href="deos/scripts-layer.html">Scripts Layer</a> <span class="wiki-summary">— Operator and developer automation, including local bootstrap, metadata export, authorized-upgrade checks, and native staking bootstrap call preparation.</span></li>
+<li><a href="deos/contributing.html">Contributing Guidelines</a> <span class="wiki-summary">— How to contribute to the DEOS framework, understand the philosophy, and navigate validation gates.</span></li>
+<li><a href="deos/three-layer-validation.html">Three-Layer Validation</a> <span class="wiki-summary">— The required testing strategy for validating protocol and economic changes in DEOS.</span></li>
+<li><a href="deos/status.html">Development Status</a> <span class="wiki-summary">— Current implementation status with shipped framework, reference-client, wiki, and backlog boundaries summarized for newcomers without turning wiki into release notes.</span></li>
+<li><a href="deos/forking-deos.html">Forking DEOS</a> <span class="wiki-summary">— What downstream teams change, preserve, validate, and contribute back when turning DEOS into a concrete ecosystem.</span></li>
 </ul>
 <!-- wiki-pages:end -->
 
@@ -322,15 +315,17 @@
 
         <script src="elasticlunr-ef4e11c1.min.js"></script>
         <script src="mark-09e88c2c.min.js"></script>
-        <script src="searcher-urls-ec930c5c.js"></script>
+        <script src="searcher-urls-dbf26043.js"></script>
 
         <script src="clipboard-1626706a.min.js"></script>
         <script src="highlight-abc7f01d.js"></script>
         <script src="book-reader-711420a4.js"></script>
 
         <!-- Custom JS scripts -->
-        <script src="theme/wiki-cf6e24b4.js"></script>
-        <script src="theme/layers-85ce5298.js"></script>
+        <script src="theme/wiki-7850b05d.js"></script>
+        <script src="theme/layers-ff0a68c6.js"></script>
+        <script src="theme/wiki-mermaid-da569d54.js"></script>
+        <script src="theme/wiki-code-ced5756f.js"></script>
 
 
 

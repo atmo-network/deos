@@ -41,7 +41,8 @@
         <link rel="stylesheet" id="mdbook-ayu-highlight-css" href="../../ayu-highlight-3fdfc3ac.css">
 
         <!-- Custom theme stylesheets -->
-        <link rel="stylesheet" href="../../theme/wiki-8681db3c.css">
+        <link rel="stylesheet" href="../../theme/wiki-3f3c62d8.css">
+        <link rel="stylesheet" href="../../theme/katex/katex-1a181552.min.css">
 
 
         <!-- Provide site root and default themes to javascript -->
@@ -49,12 +50,12 @@
             const path_to_root = "../../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../../searchindex-unicode-fec9db8e.js";
+            window.path_to_searchindex_js = "../../searchindex-unicode-5326965b.js";
         window.wikiRequiresContext = true;
  document.documentElement.dataset.wikiLayer = "pending";
-</script><script src="../../layer-context-3d6ae73a.js"></script>
+</script><script src="../../layer-context-e3aaaafb.js"></script>
         <!-- Start loading toc.js asap -->
-        <script src="../../toc-ec969454.js"></script>
+        <script src="../../toc-ec68ab81.js"></script>
             <link rel="canonical" href="https://atmo-network.github.io/deos/en/deos/overview/governance.html">
         <link rel="alternate" hreflang="en" href="https://atmo-network.github.io/deos/en/deos/overview/governance.html">
         <link rel="alternate" hreflang="ru" href="https://atmo-network.github.io/deos/ru/deos/overview/governance.html">
@@ -138,6 +139,15 @@
             <div class="page">
                 <script>
                 (() => {
+                  const clampWidth = value => {
+                    const width = Number.parseInt(value, 10);
+                    if (!Number.isFinite(width) || width < 150 || width > 2000) return null;
+                    return Math.min(width, Math.max(150, window.innerWidth - 100));
+                  };
+                  try {
+                    const savedWidth = clampWidth(localStorage.getItem('mdbook-sidebar-width'));
+                    if (savedWidth !== null) document.documentElement.style.setProperty('--sidebar-target-width', savedWidth + 'px');
+                  } catch {}
                   const toggle = document.getElementById('mdbook-sidebar-toggle-anchor');
                   let saved = null;
                   try { saved = localStorage.getItem('mdbook-sidebar'); } catch {}
@@ -207,11 +217,8 @@
                         <p class="wiki-tags" aria-label="Knowledge layer"><a class="wiki-tag" href="../../index.html#!layer=deos">#deos</a></p>
 
 <h1 id="governance"><a class="header" href="#governance">Governance</a></h1>
-<p>Pending execution and terminal history now have separate lifetimes. Approval reserves bounded pending and discovery capacity; rotating service preserves the original due epoch when an executor is unavailable. Cleanup admission precedes the effect, and execution/result/pending release commit atomically. Terminal retention starts at actual completion. Generic tests cover recovery and failure rollback. Native signed User-admission enactment passes on both named presets through ordinary maturity and the unchanged delay; this supplies minimal prepass context and does not prove complete consensus blocks or exact Wasm.</p>
-<p>Native signed freeze/thaw also passes both presets without Root recovery, including thaw submission while frozen and the ordinary delay from actual approval. Disabled User admission, System identity and ledger-only fee collection are preserved. Full machine freeze and physical resource bindings remain open.</p>
-<p>Four linked complete blocks per preset now pass native author/import replay around actual Governance thaw. Frozen Fee Sink state and its Deadline survive, the approved thaw commits, and cadence service resumes with User admission disabled and System identity preserved. The preceding history remains native preparation with a constructed parent, not a complete chain; exact Wasm, maximum geometry and physical qualification remain open.</p>
 <h2 id="summary"><a class="header" href="#summary">Summary</a></h2>
-<p>DEOS Governance is the framework’s bounded constitutional layer. It does not replace protocol physics with politics-by-default; it governs the strategic, tactical, and social surfaces that remain after the economic kernel mechanizes what it can.</p>
+<p>Governance is the process by which a DEOS economy authorizes the decisions its economic kernel cannot mechanize: parameter changes, treasury and liquidity policy, protocol upgrades, and admission of the actors allowed to participate. It is a bounded constitutional layer rather than a second economic engine — each decision belongs to a typed <a href="../concepts/governance-domains.html">governance domain</a>, runs on a primary and a protection track with explicit power and cadence, executes only through its declared payload authority, and can be stopped by <code>$VETO</code> without granting that veto any agenda-setting power. Everything the protocol can decide by mechanism stays outside politics.</p>
 <p>The whole subsystem is easiest to read through three separations:</p>
 <ul>
 <li>Strategy is not tactics;</li>
@@ -248,22 +255,24 @@
 <h2 id="reading-the-governance-cluster"><a class="header" href="#reading-the-governance-cluster">Reading the Governance Cluster</a></h2>
 <p>Use the governance wiki cluster in this order:</p>
 <ol>
-<li><code>Governance</code> — why the domain exists;</li>
+<li><a href="governance.html">Governance</a> — why the domain exists;</li>
 <li><a href="../concepts/governance-domains.html">Governance Domains</a> — how one governance cell is typed;</li>
-<li><a href="../comparisons/physics-vs-politics.html">Physics-First vs Politics-First</a> — why protocol physics stays protected;</li>
+<li><a href="../physics-vs-politics.html">Physics-First vs Politics-First</a> — why protocol physics stays protected;</li>
 <li><a href="staking.html">Staking</a> — where governance-conditioned reward signals meet staking;</li>
-<li><a href="../glossary/core-terms.html">Core Terms</a> — recurring vocabulary.</li>
+<li><a href="../core-terms.html">Core Terms</a> — recurring vocabulary.</li>
 </ol>
+<h2 id="current-limits"><a class="header" href="#current-limits">Current Limits</a></h2>
+<p>These are boundaries of what the current source and its evidence establish, not promises about a deployed network.</p>
+<p>Pending execution and terminal history now have separate lifetimes. Approval reserves bounded pending and discovery capacity; rotating service preserves the original due epoch when an executor is unavailable. Cleanup admission precedes the effect, and execution/result/pending release commit atomically. Terminal retention starts at actual completion. Generic tests cover recovery and failure rollback. Native signed User-admission enactment passes on both named presets through ordinary maturity and the unchanged delay; this supplies minimal prepass context and does not prove complete consensus blocks or exact Wasm.</p>
+<p>Native signed freeze/thaw also passes both presets without Root recovery, including thaw submission while frozen and the ordinary delay from actual approval. Disabled User admission, System identity and ledger-only fee collection are preserved. Full machine freeze and physical resource bindings remain open.</p>
+<p>Four linked complete blocks per preset now pass native author/import replay around actual Governance thaw. Frozen Fee Sink state and its Deadline survive, the approved thaw commits, and cadence service resumes with User admission disabled and System identity preserved. The preceding history remains native preparation with a constructed parent, not a complete chain; exact Wasm, maximum geometry and physical qualification remain open.</p>
 <h2 id="related"><a class="header" href="#related">Related</a></h2>
 <ul>
 <li><a href="../concepts/governance-domains.html">Governance Domains</a></li>
-<li><a href="../comparisons/physics-vs-politics.html">Physics-First vs Politics-First</a></li>
+<li><a href="../physics-vs-politics.html">Physics-First vs Politics-First</a></li>
 <li><a href="staking.html">Staking</a></li>
-<li><a href="../glossary/core-terms.html">Core Terms</a></li>
+<li><a href="../core-terms.html">Core Terms</a></li>
 </ul>
-<hr>
-<p class="wiki-meta">Status: stable. Recorded sources: 3.</p>
-
 
                     </main>
 
@@ -309,15 +318,17 @@
 
         <script src="../../elasticlunr-ef4e11c1.min.js"></script>
         <script src="../../mark-09e88c2c.min.js"></script>
-        <script src="../../searcher-urls-ec930c5c.js"></script>
+        <script src="../../searcher-urls-dbf26043.js"></script>
 
         <script src="../../clipboard-1626706a.min.js"></script>
         <script src="../../highlight-abc7f01d.js"></script>
         <script src="../../book-reader-711420a4.js"></script>
 
         <!-- Custom JS scripts -->
-        <script src="../../theme/wiki-cf6e24b4.js"></script>
-        <script src="../../theme/layers-85ce5298.js"></script>
+        <script src="../../theme/wiki-7850b05d.js"></script>
+        <script src="../../theme/layers-ff0a68c6.js"></script>
+        <script src="../../theme/wiki-mermaid-da569d54.js"></script>
+        <script src="../../theme/wiki-code-ced5756f.js"></script>
 
 
 

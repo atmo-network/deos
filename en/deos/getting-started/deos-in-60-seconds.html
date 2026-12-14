@@ -41,7 +41,8 @@
         <link rel="stylesheet" id="mdbook-ayu-highlight-css" href="../../ayu-highlight-3fdfc3ac.css">
 
         <!-- Custom theme stylesheets -->
-        <link rel="stylesheet" href="../../theme/wiki-8681db3c.css">
+        <link rel="stylesheet" href="../../theme/wiki-3f3c62d8.css">
+        <link rel="stylesheet" href="../../theme/katex/katex-1a181552.min.css">
 
 
         <!-- Provide site root and default themes to javascript -->
@@ -49,12 +50,12 @@
             const path_to_root = "../../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../../searchindex-unicode-fec9db8e.js";
+            window.path_to_searchindex_js = "../../searchindex-unicode-5326965b.js";
         window.wikiRequiresContext = true;
  document.documentElement.dataset.wikiLayer = "pending";
-</script><script src="../../layer-context-3d6ae73a.js"></script>
+</script><script src="../../layer-context-e3aaaafb.js"></script>
         <!-- Start loading toc.js asap -->
-        <script src="../../toc-ec969454.js"></script>
+        <script src="../../toc-ec68ab81.js"></script>
             <link rel="canonical" href="https://atmo-network.github.io/deos/en/deos/getting-started/deos-in-60-seconds.html">
         <link rel="alternate" hreflang="en" href="https://atmo-network.github.io/deos/en/deos/getting-started/deos-in-60-seconds.html">
         <link rel="alternate" hreflang="ru" href="https://atmo-network.github.io/deos/ru/deos/getting-started/deos-in-60-seconds.html">
@@ -138,6 +139,15 @@
             <div class="page">
                 <script>
                 (() => {
+                  const clampWidth = value => {
+                    const width = Number.parseInt(value, 10);
+                    if (!Number.isFinite(width) || width < 150 || width > 2000) return null;
+                    return Math.min(width, Math.max(150, window.innerWidth - 100));
+                  };
+                  try {
+                    const savedWidth = clampWidth(localStorage.getItem('mdbook-sidebar-width'));
+                    if (savedWidth !== null) document.documentElement.style.setProperty('--sidebar-target-width', savedWidth + 'px');
+                  } catch {}
                   const toggle = document.getElementById('mdbook-sidebar-toggle-anchor');
                   let saved = null;
                   try { saved = localStorage.getItem('mdbook-sidebar'); } catch {}
@@ -232,9 +242,6 @@
 <li><a href="../concepts/tmctol-standard.html">TMCTOL Standard</a></li>
 <li><a href="../concepts/domain-map.html">Domain Map</a></li>
 </ul>
-<hr>
-<p class="wiki-meta">Status: stable. Recorded sources: 4.</p>
-
 
                     </main>
 
@@ -280,15 +287,17 @@
 
         <script src="../../elasticlunr-ef4e11c1.min.js"></script>
         <script src="../../mark-09e88c2c.min.js"></script>
-        <script src="../../searcher-urls-ec930c5c.js"></script>
+        <script src="../../searcher-urls-dbf26043.js"></script>
 
         <script src="../../clipboard-1626706a.min.js"></script>
         <script src="../../highlight-abc7f01d.js"></script>
         <script src="../../book-reader-711420a4.js"></script>
 
         <!-- Custom JS scripts -->
-        <script src="../../theme/wiki-cf6e24b4.js"></script>
-        <script src="../../theme/layers-85ce5298.js"></script>
+        <script src="../../theme/wiki-7850b05d.js"></script>
+        <script src="../../theme/layers-ff0a68c6.js"></script>
+        <script src="../../theme/wiki-mermaid-da569d54.js"></script>
+        <script src="../../theme/wiki-code-ced5756f.js"></script>
 
 
 

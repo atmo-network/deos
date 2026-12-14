@@ -12,11 +12,16 @@
     "ru"
   ],
   "default_locale": "en",
+  "chrome": {
+    "contents": "📚",
+    "group": "🗂️"
+  },
   "nodes": [
     {
       "id": "deos/index",
       "plane": "deos",
       "canonical_page_id": "index",
+      "icon": "🏠",
       "title": {
         "en": "DEOS Wiki",
         "ru": "Вики DEOS"
@@ -63,13 +68,14 @@
       "id": "deos/start-here",
       "plane": "deos",
       "canonical_page_id": "start-here",
+      "icon": "🚪",
       "title": {
         "en": "Start Here",
         "ru": "С чего начать"
       },
       "description": {
-        "en": "A short onboarding spine that routes newcomers into one of three paths - understand DEOS, run it locally, or fork it and change the economy safely.",
-        "ru": "Короткий вводный маршрут: понять DEOS, запустить его локально или безопасно создать на его основе собственную экономику."
+        "en": "Build and inspect the DEOS runtime from source, or run a local reference network with separately accepted operator inputs.",
+        "ru": "Сборка и проверка среды исполнения DEOS из исходников и запуск локальной сети при наличии отдельно принятых операторских артефактов."
       },
       "url": {
         "en": "/deos/en/deos/getting-started/start-here.html",
@@ -83,19 +89,13 @@
               "resource": "../../../../README.md"
             },
             {
-              "resource": "../../../../docs/deos/README.md"
-            },
-            {
-              "resource": "../../../../template/README.md"
+              "resource": "../../../../docs/deos/framework-distribution.en.md"
             },
             {
               "resource": "../../../../web-client/README.md"
             },
             {
               "resource": "../../../../scripts/README.md"
-            },
-            {
-              "resource": "../../../../simulators/tmctol/README.md"
             }
           ],
           "status": "stable"
@@ -107,19 +107,13 @@
               "resource": "../../../../README.md"
             },
             {
-              "resource": "../../../../docs/deos/README.md"
-            },
-            {
-              "resource": "../../../../template/README.md"
+              "resource": "../../../../docs/deos/framework-distribution.en.md"
             },
             {
               "resource": "../../../../web-client/README.md"
             },
             {
               "resource": "../../../../scripts/README.md"
-            },
-            {
-              "resource": "../../../../simulators/tmctol/README.md"
             }
           ],
           "status": "stable"
@@ -133,6 +127,7 @@
       "id": "deos/deos-in-60-seconds",
       "plane": "deos",
       "canonical_page_id": "deos-in-60-seconds",
+      "icon": "⏱️",
       "title": {
         "en": "DEOS in 60 Seconds",
         "ru": "DEOS за 60 секунд"
@@ -191,6 +186,7 @@
       "id": "deos/partner-pitch",
       "plane": "deos",
       "canonical_page_id": "partner-pitch",
+      "icon": "🤝",
       "title": {
         "en": "Partner Pitch",
         "ru": "Предложение для партнёров"
@@ -249,6 +245,7 @@
       "id": "deos/executive-summary",
       "plane": "deos",
       "canonical_page_id": "executive-summary",
+      "icon": "📋",
       "title": {
         "en": "Executive Summary",
         "ru": "Краткое резюме"
@@ -325,6 +322,7 @@
       "id": "deos/deos-framework",
       "plane": "deos",
       "canonical_page_id": "deos-framework",
+      "icon": "🏗️",
       "title": {
         "en": "DEOS Framework Overview",
         "ru": "Обзор фреймворка DEOS"
@@ -380,61 +378,10 @@
       ]
     },
     {
-      "id": "deos/first-steps",
-      "plane": "deos",
-      "canonical_page_id": "first-steps",
-      "title": {
-        "en": "First Steps",
-        "ru": "Первые шаги"
-      },
-      "description": {
-        "en": "A short self-contained entry route for understanding DEOS, choosing a domain, and running the right validation surface.",
-        "ru": "Короткий самостоятельный маршрут для знакомства с DEOS, выбора предметной области и подходящей проверки."
-      },
-      "url": {
-        "en": "/deos/en/deos/getting-started/first-steps.html",
-        "ru": "/deos/ru/deos/getting-started/first-steps.html"
-      },
-      "provenance": {
-        "en": {
-          "source_page": "deos/getting-started/first-steps.en.md",
-          "sources": [
-            {
-              "resource": "../../../../README.md"
-            },
-            {
-              "resource": "../../../../docs/deos/README.md"
-            },
-            {
-              "resource": "../../../../docs/deos/read-model.contract.en.md"
-            }
-          ],
-          "status": "stable"
-        },
-        "ru": {
-          "source_page": "deos/getting-started/first-steps.ru.md",
-          "sources": [
-            {
-              "resource": "../../../../README.md"
-            },
-            {
-              "resource": "../../../../docs/deos/README.md"
-            },
-            {
-              "resource": "../../../../docs/deos/read-model.contract.en.md"
-            }
-          ],
-          "status": "stable"
-        }
-      },
-      "layers": [
-        "deos"
-      ]
-    },
-    {
       "id": "deos/core-terms",
       "plane": "deos",
       "canonical_page_id": "core-terms",
+      "icon": "📖",
       "title": {
         "en": "Core Terms",
         "ru": "Базовые термины"
@@ -444,178 +391,102 @@
         "ru": "Краткий словарь основных терминов DEOS и TMCTOL. Начните с этой страницы, если вам пока неясны словарь проекта, сокращения, различие между фреймворком и стандартом, устройство клиентской части, роль вики или сведения о состоянии разработки."
       },
       "url": {
-        "en": "/deos/en/deos/glossary/core-terms.html",
-        "ru": "/deos/ru/deos/glossary/core-terms.html"
+        "en": "/deos/en/deos/core-terms.html",
+        "ru": "/deos/ru/deos/core-terms.html"
       },
       "provenance": {
         "en": {
-          "source_page": "deos/glossary/core-terms.en.md",
+          "source_page": "deos/core-terms.en.md",
           "sources": [
             {
-              "resource": "../../../../README.md"
+              "resource": "../../../README.md"
             },
             {
-              "resource": "../../../../docs/deos/README.md"
+              "resource": "../../../docs/deos/README.md"
             },
             {
-              "resource": "../../../../BACKLOG.md"
+              "resource": "../../../BACKLOG.md"
             },
             {
-              "resource": "../../../../CHANGELOG.md"
+              "resource": "../../../CHANGELOG.md"
             },
             {
-              "resource": "../../../../docs/deos/tmctol.specification.en.md"
+              "resource": "../../../docs/deos/tmctol.specification.en.md"
             },
             {
-              "resource": "../../../../docs/deos/core.architecture.en.md"
+              "resource": "../../../docs/deos/core.architecture.en.md"
             },
             {
-              "resource": "../../../../template/pallets/actors/docs/specification.en.md"
+              "resource": "../../../template/pallets/actors/docs/specification.en.md"
             },
             {
-              "resource": "../../../../template/pallets/staking/docs/specification.en.md"
+              "resource": "../../../template/pallets/staking/docs/specification.en.md"
             },
             {
-              "resource": "../../../../template/pallets/router/docs/specification.en.md"
+              "resource": "../../../template/pallets/router/docs/specification.en.md"
             },
             {
-              "resource": "../../../../template/pallets/governance/docs/specification.en.md"
+              "resource": "../../../template/pallets/governance/docs/specification.en.md"
             },
             {
-              "resource": "../../../../template/pallets/governance/docs/architecture.en.md"
+              "resource": "../../../template/pallets/governance/docs/architecture.en.md"
             },
             {
-              "resource": "../../../../docs/deos/read-model.contract.en.md"
+              "resource": "../../../docs/deos/read-model.contract.en.md"
             },
             {
-              "resource": "../../../../web-client/docs/architecture.en.md"
+              "resource": "../../../web-client/docs/architecture.en.md"
             },
             {
-              "resource": "../../../../web-client/README.md"
+              "resource": "../../../web-client/README.md"
             }
           ],
           "status": "stable"
         },
         "ru": {
-          "source_page": "deos/glossary/core-terms.ru.md",
+          "source_page": "deos/core-terms.ru.md",
           "sources": [
             {
-              "resource": "../../../../README.md"
+              "resource": "../../../README.md"
             },
             {
-              "resource": "../../../../docs/deos/README.md"
+              "resource": "../../../docs/deos/README.md"
             },
             {
-              "resource": "../../../../BACKLOG.md"
+              "resource": "../../../BACKLOG.md"
             },
             {
-              "resource": "../../../../CHANGELOG.md"
+              "resource": "../../../CHANGELOG.md"
             },
             {
-              "resource": "../../../../docs/deos/tmctol.specification.en.md"
+              "resource": "../../../docs/deos/tmctol.specification.en.md"
             },
             {
-              "resource": "../../../../docs/deos/core.architecture.en.md"
+              "resource": "../../../docs/deos/core.architecture.en.md"
             },
             {
-              "resource": "../../../../template/pallets/actors/docs/specification.en.md"
+              "resource": "../../../template/pallets/actors/docs/specification.en.md"
             },
             {
-              "resource": "../../../../template/pallets/staking/docs/specification.en.md"
+              "resource": "../../../template/pallets/staking/docs/specification.en.md"
             },
             {
-              "resource": "../../../../template/pallets/router/docs/specification.en.md"
+              "resource": "../../../template/pallets/router/docs/specification.en.md"
             },
             {
-              "resource": "../../../../template/pallets/governance/docs/specification.en.md"
+              "resource": "../../../template/pallets/governance/docs/specification.en.md"
             },
             {
-              "resource": "../../../../template/pallets/governance/docs/architecture.en.md"
+              "resource": "../../../template/pallets/governance/docs/architecture.en.md"
             },
             {
-              "resource": "../../../../docs/deos/read-model.contract.en.md"
+              "resource": "../../../docs/deos/read-model.contract.en.md"
             },
             {
-              "resource": "../../../../web-client/docs/architecture.en.md"
+              "resource": "../../../web-client/docs/architecture.en.md"
             },
             {
-              "resource": "../../../../web-client/README.md"
-            }
-          ],
-          "status": "stable"
-        }
-      },
-      "layers": [
-        "deos"
-      ]
-    },
-    {
-      "id": "deos/reading-paths",
-      "plane": "deos",
-      "canonical_page_id": "reading-paths",
-      "title": {
-        "en": "Reading Paths",
-        "ru": "Маршруты чтения"
-      },
-      "description": {
-        "en": "Self-contained role-based routes through the wiki for newcomers, economics work, runtime changes, governance work, client work, status checks, and tooling.",
-        "ru": "Самостоятельные маршруты по вики для новичков, внешней оценки, экономики, среды исполнения, управления, клиента, состояния проекта и инструментов."
-      },
-      "url": {
-        "en": "/deos/en/deos/getting-started/reading-paths.html",
-        "ru": "/deos/ru/deos/getting-started/reading-paths.html"
-      },
-      "provenance": {
-        "en": {
-          "source_page": "deos/getting-started/reading-paths.en.md",
-          "sources": [
-            {
-              "resource": "../../../../docs/deos/README.md"
-            },
-            {
-              "resource": "../../../../README.md"
-            },
-            {
-              "resource": "../../../../BACKLOG.md"
-            },
-            {
-              "resource": "../../../../CHANGELOG.md"
-            },
-            {
-              "resource": "../../../../web-client/README.md"
-            },
-            {
-              "resource": "../../../../template/README.md"
-            },
-            {
-              "resource": "../../../../scripts/README.md"
-            }
-          ],
-          "status": "stable"
-        },
-        "ru": {
-          "source_page": "deos/getting-started/reading-paths.ru.md",
-          "sources": [
-            {
-              "resource": "../../../../docs/deos/README.md"
-            },
-            {
-              "resource": "../../../../README.md"
-            },
-            {
-              "resource": "../../../../BACKLOG.md"
-            },
-            {
-              "resource": "../../../../CHANGELOG.md"
-            },
-            {
-              "resource": "../../../../web-client/README.md"
-            },
-            {
-              "resource": "../../../../template/README.md"
-            },
-            {
-              "resource": "../../../../scripts/README.md"
+              "resource": "../../../web-client/README.md"
             }
           ],
           "status": "stable"
@@ -629,6 +500,7 @@
       "id": "deos/newcomer-faq",
       "plane": "deos",
       "canonical_page_id": "newcomer-faq",
+      "icon": "❓",
       "title": {
         "en": "Newcomer FAQ",
         "ru": "Вопросы новичков"
@@ -638,72 +510,72 @@
         "ru": "Краткие ответы на основные вопросы о DEOS, TMCTOL, Actors, управлении, стейкинге, данных, устройстве вики и эталонном клиенте."
       },
       "url": {
-        "en": "/deos/en/deos/faq/newcomer-faq.html",
-        "ru": "/deos/ru/deos/faq/newcomer-faq.html"
+        "en": "/deos/en/deos/newcomer-faq.html",
+        "ru": "/deos/ru/deos/newcomer-faq.html"
       },
       "provenance": {
         "en": {
-          "source_page": "deos/faq/newcomer-faq.en.md",
+          "source_page": "deos/newcomer-faq.en.md",
           "sources": [
             {
-              "resource": "../../../../README.md"
+              "resource": "../../../README.md"
             },
             {
-              "resource": "../../../../docs/deos/README.md"
+              "resource": "../../../docs/deos/README.md"
             },
             {
-              "resource": "../../../../docs/deos/manifesto.en.md"
+              "resource": "../../../docs/deos/manifesto.en.md"
             },
             {
-              "resource": "../../../../template/pallets/actors/docs/specification.en.md"
+              "resource": "../../../template/pallets/actors/docs/specification.en.md"
             },
             {
-              "resource": "../../../../template/pallets/governance/docs/specification.en.md"
+              "resource": "../../../template/pallets/governance/docs/specification.en.md"
             },
             {
-              "resource": "../../../../template/pallets/staking/docs/specification.en.md"
+              "resource": "../../../template/pallets/staking/docs/specification.en.md"
             },
             {
-              "resource": "../../../../docs/deos/read-model.contract.en.md"
+              "resource": "../../../docs/deos/read-model.contract.en.md"
             },
             {
-              "resource": "../../../../web-client/docs/architecture.en.md"
+              "resource": "../../../web-client/docs/architecture.en.md"
             },
             {
-              "resource": "../../../../web-client/README.md"
+              "resource": "../../../web-client/README.md"
             }
           ],
           "status": "stable"
         },
         "ru": {
-          "source_page": "deos/faq/newcomer-faq.ru.md",
+          "source_page": "deos/newcomer-faq.ru.md",
           "sources": [
             {
-              "resource": "../../../../README.md"
+              "resource": "../../../README.md"
             },
             {
-              "resource": "../../../../docs/deos/README.md"
+              "resource": "../../../docs/deos/README.md"
             },
             {
-              "resource": "../../../../docs/deos/manifesto.en.md"
+              "resource": "../../../docs/deos/manifesto.en.md"
             },
             {
-              "resource": "../../../../template/pallets/actors/docs/specification.en.md"
+              "resource": "../../../template/pallets/actors/docs/specification.en.md"
             },
             {
-              "resource": "../../../../template/pallets/governance/docs/specification.en.md"
+              "resource": "../../../template/pallets/governance/docs/specification.en.md"
             },
             {
-              "resource": "../../../../template/pallets/staking/docs/specification.en.md"
+              "resource": "../../../template/pallets/staking/docs/specification.en.md"
             },
             {
-              "resource": "../../../../docs/deos/read-model.contract.en.md"
+              "resource": "../../../docs/deos/read-model.contract.en.md"
             },
             {
-              "resource": "../../../../web-client/docs/architecture.en.md"
+              "resource": "../../../web-client/docs/architecture.en.md"
             },
             {
-              "resource": "../../../../web-client/README.md"
+              "resource": "../../../web-client/README.md"
             }
           ],
           "status": "stable"
@@ -717,6 +589,7 @@
       "id": "deos/tmctol-standard",
       "plane": "deos",
       "canonical_page_id": "tmctol-standard",
+      "icon": "💠",
       "title": {
         "en": "TMCTOL Standard",
         "ru": "Стандарт TMCTOL"
@@ -760,9 +633,63 @@
       ]
     },
     {
+      "id": "deos/tmctol-formulas",
+      "plane": "deos",
+      "canonical_page_id": "tmctol-formulas",
+      "icon": "🧮",
+      "title": {
+        "en": "TMCTOL Formulas",
+        "ru": "Формулы TMCTOL"
+      },
+      "description": {
+        "en": "Mathematical models defining the Token Minting Curve (TMC) and Treasury-Owned Liquidity (TOL).",
+        "ru": "Математические модели TMC и ликвидности TOL: цена выпуска, интегральный расчёт, XYK-инвариант и динамика предложения."
+      },
+      "url": {
+        "en": "/deos/en/deos/tmctol-formulas.html",
+        "ru": "/deos/ru/deos/tmctol-formulas.html"
+      },
+      "provenance": {
+        "en": {
+          "source_page": "deos/tmctol-formulas.en.md",
+          "sources": [
+            {
+              "resource": "../../../docs/deos/tmctol.specification.en.md"
+            },
+            {
+              "resource": "../../../docs/deos/builder-economy.contract.en.md"
+            },
+            {
+              "resource": "../../../simulators/tmctol/README.md"
+            }
+          ],
+          "status": "stable"
+        },
+        "ru": {
+          "source_page": "deos/tmctol-formulas.ru.md",
+          "sources": [
+            {
+              "resource": "../../../docs/deos/tmctol.specification.en.md"
+            },
+            {
+              "resource": "../../../docs/deos/builder-economy.contract.en.md"
+            },
+            {
+              "resource": "../../../simulators/tmctol/README.md"
+            }
+          ],
+          "status": "stable"
+        }
+      },
+      "layers": [
+        "deos"
+      ]
+    },
+    {
       "id": "deos/token-driven-automation",
       "plane": "deos",
       "canonical_page_id": "token-driven-automation",
+      "icon": "⚙️",
       "title": {
         "en": "Token-Driven Automation",
         "ru": "Токен-управляемая автоматизация"
@@ -827,6 +754,7 @@
       "id": "deos/read-model-split",
       "plane": "deos",
       "canonical_page_id": "read-model-split",
+      "icon": "🔀",
       "title": {
         "en": "Read-Model Split",
         "ru": "Разделение данных для чтения"
@@ -873,6 +801,7 @@
       "id": "deos/governance-domains",
       "plane": "deos",
       "canonical_page_id": "governance-domains",
+      "icon": "🏛️",
       "title": {
         "en": "Governance Domains",
         "ru": "Домены управления"
@@ -928,9 +857,63 @@
       ]
     },
     {
+      "id": "deos/physics-vs-politics",
+      "plane": "deos",
+      "canonical_page_id": "physics-vs-politics",
+      "icon": "⚖️",
+      "title": {
+        "en": "Physics-First vs Politics-First",
+        "ru": "Экономическая физика прежде политики"
+      },
+      "description": {
+        "en": "The DEOS manifesto separates explicit protocol mechanisms from ordinary governance so politics can direct an economy without routinely renegotiating its foundations.",
+        "ru": "Манифест DEOS отделяет явные механизмы протокола от обычного управления, чтобы политика задавала направление экономики, не пересматривая постоянно её основания."
+      },
+      "url": {
+        "en": "/deos/en/deos/physics-vs-politics.html",
+        "ru": "/deos/ru/deos/physics-vs-politics.html"
+      },
+      "provenance": {
+        "en": {
+          "source_page": "deos/physics-vs-politics.en.md",
+          "sources": [
+            {
+              "resource": "../../../docs/deos/manifesto.en.md"
+            },
+            {
+              "resource": "../../../template/pallets/governance/docs/specification.en.md"
+            },
+            {
+              "resource": "../../../docs/deos/tmctol.specification.en.md"
+            }
+          ],
+          "status": "stable"
+        },
+        "ru": {
+          "source_page": "deos/physics-vs-politics.ru.md",
+          "sources": [
+            {
+              "resource": "../../../docs/deos/manifesto.en.md"
+            },
+            {
+              "resource": "../../../template/pallets/governance/docs/specification.en.md"
+            },
+            {
+              "resource": "../../../docs/deos/tmctol.specification.en.md"
+            }
+          ],
+          "status": "stable"
+        }
+      },
+      "layers": [
+        "deos"
+      ]
+    },
+    {
       "id": "deos/generated-wiki",
       "plane": "deos",
       "canonical_page_id": "generated-wiki",
+      "icon": "🤖",
       "title": {
         "en": "Generated Wiki",
         "ru": "Собранная вики"
@@ -1019,6 +1002,7 @@
       "id": "deos/domain-map",
       "plane": "deos",
       "canonical_page_id": "domain-map",
+      "icon": "🗺️",
       "title": {
         "en": "Domain Map",
         "ru": "Карта доменов"
@@ -1083,6 +1067,7 @@
       "id": "deos/end-to-end-flows",
       "plane": "deos",
       "canonical_page_id": "end-to-end-flows",
+      "icon": "🧵",
       "title": {
         "en": "End-to-End Flows",
         "ru": "Сквозные сценарии"
@@ -1141,6 +1126,7 @@
       "id": "deos/architecture-diagrams",
       "plane": "deos",
       "canonical_page_id": "architecture-diagrams",
+      "icon": "📐",
       "title": {
         "en": "Architecture Diagrams",
         "ru": "Архитектурные схемы"
@@ -1205,6 +1191,7 @@
       "id": "deos/token-surfaces",
       "plane": "deos",
       "canonical_page_id": "token-surfaces",
+      "icon": "🪙",
       "title": {
         "en": "Token Surfaces",
         "ru": "Роли токенов"
@@ -1263,6 +1250,7 @@
       "id": "deos/builder-economy",
       "plane": "deos",
       "canonical_page_id": "builder-economy",
+      "icon": "🧰",
       "title": {
         "en": "$BLDR Builder Economy",
         "ru": "Экономика созидателей $BLDR"
@@ -1357,6 +1345,7 @@
       "id": "deos/economic-thresholds",
       "plane": "deos",
       "canonical_page_id": "economic-thresholds",
+      "icon": "📉",
       "title": {
         "en": "Economic Thresholds",
         "ru": "Экономические пороги"
@@ -1409,6 +1398,7 @@
       "id": "deos/parachain-context",
       "plane": "deos",
       "canonical_page_id": "parachain-context",
+      "icon": "🛰️",
       "title": {
         "en": "Parachain Context",
         "ru": "DEOS в экосистеме парачейнов"
@@ -1467,6 +1457,7 @@
       "id": "deos/tol-bucket-scenarios",
       "plane": "deos",
       "canonical_page_id": "tol-bucket-scenarios",
+      "icon": "🪣",
       "title": {
         "en": "TOL Bucket Scenarios",
         "ru": "Сценарии корзин TOL"
@@ -1543,6 +1534,7 @@
       "id": "deos/invariant-map",
       "plane": "deos",
       "canonical_page_id": "invariant-map",
+      "icon": "🛡️",
       "title": {
         "en": "Invariant and Threat Map",
         "ru": "Карта инвариантов и угроз"
@@ -1619,6 +1611,7 @@
       "id": "deos/economic-claim-levels",
       "plane": "deos",
       "canonical_page_id": "economic-claim-levels",
+      "icon": "🪜",
       "title": {
         "en": "Economic Claim Levels",
         "ru": "Уровни экономических утверждений"
@@ -1671,6 +1664,7 @@
       "id": "deos/actor-system",
       "plane": "deos",
       "canonical_page_id": "actor-system",
+      "icon": "🎛️",
       "title": {
         "en": "Actors System",
         "ru": "Система Actors"
@@ -1747,6 +1741,7 @@
       "id": "deos/actor",
       "plane": "deos",
       "canonical_page_id": "actor",
+      "icon": "🎭",
       "title": {
         "en": "AA-Actor",
         "ru": "AA-Актор"
@@ -1805,6 +1800,7 @@
       "id": "deos/router",
       "plane": "deos",
       "canonical_page_id": "router",
+      "icon": "🚦",
       "title": {
         "en": "DEOS Router",
         "ru": "DEOS Router"
@@ -1869,6 +1865,7 @@
       "id": "deos/typed-observations",
       "plane": "deos",
       "canonical_page_id": "typed-observations",
+      "icon": "📡",
       "title": {
         "en": "Typed Observations",
         "ru": "Типизированные наблюдения"
@@ -1921,6 +1918,7 @@
       "id": "deos/token-minting-curve",
       "plane": "deos",
       "canonical_page_id": "token-minting-curve",
+      "icon": "📈",
       "title": {
         "en": "Token Minting Curve",
         "ru": "Token Minting Curve"
@@ -1967,6 +1965,7 @@
       "id": "deos/governance",
       "plane": "deos",
       "canonical_page_id": "governance",
+      "icon": "🗳️",
       "title": {
         "en": "Governance",
         "ru": "Управление"
@@ -2019,6 +2018,7 @@
       "id": "deos/asset-identity",
       "plane": "deos",
       "canonical_page_id": "asset-identity",
+      "icon": "🏷️",
       "title": {
         "en": "Asset Identity",
         "ru": "Идентичность активов"
@@ -2065,6 +2065,7 @@
       "id": "deos/randomness-strategy",
       "plane": "deos",
       "canonical_page_id": "randomness-strategy",
+      "icon": "🎲",
       "title": {
         "en": "Randomness Strategy",
         "ru": "Стратегия использования случайности"
@@ -2111,6 +2112,7 @@
       "id": "deos/runtime-patterns",
       "plane": "deos",
       "canonical_page_id": "runtime-patterns",
+      "icon": "🧱",
       "title": {
         "en": "Runtime Patterns",
         "ru": "Принципы среды исполнения"
@@ -2169,6 +2171,7 @@
       "id": "deos/routing-and-minting-loop",
       "plane": "deos",
       "canonical_page_id": "routing-and-minting-loop",
+      "icon": "🔄",
       "title": {
         "en": "Routing and Minting Loop",
         "ru": "Контур маршрутизации и эмиссии"
@@ -2227,6 +2230,7 @@
       "id": "deos/staking",
       "plane": "deos",
       "canonical_page_id": "staking",
+      "icon": "🏦",
       "title": {
         "en": "Staking",
         "ru": "Стейкинг"
@@ -2279,6 +2283,7 @@
       "id": "deos/reference-client",
       "plane": "deos",
       "canonical_page_id": "reference-client",
+      "icon": "🖥️",
       "title": {
         "en": "Reference Client",
         "ru": "Эталонный клиент"
@@ -2337,6 +2342,7 @@
       "id": "deos/repository-structure",
       "plane": "deos",
       "canonical_page_id": "repository-structure",
+      "icon": "📁",
       "title": {
         "en": "Repository Structure",
         "ru": "Структура репозитория"
@@ -2346,30 +2352,30 @@
         "ru": "Устройство репозитория DEOS и назначение его основных каталогов."
       },
       "url": {
-        "en": "/deos/en/deos/implementation/repository-structure.html",
-        "ru": "/deos/ru/deos/implementation/repository-structure.html"
+        "en": "/deos/en/deos/repository-structure.html",
+        "ru": "/deos/ru/deos/repository-structure.html"
       },
       "provenance": {
         "en": {
-          "source_page": "deos/implementation/repository-structure.en.md",
+          "source_page": "deos/repository-structure.en.md",
           "sources": [
             {
-              "resource": "../../../../AGENTS.md"
+              "resource": "../../../AGENTS.md"
             },
             {
-              "resource": "../../../../README.md"
+              "resource": "../../../README.md"
             }
           ],
           "status": "stable"
         },
         "ru": {
-          "source_page": "deos/implementation/repository-structure.ru.md",
+          "source_page": "deos/repository-structure.ru.md",
           "sources": [
             {
-              "resource": "../../../../AGENTS.md"
+              "resource": "../../../AGENTS.md"
             },
             {
-              "resource": "../../../../README.md"
+              "resource": "../../../README.md"
             }
           ],
           "status": "stable"
@@ -2383,6 +2389,7 @@
       "id": "deos/tech-stack",
       "plane": "deos",
       "canonical_page_id": "tech-stack",
+      "icon": "🔧",
       "title": {
         "en": "Tech Stack",
         "ru": "Технологический стек"
@@ -2392,112 +2399,60 @@
         "ru": "Основные технологии фреймворка DEOS: Polkadot SDK, Rust, SvelteKit, JavaScript с BigInt и локальные средства автоматизации."
       },
       "url": {
-        "en": "/deos/en/deos/implementation/tech-stack.html",
-        "ru": "/deos/ru/deos/implementation/tech-stack.html"
+        "en": "/deos/en/deos/tech-stack.html",
+        "ru": "/deos/ru/deos/tech-stack.html"
       },
       "provenance": {
         "en": {
-          "source_page": "deos/implementation/tech-stack.en.md",
+          "source_page": "deos/tech-stack.en.md",
           "sources": [
             {
-              "resource": "../../../../docs/deos/core.architecture.en.md"
+              "resource": "../../../docs/deos/core.architecture.en.md"
             },
             {
-              "resource": "../../../../template/Cargo.toml"
+              "resource": "../../../template/Cargo.toml"
             },
             {
-              "resource": "../../../../template/runtime/src/lib.rs"
+              "resource": "../../../template/runtime/src/lib.rs"
             },
             {
-              "resource": "../../../../web-client/package.json"
+              "resource": "../../../web-client/package.json"
             },
             {
-              "resource": "../../../../web-client/docs/architecture.en.md"
+              "resource": "../../../web-client/docs/architecture.en.md"
             },
             {
-              "resource": "../../../../simulators/tmctol/README.md"
+              "resource": "../../../simulators/tmctol/README.md"
             },
             {
-              "resource": "../../../../scripts/README.md"
+              "resource": "../../../scripts/README.md"
             }
           ],
           "status": "stable"
         },
         "ru": {
-          "source_page": "deos/implementation/tech-stack.ru.md",
+          "source_page": "deos/tech-stack.ru.md",
           "sources": [
             {
-              "resource": "../../../../docs/deos/core.architecture.en.md"
+              "resource": "../../../docs/deos/core.architecture.en.md"
             },
             {
-              "resource": "../../../../template/Cargo.toml"
+              "resource": "../../../template/Cargo.toml"
             },
             {
-              "resource": "../../../../template/runtime/src/lib.rs"
+              "resource": "../../../template/runtime/src/lib.rs"
             },
             {
-              "resource": "../../../../web-client/package.json"
+              "resource": "../../../web-client/package.json"
             },
             {
-              "resource": "../../../../web-client/docs/architecture.en.md"
+              "resource": "../../../web-client/docs/architecture.en.md"
             },
             {
-              "resource": "../../../../simulators/tmctol/README.md"
+              "resource": "../../../simulators/tmctol/README.md"
             },
             {
-              "resource": "../../../../scripts/README.md"
-            }
-          ],
-          "status": "stable"
-        }
-      },
-      "layers": [
-        "deos"
-      ]
-    },
-    {
-      "id": "deos/tmctol-formulas",
-      "plane": "deos",
-      "canonical_page_id": "tmctol-formulas",
-      "title": {
-        "en": "TMCTOL Formulas",
-        "ru": "Формулы TMCTOL"
-      },
-      "description": {
-        "en": "Mathematical models defining the Token Minting Curve (TMC) and Treasury-Owned Liquidity (TOL).",
-        "ru": "Математические модели TMC и ликвидности TOL: цена выпуска, интегральный расчёт, XYK-инвариант и динамика предложения."
-      },
-      "url": {
-        "en": "/deos/en/deos/math/tmctol-formulas.html",
-        "ru": "/deos/ru/deos/math/tmctol-formulas.html"
-      },
-      "provenance": {
-        "en": {
-          "source_page": "deos/math/tmctol-formulas.en.md",
-          "sources": [
-            {
-              "resource": "../../../../docs/deos/tmctol.specification.en.md"
-            },
-            {
-              "resource": "../../../../docs/deos/builder-economy.contract.en.md"
-            },
-            {
-              "resource": "../../../../simulators/tmctol/README.md"
-            }
-          ],
-          "status": "stable"
-        },
-        "ru": {
-          "source_page": "deos/math/tmctol-formulas.ru.md",
-          "sources": [
-            {
-              "resource": "../../../../docs/deos/tmctol.specification.en.md"
-            },
-            {
-              "resource": "../../../../docs/deos/builder-economy.contract.en.md"
-            },
-            {
-              "resource": "../../../../simulators/tmctol/README.md"
+              "resource": "../../../scripts/README.md"
             }
           ],
           "status": "stable"
@@ -2511,6 +2466,7 @@
       "id": "deos/scripts-layer",
       "plane": "deos",
       "canonical_page_id": "scripts-layer",
+      "icon": "📜",
       "title": {
         "en": "Scripts Layer",
         "ru": "Слой скриптов"
@@ -2520,262 +2476,24 @@
         "ru": "Автоматизация для операторов и разработчиков: закреплённая установка инструментов, проверка проекта, выпуск артефактов и работа с локальной сетью."
       },
       "url": {
-        "en": "/deos/en/deos/usage/scripts-layer.html",
-        "ru": "/deos/ru/deos/usage/scripts-layer.html"
+        "en": "/deos/en/deos/scripts-layer.html",
+        "ru": "/deos/ru/deos/scripts-layer.html"
       },
       "provenance": {
         "en": {
-          "source_page": "deos/usage/scripts-layer.en.md",
+          "source_page": "deos/scripts-layer.en.md",
           "sources": [
             {
-              "resource": "../../../../scripts/README.md"
+              "resource": "../../../scripts/README.md"
             }
           ],
           "status": "stable"
         },
         "ru": {
-          "source_page": "deos/usage/scripts-layer.ru.md",
+          "source_page": "deos/scripts-layer.ru.md",
           "sources": [
             {
-              "resource": "../../../../scripts/README.md"
-            }
-          ],
-          "status": "stable"
-        }
-      },
-      "layers": [
-        "deos"
-      ]
-    },
-    {
-      "id": "deos/forking-deos",
-      "plane": "deos",
-      "canonical_page_id": "forking-deos",
-      "title": {
-        "en": "Forking DEOS",
-        "ru": "Создание форка DEOS"
-      },
-      "description": {
-        "en": "A practical map of what a downstream team changes, preserves, and validates when forking DEOS into a concrete ecosystem.",
-        "ru": "Практическая карта решений, которые команда производной экосистемы должна изменить, сохранить и проверить, превращая DEOS в конкретный проект."
-      },
-      "url": {
-        "en": "/deos/en/deos/usage/forking-deos.html",
-        "ru": "/deos/ru/deos/usage/forking-deos.html"
-      },
-      "provenance": {
-        "en": {
-          "source_page": "deos/usage/forking-deos.en.md",
-          "sources": [
-            {
-              "resource": "../../../../AGENTS.md"
-            },
-            {
-              "resource": "../../../../README.md"
-            },
-            {
-              "resource": "../../../../docs/deos/README.md"
-            },
-            {
-              "resource": "../../../../template/pallets/actors/docs/embedding.md"
-            },
-            {
-              "resource": "../../../../docs/deos/framework-instance.contract.en.md"
-            },
-            {
-              "resource": "../../../../template/README.md"
-            },
-            {
-              "resource": "../../../../web-client/README.md"
-            },
-            {
-              "resource": "../../../../docs/deos/tmctol.specification.en.md"
-            }
-          ],
-          "status": "stable"
-        },
-        "ru": {
-          "source_page": "deos/usage/forking-deos.ru.md",
-          "sources": [
-            {
-              "resource": "../../../../AGENTS.md"
-            },
-            {
-              "resource": "../../../../README.md"
-            },
-            {
-              "resource": "../../../../docs/deos/README.md"
-            },
-            {
-              "resource": "../../../../template/pallets/actors/docs/embedding.md"
-            },
-            {
-              "resource": "../../../../docs/deos/framework-instance.contract.en.md"
-            },
-            {
-              "resource": "../../../../template/README.md"
-            },
-            {
-              "resource": "../../../../web-client/README.md"
-            },
-            {
-              "resource": "../../../../docs/deos/tmctol.specification.en.md"
-            }
-          ],
-          "status": "stable"
-        }
-      },
-      "layers": [
-        "deos"
-      ]
-    },
-    {
-      "id": "deos/three-layer-validation",
-      "plane": "deos",
-      "canonical_page_id": "three-layer-validation",
-      "title": {
-        "en": "Three-Layer Validation",
-        "ru": "Трёхуровневая проверка"
-      },
-      "description": {
-        "en": "The required testing strategy for validating protocol and economic changes in DEOS.",
-        "ru": "Обязательный порядок проверки протокольных и экономических изменений в DEOS."
-      },
-      "url": {
-        "en": "/deos/en/deos/development/three-layer-validation.html",
-        "ru": "/deos/ru/deos/development/three-layer-validation.html"
-      },
-      "provenance": {
-        "en": {
-          "source_page": "deos/development/three-layer-validation.en.md",
-          "sources": [
-            {
-              "resource": "../../../../AGENTS.md"
-            },
-            {
-              "resource": "../../../../docs/deos/state-witness-accounting.contract.en.md"
-            }
-          ],
-          "status": "stable"
-        },
-        "ru": {
-          "source_page": "deos/development/three-layer-validation.ru.md",
-          "sources": [
-            {
-              "resource": "../../../../AGENTS.md"
-            },
-            {
-              "resource": "../../../../docs/deos/state-witness-accounting.contract.en.md"
-            }
-          ],
-          "status": "stable"
-        }
-      },
-      "layers": [
-        "deos"
-      ]
-    },
-    {
-      "id": "deos/status",
-      "plane": "deos",
-      "canonical_page_id": "status",
-      "title": {
-        "en": "Development Status",
-        "ru": "Статус разработки"
-      },
-      "description": {
-        "en": "Current capabilities and present limitations of the DEOS framework and reference client.",
-        "ru": "Текущие возможности и ограничения фреймворка DEOS и эталонного клиента."
-      },
-      "url": {
-        "en": "/deos/en/deos/development/status.html",
-        "ru": "/deos/ru/deos/development/status.html"
-      },
-      "provenance": {
-        "en": {
-          "source_page": "deos/development/status.en.md",
-          "sources": [
-            {
-              "resource": "../../../../CHANGELOG.md"
-            },
-            {
-              "resource": "../../../../web-client/README.md"
-            },
-            {
-              "resource": "../../../../web-client/docs/architecture.en.md"
-            },
-            {
-              "resource": "../../../../template/pallets/actors/docs/architecture.en.md"
-            }
-          ],
-          "status": "stable"
-        },
-        "ru": {
-          "source_page": "deos/development/status.ru.md",
-          "sources": [
-            {
-              "resource": "../../../../CHANGELOG.md"
-            },
-            {
-              "resource": "../../../../web-client/README.md"
-            },
-            {
-              "resource": "../../../../web-client/docs/architecture.en.md"
-            },
-            {
-              "resource": "../../../../template/pallets/actors/docs/architecture.en.md"
-            }
-          ],
-          "status": "stable"
-        }
-      },
-      "layers": [
-        "deos"
-      ]
-    },
-    {
-      "id": "deos/physics-vs-politics",
-      "plane": "deos",
-      "canonical_page_id": "physics-vs-politics",
-      "title": {
-        "en": "Physics-First vs Politics-First",
-        "ru": "Экономическая физика прежде политики"
-      },
-      "description": {
-        "en": "The DEOS manifesto separates explicit protocol mechanisms from ordinary governance so politics can direct an economy without routinely renegotiating its foundations.",
-        "ru": "Манифест DEOS отделяет явные механизмы протокола от обычного управления, чтобы политика задавала направление экономики, не пересматривая постоянно её основания."
-      },
-      "url": {
-        "en": "/deos/en/deos/comparisons/physics-vs-politics.html",
-        "ru": "/deos/ru/deos/comparisons/physics-vs-politics.html"
-      },
-      "provenance": {
-        "en": {
-          "source_page": "deos/comparisons/physics-vs-politics.en.md",
-          "sources": [
-            {
-              "resource": "../../../../docs/deos/manifesto.en.md"
-            },
-            {
-              "resource": "../../../../template/pallets/governance/docs/specification.en.md"
-            },
-            {
-              "resource": "../../../../docs/deos/tmctol.specification.en.md"
-            }
-          ],
-          "status": "stable"
-        },
-        "ru": {
-          "source_page": "deos/comparisons/physics-vs-politics.ru.md",
-          "sources": [
-            {
-              "resource": "../../../../docs/deos/manifesto.en.md"
-            },
-            {
-              "resource": "../../../../template/pallets/governance/docs/specification.en.md"
-            },
-            {
-              "resource": "../../../../docs/deos/tmctol.specification.en.md"
+              "resource": "../../../scripts/README.md"
             }
           ],
           "status": "stable"
@@ -2789,6 +2507,7 @@
       "id": "deos/contributing",
       "plane": "deos",
       "canonical_page_id": "contributing",
+      "icon": "✍️",
       "title": {
         "en": "Contributing Guidelines",
         "ru": "Руководство участника"
@@ -2798,30 +2517,225 @@
         "ru": "Как вносить вклад в DEOS, выбрав правильный домен, сохранив приоритет экономических законов и выполнив проверки нужного уровня."
       },
       "url": {
-        "en": "/deos/en/deos/community/contributing.html",
-        "ru": "/deos/ru/deos/community/contributing.html"
+        "en": "/deos/en/deos/contributing.html",
+        "ru": "/deos/ru/deos/contributing.html"
       },
       "provenance": {
         "en": {
-          "source_page": "deos/community/contributing.en.md",
+          "source_page": "deos/contributing.en.md",
           "sources": [
             {
-              "resource": "../../../../AGENTS.md"
+              "resource": "../../../AGENTS.md"
             },
             {
-              "resource": "../../../../docs/deos/README.md"
+              "resource": "../../../docs/deos/README.md"
             }
           ],
           "status": "stable"
         },
         "ru": {
-          "source_page": "deos/community/contributing.ru.md",
+          "source_page": "deos/contributing.ru.md",
           "sources": [
             {
-              "resource": "../../../../AGENTS.md"
+              "resource": "../../../AGENTS.md"
             },
             {
-              "resource": "../../../../docs/deos/README.md"
+              "resource": "../../../docs/deos/README.md"
+            }
+          ],
+          "status": "stable"
+        }
+      },
+      "layers": [
+        "deos"
+      ]
+    },
+    {
+      "id": "deos/three-layer-validation",
+      "plane": "deos",
+      "canonical_page_id": "three-layer-validation",
+      "icon": "🧪",
+      "title": {
+        "en": "Three-Layer Validation",
+        "ru": "Трёхуровневая проверка"
+      },
+      "description": {
+        "en": "The required testing strategy for validating protocol and economic changes in DEOS.",
+        "ru": "Обязательный порядок проверки протокольных и экономических изменений в DEOS."
+      },
+      "url": {
+        "en": "/deos/en/deos/three-layer-validation.html",
+        "ru": "/deos/ru/deos/three-layer-validation.html"
+      },
+      "provenance": {
+        "en": {
+          "source_page": "deos/three-layer-validation.en.md",
+          "sources": [
+            {
+              "resource": "../../../AGENTS.md"
+            },
+            {
+              "resource": "../../../docs/deos/state-witness-accounting.contract.en.md"
+            }
+          ],
+          "status": "stable"
+        },
+        "ru": {
+          "source_page": "deos/three-layer-validation.ru.md",
+          "sources": [
+            {
+              "resource": "../../../AGENTS.md"
+            },
+            {
+              "resource": "../../../docs/deos/state-witness-accounting.contract.en.md"
+            }
+          ],
+          "status": "stable"
+        }
+      },
+      "layers": [
+        "deos"
+      ]
+    },
+    {
+      "id": "deos/status",
+      "plane": "deos",
+      "canonical_page_id": "status",
+      "icon": "🚧",
+      "title": {
+        "en": "Development Status",
+        "ru": "Статус разработки"
+      },
+      "description": {
+        "en": "Current capabilities and present limitations of the DEOS framework and reference client.",
+        "ru": "Текущие возможности и ограничения фреймворка DEOS и эталонного клиента."
+      },
+      "url": {
+        "en": "/deos/en/deos/status.html",
+        "ru": "/deos/ru/deos/status.html"
+      },
+      "provenance": {
+        "en": {
+          "source_page": "deos/status.en.md",
+          "sources": [
+            {
+              "resource": "../../../CHANGELOG.md"
+            },
+            {
+              "resource": "../../../web-client/README.md"
+            },
+            {
+              "resource": "../../../web-client/docs/architecture.en.md"
+            },
+            {
+              "resource": "../../../template/pallets/actors/docs/architecture.en.md"
+            }
+          ],
+          "status": "stable"
+        },
+        "ru": {
+          "source_page": "deos/status.ru.md",
+          "sources": [
+            {
+              "resource": "../../../CHANGELOG.md"
+            },
+            {
+              "resource": "../../../web-client/README.md"
+            },
+            {
+              "resource": "../../../web-client/docs/architecture.en.md"
+            },
+            {
+              "resource": "../../../template/pallets/actors/docs/architecture.en.md"
+            }
+          ],
+          "status": "stable"
+        }
+      },
+      "layers": [
+        "deos"
+      ]
+    },
+    {
+      "id": "deos/forking-deos",
+      "plane": "deos",
+      "canonical_page_id": "forking-deos",
+      "icon": "🍴",
+      "title": {
+        "en": "Forking DEOS",
+        "ru": "Создание форка DEOS"
+      },
+      "description": {
+        "en": "A practical map of what a downstream team changes, preserves, and validates when forking DEOS into a concrete ecosystem.",
+        "ru": "Практическая карта решений, которые команда производной экосистемы должна изменить, сохранить и проверить, превращая DEOS в конкретный проект."
+      },
+      "url": {
+        "en": "/deos/en/deos/forking-deos.html",
+        "ru": "/deos/ru/deos/forking-deos.html"
+      },
+      "provenance": {
+        "en": {
+          "source_page": "deos/forking-deos.en.md",
+          "sources": [
+            {
+              "resource": "../../../AGENTS.md"
+            },
+            {
+              "resource": "../../../README.md"
+            },
+            {
+              "resource": "../../../docs/deos/README.md"
+            },
+            {
+              "resource": "../../../template/pallets/actors/docs/embedding.md"
+            },
+            {
+              "resource": "../../../docs/deos/framework-instance.contract.en.md"
+            },
+            {
+              "resource": "../../../template/README.md"
+            },
+            {
+              "resource": "../../../web-client/README.md"
+            },
+            {
+              "resource": "../../../docs/deos/tmctol.specification.en.md"
+            },
+            {
+              "resource": "../../../simulators/tmctol/README.md"
+            }
+          ],
+          "status": "stable"
+        },
+        "ru": {
+          "source_page": "deos/forking-deos.ru.md",
+          "sources": [
+            {
+              "resource": "../../../AGENTS.md"
+            },
+            {
+              "resource": "../../../README.md"
+            },
+            {
+              "resource": "../../../docs/deos/README.md"
+            },
+            {
+              "resource": "../../../template/pallets/actors/docs/embedding.md"
+            },
+            {
+              "resource": "../../../docs/deos/framework-instance.contract.en.md"
+            },
+            {
+              "resource": "../../../template/README.md"
+            },
+            {
+              "resource": "../../../web-client/README.md"
+            },
+            {
+              "resource": "../../../docs/deos/tmctol.specification.en.md"
+            },
+            {
+              "resource": "../../../simulators/tmctol/README.md"
             }
           ],
           "status": "stable"
@@ -2841,11 +2755,6 @@
     {
       "from": "deos/index",
       "to": "deos/deos-framework",
-      "type": "entrypoint"
-    },
-    {
-      "from": "deos/index",
-      "to": "deos/first-steps",
       "type": "entrypoint"
     },
     {
@@ -2960,11 +2869,6 @@
     },
     {
       "from": "deos/deos-framework",
-      "to": "deos/first-steps",
-      "type": "onboarding"
-    },
-    {
-      "from": "deos/deos-framework",
       "to": "deos/actor-system",
       "type": "explains-automation"
     },
@@ -3022,21 +2926,6 @@
       "from": "deos/deos-framework",
       "to": "deos/reference-client",
       "type": "explains-product"
-    },
-    {
-      "from": "deos/first-steps",
-      "to": "deos/tmctol-standard",
-      "type": "recommended-next"
-    },
-    {
-      "from": "deos/first-steps",
-      "to": "deos/read-model-split",
-      "type": "recommended-next"
-    },
-    {
-      "from": "deos/first-steps",
-      "to": "deos/reference-client",
-      "type": "recommended-next"
     },
     {
       "from": "deos/actor-system",
@@ -3205,11 +3094,6 @@
     },
     {
       "from": "deos/generated-wiki",
-      "to": "deos/first-steps",
-      "type": "onboarding-entry"
-    },
-    {
-      "from": "deos/generated-wiki",
       "to": "deos/domain-map",
       "type": "defines-wiki-knowledge-graph"
     },
@@ -3239,21 +3123,6 @@
       "type": "maps-client-domain"
     },
     {
-      "from": "deos/reading-paths",
-      "to": "deos/first-steps",
-      "type": "expands-onboarding"
-    },
-    {
-      "from": "deos/reading-paths",
-      "to": "deos/generated-wiki",
-      "type": "explains-navigation-layer"
-    },
-    {
-      "from": "deos/reading-paths",
-      "to": "deos/status",
-      "type": "status-and-release-route"
-    },
-    {
       "from": "deos/status",
       "to": "deos/reference-client",
       "type": "current-product-surface"
@@ -3262,11 +3131,6 @@
       "from": "deos/status",
       "to": "deos/generated-wiki",
       "type": "current-documentation-surface"
-    },
-    {
-      "from": "deos/status",
-      "to": "deos/reading-paths",
-      "type": "onboarding-context"
     },
     {
       "from": "deos/physics-vs-politics",
@@ -3339,11 +3203,6 @@
       "type": "uses"
     },
     {
-      "from": "deos/reading-paths",
-      "to": "deos/end-to-end-flows",
-      "type": "recommends"
-    },
-    {
       "from": "deos/newcomer-faq",
       "to": "deos/end-to-end-flows",
       "type": "answers-with"
@@ -3377,11 +3236,6 @@
       "from": "deos/architecture-diagrams",
       "to": "deos/governance-domains",
       "type": "visualizes"
-    },
-    {
-      "from": "deos/reading-paths",
-      "to": "deos/architecture-diagrams",
-      "type": "recommends"
     },
     {
       "from": "deos/newcomer-faq",
@@ -3424,19 +3278,9 @@
       "type": "answers-with"
     },
     {
-      "from": "deos/reading-paths",
-      "to": "deos/token-surfaces",
-      "type": "recommends"
-    },
-    {
       "from": "deos/domain-map",
       "to": "deos/builder-economy",
       "type": "guides"
-    },
-    {
-      "from": "deos/reading-paths",
-      "to": "deos/builder-economy",
-      "type": "recommends"
     },
     {
       "from": "deos/token-surfaces",
@@ -3504,11 +3348,6 @@
       "type": "references"
     },
     {
-      "from": "deos/reading-paths",
-      "to": "deos/economic-thresholds",
-      "type": "recommends"
-    },
-    {
       "from": "deos/deos-framework",
       "to": "deos/forking-deos",
       "type": "frames"
@@ -3537,11 +3376,6 @@
       "from": "deos/forking-deos",
       "to": "deos/actor-system",
       "type": "embeds-runtime-kernel"
-    },
-    {
-      "from": "deos/reading-paths",
-      "to": "deos/forking-deos",
-      "type": "recommends"
     },
     {
       "from": "deos/contributing",
@@ -3579,11 +3413,6 @@
       "type": "requires"
     },
     {
-      "from": "deos/reading-paths",
-      "to": "deos/parachain-context",
-      "type": "recommends"
-    },
-    {
       "from": "deos/tol-bucket-scenarios",
       "to": "deos/tmctol-standard",
       "type": "explains"
@@ -3614,11 +3443,6 @@
       "type": "guides"
     },
     {
-      "from": "deos/reading-paths",
-      "to": "deos/tol-bucket-scenarios",
-      "type": "recommends"
-    },
-    {
       "from": "deos/invariant-map",
       "to": "deos/economic-claim-levels",
       "type": "uses"
@@ -3647,16 +3471,6 @@
       "from": "deos/economic-claim-levels",
       "to": "deos/three-layer-validation",
       "type": "uses"
-    },
-    {
-      "from": "deos/reading-paths",
-      "to": "deos/invariant-map",
-      "type": "recommends"
-    },
-    {
-      "from": "deos/reading-paths",
-      "to": "deos/economic-claim-levels",
-      "type": "recommends"
     },
     {
       "from": "deos/repository-structure",
@@ -3759,36 +3573,6 @@
       "type": "starts"
     },
     {
-      "from": "deos/first-steps",
-      "to": "deos/start-here",
-      "type": "starts"
-    },
-    {
-      "from": "deos/first-steps",
-      "to": "deos/deos-in-60-seconds",
-      "type": "starts"
-    },
-    {
-      "from": "deos/reading-paths",
-      "to": "deos/start-here",
-      "type": "recommends"
-    },
-    {
-      "from": "deos/reading-paths",
-      "to": "deos/deos-in-60-seconds",
-      "type": "recommends"
-    },
-    {
-      "from": "deos/reading-paths",
-      "to": "deos/reference-client",
-      "type": "recommends"
-    },
-    {
-      "from": "deos/deos-in-60-seconds",
-      "to": "deos/reading-paths",
-      "type": "routes"
-    },
-    {
       "from": "deos/deos-in-60-seconds",
       "to": "deos/partner-pitch",
       "type": "routes"
@@ -3797,11 +3581,6 @@
       "from": "deos/partner-pitch",
       "to": "deos/tmctol-standard",
       "type": "explains"
-    },
-    {
-      "from": "deos/reading-paths",
-      "to": "deos/partner-pitch",
-      "type": "recommends"
     },
     {
       "from": "deos/index",
@@ -3832,11 +3611,6 @@
       "from": "deos/executive-summary",
       "to": "deos/status",
       "type": "summarizes"
-    },
-    {
-      "from": "deos/reading-paths",
-      "to": "deos/executive-summary",
-      "type": "recommends"
     },
     {
       "from": "deos/index",
@@ -3871,14 +3645,14 @@
     "deos/partner-pitch",
     "deos/executive-summary",
     "deos/deos-framework",
-    "deos/first-steps",
     "deos/core-terms",
-    "deos/reading-paths",
     "deos/newcomer-faq",
     "deos/tmctol-standard",
+    "deos/tmctol-formulas",
     "deos/token-driven-automation",
     "deos/read-model-split",
     "deos/governance-domains",
+    "deos/physics-vs-politics",
     "deos/generated-wiki",
     "deos/domain-map",
     "deos/end-to-end-flows",
@@ -3904,12 +3678,10 @@
     "deos/reference-client",
     "deos/repository-structure",
     "deos/tech-stack",
-    "deos/tmctol-formulas",
     "deos/scripts-layer",
-    "deos/forking-deos",
+    "deos/contributing",
     "deos/three-layer-validation",
     "deos/status",
-    "deos/physics-vs-politics",
-    "deos/contributing"
+    "deos/forking-deos"
   ]
 }

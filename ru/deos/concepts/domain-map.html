@@ -41,7 +41,8 @@
         <link rel="stylesheet" id="mdbook-ayu-highlight-css" href="../../ayu-highlight-3fdfc3ac.css">
 
         <!-- Custom theme stylesheets -->
-        <link rel="stylesheet" href="../../theme/wiki-8681db3c.css">
+        <link rel="stylesheet" href="../../theme/wiki-3f3c62d8.css">
+        <link rel="stylesheet" href="../../theme/katex/katex-1a181552.min.css">
 
 
         <!-- Provide site root and default themes to javascript -->
@@ -49,12 +50,12 @@
             const path_to_root = "../../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../../searchindex-unicode-64be3128.js";
+            window.path_to_searchindex_js = "../../searchindex-unicode-980fc070.js";
         window.wikiRequiresContext = true;
  document.documentElement.dataset.wikiLayer = "pending";
-</script><script src="../../layer-context-6c33f8dd.js"></script>
+</script><script src="../../layer-context-850c7adf.js"></script>
         <!-- Start loading toc.js asap -->
-        <script src="../../toc-1bd607b6.js"></script>
+        <script src="../../toc-398da6be.js"></script>
             <link rel="canonical" href="https://atmo-network.github.io/deos/ru/deos/concepts/domain-map.html">
         <link rel="alternate" hreflang="en" href="https://atmo-network.github.io/deos/en/deos/concepts/domain-map.html">
         <link rel="alternate" hreflang="ru" href="https://atmo-network.github.io/deos/ru/deos/concepts/domain-map.html">
@@ -138,6 +139,15 @@
             <div class="page">
                 <script>
                 (() => {
+                  const clampWidth = value => {
+                    const width = Number.parseInt(value, 10);
+                    if (!Number.isFinite(width) || width < 150 || width > 2000) return null;
+                    return Math.min(width, Math.max(150, window.innerWidth - 100));
+                  };
+                  try {
+                    const savedWidth = clampWidth(localStorage.getItem('mdbook-sidebar-width'));
+                    if (savedWidth !== null) document.documentElement.style.setProperty('--sidebar-target-width', savedWidth + 'px');
+                  } catch {}
                   const toggle = document.getElementById('mdbook-sidebar-toggle-anchor');
                   let saved = null;
                   try { saved = localStorage.getItem('mdbook-sidebar'); } catch {}
@@ -213,10 +223,10 @@
 <h2 id="основные-домены"><a class="header" href="#основные-домены">Основные домены</a></h2>
 <h3 id="назначение-фреймворка"><a class="header" href="#назначение-фреймворка">Назначение фреймворка</a></h3>
 <p>Этот домен объясняет, что такое DEOS: пригодная для создания производных систем детерминированная экономическая операционная система для протокольных экономик. Здесь DEOS как фреймворк отделён от TMCTOL как действующего токеномического стандарта.</p>
-<p>Начните с <a href="../overview/deos-framework.html">Обзора фреймворка DEOS</a>, а если терминология покажется слишком плотной, обратитесь к <a href="../glossary/core-terms.html">Базовым терминам</a>.</p>
+<p>Начните с <a href="../overview/deos-framework.html">Обзора фреймворка DEOS</a>, а если терминология покажется слишком плотной, обратитесь к <a href="../core-terms.html">Базовым терминам</a>.</p>
 <h3 id="экономическая-физика"><a class="header" href="#экономическая-физика">Экономическая физика</a></h3>
 <p>Экономический домен описывает управляемую токеном экономику: кривые выпуска, ликвидность, принадлежащую казне, поведение нижней и верхней границ цены, условия, необходимые для выполнения сжигания, и выводы о различных видах сжатия.</p>
-<p>Читайте: <a href="tmctol-standard.html">Стандарт TMCTOL</a>, <a href="token-surfaces.html">Роли токенов</a>, <a href="tol-bucket-scenarios.html">Сценарии корзин TOL</a>, <a href="economic-thresholds.html">Экономические пороги</a>, <a href="../math/tmctol-formulas.html">Формулы TMCTOL</a>, <a href="../overview/token-minting-curve.html">Token Minting Curve</a> и <a href="routing-and-minting-loop.html">Контур маршрутизации и эмиссии</a>.</p>
+<p>Читайте: <a href="tmctol-standard.html">Стандарт TMCTOL</a>, <a href="token-surfaces.html">Роли токенов</a>, <a href="tol-bucket-scenarios.html">Сценарии корзин TOL</a>, <a href="economic-thresholds.html">Экономические пороги</a>, <a href="../tmctol-formulas.html">Формулы TMCTOL</a>, <a href="../overview/token-minting-curve.html">Token Minting Curve</a> и <a href="routing-and-minting-loop.html">Контур маршрутизации и эмиссии</a>.</p>
 <h3 id="автономные-акторы"><a class="header" href="#автономные-акторы">Автономные акторы</a></h3>
 <p>Домен акторов объясняет, как принадлежащие протоколу учётные записи выполняют ограниченные задачи. Системные акторы сжигают токены, выбирают маршруты, предоставляют ликвидность, разделяют потоки, хранят средства в корзинах и исполняют правила казначейства, не создавая зависимости протокола от специальных управляющих паллетов.</p>
 <p>Читайте: <a href="../overview/actor-system.html">Система Actors</a>, <a href="../overview/actor.html">AA-Актор</a> и <a href="token-driven-automation.html">Токен-управляемая автоматизация</a>.</p>
@@ -225,36 +235,24 @@
 <p>Читайте <a href="../overview/router.html">DEOS Router</a>, <a href="../overview/asset-identity.html">Идентичность активов</a> и <a href="read-model-split.html">Разделение данных для чтения</a>.</p>
 <h3 id="управление-и-защита"><a class="header" href="#управление-и-защита">Управление и защита</a></h3>
 <p>Домен управления объясняет, кто и что вправе менять. Управление в DEOS разделено по доменам: у каждой управляемой области есть основной контур полномочий, защитный контур, типизированные полезные нагрузки, ограниченные полномочия на исполнение и явные пределы.</p>
-<p>Читайте <a href="../overview/governance.html">Управление</a>, <a href="governance-domains.html">Домены управления</a> и <a href="../comparisons/physics-vs-politics.html">Экономическая физика прежде политики</a>.</p>
+<p>Читайте <a href="../overview/governance.html">Управление</a>, <a href="governance-domains.html">Домены управления</a> и <a href="../physics-vs-politics.html">Экономическая физика прежде политики</a>.</p>
 <h3 id="экономика-созидателей-и-полезная-работа"><a class="header" href="#экономика-созидателей-и-полезная-работа">Экономика созидателей и полезная работа</a></h3>
 <p>Домен созидателей находится на пересечении тактического управления, финансирования труда, ликвидности во владении протокола и спроса на продукты производной экосистемы. Он объясняет, как публичные счета-заявки могут вознаграждать выполненную работу, не превращая статус основателя в привилегию на уровне фреймворка, а защита Native удерживает тактический домен в пределах переданных ему полномочий.</p>
 <p>Сначала прочитайте <a href="builder-economy.html">Экономику созидателей $BLDR</a>, а затем обратитесь к <a href="token-surfaces.html">Ролям токенов</a> и <a href="governance-domains.html">Доменам управления</a> за подробностями о токене и полномочиях.</p>
 <h3 id="стейкинг-и-вознаграждения"><a class="header" href="#стейкинг-и-вознаграждения">Стейкинг и вознаграждения</a></h3>
 <p>Домен стейкинга описывает расписки пулов с учётом долей, ликвидный стейкинг Native, выдвижение кандидатов посредством LP, ограниченную память о вознаграждениях и пожертвования протокола в ликвидность. Он связывает экономическую безопасность, позиции пользователей и вознаграждения, зависящие от управления.</p>
-<p>Читайте <a href="../overview/staking.html">Стейкинг</a> и <a href="../development/three-layer-validation.html">Трёхуровневую проверку</a>.</p>
+<p>Читайте <a href="../overview/staking.html">Стейкинг</a> и <a href="../three-layer-validation.html">Трёхуровневую проверку</a>.</p>
 <h3 id="клиент-и-данные-для-чтения"><a class="header" href="#клиент-и-данные-для-чтения">Клиент и данные для чтения</a></h3>
 <p>Клиентский домен объясняет, как браузерный продукт показывает систему, не выдавая себя за источник истины. Он различает состояние непосредственно из блокчейна, вычисленные за сеанс проекции и внешние индексированные или материализованные данные.</p>
 <p>Читайте <a href="../overview/reference-client.html">Эталонный клиент</a> и <a href="read-model-split.html">Разделение данных для чтения</a>.</p>
 <h3 id="инструменты-и-проверка"><a class="header" href="#инструменты-и-проверка">Инструменты и проверка</a></h3>
 <p>Домен инструментов объясняет, как участники разработки и агенты поддерживают достоверность системы: проверяют математику в симуляторе и код среды исполнения, границу доверия вики, правила Domain DAG и условия выпуска.</p>
-<p>Читайте <a href="../development/three-layer-validation.html">Трёхуровневую проверку</a>, <a href="../usage/scripts-layer.html">Слой скриптов</a> и <a href="../development/status.html">Статус разработки</a>.</p>
+<p>Читайте <a href="../three-layer-validation.html">Трёхуровневую проверку</a>, <a href="../scripts-layer.html">Слой скриптов</a> и <a href="../status.html">Статус разработки</a>.</p>
 <h3 id="текущие-ограничения"><a class="header" href="#текущие-ограничения">Текущие ограничения</a></h3>
 <p>Этот домен объясняет, что намеренно не входит в действующую поставляемую основу: коллаторы без разрешений, случайность от маяка ретрансляционной цепи, полный поиск портфеля по индексированным данным и более подробные материализованные архивы.</p>
-<p>Читайте <a href="../overview/randomness-strategy.html">Стратегию использования случайности</a> и <a href="../development/status.html">Статус разработки</a>.</p>
+<p>Читайте <a href="../overview/randomness-strategy.html">Стратегию использования случайности</a> и <a href="../status.html">Статус разработки</a>.</p>
 <h2 id="как-связаны-домены"><a class="header" href="#как-связаны-домены">Как связаны домены</a></h2>
-<p>Полезный порядок изучения:</p>
-<ol>
-<li>Назначение фреймворка задаёт границу продукта.</li>
-<li>Экономическая физика задаёт правила обращения токена.</li>
-<li>Автономные акторы исполняют повторяющиеся экономические потоки.</li>
-<li>Маршрутизация и идентичность активов связывают пользователей, активы и ликвидность протокола.</li>
-<li>Управление и защита определяют допустимые изменения.</li>
-<li>Экономика созидателей превращает переданный капитал в оценённую полезную работу.</li>
-<li>Стейкинг и вознаграждения связывают пользователей с безопасностью и стимулами.</li>
-<li>Клиент и данные для чтения показывают систему, не изобретая собственную истину.</li>
-<li>Инструменты и проверка поддерживают согласованность графа.</li>
-<li>Текущие ограничения отделяют доступные возможности от неподдерживаемых.</li>
-</ol>
+<p>Экономические правила ограничивают допустимые операции. Акторы планируют и выполняют допущенную работу через механизмы учёта активов, маршрутизации и ликвидности. Управление меняет только то, на что ему явно переданы полномочия, а клиент показывает результат, не получая права его определять. Эти границы видны на примерах в статье <a href="end-to-end-flows.html">Сквозные сценарии</a>.</p>
 <h2 id="связанные-страницы"><a class="header" href="#связанные-страницы">Связанные страницы</a></h2>
 <ul>
 <li><a href="architecture-diagrams.html">Архитектурные схемы</a></li>
@@ -266,9 +264,6 @@
 <li><a href="builder-economy.html">Экономика созидателей $BLDR</a></li>
 <li><a href="../overview/reference-client.html">Эталонный клиент</a></li>
 </ul>
-<hr>
-<p class="wiki-meta">Статус: Стабильно. Указано источников: 5.</p>
-
 
                     </main>
 
@@ -314,15 +309,17 @@
 
         <script src="../../elasticlunr-ef4e11c1.min.js"></script>
         <script src="../../mark-09e88c2c.min.js"></script>
-        <script src="../../searcher-urls-7e1647bd.js"></script>
+        <script src="../../searcher-urls-d94885bb.js"></script>
 
         <script src="../../clipboard-1626706a.min.js"></script>
         <script src="../../highlight-abc7f01d.js"></script>
         <script src="../../book-reader-8b337289.js"></script>
 
         <!-- Custom JS scripts -->
-        <script src="../../theme/wiki-cf6e24b4.js"></script>
-        <script src="../../theme/layers-85ce5298.js"></script>
+        <script src="../../theme/wiki-7850b05d.js"></script>
+        <script src="../../theme/layers-ff0a68c6.js"></script>
+        <script src="../../theme/wiki-mermaid-da569d54.js"></script>
+        <script src="../../theme/wiki-code-ced5756f.js"></script>
 
 
 

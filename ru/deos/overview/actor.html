@@ -41,7 +41,8 @@
         <link rel="stylesheet" id="mdbook-ayu-highlight-css" href="../../ayu-highlight-3fdfc3ac.css">
 
         <!-- Custom theme stylesheets -->
-        <link rel="stylesheet" href="../../theme/wiki-8681db3c.css">
+        <link rel="stylesheet" href="../../theme/wiki-3f3c62d8.css">
+        <link rel="stylesheet" href="../../theme/katex/katex-1a181552.min.css">
 
 
         <!-- Provide site root and default themes to javascript -->
@@ -49,12 +50,12 @@
             const path_to_root = "../../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../../searchindex-unicode-64be3128.js";
+            window.path_to_searchindex_js = "../../searchindex-unicode-980fc070.js";
         window.wikiRequiresContext = true;
  document.documentElement.dataset.wikiLayer = "pending";
-</script><script src="../../layer-context-6c33f8dd.js"></script>
+</script><script src="../../layer-context-850c7adf.js"></script>
         <!-- Start loading toc.js asap -->
-        <script src="../../toc-1bd607b6.js"></script>
+        <script src="../../toc-398da6be.js"></script>
             <link rel="canonical" href="https://atmo-network.github.io/deos/ru/deos/overview/actor.html">
         <link rel="alternate" hreflang="en" href="https://atmo-network.github.io/deos/en/deos/overview/actor.html">
         <link rel="alternate" hreflang="ru" href="https://atmo-network.github.io/deos/ru/deos/overview/actor.html">
@@ -138,6 +139,15 @@
             <div class="page">
                 <script>
                 (() => {
+                  const clampWidth = value => {
+                    const width = Number.parseInt(value, 10);
+                    if (!Number.isFinite(width) || width < 150 || width > 2000) return null;
+                    return Math.min(width, Math.max(150, window.innerWidth - 100));
+                  };
+                  try {
+                    const savedWidth = clampWidth(localStorage.getItem('mdbook-sidebar-width'));
+                    if (savedWidth !== null) document.documentElement.style.setProperty('--sidebar-target-width', savedWidth + 'px');
+                  } catch {}
                   const toggle = document.getElementById('mdbook-sidebar-toggle-anchor');
                   let saved = null;
                   try { saved = localStorage.getItem('mdbook-sidebar'); } catch {}
@@ -238,24 +248,20 @@
 <p>Типичные формы <code>Actor Contract</code>:</p>
 <ul>
 <li>Сжигание по таймеру: обменять собранные комиссии на Native, затем сжечь его;</li>
-<li>Ликвидность по поступлению баланса: принять внешний залог, обменять его часть и добавить ликвидность;</li>
-<li>Узел графа: получить LP-токен от другого актора, вывести ликвидность и распределить активы по казначейским аккаунтам.</li>
+<li>Ликвидность по поступлению баланса: принять внешний залог, обменять его часть и добавить ликвидность.</li>
 </ul>
 <p>Во всех случаях действуют общие правила Actors: детерминированное планирование, периоды ожидания, допуск по комиссии, жизненный цикл и ограниченное исполнение.</p>
 <h2 id="зачем-нужны-акторы"><a class="header" href="#зачем-нужны-акторы">Зачем нужны акторы</a></h2>
 <p>Акторы превращают экономическую координацию в явное поведение среды исполнения. Они связывают эмиссию, маршрутизацию, корзины, казначейские операции и действия под управлением протокола, не превращая каждый повторяющийся процесс в отдельный модуль.</p>
-<p>Они также позволяют строить графы: исходящий баланс одного актора может стать сигналом запуска другого. Поэтому крупный протокольный процесс складывается из малых ограниченных частей и остаётся доступным для проверки как типизированная автоматизация.</p>
+<p>Пример <a href="../concepts/end-to-end-flows.html#цепочка-пробуждения-акторов">цепочки пробуждения акторов</a> показывает, когда перевод от одного актора может стать сигналом для другого.</p>
 <h2 id="связанные-страницы"><a class="header" href="#связанные-страницы">Связанные страницы</a></h2>
 <ul>
 <li><a href="actor-system.html">Система Actors</a></li>
 <li><a href="../concepts/token-driven-automation.html">Токен-управляемая автоматизация</a></li>
 <li><a href="../concepts/routing-and-minting-loop.html">Контур маршрутизации и эмиссии</a></li>
 <li><a href="governance.html">Управление</a></li>
-<li><a href="../glossary/core-terms.html">Базовые термины</a></li>
+<li><a href="../core-terms.html">Базовые термины</a></li>
 </ul>
-<hr>
-<p class="wiki-meta">Статус: Стабильно. Указано источников: 4.</p>
-
 
                     </main>
 
@@ -301,15 +307,17 @@
 
         <script src="../../elasticlunr-ef4e11c1.min.js"></script>
         <script src="../../mark-09e88c2c.min.js"></script>
-        <script src="../../searcher-urls-7e1647bd.js"></script>
+        <script src="../../searcher-urls-d94885bb.js"></script>
 
         <script src="../../clipboard-1626706a.min.js"></script>
         <script src="../../highlight-abc7f01d.js"></script>
         <script src="../../book-reader-8b337289.js"></script>
 
         <!-- Custom JS scripts -->
-        <script src="../../theme/wiki-cf6e24b4.js"></script>
-        <script src="../../theme/layers-85ce5298.js"></script>
+        <script src="../../theme/wiki-7850b05d.js"></script>
+        <script src="../../theme/layers-ff0a68c6.js"></script>
+        <script src="../../theme/wiki-mermaid-da569d54.js"></script>
+        <script src="../../theme/wiki-code-ced5756f.js"></script>
 
 
 

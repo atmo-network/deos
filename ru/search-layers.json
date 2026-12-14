@@ -3,13 +3,13 @@
   "locale": "ru",
   "indexes": {
     "all": {
-      "asset": "searchindex-unicode-64be3128.js",
-      "sections": 448
+      "asset": "searchindex-unicode-980fc070.js",
+      "sections": 416
     },
     "deos": {
-      "asset": "searchindex-layer-deos-05ad9d87.js",
-      "sections": 438
+      "asset": "searchindex-layer-deos-257679f5.js",
+      "sections": 411
     }
   },
-  "context_asset": "layer-context-6c33f8dd.js"
+  "context_asset": "layer-context-850c7adf.js"
 }

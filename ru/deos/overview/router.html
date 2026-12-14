@@ -41,7 +41,8 @@
         <link rel="stylesheet" id="mdbook-ayu-highlight-css" href="../../ayu-highlight-3fdfc3ac.css">
 
         <!-- Custom theme stylesheets -->
-        <link rel="stylesheet" href="../../theme/wiki-8681db3c.css">
+        <link rel="stylesheet" href="../../theme/wiki-3f3c62d8.css">
+        <link rel="stylesheet" href="../../theme/katex/katex-1a181552.min.css">
 
 
         <!-- Provide site root and default themes to javascript -->
@@ -49,12 +50,12 @@
             const path_to_root = "../../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../../searchindex-unicode-64be3128.js";
+            window.path_to_searchindex_js = "../../searchindex-unicode-980fc070.js";
         window.wikiRequiresContext = true;
  document.documentElement.dataset.wikiLayer = "pending";
-</script><script src="../../layer-context-6c33f8dd.js"></script>
+</script><script src="../../layer-context-850c7adf.js"></script>
         <!-- Start loading toc.js asap -->
-        <script src="../../toc-1bd607b6.js"></script>
+        <script src="../../toc-398da6be.js"></script>
             <link rel="canonical" href="https://atmo-network.github.io/deos/ru/deos/overview/router.html">
         <link rel="alternate" hreflang="en" href="https://atmo-network.github.io/deos/en/deos/overview/router.html">
         <link rel="alternate" hreflang="ru" href="https://atmo-network.github.io/deos/ru/deos/overview/router.html">
@@ -138,6 +139,15 @@
             <div class="page">
                 <script>
                 (() => {
+                  const clampWidth = value => {
+                    const width = Number.parseInt(value, 10);
+                    if (!Number.isFinite(width) || width < 150 || width > 2000) return null;
+                    return Math.min(width, Math.max(150, window.innerWidth - 100));
+                  };
+                  try {
+                    const savedWidth = clampWidth(localStorage.getItem('mdbook-sidebar-width'));
+                    if (savedWidth !== null) document.documentElement.style.setProperty('--sidebar-target-width', savedWidth + 'px');
+                  } catch {}
                   const toggle = document.getElementById('mdbook-sidebar-toggle-anchor');
                   let saved = null;
                   try { saved = localStorage.getItem('mdbook-sidebar'); } catch {}
@@ -222,7 +232,25 @@
 <p>Поэтому DEOS Router — слой координации, а не просто удобная вспомогательная функция.</p>
 <h2 id="выбор-маршрута"><a class="header" href="#выбор-маршрута">Выбор маршрута</a></h2>
 <p>Текущая реализация рассматривает прямые пути XYK, прямую эмиссию через TMC и многошаговые пути с нативным якорем.</p>
-<p>Для точного входа выбирается максимальный выход получателя, для точного результата — минимальный общий расход. Равенства разрешаются детерминированно по семейству и пути. Влияние на цену и комиссии в котировке носят информационный характер. Перед исполнением маршрутизатор заново рассчитывает путь по текущему состоянию, проверяет каждый фактический участок XYK относительно направленного ориентира и сопоставляет измеренный результат с заданной нижней границей выхода или верхней границей расхода. Это локальная защита, а не доказательство справедливой цены и не иммунитет к мгновенным займам, порядку транзакций или атакам типа «сэндвич».</p>
+<p>Для точного входа выбирается максимальный выход получателя, для точного результата — минимальный общий расход.</p>
+<pre><code class="language-pseudocode">-- кандидаты ограничены; ничьи решает порядок семейств
+FOR EACH Candidate IN [XykDirect, TmcMint, NativeAnchored] DO
+  Quote = quoted_recipient_output(Candidate, Intent)
+
+  IF Intent.Mode = ExactIn THEN
+    KEEP Candidate WHEN Quote.Output &gt;= Best.Output
+  ELSE
+    KEEP Candidate WHEN Quote.TotalInput &lt;= Best.TotalInput
+  END
+
+  IF Quote.ReferenceDeviation &gt; Tolerance THEN REJECT Candidate   -- типизированный отказ, не ретрай
+END
+
+ASSERT Settlement.Output &gt;= Intent.OutputFloor          -- измеренная дельта, а не котировка
+ASSERT Settlement.TotalInput &lt;= Intent.InputCeiling
+COMMIT Best   -- price impact и комиссия остаются информационными полями
+</code></pre>
+<p>Шаг выбора так, как его выполняет рантайм, показан выше. Равенства разрешаются детерминированно по семейству и пути. Влияние на цену и комиссии в котировке носят информационный характер. Перед исполнением маршрутизатор заново рассчитывает путь по текущему состоянию, проверяет каждый фактический участок XYK относительно направленного ориентира и сопоставляет измеренный результат с заданной нижней границей выхода или верхней границей расхода. Это локальная защита, а не доказательство справедливой цены и не иммунитет к мгновенным займам, порядку транзакций или атакам типа «сэндвич».</p>
 <p>Направленные наблюдения пулов принадлежат отдельному паллету DEOS Oracle. При каноническом допуске пула создаются оба типизированных направления с неизменными источником, масштабом, способом агрегации и происхождением данных. DEOS Router публикует каждый фактический участок XYK непосредственно перед его исполнением в каноническом порядке. Прямая эмиссия через TMC не создаёт наблюдение XYK. Локальные хранилища EMA и отслеживаемых активов удалены из маршрутизатора; обобщённые каналы и неограниченная история в блокчейне не входят в его область.</p>
 <p>DEOS Router — публичный протокольный шлюз для сравнения облагаемых комиссией маршрутов. Фильтр вызовов среды исполнения отклоняет прямые обмены через <code>Asset Conversion</code>, поэтому подписанный пользователь не может обойти комиссию DEOS Router или правила выбора пути.</p>
 <h2 id="идентичность-и-создание-пулов"><a class="header" href="#идентичность-и-создание-пулов">Идентичность и создание пулов</a></h2>
@@ -244,9 +272,6 @@
 <li><a href="../concepts/token-driven-automation.html">Токен-управляемая автоматизация</a></li>
 <li><a href="asset-identity.html">Идентичность активов</a></li>
 </ul>
-<hr>
-<p class="wiki-meta">Статус: Стабильно. Указано источников: 5.</p>
-
 
                     </main>
 
@@ -292,15 +317,17 @@
 
         <script src="../../elasticlunr-ef4e11c1.min.js"></script>
         <script src="../../mark-09e88c2c.min.js"></script>
-        <script src="../../searcher-urls-7e1647bd.js"></script>
+        <script src="../../searcher-urls-d94885bb.js"></script>
 
         <script src="../../clipboard-1626706a.min.js"></script>
         <script src="../../highlight-abc7f01d.js"></script>
         <script src="../../book-reader-8b337289.js"></script>
 
         <!-- Custom JS scripts -->
-        <script src="../../theme/wiki-cf6e24b4.js"></script>
-        <script src="../../theme/layers-85ce5298.js"></script>
+        <script src="../../theme/wiki-7850b05d.js"></script>
+        <script src="../../theme/layers-ff0a68c6.js"></script>
+        <script src="../../theme/wiki-mermaid-da569d54.js"></script>
+        <script src="../../theme/wiki-code-ced5756f.js"></script>
 
 
 

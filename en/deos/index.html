@@ -41,7 +41,8 @@
         <link rel="stylesheet" id="mdbook-ayu-highlight-css" href="../ayu-highlight-3fdfc3ac.css">
 
         <!-- Custom theme stylesheets -->
-        <link rel="stylesheet" href="../theme/wiki-8681db3c.css">
+        <link rel="stylesheet" href="../theme/wiki-3f3c62d8.css">
+        <link rel="stylesheet" href="../theme/katex/katex-1a181552.min.css">
 
 
         <!-- Provide site root and default themes to javascript -->
@@ -49,12 +50,12 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-unicode-fec9db8e.js";
+            window.path_to_searchindex_js = "../searchindex-unicode-5326965b.js";
         window.wikiRequiresContext = true;
  document.documentElement.dataset.wikiLayer = "pending";
-</script><script src="../layer-context-3d6ae73a.js"></script>
+</script><script src="../layer-context-e3aaaafb.js"></script>
         <!-- Start loading toc.js asap -->
-        <script src="../toc-ec969454.js"></script>
+        <script src="../toc-ec68ab81.js"></script>
             <link rel="canonical" href="https://atmo-network.github.io/deos/en/deos/index.html">
         <link rel="alternate" hreflang="en" href="https://atmo-network.github.io/deos/en/deos/index.html">
         <link rel="alternate" hreflang="ru" href="https://atmo-network.github.io/deos/ru/deos/index.html">
@@ -138,6 +139,15 @@
             <div class="page">
                 <script>
                 (() => {
+                  const clampWidth = value => {
+                    const width = Number.parseInt(value, 10);
+                    if (!Number.isFinite(width) || width < 150 || width > 2000) return null;
+                    return Math.min(width, Math.max(150, window.innerWidth - 100));
+                  };
+                  try {
+                    const savedWidth = clampWidth(localStorage.getItem('mdbook-sidebar-width'));
+                    if (savedWidth !== null) document.documentElement.style.setProperty('--sidebar-target-width', savedWidth + 'px');
+                  } catch {}
                   const toggle = document.getElementById('mdbook-sidebar-toggle-anchor');
                   let saved = null;
                   try { saved = localStorage.getItem('mdbook-sidebar'); } catch {}
@@ -208,93 +218,23 @@
 
 <h1 id="deos-wiki"><a class="header" href="#deos-wiki">DEOS Wiki</a></h1>
 <h2 id="summary"><a class="header" href="#summary">Summary</a></h2>
-<p>DEOS is a forkable runtime framework for programmable economies: token issuance, protocol-owned liquidity, routing, staking, governance, and automated actors become one deterministic institutional machine. TMCTOL is the first standard on top of it: a mint-only curve plus treasury-owned liquidity, fee burn, bucketed policy, and bounded governance control.</p>
-<p>The meme: DEOS replaces discretionary DAO treasury management with deterministic economic circuits.</p>
-<p>This wiki is a self-contained knowledge product for understanding that framework. It is derived from the project truth layer, but its reading path should stay inside the wiki: pages explain concepts directly and link to other wiki pages instead of requiring a detour into source documents.</p>
-<h2 id="start-here"><a class="header" href="#start-here">Start here</a></h2>
+<p>DEOS is a forkable runtime framework for economies that need explicit rules for issuance, liquidity, staking, governance, and automation. TMCTOL is the reference economic standard on DEOS, not a requirement for every instance.</p>
+<h2 id="explore-deos"><a class="header" href="#explore-deos">Explore DEOS</a></h2>
 <ul>
-<li><a href="getting-started/start-here.html">Start Here</a> — choose one route: understand DEOS in 10 minutes, run it locally, or fork and change the economy safely</li>
-<li><a href="getting-started/deos-in-60-seconds.html">DEOS in 60 Seconds</a> — the external-facing hook before the architecture graph</li>
-<li><a href="getting-started/first-steps.html">First Steps</a> — a broader newcomer route after the onboarding spine</li>
-<li><a href="getting-started/reading-paths.html">Reading Paths</a> — task-oriented routes through the wiki</li>
-<li><a href="concepts/domain-map.html">Domain Map</a> — the main map of knowledge domains</li>
-<li><a href="glossary/core-terms.html">Core Terms</a> — vocabulary for the whole graph</li>
+<li><a href="overview/deos-framework.html">DEOS Framework Overview</a> — What the framework provides and what a fork decides.</li>
+<li><a href="overview/actor-system.html">Actors System</a> — How DEOS admits and runs bounded protocol work.</li>
+<li><a href="concepts/end-to-end-flows.html">End-to-End Flows</a> — Worked examples of routing, actor wakeup, retries, and staking.</li>
+<li><a href="concepts/tmctol-standard.html">TMCTOL Standard</a> — How one-way issuance and treasury-owned liquidity fit together.</li>
+<li><a href="concepts/domain-map.html">Domain Map</a> — How the economic, runtime, governance, and client domains connect.</li>
 </ul>
-<h2 id="evaluation-shortcuts"><a class="header" href="#evaluation-shortcuts">Evaluation shortcuts</a></h2>
+<p>The <a href="core-terms.html">Core Terms</a> explain unfamiliar vocabulary; the <a href="newcomer-faq.html">Newcomer FAQ</a> answers common questions.</p>
+<h2 id="work-with-deos"><a class="header" href="#work-with-deos">Work with DEOS</a></h2>
 <ul>
-<li><a href="getting-started/partner-pitch.html">Partner Pitch</a> — external-facing why-it-matters page for partner teams</li>
-<li><a href="getting-started/executive-summary.html">Executive Summary</a> — one-page summary for ecosystem and investor readers</li>
-<li><a href="concepts/end-to-end-flows.html">End-to-End Flows</a> — concrete walkthroughs across routing, actors, buckets, staking, and validation</li>
-<li><a href="concepts/architecture-diagrams.html">Architecture Diagrams</a> — compact text maps for subsystem relationships</li>
-<li><a href="overview/deos-framework.html">DEOS Framework Overview</a> — what the framework is</li>
+<li><a href="getting-started/start-here.html">Start Here</a> — Build from source or run a local network with separately accepted inputs.</li>
+<li><a href="forking-deos.html">Forking DEOS</a> — Configure a downstream economy while preserving the guarantees it claims.</li>
+<li><a href="contributing.html">Contributing Guidelines</a> — Choose the right place for a contribution and its checks.</li>
+<li><a href="status.html">Development Status</a> — Distinguish current capabilities from unavailable ones.</li>
 </ul>
-<h2 id="domain-hubs"><a class="header" href="#domain-hubs">Domain hubs</a></h2>
-<ul>
-<li><a href="concepts/tmctol-standard.html">TMCTOL Standard</a> — economic standard and token laws</li>
-<li><a href="concepts/tol-bucket-scenarios.html">TOL Bucket Scenarios</a> — concrete A/B/C/D bucket wakeups and treasury lanes</li>
-<li><a href="concepts/builder-economy.html">$BLDR Builder Economy</a> — useful-work invoices, tactical funding, and the founder-as-first-worker pattern</li>
-<li><a href="concepts/token-surfaces.html">Token Surfaces</a> — Native, <code>$VETO</code>, <code>$BLDR</code>, receipts, and LP roles</li>
-<li><a href="overview/actor-system.html">Actors System</a> — autonomous protocol actors</li>
-<li><a href="overview/router.html">DEOS Router</a> — routing, fees, and protocol liquidity decisions</li>
-<li><a href="overview/typed-observations.html">Typed Observations</a> — current scalar truth and reactive delivery</li>
-<li><a href="overview/governance.html">Governance</a> — domain-scoped authority and protection</li>
-<li><a href="overview/staking.html">Staking</a> — receipts, LP nomination, and rewards</li>
-<li><a href="overview/reference-client.html">Reference Client</a> — on-chain-first browser product and wiki reader</li>
-</ul>
-<h2 id="economic-and-runtime-concepts"><a class="header" href="#economic-and-runtime-concepts">Economic and runtime concepts</a></h2>
-<ul>
-<li><a href="concepts/token-driven-automation.html">Token-Driven Automation</a></li>
-<li><a href="concepts/routing-and-minting-loop.html">Routing and Minting Loop</a></li>
-<li><a href="overview/token-minting-curve.html">Token Minting Curve</a></li>
-<li><a href="math/tmctol-formulas.html">TMCTOL Formulas</a></li>
-<li><a href="concepts/economic-thresholds.html">Economic Thresholds</a></li>
-<li><a href="concepts/economic-claim-levels.html">Economic Claim Levels</a></li>
-<li><a href="concepts/invariant-map.html">Invariant and Threat Map</a></li>
-<li><a href="overview/asset-identity.html">Asset Identity</a></li>
-<li><a href="overview/runtime-patterns.html">Runtime Patterns</a></li>
-<li><a href="concepts/parachain-context.html">Parachain Context</a></li>
-<li><a href="overview/randomness-strategy.html">Randomness Strategy</a></li>
-</ul>
-<h2 id="governance-read-models-and-client-shape"><a class="header" href="#governance-read-models-and-client-shape">Governance, read models, and client shape</a></h2>
-<ul>
-<li><a href="concepts/governance-domains.html">Governance Domains</a></li>
-<li><a href="comparisons/physics-vs-politics.html">Physics-First vs Politics-First</a></li>
-<li><a href="concepts/read-model-split.html">Read-Model Split</a></li>
-<li><a href="concepts/generated-wiki.html">Generated Wiki</a></li>
-</ul>
-<h2 id="workflows-and-status"><a class="header" href="#workflows-and-status">Workflows and status</a></h2>
-<ul>
-<li><a href="development/status.html">Development Status</a></li>
-<li><a href="development/three-layer-validation.html">Three-Layer Validation</a></li>
-<li><a href="usage/scripts-layer.html">Scripts Layer</a></li>
-<li><a href="usage/forking-deos.html">Forking DEOS</a></li>
-<li><a href="implementation/repository-structure.html">Repository Structure</a></li>
-<li><a href="implementation/tech-stack.html">Tech Stack</a></li>
-<li><a href="community/contributing.html">Contributing Guidelines</a></li>
-<li><a href="faq/newcomer-faq.html">Newcomer FAQ</a></li>
-</ul>
-<h2 id="how-to-read-this-wiki"><a class="header" href="#how-to-read-this-wiki">How to read this wiki</a></h2>
-<ul>
-<li>Follow wiki links first. The wiki should be understandable without leaving the wiki.</li>
-<li>Use <a href="concepts/domain-map.html">Domain Map</a> whenever a page feels too local.</li>
-<li>Use <a href="glossary/core-terms.html">Core Terms</a> when vocabulary becomes dense.</li>
-<li>Use <a href="development/status.html">Development Status</a> to separate shipped baseline from future-gated work.</li>
-<li>Treat page metadata as provenance, not as the reader’s required path.</li>
-</ul>
-<h2 id="related"><a class="header" href="#related">Related</a></h2>
-<ul>
-<li><a href="concepts/domain-map.html">Domain Map</a></li>
-<li><a href="overview/deos-framework.html">DEOS Framework Overview</a></li>
-<li><a href="getting-started/first-steps.html">First Steps</a></li>
-<li><a href="overview/actor-system.html">Actors System</a></li>
-<li><a href="overview/governance.html">Governance</a></li>
-<li><a href="concepts/builder-economy.html">$BLDR Builder Economy</a></li>
-<li><a href="glossary/core-terms.html">Core Terms</a></li>
-<li><a href="faq/newcomer-faq.html">Newcomer FAQ</a></li>
-</ul>
-<hr>
-<p class="wiki-meta">Status: stable. Recorded sources: 2.</p>
-
 
                     </main>
 
@@ -340,15 +280,17 @@
 
         <script src="../elasticlunr-ef4e11c1.min.js"></script>
         <script src="../mark-09e88c2c.min.js"></script>
-        <script src="../searcher-urls-ec930c5c.js"></script>
+        <script src="../searcher-urls-dbf26043.js"></script>
 
         <script src="../clipboard-1626706a.min.js"></script>
         <script src="../highlight-abc7f01d.js"></script>
         <script src="../book-reader-711420a4.js"></script>
 
         <!-- Custom JS scripts -->
-        <script src="../theme/wiki-cf6e24b4.js"></script>
-        <script src="../theme/layers-85ce5298.js"></script>
+        <script src="../theme/wiki-7850b05d.js"></script>
+        <script src="../theme/layers-ff0a68c6.js"></script>
+        <script src="../theme/wiki-mermaid-da569d54.js"></script>
+        <script src="../theme/wiki-code-ced5756f.js"></script>
 
 
 

@@ -41,7 +41,8 @@
         <link rel="stylesheet" id="mdbook-ayu-highlight-css" href="../../ayu-highlight-3fdfc3ac.css">
 
         <!-- Custom theme stylesheets -->
-        <link rel="stylesheet" href="../../theme/wiki-8681db3c.css">
+        <link rel="stylesheet" href="../../theme/wiki-3f3c62d8.css">
+        <link rel="stylesheet" href="../../theme/katex/katex-1a181552.min.css">
 
 
         <!-- Provide site root and default themes to javascript -->
@@ -49,12 +50,12 @@
             const path_to_root = "../../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../../searchindex-unicode-64be3128.js";
+            window.path_to_searchindex_js = "../../searchindex-unicode-980fc070.js";
         window.wikiRequiresContext = true;
  document.documentElement.dataset.wikiLayer = "pending";
-</script><script src="../../layer-context-6c33f8dd.js"></script>
+</script><script src="../../layer-context-850c7adf.js"></script>
         <!-- Start loading toc.js asap -->
-        <script src="../../toc-1bd607b6.js"></script>
+        <script src="../../toc-398da6be.js"></script>
             <link rel="canonical" href="https://atmo-network.github.io/deos/ru/deos/concepts/economic-claim-levels.html">
         <link rel="alternate" hreflang="en" href="https://atmo-network.github.io/deos/en/deos/concepts/economic-claim-levels.html">
         <link rel="alternate" hreflang="ru" href="https://atmo-network.github.io/deos/ru/deos/concepts/economic-claim-levels.html">
@@ -138,6 +139,15 @@
             <div class="page">
                 <script>
                 (() => {
+                  const clampWidth = value => {
+                    const width = Number.parseInt(value, 10);
+                    if (!Number.isFinite(width) || width < 150 || width > 2000) return null;
+                    return Math.min(width, Math.max(150, window.innerWidth - 100));
+                  };
+                  try {
+                    const savedWidth = clampWidth(localStorage.getItem('mdbook-sidebar-width'));
+                    if (savedWidth !== null) document.documentElement.style.setProperty('--sidebar-target-width', savedWidth + 'px');
+                  } catch {}
                   const toggle = document.getElementById('mdbook-sidebar-toggle-anchor');
                   let saved = null;
                   try { saved = localStorage.getItem('mdbook-sidebar'); } catch {}
@@ -216,17 +226,17 @@
 <tr><th>Уровень</th><th>Значение</th><th>Пример</th></tr>
 </thead>
 <tbody>
-<tr><td>Уровень 0</td><td>Определено формулой</td><td>Цена TMC следует уравнению кривой</td></tr>
-<tr><td>Уровень 1</td><td>Подтверждено симулятором</td><td>Порог воспроизводится на заданных векторах</td></tr>
-<tr><td>Уровень 2</td><td>Обеспечено средой исполнения</td><td>Тесты фиксируют переход состояния</td></tr>
-<tr><td>Уровень 3</td><td>Зависит от управления</td><td>Верно в пределах заданной политики</td></tr>
-<tr><td>Уровень 4</td><td>Рыночное допущение</td><td>Зависит от пользователей, ликвидности или спроса</td></tr>
+<tr><td>L0</td><td>Определено формулой</td><td>Цена TMC следует уравнению кривой</td></tr>
+<tr><td>L1</td><td>Подтверждено симулятором</td><td>Порог воспроизводится на заданных векторах</td></tr>
+<tr><td>L2</td><td>Обеспечено средой исполнения</td><td>Тесты фиксируют переход состояния</td></tr>
+<tr><td>L3</td><td>Зависит от управления</td><td>Верно в пределах заданной политики</td></tr>
+<tr><td>L4</td><td>Рыночное допущение</td><td>Зависит от пользователей, ликвидности или спроса</td></tr>
 </tbody>
 </table>
 </div>
 <h2 id="правило-чтения"><a class="header" href="#правило-чтения">Правило чтения</a></h2>
-<p>Убедительная формулировка не повышает уровень доказанности. Если вывод зависит от поведения рынка, это уровень 4, даже когда исходная формула относится к уровню 0.</p>
-<p>Например, механизм нижней границы может быть задан формулой и подтверждён симулятором, тогда как пользовательский спрос, момент арбитража и поведение поставщиков ликвидности остаются рыночными допущениями уровня 4.</p>
+<p>Убедительная формулировка не повышает уровень доказанности. Если вывод зависит от поведения рынка, это L4, даже когда исходная формула относится к L0.</p>
+<p>Например, механизм нижней границы может быть задан формулой и подтверждён симулятором, тогда как пользовательский спрос, момент арбитража и поведение поставщиков ликвидности остаются рыночными допущениями L4.</p>
 <h2 id="перечень-для-аудита"><a class="header" href="#перечень-для-аудита">Перечень для аудита</a></h2>
 <p>Репозиторный слой проверки согласованности хранит выбранные экономические утверждения в <code>economic-claims.json</code>. Каждая запись должна ссылаться на доказательную базу: формулы, тесты, символы среды исполнения, архитектурные утверждения или проверочные сценарии.</p>
 <p>Это не рекламный перечень. Он связывает сильные формулировки с опровержимой опорой и делает видимыми отсутствующие контуры проверки.</p>
@@ -234,11 +244,8 @@
 <ul>
 <li><a href="economic-thresholds.html">Экономические пороги</a></li>
 <li><a href="invariant-map.html">Карта инвариантов и угроз</a></li>
-<li><a href="../development/three-layer-validation.html">Трёхуровневая проверка</a></li>
+<li><a href="../three-layer-validation.html">Трёхуровневая проверка</a></li>
 </ul>
-<hr>
-<p class="wiki-meta">Статус: Стабильно. Указано источников: 3.</p>
-
 
                     </main>
 
@@ -284,15 +291,17 @@
 
         <script src="../../elasticlunr-ef4e11c1.min.js"></script>
         <script src="../../mark-09e88c2c.min.js"></script>
-        <script src="../../searcher-urls-7e1647bd.js"></script>
+        <script src="../../searcher-urls-d94885bb.js"></script>
 
         <script src="../../clipboard-1626706a.min.js"></script>
         <script src="../../highlight-abc7f01d.js"></script>
         <script src="../../book-reader-8b337289.js"></script>
 
         <!-- Custom JS scripts -->
-        <script src="../../theme/wiki-cf6e24b4.js"></script>
-        <script src="../../theme/layers-85ce5298.js"></script>
+        <script src="../../theme/wiki-7850b05d.js"></script>
+        <script src="../../theme/layers-ff0a68c6.js"></script>
+        <script src="../../theme/wiki-mermaid-da569d54.js"></script>
+        <script src="../../theme/wiki-code-ced5756f.js"></script>
 
 
 
