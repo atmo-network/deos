@@ -17,8 +17,10 @@ Usage: validate-local.sh <framework|client|wiki|--self-test>
 Scopes (independent results):
   framework  Pinned Rust and Node setup, tool checks, TMCTOL tests, workspace
              format/Clippy/tests/docs/check, the feature-enabled runtime
-             invariant reconciliation, no-std checks and isolated PVF host.
-             No npm dependencies, browser workspace, Skills or Git checkout.
+             invariant reconciliation, no-std checks and, in a repository
+             checkout only, the separate PVF host checks. The packaged
+             source profile ships no Host route. No npm dependencies,
+             browser workspace, Skills or Git checkout.
   client     Optional browser setup and smoke/build checks; does not run framework checks.
   wiki       Optional Wiki corpus/trust checks, pinned mdBook build, structural output checks and
              native search data tests; Node only, no browser. Uses WIKI_BASE_PATH and

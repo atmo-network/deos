@@ -1,6 +1,6 @@
 # DEOS correction in `cumulus-pallet-xcmp-queue 0.36.0`
 
-Vendored from the published `cumulus-pallet-xcmp-queue 0.36.0` with one behavioural correction. The
+Vendored from the published `cumulus-pallet-xcmp-queue 0.36.0` with two fallible-settlement corrections. The
 package name and version stay those of the release.
 
 ## Correction
@@ -36,6 +36,8 @@ defined outcome (refuse the page, refuse the signal, or drop the batch).
 
 ## Retirement
 
-Retire this package when the selected SDK line settles the byte-scaled decode through a fallible
-check itself, or when upstream supplies a different refusal shape for the same shortfall; re-derive
-the witness against that source before removing the patch.
+Retire this package when the selected SDK line settles **both** installed sites through fallible
+checks itself — the byte-scaled decoder extra in `take_first_concatenated_xcm` and the enqueue base
+reached when no fitting batch is available — or when upstream supplies a justified different refusal
+shape for each shortfall; re-derive the guard witnesses against that source before removing either
+site.

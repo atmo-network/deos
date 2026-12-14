@@ -7,7 +7,7 @@
 ## 0.7.30: Stable SDK Line
 
 - `Runtime / SDK Line`: Moved the runtime and every reusable package from `polkadot-stable2609-2` to `polkadot-stable2611` (umbrella `2611.0.0`, frame `0.20.0`, parachain-system `0.33.0`, wasm-builder `36.0.0`, `sp-api` `45.0.0`); the lock resolves to one SDK generation with no duplicated SDK crates. Balances freezes now count from `RuntimeFreezeReason`, inbound page storage left `cumulus-pallet-xcmp-queue`, and `Ext`/`StateMachine` take the state version.
-- `Vendor / SDK Patches`: `pallet-assets` re-vendored at `55.0.0` with the DEOS fungible-transfer credit and zero-amount guards (own suite 116 tests), and `cumulus-pallet-xcmp-queue 0.36.0` re-vendored with a one-statement fallible decoder settle so a page that cannot pay for its decided message is retried or dropped instead of over-reporting; `sp-api-proc-macro` is retired because `#13439` ships upstream. Both crates otherwise resolve as ordinary transitive dependencies.
+- `Vendor / SDK Patches`: `pallet-assets` re-vendored at `55.0.0` with the DEOS transfer-credit and zero-amount guards (own suite 116 tests), and `cumulus-pallet-xcmp-queue 0.36.0` re-vendored with two fallible settles — decoder extra and enqueue base when no batch fits — so an unaffordable page or batch is refused or dropped instead of over-reporting; `sp-api-proc-macro` is retired for upstream `#13439`. The two vendored crates stay path-patched; the macro resolves only transitively.
 
 ## 0.7.29: Blockchain Maturity
 
