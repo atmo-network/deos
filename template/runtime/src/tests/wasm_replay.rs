@@ -415,7 +415,7 @@ pub(crate) fn replay_prepass_framing(
         None,
         crate::VERSION.state_version(),
       )
-      .storage_root(state_version)
+      .storage_root_with_version(state_version)
       .as_slice(),
     )
     .map_err(|error| format!("Phase root: {error}"))?;
@@ -477,7 +477,7 @@ pub(crate) fn replay_prepass_framing(
           None,
           crate::VERSION.state_version(),
         )
-        .storage_root(state_version)
+        .storage_root_with_version(state_version)
         .as_slice(),
       )
       .map_err(|error| format!("Proof phase {index} root: {error}"))?;
