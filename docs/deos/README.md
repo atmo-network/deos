@@ -7,7 +7,7 @@ This hub routes readers to canonical contracts and shipped architecture. `DEOS` 
 ## Framework
 
 - [Framework / Instance Contract](./framework-instance.contract.en.md)
-- [0.7.29 Framework Distribution](./framework-distribution.en.md)
+- [0.7.30 Framework Distribution](./framework-distribution.en.md)
 - [DEOS Vision — priorities and design boundaries](./vision.strategy.en.md)
 - [Core Architecture](./core.architecture.en.md)
 - [Read-Model Contract](./read-model.contract.en.md)
