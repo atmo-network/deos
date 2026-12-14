@@ -22,7 +22,7 @@ Two independent Cargo workspaces consume this directory: the runtime workspace (
 
 "Lock only" means the package appears in the runtime `Cargo.lock` but in no runtime-workspace build graph for any target. The patch keeps that lock entry on the corrected source, so audits of the lock see the fixed package.
 
-The host additionally patches `tracing-subscriber` 0.3.19 from its own [`tools/pvf-validation/vendor/`](../tools/pvf-validation/vendor/tracing-subscriber-0.3.19/SECURITY-BACKPORT.md), because only the host graph contains it.
+The host additionally patches `tracing-subscriber` 0.3.19 from its own [`tools/pvf-validation/vendor/`](https://github.com/atmo-network/deos/blob/main/template/tools/pvf-validation/vendor/tracing-subscriber-0.3.19/SECURITY-BACKPORT.md), because only the host graph contains it.
 
 ## What each correction is for
 
