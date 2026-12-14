@@ -4,7 +4,7 @@ This directory is the deterministic operator/developer automation layer of the D
 
 The pre-1.0 line is fresh-genesis only. Start with the [0.7.29 distribution contract](../docs/deos/framework-distribution.en.md): `setup-environment.sh framework`, `validate-local.sh framework`, a separate Wasm build, then explicit metadata export. These routes do not consume the browser, Skills, Zombienet or a local relay. A compiler profile is not a network qualification.
 
-The source archive includes numbered atoms 01–04, the offline PVF host and framework validation tooling. Network atoms 05–09, operator compositions, browser tooling and research campaigns described below are **full-repository routes**, not commands provided or qualified by the framework archive. No canonical node-launch bundle is supplied. From a Git checkout, `package-framework.sh --source COMMIT --output NEW_DIR` emits the selected committed archive, manifest and checksums; verify by unpacking and running the framework route.
+The source archive includes numbered atoms 01–04, the offline PVF host and framework validation tooling. `framework-links.mjs` rejects packaged Markdown that points outside the payload allowlist; `package-framework.sh` runs it before writing the archive. Network atoms 05–09, operator compositions, browser tooling and research campaigns described below are **full-repository routes**, not commands provided or qualified by the framework archive. No canonical node-launch bundle is supplied. From a Git checkout, `package-framework.sh --source COMMIT --output NEW_DIR` emits the selected committed archive, manifest and checksums; verify by unpacking and running the framework route.
 
 This directory contains deterministic command surfaces, not agent strategy:
 

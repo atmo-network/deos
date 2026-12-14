@@ -59,6 +59,7 @@ main() {
         scripts/02-install-tools.sh scripts/03-build-runtime.sh scripts/04-generate-chain-spec.sh
         scripts/audit-asset-conversion-boundaries.sh scripts/build-corrected-node.sh scripts/build-corrected-node.mjs
         scripts/ci-local.sh scripts/export-papi-metadata.sh scripts/package-framework.sh scripts/framework-contents.mjs
+        scripts/framework-links.mjs
         scripts/setup-environment.sh scripts/validate-local.sh
     )
     mkdir -- "$OUTPUT"
@@ -69,6 +70,7 @@ main() {
         mkdir stage
         git -C "$PROJECT_ROOT" archive --format=tar --prefix="$name/" "$commit" -- "${include[@]}" | tar -xf - -C stage
         node "stage/$name/scripts/framework-contents.mjs" "stage/$name" "$version" "$commit" "$tree" >contents.json
+        node "stage/$name/scripts/framework-links.mjs" --root "stage/$name"
         tar --format=gnu --sort=name --mtime="@$epoch" --owner=0 --group=0 --numeric-owner -cf - -C stage "$name" |
             gzip -n >"$name.tar.gz"
         sha256sum "$name.tar.gz" contents.json >SHA256SUMS
