@@ -22090,6 +22090,12 @@ fn reference_parked_watch_bound_is_one_and_two_watch_encoding_is_rejected() {
 /// debug-only check (`cumulus-pallet-xcmp-queue-0.36.0/src/lib.rs::take_first_concatenated_xcm`)
 /// and `parachain_system` charges the returned weight without comparing it to the reservation.
 /// This witness pins that behaviour so the M3 correction has a failing-before control.
+///
+/// It proves: with the bootstrap and the decoder base funded plus one picosecond, a three-byte
+/// payload is decoded and the SDK's own weight meter trips instead of the page being refused.
+/// It does not prove: the release-build over-report, which is read from the saturating settle in
+/// the source rather than executed here. The witness therefore passes today on purpose and must
+/// fail once a fallible settle refuses the page.
 #[test]
 fn xcmp_decoder_extra_can_exceed_the_reserved_allowance() {
   use polkadot_sdk::sp_io::TestExternalities;
