@@ -24,9 +24,46 @@ const jsonOptionOutput = run(["--json"]);
 const invalidLineRefRoot = createInvalidLineRefFixture();
 const tableRoot = createTableFixture();
 const listRoot = createListFixture();
+const mathBacktickRoot = createLinkFixture(
+  "# Document\n\n## Target Heading\n\nMath: `(G + A + [t>0](48 + 2t - 1))*650` stays prose.\n",
+);
+const mathDoubleBacktickRoot = createLinkFixture(
+  "# Document\n\n## Target Heading\n\nMath: ``[z>0](12 + 3z)`` stays math.\n",
+);
+const missingPathRoot = createLinkFixture(
+  "# Document\n\n## Target Heading\n\n[Missing](./absent.md)\n",
+);
+const missingAnchorRoot = createLinkFixture(
+  "# Document\n\n## Target Heading\n\n[Anchor](./document.md#absent-heading)\n",
+);
+const codeLabelMissingRoot = createLinkFixture(
+  "# Document\n\n## Target Heading\n\n[`code`](./missing.md)\n",
+);
+const linkScanOverrideRoot = createLinkFixture(
+  "# Document\n\n## Target Heading\n\n[Missing](./absent.md)\n",
+);
 try {
   const invalidLineRefOutput = run([invalidLineRefRoot], {
     withoutRootEnv: true,
+  });
+  const mathBacktickOutput = run([mathBacktickRoot], {
+    withoutRootEnv: true,
+  });
+  const mathDoubleBacktickOutput = run([mathDoubleBacktickRoot], {
+    withoutRootEnv: true,
+  });
+  const missingLinkOutput = run([missingPathRoot], {
+    withoutRootEnv: true,
+  });
+  const missingAnchorOutput = run([missingAnchorRoot], {
+    withoutRootEnv: true,
+  });
+  const codeLabelMissingOutput = run([codeLabelMissingRoot], {
+    withoutRootEnv: true,
+  });
+  const linkScanOverrideOutput = run([linkScanOverrideRoot], {
+    withoutRootEnv: true,
+    env: { ABCD_MARKDOWN_LINK_SCAN_MAX_BYTES: "1" },
   });
   const compactTableOutput = run([tableRoot], { withoutRootEnv: true });
   fs.writeFileSync(
@@ -76,10 +113,26 @@ try {
   assert(unlockedCopyOutput.status !== 0, "the same formatting without a lock fails validation");
   checkTightLists(tightListOutput);
   checkLooseLists(looseListOutput);
+  checkMathCase("single-backtick Iverson math", mathBacktickOutput);
+  checkMathCase("double-backtick Iverson math", mathDoubleBacktickOutput);
+  checkBrokenPath("missing path link", missingLinkOutput, "./absent.md");
+  checkBrokenAnchor(missingAnchorOutput);
+  checkBrokenPath("inline-code label link", codeLabelMissingOutput, "./missing.md");
+  checkLinkScanOverride(linkScanOverrideOutput);
 } finally {
   fs.rmSync(invalidLineRefRoot, { recursive: true, force: true });
   fs.rmSync(tableRoot, { recursive: true, force: true });
   fs.rmSync(listRoot, { recursive: true, force: true });
+  for (const root of [
+    mathBacktickRoot,
+    mathDoubleBacktickRoot,
+    missingPathRoot,
+    missingAnchorRoot,
+    codeLabelMissingRoot,
+    linkScanOverrideRoot,
+  ]) {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 }
 
 console.log("PASS: validate-context fixture + self-reference regression");
@@ -91,6 +144,8 @@ function run(argv, options = {}) {
     ...process.env,
     NO_COLOR: "1",
   };
+  delete env.ABCD_MARKDOWN_LINK_SCAN_MAX_BYTES;
+  if (options.env) Object.assign(env, options.env);
   if (!options.withoutRootEnv) env.VALIDATE_CONTEXT_ROOT = fixtureRoot;
   const result = spawnSync(process.execPath, [validator, ...argv], {
     encoding: "utf8",
@@ -178,6 +233,69 @@ function checkLooseLists(result) {
     result.stdout.includes("Blank line inside Markdown list: docs/lists.md"),
     "loose list failure identifies its file",
   );
+}
+
+function checkMathCase(scope, result) {
+  assert(result.status === 0, `${scope} exits 0`);
+  assert(
+    result.stdout.includes("Documentation links validated"),
+    `${scope} passes link validation`,
+  );
+}
+
+function checkBrokenPath(scope, result, raw) {
+  assert(result.status !== 0, `${scope} fails validation`);
+  assert(
+    result.stdout.includes(`Broken link: ${raw}`),
+    `${scope} is still detected`,
+  );
+}
+
+function checkBrokenAnchor(result) {
+  assert(result.status !== 0, "missing anchor fails validation");
+  assert(
+    result.stdout.includes("Broken anchor: #absent-heading"),
+    "missing anchor is still detected",
+  );
+}
+
+function checkLinkScanOverride(result) {
+  assert(result.status === 0, "explicit link scan byte limit override is honored");
+  assert(
+    result.stdout.includes(
+      "Skipped link validation for large Markdown file: docs/document.md",
+    ),
+    "explicit link scan byte limit override still skips large files",
+  );
+}
+
+function createLinkFixture(document) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "abcd-context-link-"));
+  fs.mkdirSync(path.join(root, "docs"));
+  fs.writeFileSync(
+    path.join(root, "README.md"),
+    [
+      "# Probe",
+      "",
+      "- [Context](./AGENTS.md)",
+      "- [Backlog](./BACKLOG.md)",
+      "- [History](./CHANGELOG.md)",
+      "- [Docs](./docs/README.md)",
+      "",
+    ].join("\n"),
+  );
+  fs.writeFileSync(
+    path.join(root, "AGENTS.md"),
+    "# Context\n\n## Meta-Protocol Principles\n\n- Rule.\n\n## Operating Principles\n\n- Rule.\n",
+  );
+  fs.writeFileSync(path.join(root, "BACKLOG.md"), "# Backlog\n\nNo open work.\n");
+  fs.writeFileSync(path.join(root, "CHANGELOG.md"), "# Changelog\n\nNo releases.\n");
+  fs.writeFileSync(
+    path.join(root, "docs/README.md"),
+    "# Docs\n\n- [Document](./document.md)\n",
+  );
+  fs.writeFileSync(path.join(root, "docs/document.md"), document);
+  return root;
 }
 
 function createListFixture() {

@@ -52,7 +52,9 @@ export type ActorActivationResidence =
   | { type: 'Parked'; reason: ActorParkReason; reviewAt: number | null }
   | { type: 'Disabled' };
 
-export type ActorServiceKind = 'Live' | 'Pending';
+// Read-only lifecycle evidence: Closing is projected as observed residence only and
+// grants no cleanup or close-control authority to client surfaces.
+export type ActorServiceKind = 'Live' | 'Pending' | 'Closing';
 export type ActorParkReason =
   | 'ParkedBalanceBelowThreshold'
   | 'OpeningFundingInsufficient';
@@ -61,7 +63,7 @@ export function projectActorServiceKind(value: unknown): ActorServiceKind {
   const kind = asVariant(value, 'Service residence kind');
   if (
     kind.value !== undefined ||
-    (kind.type !== 'Live' && kind.type !== 'Pending')
+    (kind.type !== 'Live' && kind.type !== 'Pending' && kind.type !== 'Closing')
   ) {
     throw new Error('Unsupported runtime Service residence');
   }
@@ -72,7 +74,8 @@ export function projectActorParkReason(value: unknown): ActorParkReason {
   const reason = asVariant(value, 'Parked reason');
   if (
     reason.value !== undefined ||
-    reason.type !== 'ParkedBalanceBelowThreshold'
+    (reason.type !== 'ParkedBalanceBelowThreshold' &&
+      reason.type !== 'OpeningFundingInsufficient')
   ) {
     throw new Error('Unsupported runtime Parked reason');
   }

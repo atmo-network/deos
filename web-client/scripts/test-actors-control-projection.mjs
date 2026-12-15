@@ -103,6 +103,11 @@ test('current residences project without scheduling arithmetic or FIFO tickets',
       'Service · Pending',
     ],
     [
+      { type: 'Service', value: { type: 'Closing' } },
+      { type: 'Service', kind: 'Closing' },
+      'Service · Closing',
+    ],
+    [
       {
         type: 'Deadline',
         value: { key: { type: 'Block', value: 120 }, page: 3n, slot: 1 },
@@ -128,6 +133,17 @@ test('current residences project without scheduling arithmetic or FIFO tickets',
       },
       { type: 'Parked', reason: 'ParkedBalanceBelowThreshold' },
       'Parked · ParkedBalanceBelowThreshold',
+    ],
+    [
+      {
+        type: 'Parked',
+        value: {
+          reason: { type: 'OpeningFundingInsufficient' },
+          review_at: null,
+        },
+      },
+      { type: 'Parked', reason: 'OpeningFundingInsufficient' },
+      'Parked · OpeningFundingInsufficient',
     ],
   ]) {
     const result = await readActorControlProjection(
@@ -185,8 +201,13 @@ test('control and eligibility reject malformed or unknown residence tags', async
       value: { reason: { type: ['ParkedBalanceBelowThreshold'] } },
     },
     { type: 'Parked', value: { reason: { type: 'Unknown' } } },
+    {
+      type: 'Parked',
+      value: { reason: { type: 'OpeningFundingInsufficient', value: 1 } },
+    },
     { type: 'Service', value: { type: 'Unknown' } },
     { type: 'Service', value: { type: 'Live', value: 1 } },
+    { type: 'Service', value: { type: 'Closing', value: 1 } },
   ]) {
     await assert.rejects(
       readActorControlProjection(

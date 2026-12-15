@@ -2076,7 +2076,12 @@ fn reference_context_helper_verifies_its_actual_abridged_operand() {
     actor_config::RuntimeActorsBenchmarkHelper as Helper,
   };
   use codec::Encode;
+  use cumulus_primitives_parachain_inherent::MessageQueueChain;
   use pallet_deos_actors::BenchmarkHelper;
+  use polkadot_sdk::cumulus_pallet_parachain_system::parachain_inherent::{
+    InboundHrmpMessageId, InboundHrmpMessages,
+  };
+  use polkadot_sdk::cumulus_pallet_parachain_system::{LastHrmpMqcHeads, LastProcessedHrmpMessage};
   use polkadot_sdk::frame_support::assert_ok;
 
   common::seeded_test_ext().execute_with(|| {
@@ -2109,11 +2114,89 @@ fn reference_context_helper_verifies_its_actual_abridged_operand() {
         .len(),
       MaxInboundHorizontalChannelsPerContext::get() as usize
     );
+    let original_hrmp = full.to_vec();
+    let first = original_hrmp
+      .first()
+      .expect("maximum-context HRMP input is nonempty");
+    let first_sender = first.0;
+    let first_sent_at = first.1.sent_at;
+    let remaining_same_sender_same_height = original_hrmp[1..]
+      .iter()
+      .filter(|(sender, message)| *sender == first_sender && message.sent_at == first_sent_at)
+      .count();
+    assert!(
+      original_hrmp.len() - 1 > remaining_same_sender_same_height,
+      "the unprocessed suffix extends beyond the first sender's same-height group"
+    );
+    let mut first_prefix = MessageQueueChain::default();
+    first_prefix.extend_hrmp(&first.1);
+    let first_prefix_head = first_prefix.head();
     assert_ok!(crate::apis::validate_inbound_messages_geometry(&inbound));
     assert_ok!(Helper::execute_maximum_context_inherent((data, inbound)));
     assert_eq!(
       polkadot_sdk::cumulus_pallet_parachain_system::ProcessedDownwardMessages::<Runtime>::get(),
       expected
+    );
+    let stored_last_processed = LastProcessedHrmpMessage::<Runtime>::get()
+      .expect("dispatch persists the processed HRMP prefix identity");
+    assert_eq!(
+      stored_last_processed,
+      InboundHrmpMessageId::Specific {
+        sent_at: first_sent_at,
+        sender: first_sender,
+        reverse_idx: 1023,
+      },
+      "the persisted cursor advances past the first sender's remaining same-height messages"
+    );
+    let persisted_heads = LastHrmpMqcHeads::<Runtime>::get();
+    assert_eq!(
+      persisted_heads.keys().copied().collect::<Vec<_>>(),
+      vec![first_sender],
+      "the processed prefix persists only the first sender's channel"
+    );
+    assert_eq!(
+      persisted_heads
+        .get(&first_sender)
+        .expect("first sender prefix head is persisted")
+        .head(),
+      first_prefix_head,
+      "persisted prefix head extends only the first packet"
+    );
+    let mut reoffered = InboundHrmpMessages::new(original_hrmp.clone());
+    reoffered.drop_hrmp_processed_messages(&stored_last_processed);
+    let mut observe_limit = usize::MAX;
+    let retained_abridged = reoffered.into_abridged(&mut observe_limit);
+    let (retained, retained_hashed) = retained_abridged.messages();
+    assert!(retained_hashed.is_empty());
+    assert_eq!(
+      retained,
+      &original_hrmp[1..],
+      "reoffering the original group retains exactly the unprocessed suffix"
+    );
+    // The dispatched fixture repeats identical bodies within each sender/height group,
+    // so a separate distinguishable-body control proves the drop keeps the exact tail.
+    let synthetic_control = original_hrmp
+      .iter()
+      .enumerate()
+      .map(|(index, (sender, message))| {
+        let mut message = message.clone();
+        message.data = u32::try_from(index)
+          .expect("synthetic HRMP index fits u32")
+          .to_le_bytes()
+          .to_vec();
+        (*sender, message)
+      })
+      .collect::<Vec<_>>();
+    let mut synthetic_reoffered = InboundHrmpMessages::new(synthetic_control.clone());
+    synthetic_reoffered.drop_hrmp_processed_messages(&stored_last_processed);
+    let mut synthetic_limit = usize::MAX;
+    let synthetic_abridged = synthetic_reoffered.into_abridged(&mut synthetic_limit);
+    let (synthetic_retained, synthetic_hashed) = synthetic_abridged.messages();
+    assert!(synthetic_hashed.is_empty());
+    assert_eq!(
+      synthetic_retained,
+      &synthetic_control[1..],
+      "dropping the stored cursor from same-shape distinguishable bodies keeps exactly the ordered tail"
     );
     Helper::verify_maximum_context_inherent();
     // A deliberately inconsistent counter must not turn verification into a no-op.

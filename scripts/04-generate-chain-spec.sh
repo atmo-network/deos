@@ -15,7 +15,9 @@ usage() {
     cat <<'EOF'
 Usage: 04-generate-chain-spec.sh [OPTIONS]
 
-Generates template/chain_spec.json as raw storage from a complete runtime-owned genesis preset.
+Materializes template/chain_spec.json as raw storage through chain-spec-builder's
+named-preset path for the runtime-owned Development or Local preset, then checks
+raw ChainSpec structure and exact runtime :code equality.
 
 Options:
   --self-test       Check builder provenance/refusal without product execution
@@ -41,8 +43,12 @@ Side effects:
   Replaces the generated local chain spec; never deploys or starts a network.
 
 Notes:
-  Runtime presets own the complete genesis state. This script selects one preset
-  and outer ChainSpec metadata without patching economic or authority policy.
+  The builder materializes the named runtime-owned preset. This script selects
+  one preset and outer ChainSpec metadata without patching economic or authority
+  policy. Validation is structural only: required ChainSpec fields, exclusively
+  raw genesis, hex storage maps, nonempty :code and exact :code equality with the
+  selected Wasm. It does not verify genesis state semantics, prevent later edits
+  to the generated file, or prove node import.
   A Live profile requires a separately implemented production runtime preset.
 EOF
 }
@@ -167,6 +173,8 @@ generate_chain_spec() {
         exit 1
     fi
 
+    # check-raw-spec is structural: ChainSpec shape, raw hex maps and exact :code bytes,
+    # not genesis state semantics, later output edits or node importability.
     if ! node "$BUILDER_INPUTS/provenance.mjs" check-raw-spec "$generated_path" "$RUNTIME_WASM_PATH" \
         || ! node "$BUILDER_INPUTS/provenance.mjs" check-output-path "$CHAIN_SPEC_PATH"; then
         rm -rf "$generation_dir"
@@ -177,7 +185,7 @@ generate_chain_spec() {
     mv -f "$generated_path" "$CHAIN_SPEC_PATH" || return 1
     rm -rf "$generation_dir"
 
-    log_success "Chain specification generated from runtime preset"
+    log_success "Chain specification materialized from named runtime preset and structurally checked"
 }
 
 verify_output() {
@@ -185,7 +193,7 @@ verify_output() {
     if node "$BUILDER_INPUTS/provenance.mjs" check-raw-spec "$CHAIN_SPEC_PATH" "$RUNTIME_WASM_PATH"; then
         local size
         size=$(du -h "$CHAIN_SPEC_PATH" | cut -f1)
-        log_success "Chain spec file verified"
+        log_success "Chain spec raw structure and :code verified"
         echo "  Path: $CHAIN_SPEC_PATH"
         echo "  Size: $size"
         echo "  Chain type: $CHAIN_TYPE"
@@ -194,14 +202,14 @@ verify_output() {
         echo "  Para ID: $PARA_ID"
         echo "  Relay chain: $RELAY_CHAIN"
     else
-        log_error "Chain specification not generated"
+        log_error "Chain specification failed structural or :code verification"
         exit 1
     fi
 }
 
 print_summary() {
     phase_banner "Summary"
-    log_success "Chain spec generation completed successfully"
+    log_success "Chain spec materialization and structural check completed successfully"
 }
 
 run_self_tests() (

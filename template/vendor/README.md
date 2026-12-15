@@ -15,15 +15,16 @@ Two independent Cargo workspaces consume this directory: the runtime workspace (
 | `crypto-bigint` 0.5.5 | ✓ | ✓ | `elliptic-curve` 0.13 → `k256` / `ecdsa` (and `p256` in the host) | [`SECURITY-BACKPORT.md`](crypto-bigint/SECURITY-BACKPORT.md) |
 | `hickory-proto` 0.24.4 | lock only | ✓ | `hickory-resolver` 0.24 → `libp2p-dns`, `libp2p-mdns` | [`SECURITY-BACKPORT.md`](hickory-proto/SECURITY-BACKPORT.md) |
 | `webpki-roots` 0.25.4 | lock only | ✓ | `libp2p-websocket` → `sc-network`, `sc-telemetry` | [`SECURITY-BACKPORT.md`](webpki-roots/SECURITY-BACKPORT.md) |
-| `hickory-proto` 0.26.2 (`hickory-proto-026/`) | — | ✓ | `hickory-net` / `hickory-resolver` 0.26 → `litep2p` | [`SECURITY-BACKPORT.md`](hickory-proto-026/SECURITY-BACKPORT.md) |
+| `hickory-proto` 0.26.2 (`hickory-proto-026/`) | — | — | Retained for the 2609 corrected-node build; the host's 2611 graph selects upstream 0.26.4 | [`SECURITY-BACKPORT.md`](hickory-proto-026/SECURITY-BACKPORT.md) |
 | `lru` 0.7.8 (`lru-0.7.8/`) | — | ✓ | `tracing-log` → `sc-tracing` → PVF workers | [`SECURITY-BACKPORT.md`](lru-0.7.8/SECURITY-BACKPORT.md) |
 | `lru` 0.12.3 (`lru-0.12.3/`) | — | ✓ | `libp2p-identify` → `sc-network` | [`SECURITY-BACKPORT.md`](lru-0.12.3/SECURITY-BACKPORT.md) |
 | `memmap2` 0.5.10 (`memmap2-0.5.10/`) | — | ✓ | `parity-db` → `sc-client-db` | [`SECURITY-BACKPORT.md`](memmap2-0.5.10/SECURITY-BACKPORT.md) |
-| `str0m-openssl` 0.6.0 | — | ✓ | `str0m` → `litep2p` → `sc-network` | [`SECURITY-BACKPORT.md`](str0m-openssl/SECURITY-BACKPORT.md) |
+| `str0m-openssl` 0.6.0 | — | — | Retained for the 2609 corrected-node build; the 2611 host uses shared 0.7.0 | [`SECURITY-BACKPORT.md`](str0m-openssl/SECURITY-BACKPORT.md) |
+| `str0m-openssl` 0.7.0 (`str0m-openssl-0.7.0/`) | — | ✓ | `str0m` → `litep2p` → `sc-network` on the 2611 host graph | [`SECURITY-BACKPORT.md`](str0m-openssl-0.7.0/SECURITY-BACKPORT.md) |
 
 "Lock only" means the package appears in the runtime `Cargo.lock` but in no runtime-workspace build graph for any target. The patch keeps that lock entry on the corrected source, so audits of the lock see the fixed package.
 
-The host additionally patches `tracing-subscriber` 0.3.19 from its own [`tools/pvf-validation/vendor/`](https://github.com/atmo-network/deos/blob/main/template/tools/pvf-validation/vendor/tracing-subscriber-0.3.19/SECURITY-BACKPORT.md), because only the host graph contains it.
+The host's `polkadot-stable2611` graph selects published `str0m-openssl` 0.7.0, so it patches the shared [`template/vendor/str0m-openssl-0.7.0`](str0m-openssl-0.7.0/SECURITY-BACKPORT.md) copy and retains the DTLS read-count correction. Its former `tracing-subscriber` 0.3.19 backport is not patched or selected on that graph, which resolves registry `tracing-subscriber` 0.3.20; the retired `tools/pvf-validation/vendor/tracing-subscriber-0.3.19` directory is historical 2609 host source preserved at commit `07cc26de` and is not patched or selected by any current workspace.
 
 ## What each correction is for
 
@@ -38,11 +39,11 @@ The host additionally patches `tracing-subscriber` 0.3.19 from its own [`tools/p
   - `lru` 0.7.8: RUSTSEC-2026-0253.
   - `lru` 0.12.3: RUSTSEC-2026-0253 and RUSTSEC-2026-0002.
   - `memmap2`: RUSTSEC-2026-0186.
-  - `str0m-openssl`: corrects the length reported by its DTLS read.
+  - `str0m-openssl` 0.6.0 / 0.7.0: corrects the length reported by its DTLS read.
 
 Several notes describe themselves as local compatibility backport proposals: the official advisory range still marks the version affected. Release-assurance records whether each finding is fixed by source, absent from a role's build graph, or excluded by caller analysis. Its exception ledgers own that decision, not this index.
 
-The `str0m-openssl` note says that there is "no root Cargo patch … or consumer selection". That describes the runtime workspace. The PVF host does patch it.
+The `str0m-openssl` 0.6.0 note says that there is "no root Cargo patch … or consumer selection". That describes the runtime workspace: the PVF host patches the shared 0.7.0 copy, while the 2609 corrected-node build uses 0.6.0.
 
 ## Maintenance rules
 

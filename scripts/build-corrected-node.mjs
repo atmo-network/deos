@@ -18,6 +18,9 @@ const registry = 'registry+https://github.com/rust-lang/crates.io-index';
 const provider = 'str0m-openssl';
 const providerSource = 'f583a3c550be2b12979dff2fc2459b52f861ba0bb2c31b8007721dee7cba7e5d';
 const providerArchive = 'ae33ce33dcd4dd2d9b6c01e7e425b604be9b811f69511b4387e76d5a36fe606b';
+const provider2611Dir = `${provider}-0.7.0`;
+const provider2611Archive = '0c4fd2de0fd9f7a6c05f620bbfe19d6b6551d16520ebf3620e770d5471a9f9a3';
+const provider2611VendorInventory = '20db330bf70d78efc6ca004b0d412b2645c1fb9bb4a58da628c1cf7e70d2ccaa';
 // Exact SDK parent blocks bound both the original selection and the retained edge.
 // These multi-range requirements admit both choices; a package-wide Cargo update
 // cannot select a dependency version for just one parent.
@@ -125,12 +128,12 @@ function inventory(root, prefix = '', rootExclusions = ['.git']) {
 
 // Only the known local package import boundary omits Cargo output. Complete SDK,
 // registry consumer and frozen-tree inventories retain their original semantics.
-function packageSourceInventory(root) {
+export function packageSourceInventory(root) {
   const output = fs.lstatSync(path.join(root, 'target'), { throwIfNoEntry: false });
   assert(!output || (output.isDirectory() && !output.isSymbolicLink()), 'Package Cargo output must be a plain directory');
   return inventory(root, '', ['.git', 'target']);
 }
-function copyPackageSource(source, destination) {
+export function copyPackageSource(source, destination) {
   source = fs.realpathSync(source);
   const before = packageSourceInventory(source);
   assert(!fs.lstatSync(destination, { throwIfNoEntry: false }), 'Existing package destination');
@@ -176,16 +179,25 @@ function assertProviderSource(vendor) {
   assert.equal(digest(path.join(vendor, provider, 'src/lib.rs')), '79a84a365b2bf2cbaa4b5c2650feabb12d5a33efc210b65288d96eb25cf2eff9', 'Changed provider backend dispatch');
 }
 
+function assertSelectedProvider(vendor, selected, version) {
+  const pkgs = selected.filter(pkg => pkg.name === provider);
+  assert.equal(pkgs.length, 1, `Missing or duplicate selected ${provider}`);
+  const ssl = pkgs[0];
+  assert.equal(ssl.version, version, 'Selected provider version drift');
+  assert.equal(ssl.source, null, 'Unpatched registry provider');
+  const directory = version === '0.6.0' ? provider : version === '0.7.0' ? `${provider}-${version}` : null;
+  assert(directory, `Unsupported provider version: ${version}`);
+  assert.equal(ssl.manifest, path.join(vendor, directory, 'Cargo.toml'), 'Selected provider path drift');
+  return ssl;
+}
+
 function assertProviderGraph(work, selected) {
   const one = name => {
     const pkgs = selected.filter(pkg => pkg.name === name);
     assert.equal(pkgs.length, 1, `Missing or duplicate selected ${name}`);
     return pkgs[0];
   };
-  const ssl = one(provider);
-  assert.equal(ssl.version, '0.6.0');
-  assert.equal(ssl.source, null, 'Unpatched registry provider');
-  assert.equal(ssl.manifest, path.join(work, `vendor/${provider}/Cargo.toml`));
+  const ssl = assertSelectedProvider(path.join(work, 'vendor'), selected, '0.6.0');
   assert.deepEqual(ssl.features, ['vendored'], 'Provider must select Ossl, not dimpl');
   const str0m = one('str0m');
   assert.equal(str0m.version, '0.23.1');
@@ -198,13 +210,52 @@ function assertProviderGraph(work, selected) {
   assert(selected.some(pkg => pkg.name === 'sc-network' && pkg.version === '0.60.0' && lite[0].parents.includes(pkg.id)), 'Missing SDK network provider path');
 }
 
+function assertProviderMetadataFeatures(ssl, metadata) {
+  const packages = metadata?.packages?.filter(pkg => pkg.id === ssl.id) ?? [];
+  assert.equal(packages.length, 1, 'Missing or duplicate provider metadata package');
+  const pkg = packages[0];
+  assert.equal(pkg.name, provider);
+  assert.equal(pkg.version, ssl.version, 'Provider metadata version drift');
+  assert.equal(pkg.source, ssl.source, 'Provider metadata source drift');
+  assert.equal(pkg.manifest_path, ssl.manifest, 'Provider metadata manifest drift');
+  const nodes = metadata?.resolve?.nodes?.filter(node => node.id === ssl.id) ?? [];
+  assert.equal(nodes.length, 1, 'Missing or duplicate provider metadata node');
+  const active = [...new Set(nodes[0].features ?? [])].sort();
+  assert.deepEqual(active, ['vendored'], 'Provider metadata must select Ossl vendored, not dimpl');
+  const declared = pkg.features ?? {};
+  const selected = [...new Set(ssl.features ?? [])]
+    .filter(name => name !== 'default' || Object.hasOwn(declared, 'default'))
+    .sort();
+  assert.deepEqual(selected, active, 'Provider active features disagree with Cargo metadata');
+}
+
+function assertProviderGraph2611(vendor, selected, metadata) {
+  const ssl = assertSelectedProvider(vendor, selected, '0.7.0');
+  assertProviderMetadataFeatures(ssl, metadata);
+  const str0m = selected.filter(pkg => pkg.name === 'str0m');
+  assert.equal(str0m.length, 1, 'Missing or duplicate selected str0m');
+  assert.equal(str0m[0].version, '0.25.0', 'Selected str0m version drift');
+  assert.deepEqual(ssl.parents, [str0m[0].id], 'Provider must be selected by str0m');
+}
+
+function restoreProviderLock(text, version, checksum, expected) {
+  const packageHeader = `[[package]]\nname = "${provider}"\n`;
+  assert.equal(text.split(packageHeader).length, 2, 'Missing or duplicate provider lock');
+  const header = packageHeader + `version = "${version}"\n`;
+  assert.equal(text.split(header).length, 2, 'Missing or duplicate provider lock');
+  const suffix = text.split(header)[1];
+  const end = suffix.indexOf('\n[[package]]');
+  const block = end === -1 ? suffix : suffix.slice(0, end);
+  assert(!/^(?:source|checksum) = /m.test(block), 'Provider lock already carries source or checksum');
+  const restored = text.replace(header, header + `source = "${registry}"\nchecksum = "${checksum}"\n`);
+  assert.equal(hash(restored), expected, 'Unrelated provider lock delta');
+  return restored;
+}
+
 function providerLock(work) {
   const file = path.join(work, 'sdk/Cargo.lock');
-  const text = fs.readFileSync(file, 'utf8');
-  const header = `[[package]]\nname = "${provider}"\nversion = "0.6.0"\n`;
-  assert.equal(text.split(header).length, 2, 'Missing or duplicate provider lock');
-  const restored = text.replace(header, header + `source = "${registry}"\nchecksum = "${providerArchive}"\n`);
-  assert.equal(hash(restored), '14c26cf10b721dfe0c4f78add53e3815b38daccdbb76fe425e647336301f8e03', 'Unrelated provider lock delta');
+  restoreProviderLock(fs.readFileSync(file, 'utf8'), '0.6.0', providerArchive,
+    '14c26cf10b721dfe0c4f78add53e3815b38daccdbb76fe425e647336301f8e03');
 }
 
 function closure(metadata) {
@@ -550,6 +601,838 @@ function composedSourceIdentity(sourceWork, metadata, selected) {
 
 const sourceRole = { package: 'polkadot-omni-node', features: ['runtime-benchmarks'], target: 'x86_64-unknown-linux-gnu',
   edges: 'normal,build', toolchain: '1.94.1', profile: 'production: opt3, unwind, fat LTO, codegen-units 1' };
+
+// Isolated candidate identity only. It neither accepts nor changes the stable2609-2 route.
+const candidate2611Source = {
+  tag: 'polkadot-stable2611',
+  tagObject: 'ddf95c4d217c5c8f30d3b09c789cc907bf106461',
+  commit: 'ab6dc25243abd566abec27f3024e80b104759edc',
+  tree: 'd4b8e125611a3290390bb9aeb1284a2c99019701',
+  manifest: '6e06e00d939e4767b6c2c7964512f7b70d41324fb5f80c510a0a81d77019061c',
+  lock: '329abb95d125e91415376bd1f460c94c8c1a636a13a2d8ff934697da588b6a78',
+  nodeVersion: '1.26.0',
+};
+const candidate2611NodeVersionSource = 'polkadot/node/primitives/src/lib.rs';
+
+// Explicit candidate graph lock variants. The default candidate graph CLI
+// accepts only the provider-only lock; the reviewed Wasmtime family update is
+// selected only by the explicit --candidate-wasmtime-36-0-24 opt-in.
+const candidate2611ProviderOnlyLock = '4f981fde2ef304475c783ad2ec9cdb81d0be36b6d3472a397caa126d842f644f';
+const candidate2611WasmtimeFamilyLock = 'fe9f07d66fb3b26480e390840c02ccb22f316a2720f0df2e846ba329e59e8bf9';
+const candidate2611TemplateLock = fileURLToPath(new URL('../template/Cargo.lock', import.meta.url));
+const candidate2611SharedVendor = fileURLToPath(new URL(`../template/vendor/${provider2611Dir}`, import.meta.url));
+// Independent digest of the changed family tuples (name, old/new version and
+// checksum) derived from the explicit baseline and tracked template lock blocks.
+const candidate2611WasmtimeFamilyTupleDigest = '484b2a0741bb53268b22d9762d4338ae1c39f0ed8106198822fae7b666e86820';
+const candidate2611FamilyPins = { text: candidate2611WasmtimeFamilyLock, baseline: candidate2611ProviderOnlyLock,
+  tuples: candidate2611WasmtimeFamilyTupleDigest, source: null };
+const candidate2611MaterializationPins = { providerOnlyLock: candidate2611ProviderOnlyLock,
+  family: candidate2611FamilyPins };
+// The shared-vendor patch is bound to the exact materialized Wasmtime-family
+// sdk root only; all digests are internal constants, never caller inputs.
+const candidate2611SharedVendorPatchFile = fileURLToPath(new URL('./inputs/omni-2611-shared-vendor.patch', import.meta.url));
+const candidate2611SharedVendorPatchDigest = 'f8f3dadbc9b79278779a81ea3724b7a4561f648f7296c10af3608a58a1a48f0f';
+const candidate2611SharedVendorPatchSpec = Object.freeze({
+  patchFile: candidate2611SharedVendorPatchFile,
+  patchSha256: candidate2611SharedVendorPatchDigest,
+  pre: Object.freeze({
+    manifest: '63f54e7606382b83f2cf16d23087f20aff7883ca6656fe2efd1d50f58cfa7f2c',
+    lock: 'fe9f07d66fb3b26480e390840c02ccb22f316a2720f0df2e846ba329e59e8bf9',
+  }),
+  post: Object.freeze({
+    manifest: '6c141c6f6f81166211f0a12f34a0053c5542d1d50f66f3adc1b2003f3c8fdbaa',
+    lock: 'df27e9e853d9d992cb8b6499bcd3013b442cc53fe70696fccc9a13bb0e8d2880',
+  }),
+});
+// Seven shared package roots referenced by the candidate Wasmtime-family
+// shared-vendor patch. The combined digest is SHA-256 over sorted
+// [packageRoot, packageSourceInventory(root)] pairs; package-root Cargo output
+// and VCS metadata are excluded only at the package root.
+const candidate2611VendorSource = fileURLToPath(new URL('../template/vendor', import.meta.url));
+const candidate2611SharedVendorPackageRoots = Object.freeze([
+  'crypto-bigint',
+  'hickory-proto',
+  'lru-0.12.3',
+  'lru-0.7.8',
+  'memmap2-0.5.10',
+  provider2611Dir,
+  'webpki-roots',
+]);
+const candidate2611SharedVendorInventoryDigest = 'ce35ffc965139359e23e89de1331b44316a8162350d2298ba2f1f024485dc0dc';
+const candidate2611SharedVendorSelection = Object.freeze({
+  source: candidate2611VendorSource,
+  roots: candidate2611SharedVendorPackageRoots,
+  digest: candidate2611SharedVendorInventoryDigest,
+});
+// Active Linux host-target Omni tree identities and feature sets measured by
+// the locked runtime-benchmarks graph capture. Both lru versions are local;
+// hickory-proto and memmap2 keep same-name registry variants in the tree,
+// while other registry versions remain metadata-only workspace resolution.
+const candidate2611ActiveLocalProviders = [
+  ['crypto-bigint', '0.5.5', 'crypto-bigint', ['generic-array', 'rand_core', 'zeroize']],
+  ['hickory-proto', '0.24.4', 'hickory-proto', ['mdns', 'socket2', 'tokio', 'tokio-runtime']],
+  ['lru', '0.7.8', 'lru-0.7.8', ['default', 'hashbrown']],
+  ['lru', '0.12.3', 'lru-0.12.3', ['default', 'hashbrown']],
+  ['memmap2', '0.5.10', 'memmap2-0.5.10', []],
+  [provider, '0.7.0', provider2611Dir, ['vendored']],
+  ['webpki-roots', '0.25.4', 'webpki-roots', []],
+];
+const candidate2611ActiveRegistryProviders = [
+  ['hickory-proto', '0.26.4', ['access-control', 'std']],
+  ['memmap2', '0.9.3', []],
+];
+const candidate2611MetadataOnlyProviders = [
+  ['hickory-proto', '0.25.2', ['futures-io', 'std', 'tokio']],
+  ['lru', '0.16.3', ['default', 'hashbrown']],
+  ['webpki-roots', '0.26.3', []],
+];
+const candidate2611WasmtimeFamily = [
+  ['cranelift-assembler-x64', '0.123.19', '0.123.24'],
+  ['cranelift-assembler-x64-meta', '0.123.19', '0.123.24'],
+  ['cranelift-bforest', '0.123.19', '0.123.24'],
+  ['cranelift-bitset', '0.123.19', '0.123.24'],
+  ['cranelift-codegen', '0.123.19', '0.123.24'],
+  ['cranelift-codegen-meta', '0.123.19', '0.123.24'],
+  ['cranelift-codegen-shared', '0.123.19', '0.123.24'],
+  ['cranelift-control', '0.123.19', '0.123.24'],
+  ['cranelift-entity', '0.123.19', '0.123.24'],
+  ['cranelift-frontend', '0.123.19', '0.123.24'],
+  ['cranelift-isle', '0.123.19', '0.123.24'],
+  ['cranelift-native', '0.123.19', '0.123.24'],
+  ['cranelift-srcgen', '0.123.19', '0.123.24'],
+  ['pulley-interpreter', '36.0.19', '36.0.24'],
+  ['pulley-macros', '36.0.19', '36.0.24'],
+  ['wasmtime', '36.0.19', '36.0.24'],
+  ['wasmtime-environ', '36.0.19', '36.0.24'],
+  ['wasmtime-internal-asm-macros', '36.0.19', '36.0.24'],
+  ['wasmtime-internal-cache', '36.0.19', '36.0.24'],
+  ['wasmtime-internal-cranelift', '36.0.19', '36.0.24'],
+  ['wasmtime-internal-fiber', '36.0.19', '36.0.24'],
+  ['wasmtime-internal-jit-debug', '36.0.19', '36.0.24'],
+  ['wasmtime-internal-jit-icache-coherence', '36.0.19', '36.0.24'],
+  ['wasmtime-internal-math', '36.0.19', '36.0.24'],
+  ['wasmtime-internal-slab', '36.0.19', '36.0.24'],
+  ['wasmtime-internal-unwinder', '36.0.19', '36.0.24'],
+  ['wasmtime-internal-versioned-export-macros', '36.0.19', '36.0.24'],
+  ['wasmtime-internal-winch', '36.0.19', '36.0.24'],
+  ['winch-codegen', '36.0.19', '36.0.24'],
+];
+
+function candidate2611WasmtimeFamilyTargetChecksums(sourceText) {
+  const blocks = sourceText.split('[[package]]');
+  const field = (block, name) => new RegExp(`^${name} = "([^"]+)"`, 'm').exec(block)?.[1];
+  const familyPattern = /^(?:wasmtime(?:-|$)|cranelift-|pulley-|winch-)/;
+  const familyBlocks = blocks.filter(block => {
+    const name = field(block, 'name');
+    return name && familyPattern.test(name);
+  });
+  const expectedNames = candidate2611WasmtimeFamily.map(([name]) => name).sort();
+  const targets = new Map();
+  for (const [name, , newVersion] of candidate2611WasmtimeFamily) {
+    const matches = familyBlocks.filter(block => field(block, 'name') === name && field(block, 'version') === newVersion);
+    assert.equal(matches.length, 1, `Missing or duplicate candidate family source: ${name}@${newVersion}`);
+    assert.equal(field(matches[0], 'source'), registry,
+      `Changed candidate family source registry: ${name}@${newVersion}`);
+    const checksums = [...matches[0].matchAll(/^checksum = "([^"]+)"$/gm)].map(match => match[1]);
+    assert.equal(checksums.length, 1, `Missing or duplicate candidate family source checksum: ${name}@${newVersion}`);
+    targets.set(name, checksums[0]);
+  }
+  assert.equal(familyBlocks.length, expectedNames.length, 'Unexpected candidate Wasmtime family source membership');
+  assert.deepEqual(familyBlocks.map(block => field(block, 'name')).sort(), expectedNames,
+    'Unexpected candidate Wasmtime family source membership');
+  return targets;
+}
+
+function candidate2611DeriveWasmtimeFamilyLock(baseline, sourceText,
+  expectedTuples = candidate2611WasmtimeFamilyTupleDigest,
+  expectedFamily = candidate2611WasmtimeFamilyLock) {
+  const targets = candidate2611WasmtimeFamilyTargetChecksums(sourceText);
+  const familyPattern = /^(?:wasmtime(?:-|$)|cranelift-|pulley-|winch-)/;
+  const field = (block, name) => new RegExp(`^${name} = "([^"]+)"`, 'm').exec(block)?.[1];
+  const rawBlocks = baseline.split('[[package]]');
+  const family = rawBlocks.map((block, index) => ({ block, index })).filter(({ block }) => {
+    const name = field(block, 'name');
+    return name && familyPattern.test(name);
+  });
+  const expectedNames = candidate2611WasmtimeFamily.map(([name]) => name).sort();
+  assert.equal(family.length, expectedNames.length, 'Unexpected candidate Wasmtime family membership');
+  assert.deepEqual(family.map(({ block }) => field(block, 'name')).sort(), expectedNames,
+    'Unexpected candidate Wasmtime family membership');
+  const derived = [...rawBlocks];
+  const tuples = [];
+  for (const [name, oldVersion, newVersion] of candidate2611WasmtimeFamily) {
+    const matches = family.filter(({ block }) => field(block, 'name') === name);
+    assert.equal(matches.length, 1, `Missing or duplicate candidate family package: ${name}`);
+    const { block, index } = matches[0];
+    assert.equal(field(block, 'source'), registry, `Changed candidate family source: ${name}`);
+    const versions = [...block.matchAll(/^version = "([^"]+)"$/gm)].map(match => match[1]);
+    const checksums = [...block.matchAll(/^checksum = "([^"]+)"$/gm)].map(match => match[1]);
+    assert.equal(versions.length, 1, `Missing or duplicate candidate family version: ${name}`);
+    assert.equal(checksums.length, 1, `Missing or duplicate candidate family checksum: ${name}`);
+    assert.equal(versions[0], oldVersion, `Missing or duplicate candidate family version: ${name}`);
+    const checksum = targets.get(name);
+    tuples.push([name, oldVersion, checksums[0], newVersion, checksum]);
+    derived[index] = block
+      .replace(/^version = "[^"]+"$/m, `version = "${newVersion}"`)
+      .replace(/^checksum = "[^"]+"$/m, `checksum = "${checksum}"`);
+  }
+  assert.equal(hash(JSON.stringify(tuples)), expectedTuples, 'Unexpected candidate Wasmtime family tuples');
+  const lock = derived.join('[[package]]');
+  assert.equal(hash(lock), expectedFamily, 'Unexpected candidate Wasmtime family lock delta');
+  return lock;
+}
+
+// Internal JS reuse only: narrow pure projection for a candidate-only Builder
+// leaf. The reviewed tuple identity stays fixed and the caller must bind its
+// own expected output digest; no CLI surface or caller-supplied pins exist.
+export function projectWasmtimeFamilyLock(baseline, sourceText, expectedOutputSha256) {
+  assert.equal(typeof baseline, 'string', 'Wasmtime projection baseline must be a string');
+  assert.equal(typeof sourceText, 'string', 'Wasmtime projection source must be a string');
+  assert.equal(typeof expectedOutputSha256, 'string',
+    'Wasmtime projection requires a caller expected output SHA-256');
+  assert.match(expectedOutputSha256, /^[0-9a-f]{64}$/,
+    'Wasmtime projection expected output must be a SHA-256 digest');
+  return candidate2611DeriveWasmtimeFamilyLock(baseline, sourceText,
+    candidate2611WasmtimeFamilyTupleDigest, expectedOutputSha256);
+}
+
+function candidate2611ProviderFamilyLockCheck(text, baseline, sourceText,
+  expectedFamily = candidate2611WasmtimeFamilyLock, expectedBaseline = candidate2611ProviderOnlyLock,
+  expectedTuples = candidate2611WasmtimeFamilyTupleDigest) {
+  assert.equal(hash(text), expectedFamily, 'Unexpected candidate Wasmtime family lock delta');
+  assert.equal(hash(baseline), expectedBaseline, 'Unrelated candidate provider-only lock delta');
+  const derived = candidate2611DeriveWasmtimeFamilyLock(baseline, sourceText, expectedTuples, expectedFamily);
+  assert.equal(text, derived, 'Unexpected candidate Wasmtime family lock delta');
+  return baseline;
+}
+
+function candidate2611ProviderOnlyLockBaseline(text, expected = candidate2611ProviderOnlyLock) {
+  const packageHeader = `[[package]]\nname = "${provider}"\n`;
+  assert.equal(text.split(packageHeader).length, 2, 'Missing or duplicate provider lock');
+  const header = packageHeader + 'version = "0.7.0"\n';
+  const pair = `${header}source = "${registry}"\nchecksum = "${provider2611Archive}"\n`;
+  assert.equal(text.split(pair).length, 2, 'Missing or duplicate 0.7.0 provider lock source/checksum');
+  const baseline = text.replace(pair, header);
+  assert.equal(hash(baseline), expected, 'Unexpected candidate provider-only lock delta');
+  return baseline;
+}
+
+function candidate2611RestoreStagedLock(stagedLock, pristineLock, expectedPristine, wasmtimeFamily = false,
+  family = candidate2611FamilyPins) {
+  assert.equal(typeof wasmtimeFamily, 'boolean', 'Candidate Wasmtime family opt-in must be boolean');
+  if (wasmtimeFamily) {
+    const baseline = candidate2611ProviderOnlyLockBaseline(pristineLock, family.baseline);
+    const restored = candidate2611ProviderFamilyLockCheck(stagedLock, baseline,
+      family.source ?? candidate2611TemplateLockState().text,
+      family.text, family.baseline, family.tuples);
+    assert.equal(restoreProviderLock(restored, '0.7.0', provider2611Archive, expectedPristine), pristineLock,
+      'Candidate graph lock differs beyond exact provider restoration');
+    return;
+  }
+  assert.equal(restoreProviderLock(stagedLock, '0.7.0', provider2611Archive, expectedPristine), pristineLock,
+    'Candidate graph lock differs beyond exact provider restoration');
+}
+
+function candidate2611SourceIdentity(root, expected = candidate2611Source) {
+  assert.equal(fs.realpathSync(root), root, 'Candidate source must be canonical');
+  const git = (args, failure = `Candidate source git failed: ${args.join(' ')}`) => {
+    const result = spawnSync('git', ['-c', 'protocol.allow=never', '--no-optional-locks', '-C', root, ...args], {
+      encoding: 'utf8', env: { ...process.env, GIT_ALLOW_PROTOCOL: '', GIT_TERMINAL_PROMPT: '0' } });
+    assert.equal(result.status, 0, `${failure}: ${result.error ?? result.stderr}`);
+    return result.stdout;
+  };
+  const commit = git(['rev-parse', 'HEAD']).trim();
+  assert.equal(commit, expected.commit, 'Candidate SDK commit drift');
+  const tree = git(['rev-parse', 'HEAD^{tree}']).trim();
+  assert.equal(tree, expected.tree, 'Candidate SDK tree drift');
+  const tagRef = `refs/tags/${expected.tag}`;
+  const tagObject = git(['rev-parse', '--verify', tagRef], 'Candidate SDK tag drift').trim();
+  const tagType = git(['cat-file', '-t', tagRef], 'Candidate SDK tag drift').trim();
+  assert.equal(tagType, 'tag', 'Candidate SDK tag type drift');
+  assert.equal(tagObject, expected.tagObject, 'Candidate SDK tag object drift');
+  const tagCommit = git(['rev-parse', '--verify', `${tagRef}^{commit}`], 'Candidate SDK tag drift').trim();
+  assert.equal(tagCommit, expected.commit, 'Candidate SDK tag commit drift');
+  const manifest = digest(path.join(root, 'Cargo.toml'));
+  assert.equal(manifest, expected.manifest, 'Candidate SDK manifest drift');
+  const lock = digest(path.join(root, 'Cargo.lock'));
+  assert.equal(lock, expected.lock, 'Candidate SDK lock drift');
+  const nodeVersion = /^pub const NODE_VERSION: &'static str = "([^"]+)";$/m
+    .exec(fs.readFileSync(path.join(root, candidate2611NodeVersionSource), 'utf8'))?.[1];
+  assert.equal(nodeVersion, expected.nodeVersion, 'Candidate SDK node version drift');
+  assert.equal(git(['status', '--porcelain=v1', '--ignored', '--untracked-files=all']).trim(), '', 'Candidate SDK worktree drift');
+  return { tag: expected.tag, tagObject, commit, tree, manifest, lock, nodeVersion };
+}
+
+function candidate2611SourceCheck(root, expected = candidate2611Source) {
+  return candidate2611SourceIdentity(root, expected);
+}
+
+function candidate2611PatchedManifest(pristine) {
+  assert(!/^str0m-openssl\s*=/m.test(pristine), 'Pristine candidate manifest already patches provider');
+  const patchLine = `${provider} = { path = "../vendor/${provider2611Dir}" }\n`;
+  const tables = pristine.match(/^\[patch\.crates-io\]$/gm) || [];
+  assert(tables.length <= 1, 'Duplicate patch table in pristine candidate manifest');
+  if (tables.length === 0) return `${pristine}\n[patch.crates-io]\n${patchLine}`;
+  assert.equal(pristine.split('[patch.crates-io]\n').length, 2, 'Candidate manifest patch table must end with newline');
+  return pristine.replace('[patch.crates-io]\n', `[patch.crates-io]\n${patchLine}`);
+}
+
+function candidate2611CanonicalDirectory(dir, label) {
+  assert(typeof dir === 'string' && path.isAbsolute(dir), `${label} must be an absolute path`);
+  const stat = fs.lstatSync(dir, { throwIfNoEntry: false });
+  assert(stat?.isDirectory() && !stat.isSymbolicLink(), `${label} must be a plain directory`);
+  assert.equal(fs.realpathSync(dir), dir, `${label} must be canonical`);
+  return stat;
+}
+
+function candidate2611StagedGraphInputs(graphRoot, pristine, expected = candidate2611Source, wasmtimeFamily = false,
+  family = candidate2611FamilyPins) {
+  assert.equal(typeof wasmtimeFamily, 'boolean', 'Candidate Wasmtime family opt-in must be boolean');
+  const identity = candidate2611SourceIdentity(pristine, expected);
+  candidate2611CanonicalDirectory(graphRoot, 'Candidate graph root');
+  const sdk = path.join(graphRoot, 'sdk');
+  const vendor = path.join(graphRoot, 'vendor');
+  const providerDir = path.join(vendor, provider2611Dir);
+  const sdkStat = candidate2611CanonicalDirectory(sdk, 'Staged candidate sdk');
+  const providerStat = candidate2611CanonicalDirectory(providerDir, 'Staged candidate provider vendor');
+  assert.notEqual(sdk, providerDir, 'Staged sdk and provider vendor must be distinct');
+  assert(!sdk.startsWith(providerDir + path.sep) && !providerDir.startsWith(sdk + path.sep),
+    'Staged sdk and provider vendor must be non-nested');
+  assert(!(sdkStat.dev === providerStat.dev && sdkStat.ino === providerStat.ino),
+    'Staged sdk and provider vendor must be distinct directories');
+  for (const [dir, label] of [[sdk, 'Staged candidate sdk'], [providerDir, 'Staged candidate provider vendor']]) {
+    assert(!(dir === pristine || dir.startsWith(pristine + path.sep) || pristine.startsWith(dir + path.sep)),
+      `${label} must be distinct from pristine candidate source`);
+  }
+  const sharedVendor = candidate2611SharedVendor;
+  candidate2611CanonicalDirectory(sharedVendor, 'Shared 2611 provider vendor');
+  assert.notEqual(providerDir, sharedVendor, 'Staged provider vendor must be distinct from shared vendor source');
+  assert(!fs.lstatSync(path.join(sdk, '.git'), { throwIfNoEntry: false }), 'Staged candidate sdk must not contain .git');
+  const readRegular = (file, label) => {
+    const stat = fs.lstatSync(file, { throwIfNoEntry: false });
+    assert(stat?.isFile() && !stat.isSymbolicLink(), `${label} must be a regular file`);
+    assert.equal(fs.realpathSync(file), file, `${label} must be canonical`);
+    return fs.readFileSync(file, 'utf8');
+  };
+  const pristineManifest = fs.readFileSync(path.join(pristine, 'Cargo.toml'), 'utf8');
+  const stagedManifest = readRegular(path.join(sdk, 'Cargo.toml'), 'Staged candidate manifest');
+  assert.equal(stagedManifest, candidate2611PatchedManifest(pristineManifest),
+    'Candidate graph manifest differs beyond intended provider patch');
+  const pristineLock = fs.readFileSync(path.join(pristine, 'Cargo.lock'), 'utf8');
+  const stagedLock = readRegular(path.join(sdk, 'Cargo.lock'), 'Staged candidate lock');
+  candidate2611RestoreStagedLock(stagedLock, pristineLock, expected.lock, wasmtimeFamily, family);
+  const sharedInventory = inventory(sharedVendor);
+  assert.equal(hash(JSON.stringify(sharedInventory)), provider2611VendorInventory, 'Changed shared 2611 provider vendor');
+  const graphInventory = inventory(graphRoot);
+  const subInventory = (entries, dir) => {
+    const prefix = dir + path.sep;
+    return entries.filter(([name]) => name.startsWith(prefix))
+      .map(([name, ...entry]) => [name.slice(prefix.length), ...entry]);
+  };
+  const stagedProviderInventory = subInventory(graphInventory, path.join('vendor', provider2611Dir));
+  assert.deepEqual(stagedProviderInventory, sharedInventory, 'Candidate provider vendor differs from shared vendor');
+  const pristineInventory = inventory(pristine);
+  const stagedSdkInventory = subInventory(graphInventory, 'sdk');
+  const withoutRootManifestAndLock = ([name]) => name !== 'Cargo.toml' && name !== 'Cargo.lock';
+  assert.deepEqual(stagedSdkInventory.filter(withoutRootManifestAndLock),
+    pristineInventory.filter(withoutRootManifestAndLock),
+    'Staged candidate sdk differs from pristine source beyond root Cargo.toml/Cargo.lock');
+  return { identity, pristine, graphRoot, sdk, vendor, providerDir, sharedVendor,
+    snapshots: { pristine: pristineInventory, graph: graphInventory, shared: sharedInventory } };
+}
+
+function candidate2611TemplateLockState() {
+  const stat = fs.lstatSync(candidate2611TemplateLock, { throwIfNoEntry: false });
+  assert(stat?.isFile() && !stat.isSymbolicLink(), 'Tracked template lock must be a regular file');
+  assert.equal(fs.realpathSync(candidate2611TemplateLock), candidate2611TemplateLock,
+    'Tracked template lock must be canonical');
+  const bytes = fs.readFileSync(candidate2611TemplateLock);
+  return { text: bytes.toString('utf8'), sha256: hash(bytes) };
+}
+
+function candidate2611SharedVendorStagedGraphInputs(graphRoot, pristine, expected = candidate2611Source,
+  wasmtimeFamily = true, pins = candidate2611MaterializationPins,
+  selection = candidate2611SharedVendorSelection, patchSpec = candidate2611SharedVendorPatchSpec) {
+  assert.equal(typeof wasmtimeFamily, 'boolean', 'Candidate Wasmtime family opt-in must be boolean');
+  assert.equal(wasmtimeFamily, true,
+    'Candidate shared-vendor graph requires --candidate-wasmtime-36-0-24');
+  candidate2611CanonicalDirectory(pristine, 'Pristine candidate source');
+  const identity = candidate2611SourceIdentity(pristine, expected);
+  candidate2611CanonicalDirectory(graphRoot, 'Candidate graph root');
+  const sdk = path.join(graphRoot, 'sdk');
+  const vendor = path.join(graphRoot, 'vendor');
+  candidate2611CanonicalDirectory(sdk, 'Staged candidate sdk');
+  candidate2611CanonicalDirectory(vendor, 'Staged candidate graph vendor');
+  const sharedEntries = candidate2611SharedVendorInventories(selection);
+  const selectionSource = selection.source;
+  const roots = sharedEntries.map(([name]) => name);
+  for (const [input, label] of [
+    [pristine, 'pristine candidate source'],
+    [selectionSource, 'shared 2611 vendor source'],
+    ...roots.map(name => [path.join(selectionSource, name), `shared 2611 vendor root ${name}`]),
+  ]) {
+    assert(graphRoot !== input && !graphRoot.startsWith(input + path.sep) &&
+      !input.startsWith(graphRoot + path.sep),
+      `Candidate graph root must not nest with ${label}`);
+  }
+  assert(!fs.lstatSync(path.join(graphRoot, '.git'), { throwIfNoEntry: false }),
+    'Candidate graph root must not contain .git');
+  assert(!fs.lstatSync(path.join(sdk, '.git'), { throwIfNoEntry: false }),
+    'Staged candidate sdk must not contain .git');
+  assert(typeof pins?.providerOnlyLock === 'string', 'Candidate provider-only lock pin required');
+  const family = pins?.family;
+  assert(family && typeof family === 'object', 'Candidate Wasmtime family pins required');
+  const pristineManifest = fs.readFileSync(path.join(pristine, 'Cargo.toml'), 'utf8');
+  const pristineLock = fs.readFileSync(path.join(pristine, 'Cargo.lock'), 'utf8');
+  assert.equal(hash(candidate2611PatchedManifest(pristineManifest)), patchSpec.pre.manifest,
+    'Candidate shared vendor manifest precondition drift');
+  const templateLock = family.source === null || family.source === undefined
+    ? candidate2611TemplateLockState() : null;
+  const baseline = candidate2611ProviderOnlyLockBaseline(pristineLock, family.baseline);
+  const familyLock = candidate2611DeriveWasmtimeFamilyLock(baseline,
+    family.source ?? templateLock.text, family.tuples, family.text);
+  assert.equal(hash(familyLock), patchSpec.pre.lock,
+    'Candidate shared vendor lock precondition drift');
+  candidate2611RestoreStagedLock(familyLock, pristineLock, expected.lock, true, family);
+  const pristineInventory = inventory(pristine);
+  candidate2611AssertSharedVendorGraphState(graphRoot, pristineInventory, sharedEntries,
+    patchSpec, 'Candidate shared vendor');
+  return { identity, pristine, graphRoot, sdk, vendor, sharedVendor: selectionSource,
+    selection, sharedEntries, snapshots: {
+      pristine: pristineInventory, graph: inventory(graphRoot), shared: sharedEntries,
+    } };
+}
+
+function candidate2611ExclusiveGraphDestination(destination, inputs) {
+  assert(typeof destination === 'string' && path.isAbsolute(destination) && path.normalize(destination) === destination,
+    'Candidate graph destination must be a normalized absolute path');
+  ownedDirectory(path.dirname(destination));
+  assert(!fs.lstatSync(destination, { throwIfNoEntry: false }), 'Refusing existing candidate graph destination');
+  for (const input of inputs) {
+    assert(destination !== input && !destination.startsWith(input + path.sep) && !input.startsWith(destination + path.sep),
+      'Candidate graph destination must not nest with inputs');
+  }
+  fs.mkdirSync(destination, { mode: 0o700 });
+  assert.equal(fs.realpathSync(destination), destination, 'Candidate graph destination must be canonical');
+  ownedDirectory(destination);
+}
+
+function candidate2611MaterializeGraph(pristine, destination, expected = candidate2611Source,
+  wasmtimeFamily = false, pins = candidate2611MaterializationPins) {
+  assert.equal(typeof wasmtimeFamily, 'boolean', 'Candidate Wasmtime family opt-in must be boolean');
+  candidate2611CanonicalDirectory(pristine, 'Pristine candidate source');
+  const identity = candidate2611SourceIdentity(pristine, expected);
+  candidate2611CanonicalDirectory(candidate2611SharedVendor, 'Shared 2611 provider vendor');
+  const templateLock = candidate2611TemplateLockState();
+  assert(typeof pins?.providerOnlyLock === 'string', 'Candidate provider-only lock pin required');
+  const family = wasmtimeFamily ? pins?.family : (pins?.family ?? candidate2611FamilyPins);
+  assert(!wasmtimeFamily || (family && typeof family === 'object'), 'Candidate Wasmtime family pins required');
+  const pristineBefore = inventory(pristine);
+  const sharedBefore = inventory(candidate2611SharedVendor);
+  candidate2611ExclusiveGraphDestination(destination, [pristine, candidate2611SharedVendor, candidate2611TemplateLock]);
+  const sdk = path.join(destination, 'sdk');
+  const vendor = path.join(destination, 'vendor');
+  const providerDir = path.join(vendor, provider2611Dir);
+  copyPackageSource(pristine, sdk);
+  fs.mkdirSync(vendor);
+  copyPackageSource(candidate2611SharedVendor, providerDir);
+  const pristineManifest = fs.readFileSync(path.join(pristine, 'Cargo.toml'), 'utf8');
+  const pristineLock = fs.readFileSync(path.join(pristine, 'Cargo.lock'), 'utf8');
+  const manifest = candidate2611PatchedManifest(pristineManifest);
+  const baseline = candidate2611ProviderOnlyLockBaseline(pristineLock,
+    wasmtimeFamily ? family.baseline : pins.providerOnlyLock);
+  const lock = wasmtimeFamily
+    ? candidate2611DeriveWasmtimeFamilyLock(baseline, family.source ?? templateLock.text, family.tuples, family.text)
+    : baseline;
+  fs.writeFileSync(path.join(sdk, 'Cargo.toml'), manifest);
+  fs.writeFileSync(path.join(sdk, 'Cargo.lock'), lock);
+  const staged = candidate2611StagedGraphInputs(destination, pristine, expected, wasmtimeFamily, family);
+  assert.deepEqual(staged.snapshots.graph, inventory(destination), 'Materialized candidate graph drifted during validation');
+  assert.deepEqual(candidate2611SourceIdentity(pristine, expected), identity,
+    'Pristine candidate identity changed during materialization');
+  assert.deepEqual(inventory(pristine), pristineBefore, 'Pristine candidate source changed during materialization');
+  assert.deepEqual(inventory(candidate2611SharedVendor), sharedBefore,
+    'Shared 2611 provider vendor changed during materialization');
+  assert.equal(digest(candidate2611TemplateLock), templateLock.sha256,
+    'Tracked template lock changed during materialization');
+  return { ...staged, wasmtimeFamily };
+}
+
+function applySharedVendorPatchInRoot(root, spec) {
+  const patchStat = fs.lstatSync(spec.patchFile, { throwIfNoEntry: false });
+  assert(patchStat?.isFile() && !patchStat.isSymbolicLink(), 'Candidate shared vendor patch must be a regular file');
+  assert.equal(fs.realpathSync(spec.patchFile), spec.patchFile, 'Candidate shared vendor patch must be canonical');
+  assert.equal(hash(fs.readFileSync(spec.patchFile)), spec.patchSha256, 'Changed candidate 2611 shared vendor patch');
+  ownedDirectory(root);
+  assert(!fs.lstatSync(path.join(root, '.git'), { throwIfNoEntry: false }),
+    'Disposable candidate graph root must not contain .git');
+  const sdk = path.join(root, 'sdk');
+  candidate2611CanonicalDirectory(sdk, 'Disposable candidate sdk root');
+  assert(!fs.lstatSync(path.join(sdk, '.git'), { throwIfNoEntry: false }),
+    'Disposable candidate sdk root must not contain .git');
+  const manifestFile = path.join(sdk, 'Cargo.toml');
+  const lockFile = path.join(sdk, 'Cargo.lock');
+  const readRegular = (file, label) => {
+    const stat = fs.lstatSync(file, { throwIfNoEntry: false });
+    assert(stat?.isFile() && !stat.isSymbolicLink(), `${label} must be a regular file`);
+    assert.equal(fs.realpathSync(file), file, `${label} must be canonical`);
+    return fs.readFileSync(file);
+  };
+  const manifestBytes = readRegular(manifestFile, 'Disposable candidate manifest');
+  const lockBytes = readRegular(lockFile, 'Disposable candidate lock');
+  assert.equal(hash(manifestBytes), spec.pre.manifest, 'Candidate shared vendor manifest precondition drift');
+  assert.equal(hash(lockBytes), spec.pre.lock, 'Candidate shared vendor lock precondition drift');
+  const patchEnv = { ...process.env, GIT_ALLOW_PROTOCOL: '', GIT_TERMINAL_PROMPT: '0',
+    GIT_CEILING_DIRECTORIES: path.dirname(root) };
+  for (const name of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_COMMON_DIR', 'GIT_OBJECT_DIRECTORY',
+    'GIT_ALTERNATE_OBJECT_DIRECTORIES']) delete patchEnv[name];
+  const gitApply = (args, failure) => {
+    const result = spawnSync('git', ['-c', 'protocol.allow=never', '--no-optional-locks', 'apply', ...args], {
+      cwd: root, encoding: 'utf8', env: patchEnv, maxBuffer: 8 * 1024 * 1024 });
+    assert.equal(result.error, undefined, `${failure}: ${result.error?.message ?? result.error}`);
+    assert.equal(result.status, 0, `${failure}: ${result.stderr || result.signal || 'git failed'}`);
+  };
+  gitApply(['--check', '--unidiff-zero', '--whitespace=error', spec.patchFile],
+    'Candidate shared vendor patch check failed');
+  try {
+    gitApply(['--unidiff-zero', '--whitespace=error', spec.patchFile],
+      'Candidate shared vendor patch apply failed');
+    assert.equal(hash(fs.readFileSync(manifestFile)), spec.post.manifest,
+      'Candidate shared vendor manifest postcondition drift');
+    assert.equal(hash(fs.readFileSync(lockFile)), spec.post.lock,
+      'Candidate shared vendor lock postcondition drift');
+  } catch (error) {
+    fs.writeFileSync(manifestFile, manifestBytes);
+    fs.writeFileSync(lockFile, lockBytes);
+    throw error;
+  }
+  assert(!fs.lstatSync(path.join(root, '.git'), { throwIfNoEntry: false }),
+    'Shared vendor patch created graph .git');
+  assert(!fs.lstatSync(path.join(sdk, '.git'), { throwIfNoEntry: false }),
+    'Shared vendor patch created sdk .git');
+  return { root, sdk, patchFile: spec.patchFile, patchSha256: spec.patchSha256,
+    manifest: spec.post.manifest, lock: spec.post.lock };
+}
+
+function candidate2611ApplySharedVendorPatch(root, spec = candidate2611SharedVendorPatchSpec) {
+  if (spec === candidate2611SharedVendorPatchSpec) {
+    assert.equal(candidate2611SharedVendorPatchSpec.pre.lock, candidate2611WasmtimeFamilyLock,
+      'Shared vendor patch preimage must match the materialized family lock');
+  }
+  return applySharedVendorPatchInRoot(root, spec);
+}
+
+function candidate2611SharedVendorInventories(selection = candidate2611SharedVendorSelection) {
+  assert(selection && typeof selection === 'object', 'Shared 2611 vendor selection required');
+  candidate2611CanonicalDirectory(selection.source, 'Shared 2611 vendor source');
+  const roots = selection.roots;
+  assert(Array.isArray(roots) && roots.length === 7,
+    'Shared 2611 vendor selection requires exactly seven package roots');
+  for (const name of roots) {
+    assert(typeof name === 'string' && name.length > 0 && path.basename(name) === name &&
+      name !== '.' && name !== '..', 'Shared 2611 vendor root must be one package directory name');
+  }
+  assert.deepEqual([...roots].sort(), roots, 'Shared 2611 vendor roots must be sorted');
+  assert.equal(new Set(roots).size, 7, 'Shared 2611 vendor roots must be unique');
+  const entries = roots.map(name => {
+    const root = path.join(selection.source, name);
+    candidate2611CanonicalDirectory(root, `Shared 2611 package root ${name}`);
+    return [name, packageSourceInventory(root)];
+  });
+  assert.equal(hash(JSON.stringify(entries)), selection.digest,
+    'Shared 2611 vendor selection digest drift');
+  return entries;
+}
+
+function candidate2611SharedVendorSorted(entries) {
+  return [...entries].sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0);
+}
+
+function candidate2611AssertSharedVendorGraphState(root, pristineInventory, sharedEntries, patchSpec,
+  label = 'Candidate shared vendor') {
+  assert(Array.isArray(sharedEntries) && sharedEntries.length === 7,
+    'Shared 2611 vendor graph requires exactly seven package roots');
+  const sdk = path.join(root, 'sdk');
+  const vendor = path.join(root, 'vendor');
+  candidate2611CanonicalDirectory(root, `${label} graph root`);
+  candidate2611CanonicalDirectory(sdk, `${label} sdk`);
+  candidate2611CanonicalDirectory(vendor, `${label} vendor`);
+  assert(!fs.lstatSync(path.join(root, '.git'), { throwIfNoEntry: false }),
+    `${label} graph must not contain .git`);
+  assert(!fs.lstatSync(path.join(sdk, '.git'), { throwIfNoEntry: false }),
+    `${label} sdk must not contain .git`);
+  const roots = sharedEntries.map(([name]) => name);
+  assert.deepEqual(fs.readdirSync(root).sort(), ['sdk', 'vendor'],
+    `${label} graph has stray root paths`);
+  assert.deepEqual(fs.readdirSync(vendor).sort(), [...roots].sort(),
+    `${label} graph must contain exactly seven package roots`);
+  for (const [file, name] of [[path.join(sdk, 'Cargo.toml'), 'Cargo.toml'],
+    [path.join(sdk, 'Cargo.lock'), 'Cargo.lock']]) {
+    const stat = fs.lstatSync(file, { throwIfNoEntry: false });
+    assert(stat?.isFile() && !stat.isSymbolicLink(), `${label} ${name} must be a regular file`);
+    assert.equal(fs.realpathSync(file), file, `${label} ${name} must be canonical`);
+  }
+  assert.equal(digest(path.join(sdk, 'Cargo.toml')), patchSpec.post.manifest,
+    `${label} manifest postimage drift`);
+  assert.equal(digest(path.join(sdk, 'Cargo.lock')), patchSpec.post.lock,
+    `${label} lock postimage drift`);
+  for (const [name, expectedInventory] of sharedEntries) {
+    const pkgRoot = path.join(vendor, name);
+    candidate2611CanonicalDirectory(pkgRoot, `${label} package root ${name}`);
+    assert(!fs.lstatSync(path.join(pkgRoot, '.git'), { throwIfNoEntry: false }),
+      `${label} package root must not contain .git: ${name}`);
+    assert.deepEqual(packageSourceInventory(pkgRoot), expectedInventory,
+      `${label} package root source drift: ${name}`);
+    assert.deepEqual(inventory(pkgRoot), expectedInventory,
+      label === 'Materialized shared vendor'
+        ? `Stray path in materialized shared vendor package root: ${name}`
+        : `${label} package root stray path: ${name}`);
+  }
+  const expectedSdk = pristineInventory.map(([name, value, mode]) => {
+    if (name === 'Cargo.toml') return [name, patchSpec.post.manifest, mode];
+    if (name === 'Cargo.lock') return [name, patchSpec.post.lock, mode];
+    return [name, value, mode];
+  });
+  assert.deepEqual(inventory(sdk), expectedSdk,
+    label === 'Materialized shared vendor'
+      ? 'Materialized shared vendor graph contains stray paths or stale output'
+      : `${label} sdk inventory differs from pristine source beyond root Cargo.toml/Cargo.lock postimages`);
+  const expectedGraph = [
+    ...expectedSdk.map(([name, ...rest]) => [path.join('sdk', name), ...rest]),
+    ...sharedEntries.flatMap(([name, entries]) => entries.map(([relative, ...rest]) =>
+      [path.join('vendor', name, relative), ...rest])),
+  ];
+  assert.deepEqual(candidate2611SharedVendorSorted(inventory(root)),
+    candidate2611SharedVendorSorted(expectedGraph),
+    label === 'Materialized shared vendor'
+      ? 'Materialized shared vendor graph contains stray paths or stale output'
+      : 'Candidate shared vendor graph contains stray paths or stale output');
+  return { graphRoot: root, sdk, vendor, roots };
+}
+
+function candidate2611MaterializeSharedVendorGraph(pristine, destination, expected = candidate2611Source,
+  pins = candidate2611MaterializationPins, selection = candidate2611SharedVendorSelection,
+  patchSpec = candidate2611SharedVendorPatchSpec) {
+  assert(typeof destination === 'string' && path.isAbsolute(destination) && path.normalize(destination) === destination,
+    'Candidate graph destination must be a normalized absolute path');
+  const sharedEntries = candidate2611SharedVendorInventories(selection);
+  for (const input of [selection.source, ...selection.roots.map(name => path.join(selection.source, name))]) {
+    assert(destination !== input && !destination.startsWith(input + path.sep) && !input.startsWith(destination + path.sep),
+      'Candidate graph destination must not nest with inputs');
+  }
+  let materialized;
+  try {
+    materialized = candidate2611MaterializeGraph(pristine, destination, expected, true, pins);
+    const vendor = path.join(destination, 'vendor');
+    for (const name of selection.roots) {
+      if (name === provider2611Dir) continue;
+      copyPackageSource(path.join(selection.source, name), path.join(vendor, name));
+    }
+    const applied = candidate2611ApplySharedVendorPatch(destination, patchSpec);
+    assert.equal(applied.manifest, patchSpec.post.manifest, 'Applied shared vendor manifest proof drift');
+    assert.equal(applied.lock, patchSpec.post.lock, 'Applied shared vendor lock proof drift');
+    candidate2611AssertSharedVendorGraphState(destination, materialized.snapshots.pristine,
+      sharedEntries, patchSpec, 'Materialized shared vendor');
+    assert.deepEqual(candidate2611SharedVendorInventories(selection), sharedEntries,
+      'Shared 2611 vendor sources changed during materialization');
+    return { ...materialized, sharedVendorRoots: [...selection.roots], sharedVendorDigest: selection.digest,
+      sharedVendorInventories: sharedEntries, appliedSharedVendorPatch: applied,
+      manifest: patchSpec.post.manifest, lock: patchSpec.post.lock };
+  } catch (error) {
+    if (materialized) fs.rmSync(destination, { recursive: true, force: true });
+    throw error;
+  }
+}
+
+function candidate2611ProviderFeatures(features, label) {
+  assert(Array.isArray(features), `Missing or invalid ${label} features`);
+  return [...new Set(features)].sort();
+}
+
+function candidate2611ProviderPathInVendor(vendor, file) {
+  assert(typeof file === 'string' && path.isAbsolute(file),
+    'Provider manifest path must be absolute');
+  const normalized = path.resolve(file);
+  return normalized === vendor || normalized.startsWith(vendor + path.sep);
+}
+
+// Joint verifier over graphSelection output and full Cargo metadata. The
+// existing str0m guard remains the owner of the provider/str0m edge; this
+// adds the six other active local roots, both lru versions, active registry
+// variants and the metadata-only workspace resolution variants.
+function assertCandidate2611ProviderIdentities(vendor, selected, metadata) {
+  assert(Array.isArray(selected), 'Candidate provider selection required');
+  assert(metadata && typeof metadata === 'object', 'Candidate provider metadata required');
+  candidate2611CanonicalDirectory(vendor, 'Candidate provider vendor root');
+  assert.deepEqual(candidate2611ActiveLocalProviders.map(([, , root]) => root).sort(),
+    [...candidate2611SharedVendorPackageRoots].sort(),
+    'Candidate active provider roots disagree with shared vendor selection');
+  assertProviderGraph2611(vendor, selected, metadata);
+  const active = [];
+  for (const [name, version, root, features] of candidate2611ActiveLocalProviders) {
+    const label = `active local provider ${name}@${version}`;
+    const dir = path.join(vendor, root);
+    candidate2611CanonicalDirectory(dir, `Candidate local provider root ${root}`);
+    const manifest = path.join(dir, 'Cargo.toml');
+    const stat = fs.lstatSync(manifest, { throwIfNoEntry: false });
+    assert(stat?.isFile() && !stat.isSymbolicLink(), `${label} manifest must be a regular file`);
+    assert.equal(fs.realpathSync(manifest), manifest, `${label} manifest must be canonical`);
+    const matches = selected.filter(pkg => pkg.name === name && pkg.version === version);
+    assert.equal(matches.length, 1, `Missing or duplicate ${label}`);
+    const pkg = matches[0];
+    assert.equal(pkg.source, null, `Changed ${label} source`);
+    assert.equal(pkg.manifest, manifest, `Changed ${label} canonical path`);
+    assert.deepEqual(candidate2611ProviderFeatures(pkg.features, label), [...features].sort(),
+      `Changed ${label} selected features`);
+    const metaMatches = metadata.packages?.filter(candidate => candidate.id === pkg.id) ?? [];
+    assert.equal(metaMatches.length, 1, `Missing or duplicate ${label} metadata package`);
+    const metadataPkg = metaMatches[0];
+    assert.equal(metadataPkg.name, name, `Changed ${label} metadata name`);
+    assert.equal(metadataPkg.version, version, `Changed ${label} metadata version`);
+    assert.equal(metadataPkg.source, null, `Changed ${label} metadata source`);
+    assert.equal(metadataPkg.manifest_path, manifest, `Changed ${label} metadata canonical path`);
+    const identity = metadata.packages?.filter(candidate => candidate.name === name &&
+      candidate.version === version) ?? [];
+    assert.equal(identity.length, 1, `Duplicate ${label} metadata identity`);
+    assert.equal(identity[0].id, pkg.id, `Changed ${label} metadata id`);
+    const nodes = metadata.resolve?.nodes?.filter(node => node.id === pkg.id) ?? [];
+    assert.equal(nodes.length, 1, `Missing or duplicate ${label} metadata node`);
+    assert.deepEqual(candidate2611ProviderFeatures(nodes[0].features, `${label} metadata`),
+      [...features].sort(), `Changed ${label} metadata features`);
+    active.push({ name, version, source: null });
+  }
+  for (const [name, version, features] of candidate2611ActiveRegistryProviders) {
+    const label = `active registry provider ${name}@${version}`;
+    const matches = selected.filter(pkg => pkg.name === name && pkg.version === version);
+    assert.equal(matches.length, 1, `Missing or duplicate ${label}`);
+    const pkg = matches[0];
+    assert.equal(pkg.source, registry, `Changed ${label} source`);
+    assert(!candidate2611ProviderPathInVendor(vendor, pkg.manifest), `Localized ${label} manifest`);
+    assert.deepEqual(candidate2611ProviderFeatures(pkg.features, label), [...features].sort(),
+      `Changed ${label} selected features`);
+    const metaMatches = metadata.packages?.filter(candidate => candidate.id === pkg.id) ?? [];
+    assert.equal(metaMatches.length, 1, `Missing or duplicate ${label} metadata package`);
+    const metadataPkg = metaMatches[0];
+    assert.equal(metadataPkg.name, name, `Changed ${label} metadata name`);
+    assert.equal(metadataPkg.version, version, `Changed ${label} metadata version`);
+    assert.equal(metadataPkg.source, registry, `Changed ${label} metadata source`);
+    assert(!candidate2611ProviderPathInVendor(vendor, metadataPkg.manifest_path),
+      `Localized ${label} metadata manifest`);
+    const identity = metadata.packages?.filter(candidate => candidate.name === name &&
+      candidate.version === version) ?? [];
+    assert.equal(identity.length, 1, `Duplicate ${label} metadata identity`);
+    assert.equal(identity[0].id, pkg.id, `Changed ${label} metadata id`);
+    const nodes = metadata.resolve?.nodes?.filter(node => node.id === pkg.id) ?? [];
+    assert.equal(nodes.length, 1, `Missing or duplicate ${label} metadata node`);
+    assert.deepEqual(candidate2611ProviderFeatures(nodes[0].features, `${label} metadata`),
+      [...features].sort(), `Changed ${label} metadata features`);
+    active.push({ name, version, source: registry });
+  }
+  for (const [name, version, features] of candidate2611MetadataOnlyProviders) {
+    const label = `metadata-only provider variant ${name}@${version}`;
+    assert(!selected.some(pkg => pkg.name === name && pkg.version === version),
+      `Metadata-only provider variant became active: ${name}@${version}`);
+    const identity = metadata.packages?.filter(candidate => candidate.name === name &&
+      candidate.version === version) ?? [];
+    assert.equal(identity.length, 1, `Missing or duplicate ${label}`);
+    const metadataPkg = identity[0];
+    assert.equal(metadataPkg.source, registry, `Changed ${label} source`);
+    assert(!candidate2611ProviderPathInVendor(vendor, metadataPkg.manifest_path),
+      `Localized ${label} manifest`);
+    const nodes = metadata.resolve?.nodes?.filter(node => node.id === metadataPkg.id) ?? [];
+    assert.equal(nodes.length, 1, `Missing or duplicate ${label} metadata node`);
+    assert.deepEqual(candidate2611ProviderFeatures(nodes[0].features, label),
+      [...features].sort(), `Changed ${label} features`);
+  }
+  for (const name of new Set(active.map(pkg => pkg.name))) {
+    const expectedCount = active.filter(pkg => pkg.name === name).length;
+    assert.equal(selected.filter(pkg => pkg.name === name).length, expectedCount,
+      `Unexpected active provider variant set: ${name}`);
+  }
+  const localPrefix = vendor + path.sep;
+  const localSelected = selected.filter(pkg => typeof pkg.manifest === 'string' &&
+    (pkg.manifest === vendor || pkg.manifest.startsWith(localPrefix)));
+  assert.equal(localSelected.length, candidate2611ActiveLocalProviders.length,
+    'Unexpected active local provider count');
+  return active;
+}
+
+function candidate2611ProviderGraph(metadataText, treeText, sdk, vendor, sharedVendor = false) {
+  assert.equal(typeof sharedVendor, 'boolean', 'Candidate shared vendor selection must be boolean');
+  const metadata = JSON.parse(metadataText);
+  assert.equal(metadata.workspace_root, sdk, 'Candidate graph metadata workspace drift');
+  const { selected } = graphSelection(metadata, treeText);
+  if (sharedVendor) assertCandidate2611ProviderIdentities(vendor, selected, metadata);
+  else assertProviderGraph2611(vendor, selected, metadata);
+  return selected;
+}
+
+function assertCandidate2611StableInventory(actual, expected, message) {
+  assert.equal(hash(JSON.stringify(actual)), hash(JSON.stringify(expected)), message);
+}
+
+function candidate2611GraphPostCheck(staged, before, expected = candidate2611Source, sharedVendor = false,
+  selection = candidate2611SharedVendorSelection) {
+  assert.equal(typeof sharedVendor, 'boolean', 'Candidate shared vendor selection must be boolean');
+  assertCandidate2611StableInventory(inventory(staged.pristine), before.pristine,
+    'Candidate pristine source changed during graph check');
+  assertCandidate2611StableInventory(inventory(staged.graphRoot), before.graph,
+    'Candidate graph inputs changed during graph check');
+  if (sharedVendor) {
+    assertCandidate2611StableInventory(candidate2611SharedVendorInventories(selection), before.shared,
+      'Shared 2611 vendor sources changed during graph check');
+  } else {
+    assertCandidate2611StableInventory(inventory(staged.sharedVendor), before.shared,
+      'Shared vendor source changed during graph check');
+  }
+  assert.deepEqual(candidate2611SourceIdentity(staged.pristine, expected), staged.identity,
+    'Candidate pristine identity changed during graph check');
+}
+
+function candidate2611GraphCheck(pristine, graphRoot, expected = candidate2611Source, wasmtimeFamily = false,
+  sharedVendor = false, pins = candidate2611MaterializationPins,
+  selection = candidate2611SharedVendorSelection, patchSpec = candidate2611SharedVendorPatchSpec) {
+  assert.equal(typeof wasmtimeFamily, 'boolean', 'Candidate Wasmtime family opt-in must be boolean');
+  assert.equal(typeof sharedVendor, 'boolean', 'Candidate shared vendor selection must be boolean');
+  assert(!sharedVendor || wasmtimeFamily,
+    'Candidate shared-vendor graph requires --candidate-wasmtime-36-0-24');
+  const staged = sharedVendor
+    ? candidate2611SharedVendorStagedGraphInputs(graphRoot, pristine, expected, true, pins, selection, patchSpec)
+    : candidate2611StagedGraphInputs(graphRoot, pristine, expected, wasmtimeFamily);
+  const before = staged.snapshots;
+  const configuration = sourceConfiguration(staged.sdk);
+  assert.equal(process.platform, 'linux', 'Candidate graph requires Linux');
+  assert.equal(process.arch, 'x64', 'Candidate graph requires x86_64');
+  const toolBin = path.join(configuration.rustupHome, 'toolchains/1.94.1-x86_64-unknown-linux-gnu/bin');
+  for (const tool of ['cargo', 'rustc'])
+    assert.equal(fs.realpathSync(path.join(toolBin, tool)), path.join(toolBin, tool), 'Fixed candidate toolchain substitution');
+  const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'deos-candidate-2611-graph-'));
+  try {
+    const run = (command, args) => {
+      const result = spawnSync(command, args, { cwd: staged.sdk, encoding: 'utf8', maxBuffer: 128 * 1024 * 1024,
+        env: { ...process.env, RUSTC: path.join(toolBin, 'rustc'), CARGO_TARGET_DIR: path.join(temporary, 'target'),
+          CARGO_TERM_COLOR: 'never', CARGO_NET_OFFLINE: 'true', GIT_ALLOW_PROTOCOL: '', GIT_TERMINAL_PROMPT: '0' } });
+      assert.equal(result.status, 0, `Candidate graph command failed: ${command} ${args.join(' ')}: ${result.error ?? result.stderr}`);
+      return result.stdout;
+    };
+    const rustc = run(path.join(toolBin, 'rustc'), ['-vV']);
+    assert.match(rustc, /^release: 1\.94\.1$/m);
+    assert.match(rustc, /^commit-hash: e408947bfd200af42db322daf0fadfe7e26d3bd1$/m);
+    assert.match(rustc, /^host: x86_64-unknown-linux-gnu$/m);
+    assert.match(rustc, /^LLVM version: 21\.1\.8$/m);
+    const cargo = run(path.join(toolBin, 'cargo'), ['-V']);
+    assert.equal(cargo.trim(), 'cargo 1.94.1 (29ea6fb6a 2026-03-24)');
+    run(path.join(toolBin, 'rustc'), ['--print', 'cfg', '--target', sourceRole.target]);
+    const metadataText = run(path.join(toolBin, 'cargo'), ['metadata', '--offline', '--locked', '--format-version', '1',
+      '--features', 'polkadot-omni-node/runtime-benchmarks']);
+    const treeText = run(path.join(toolBin, 'cargo'), ['tree', '--offline', '--locked', '-p', 'polkadot-omni-node',
+      '--features', 'runtime-benchmarks', '--target', sourceRole.target, '--edges', 'normal,build', '--prefix', 'depth', '--format', '{p}|{f}']);
+    const selected = candidate2611ProviderGraph(metadataText, treeText, staged.sdk, staged.vendor, sharedVendor);
+    candidate2611GraphPostCheck(staged, before, expected, sharedVendor, selection);
+    return { identity: staged.identity, selectedCount: selected.length };
+  } finally { fs.rmSync(temporary, { recursive: true, force: true }); }
+}
+
 const sourceProofs = ['git-refs.txt', 'source-tools.txt', 'composed-metadata.json', 'composed-tree.txt', 'composed-closure.json', 'source-consumers.json'];
 const currentProducers = () => ['build-corrected-node.sh', '_common.sh', 'build-corrected-node.mjs']
   .map(name => { const file = path.join(path.dirname(fs.realpathSync(process.argv[1])), name); return [file, digest(file)]; });
@@ -1021,7 +1904,291 @@ function packageSourceSelfTest() {
   console.log('Package-root cache/VCS independence, nested target/source/generator/mode/symlink seals passed');
 }
 
+function sharedVendorPatchSelfTest() {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'deos-shared-vendor-patch-'));
+  try {
+    const beforeManifest = 'manifest-before\n';
+    const beforeLock = 'lock-before\n';
+    const afterManifest = 'manifest-after\n';
+    const afterLock = 'lock-after\n';
+    const patchText = [
+      'diff --git a/sdk/Cargo.lock b/sdk/Cargo.lock',
+      '--- a/sdk/Cargo.lock',
+      '+++ b/sdk/Cargo.lock',
+      '@@ -1 +1 @@',
+      '-lock-before',
+      '+lock-after',
+      'diff --git a/sdk/Cargo.toml b/sdk/Cargo.toml',
+      '--- a/sdk/Cargo.toml',
+      '+++ b/sdk/Cargo.toml',
+      '@@ -1 +1 @@',
+      '-manifest-before',
+      '+manifest-after',
+      '',
+    ].join('\n');
+    const patchFile = path.join(root, 'patch');
+    fs.writeFileSync(patchFile, patchText);
+    const spec = {
+      patchFile, patchSha256: hash(patchText),
+      pre: { manifest: hash(beforeManifest), lock: hash(beforeLock) },
+      post: { manifest: hash(afterManifest), lock: hash(afterLock) },
+    };
+    const disposable = path.join(root, 'disposable');
+    const sdk = path.join(disposable, 'sdk');
+    fs.mkdirSync(sdk, { recursive: true });
+    const manifest = path.join(sdk, 'Cargo.toml');
+    const lock = path.join(sdk, 'Cargo.lock');
+    fs.writeFileSync(manifest, beforeManifest);
+    fs.writeFileSync(lock, beforeLock);
+    const applied = applySharedVendorPatchInRoot(disposable, spec);
+    assert.equal(applied.root, disposable);
+    assert.equal(applied.sdk, sdk);
+    assert.equal(applied.patchSha256, spec.patchSha256);
+    assert.equal(applied.manifest, spec.post.manifest);
+    assert.equal(applied.lock, spec.post.lock);
+    assert.equal(fs.readFileSync(manifest, 'utf8'), afterManifest);
+    assert.equal(fs.readFileSync(lock, 'utf8'), afterLock);
+    assert(!fs.lstatSync(path.join(disposable, '.git'), { throwIfNoEntry: false }));
+    assert(!fs.lstatSync(path.join(sdk, '.git'), { throwIfNoEntry: false }));
+    const patchedState = inventory(disposable);
+    assert.throws(() => applySharedVendorPatchInRoot(disposable, spec), /precondition drift/);
+    assert.deepEqual(inventory(disposable), patchedState, 'Second apply mutated already patched root');
+    for (const target of ['manifest', 'lock']) {
+      const drifted = path.join(root, `drifted-${target}`);
+      const driftedSdk = path.join(drifted, 'sdk');
+      fs.mkdirSync(driftedSdk, { recursive: true });
+      const driftedManifest = Buffer.from(beforeManifest);
+      const driftedLock = Buffer.from(beforeLock);
+      if (target === 'manifest') driftedManifest[0] ^= 1; else driftedLock[0] ^= 1;
+      fs.writeFileSync(path.join(driftedSdk, 'Cargo.toml'), driftedManifest);
+      fs.writeFileSync(path.join(driftedSdk, 'Cargo.lock'), driftedLock);
+      const snapshot = inventory(drifted);
+      assert.throws(() => applySharedVendorPatchInRoot(drifted, spec), /precondition drift/);
+      assert.deepEqual(inventory(drifted), snapshot, `One-byte ${target} drift mutated root`);
+    }
+    const digestRefusal = path.join(root, 'digest-refusal');
+    const digestSdk = path.join(digestRefusal, 'sdk');
+    fs.mkdirSync(digestSdk, { recursive: true });
+    fs.writeFileSync(path.join(digestSdk, 'Cargo.toml'), beforeManifest);
+    fs.writeFileSync(path.join(digestSdk, 'Cargo.lock'), beforeLock);
+    const digestSnapshot = inventory(digestRefusal);
+    assert.throws(() => applySharedVendorPatchInRoot(digestRefusal,
+      { ...spec, patchSha256: hash('wrong-patch') }), /Changed candidate 2611 shared vendor patch/);
+    assert.deepEqual(inventory(digestRefusal), digestSnapshot, 'Patch digest refusal mutated root');
+    const wrongPatchText = patchText.replaceAll('sdk/Cargo.lock', 'sdk/Cargo.other');
+    const wrongPatchFile = path.join(root, 'wrong-patch');
+    fs.writeFileSync(wrongPatchFile, wrongPatchText);
+    const wrongSpec = { ...spec, patchFile: wrongPatchFile,
+      patchSha256: hash(wrongPatchText) };
+    const wrongRoot = path.join(root, 'wrong-path-refusal');
+    const wrongSdk = path.join(wrongRoot, 'sdk');
+    fs.mkdirSync(wrongSdk, { recursive: true });
+    fs.writeFileSync(path.join(wrongSdk, 'Cargo.toml'), beforeManifest);
+    fs.writeFileSync(path.join(wrongSdk, 'Cargo.lock'), beforeLock);
+    const wrongSnapshot = inventory(wrongRoot);
+    assert.throws(() => applySharedVendorPatchInRoot(wrongRoot, wrongSpec), /patch check failed/);
+    assert.deepEqual(inventory(wrongRoot), wrongSnapshot, 'git apply check failure mutated root');
+    const gitRoot = path.join(root, 'git-refusal');
+    const gitSdk = path.join(gitRoot, 'sdk');
+    fs.mkdirSync(gitSdk, { recursive: true });
+    fs.mkdirSync(path.join(gitRoot, '.git'));
+    fs.writeFileSync(path.join(gitSdk, 'Cargo.toml'), beforeManifest);
+    fs.writeFileSync(path.join(gitSdk, 'Cargo.lock'), beforeLock);
+    assert.throws(() => applySharedVendorPatchInRoot(gitRoot, spec), /must not contain \.git/);
+    const realSdk = path.join(root, 'real-sdk');
+    fs.mkdirSync(realSdk);
+    fs.writeFileSync(path.join(realSdk, 'Cargo.toml'), beforeManifest);
+    fs.writeFileSync(path.join(realSdk, 'Cargo.lock'), beforeLock);
+    const linkedRoot = path.join(root, 'symlink-sdk-refusal');
+    fs.mkdirSync(linkedRoot);
+    fs.symlinkSync(realSdk, path.join(linkedRoot, 'sdk'));
+    assert.throws(() => applySharedVendorPatchInRoot(linkedRoot, spec), /must be a plain directory/);
+    const linkedFileRoot = path.join(root, 'symlink-file-refusal');
+    const linkedFileSdk = path.join(linkedFileRoot, 'sdk');
+    fs.mkdirSync(linkedFileSdk, { recursive: true });
+    fs.writeFileSync(path.join(root, 'outside-manifest'), beforeManifest);
+    fs.symlinkSync(path.join(root, 'outside-manifest'), path.join(linkedFileSdk, 'Cargo.toml'));
+    fs.writeFileSync(path.join(linkedFileSdk, 'Cargo.lock'), beforeLock);
+    assert.throws(() => applySharedVendorPatchInRoot(linkedFileRoot, spec), /must be a regular file/);
+    const productionRoot = path.join(root, 'production-refusal');
+    const productionSdk = path.join(productionRoot, 'sdk');
+    fs.mkdirSync(productionSdk, { recursive: true });
+    fs.writeFileSync(path.join(productionSdk, 'Cargo.toml'), beforeManifest);
+    fs.writeFileSync(path.join(productionSdk, 'Cargo.lock'), beforeLock);
+    const productionSnapshot = inventory(productionRoot);
+    assert.throws(() => candidate2611ApplySharedVendorPatch(productionRoot),
+      /Candidate shared vendor manifest precondition drift/);
+    assert.deepEqual(inventory(productionRoot), productionSnapshot, 'Production helper refusal mutated root');
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+  console.log('Shared vendor patch digest/preimage/postimage replay, one-byte drift and root isolation checks passed');
+}
+
+function providerIdentitySelfTest() {
+  const fixture = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'deos-provider-identities-')));
+  try {
+    const vendor = path.join(fixture, 'vendor');
+    fs.mkdirSync(vendor);
+    for (const [, , root] of candidate2611ActiveLocalProviders) {
+      const dir = path.join(vendor, root);
+      fs.mkdirSync(dir);
+      fs.writeFileSync(path.join(dir, 'Cargo.toml'), `[package]\nname = "${root}"\n`);
+    }
+    const registryManifest = (name, version) => `/registry/${name}-${version}/Cargo.toml`;
+    const selected = [];
+    const metadata = { packages: [], resolve: { nodes: [] } };
+    const addPackage = (name, version, source, manifest, features, declared, inSelected = true) => {
+      const pkgId = `${source ?? 'path'}#${name}@${version}`;
+      if (inSelected)
+        selected.push({ id: pkgId, name, version, source, manifest, features: [...features], parents: [] });
+      metadata.packages.push({ id: pkgId, name, version, source, manifest_path: manifest,
+        features: declared ?? Object.fromEntries(features.map(feature => [feature, []])) });
+      metadata.resolve.nodes.push({ id: pkgId, features: [...features], deps: [] });
+      return pkgId;
+    };
+    for (const [name, version, root, features] of candidate2611ActiveLocalProviders) {
+      const manifest = path.join(vendor, root, 'Cargo.toml');
+      addPackage(name, version, null, manifest, features,
+        name === provider ? { dimpl: [], fips140: [], vendored: ['openssl/vendored'] } : undefined);
+    }
+    for (const [name, version, features] of candidate2611ActiveRegistryProviders)
+      addPackage(name, version, registry, registryManifest(name, version), features);
+    for (const [name, version, features] of candidate2611MetadataOnlyProviders)
+      addPackage(name, version, registry, registryManifest(name, version), features, undefined, false);
+    const str0mId = addPackage('str0m', '0.25.0', registry, registryManifest('str0m', '0.25.0'),
+      ['openssl', 'vendored']);
+    selected.find(pkg => pkg.name === provider).parents = [str0mId];
+    const snapshot = structuredClone({ selected, metadata });
+    assert.equal(assertCandidate2611ProviderIdentities(vendor, selected, metadata).length, 9);
+    assert.deepEqual({ selected, metadata }, snapshot, 'Provider identity check mutated inputs');
+    const reject = (mutate, pattern) => {
+      const state = structuredClone({ selected, metadata });
+      mutate(state);
+      assert.throws(() => assertCandidate2611ProviderIdentities(vendor, state.selected, state.metadata), pattern);
+    };
+    const selectedPkg = (state, name, version) =>
+      state.selected.find(pkg => pkg.name === name && pkg.version === version);
+    const metadataPkg = (state, name, version) =>
+      state.metadata.packages.find(pkg => pkg.name === name && pkg.version === version);
+    const metadataNode = (state, name, version) =>
+      state.metadata.resolve.nodes.find(node => node.id === metadataPkg(state, name, version).id);
+    reject(state => { selectedPkg(state, 'crypto-bigint', '0.5.5').version = '0.5.6'; },
+      /Missing or duplicate active local provider crypto-bigint@0\.5\.5/);
+    reject(state => { metadataPkg(state, 'crypto-bigint', '0.5.5').version = '0.5.6'; },
+      /Changed active local provider crypto-bigint@0\.5\.5 metadata version/);
+    reject(state => { selectedPkg(state, 'hickory-proto', '0.26.4').version = '0.26.5'; },
+      /Missing or duplicate active registry provider hickory-proto@0\.26\.4/);
+    reject(state => {
+      state.selected = state.selected.filter(pkg => !(pkg.name === 'lru' && pkg.version === '0.12.3'));
+    }, /Missing or duplicate active local provider lru@0\.12\.3/);
+    reject(state => {
+      state.selected = state.selected.filter(pkg => !(pkg.name === 'lru' && pkg.version === '0.7.8'));
+    }, /Missing or duplicate active local provider lru@0\.7\.8/);
+    reject(state => { selectedPkg(state, 'webpki-roots', '0.25.4').source = registry; },
+      /Changed active local provider webpki-roots@0\.25\.4 source/);
+    reject(state => { metadataPkg(state, 'webpki-roots', '0.25.4').source = registry; },
+      /Changed active local provider webpki-roots@0\.25\.4 metadata source/);
+    reject(state => { selectedPkg(state, 'hickory-proto', '0.26.4').source = null; },
+      /Changed active registry provider hickory-proto@0\.26\.4 source/);
+    reject(state => { metadataPkg(state, 'memmap2', '0.9.3').source = null; },
+      /Changed active registry provider memmap2@0\.9\.3 metadata source/);
+    reject(state => {
+      state.selected = state.selected.filter(pkg => !(pkg.name === 'memmap2' && pkg.version === '0.5.10'));
+    }, /Missing or duplicate active local provider memmap2@0\.5\.10/);
+    reject(state => {
+      state.selected = state.selected.filter(pkg => !(pkg.name === 'hickory-proto' && pkg.version === '0.26.4'));
+    }, /Missing or duplicate active registry provider hickory-proto@0\.26\.4/);
+    reject(state => {
+      state.metadata.packages = state.metadata.packages.filter(pkg =>
+        !(pkg.name === 'memmap2' && pkg.version === '0.5.10'));
+    }, /Missing or duplicate active local provider memmap2@0\.5\.10 metadata package/);
+    reject(state => {
+      state.metadata.resolve.nodes = state.metadata.resolve.nodes.filter(node =>
+        node.id !== metadataPkg(state, 'lru', '0.7.8').id);
+    }, /Missing or duplicate active local provider lru@0\.7\.8 metadata node/);
+    reject(state => {
+      const meta = metadataPkg(state, 'hickory-proto', '0.25.2');
+      state.selected.push({ id: meta.id, name: meta.name, version: meta.version, source: registry,
+        manifest: meta.manifest_path, features: ['futures-io', 'std', 'tokio'], parents: [] });
+    }, /Metadata-only provider variant became active: hickory-proto@0\.25\.2/);
+    reject(state => {
+      state.metadata.packages = state.metadata.packages.filter(pkg =>
+        !(pkg.name === 'lru' && pkg.version === '0.16.3'));
+    }, /Missing or duplicate metadata-only provider variant lru@0\.16\.3/);
+    reject(state => {
+      metadataNode(state, 'hickory-proto', '0.25.2').features = ['std', 'tokio'];
+    }, /Changed metadata-only provider variant hickory-proto@0\.25\.2 features/);
+    reject(state => { selectedPkg(state, 'crypto-bigint', '0.5.5').name = 'crypto-bigint-alias'; },
+      /Missing or duplicate active local provider crypto-bigint@0\.5\.5/);
+    reject(state => {
+      selectedPkg(state, 'lru', '0.7.8').manifest =
+        `${vendor}/lru-0.7.8/../lru-0.7.8/Cargo.toml`;
+    }, /Changed active local provider lru@0\.7\.8 canonical path/);
+    reject(state => {
+      const original = selectedPkg(state, 'crypto-bigint', '0.5.5');
+      state.selected.push({ ...original, id: 'path#crypto-bigint-alias' });
+    }, /Missing or duplicate active local provider crypto-bigint@0\.5\.5/);
+    reject(state => {
+      const original = metadataPkg(state, 'memmap2', '0.9.3');
+      state.metadata.packages.push({ ...original, id: 'alias#memmap2@0.9.3',
+        manifest_path: '/registry/memmap2-alias/Cargo.toml' });
+    }, /Duplicate active registry provider memmap2@0\.9\.3 metadata identity/);
+    fs.symlinkSync('hickory-proto', path.join(vendor, 'hickory-alias'));
+    try {
+      reject(state => {
+        const alias = path.join(vendor, 'hickory-alias', 'Cargo.toml');
+        selectedPkg(state, 'hickory-proto', '0.24.4').manifest = alias;
+        metadataPkg(state, 'hickory-proto', '0.24.4').manifest_path = alias;
+      }, /Changed active local provider hickory-proto@0\.24\.4 canonical path/);
+    } finally { fs.unlinkSync(path.join(vendor, 'hickory-alias')); }
+    const aliasDir = path.join(vendor, 'local-alias');
+    fs.mkdirSync(aliasDir);
+    fs.writeFileSync(path.join(aliasDir, 'Cargo.toml'), '[package]\nname = "local-alias"\n');
+    try {
+      reject(state => {
+        state.selected.push({ id: 'path#local-alias', name: 'local-alias', version: '0.0.1', source: null,
+          manifest: path.join(aliasDir, 'Cargo.toml'), features: [], parents: [] });
+      }, /Unexpected active local provider count/);
+    } finally { fs.rmSync(aliasDir, { recursive: true, force: true }); }
+    reject(state => {
+      selectedPkg(state, 'hickory-proto', '0.24.4').features = ['mdns', 'tokio', 'tokio-runtime'];
+    }, /Changed active local provider hickory-proto@0\.24\.4 selected features/);
+    reject(state => {
+      metadataNode(state, 'lru', '0.12.3').features = ['default'];
+    }, /Changed active local provider lru@0\.12\.3 metadata features/);
+    reject(state => {
+      selectedPkg(state, 'memmap2', '0.9.3').features = ['default'];
+    }, /Changed active registry provider memmap2@0\.9\.3 selected features/);
+    reject(state => {
+      metadataNode(state, 'hickory-proto', '0.26.4').features = ['std'];
+    }, /Changed active registry provider hickory-proto@0\.26\.4 metadata features/);
+    reject(state => {
+      state.selected.find(pkg => pkg.name === 'str0m').version = '0.23.1';
+    }, /Selected str0m version drift/);
+    const vendorAlias = path.join(fixture, 'vendor-alias');
+    fs.symlinkSync('vendor', vendorAlias);
+    try {
+      assert.throws(() => assertCandidate2611ProviderIdentities(vendorAlias, selected, metadata),
+        /Candidate provider vendor root must be a plain directory/);
+    } finally { fs.unlinkSync(vendorAlias); }
+    const webpkiRoot = path.join(vendor, 'webpki-roots');
+    const webpkiReal = path.join(vendor, 'webpki-roots-real');
+    fs.renameSync(webpkiRoot, webpkiReal);
+    fs.symlinkSync('webpki-roots-real', webpkiRoot);
+    try {
+      assert.throws(() => assertCandidate2611ProviderIdentities(vendor, selected, metadata),
+        /Candidate local provider root webpki-roots must be a plain directory/);
+    } finally {
+      fs.unlinkSync(webpkiRoot);
+      fs.renameSync(webpkiReal, webpkiRoot);
+    }
+    assert.equal(assertCandidate2611ProviderIdentities(vendor, selected, metadata).length, 9);
+  } finally { fs.rmSync(fixture, { recursive: true, force: true }); }
+  console.log('Candidate 2611 seven active local provider identities, registry/metadata-only split, canonical paths, aliases and feature drift checks passed');
+}
+
 function selfTest() {
+  providerIdentitySelfTest();
+  sharedVendorPatchSelfTest();
   packageSourceSelfTest();
   composedSelfTest();
   const meta = { packages: [{ id: 'root', name: 'polkadot-omni-node' }, { id: 'a' }, { id: 'dev' }], resolve: { nodes: [
@@ -1130,6 +2297,278 @@ function selfTest() {
     assert.throws(() => verify(fixture), /Changed prepared sdk/);
     fs.writeFileSync(path.join(sdk, 'Cargo.toml'), '[workspace]\n[patch.crates-io]\n');
     verify(fixture);
+    const candidate = path.join(fixture, 'candidate-2611');
+    fs.mkdirSync(path.join(candidate, 'polkadot/node/primitives/src'), { recursive: true });
+    fs.writeFileSync(path.join(candidate, 'Cargo.toml'), '[workspace]\n');
+    fs.writeFileSync(path.join(candidate, 'Cargo.lock'), `version = 4\n\n[[package]]\nname = "${provider}"\nversion = "0.7.0"\nsource = "${registry}"\nchecksum = "${provider2611Archive}"\ndependencies = [\n "libc",\n]\n`);
+    fs.writeFileSync(path.join(candidate, 'README.md'), 'fixture source\n');
+    fs.writeFileSync(path.join(candidate, 'polkadot/node/primitives/Cargo.toml'), '[package]\nname = "fixture-member"\n');
+    fs.symlinkSync('README.md', path.join(candidate, 'internal-link'));
+    const nodeSource = path.join(candidate, candidate2611NodeVersionSource);
+    fs.writeFileSync(nodeSource, 'pub const NODE_VERSION: &\'static str = "1.26.0";\n');
+    const candidateGit = args => {
+      const result = spawnSync('git', ['-c', 'protocol.allow=never', '--no-optional-locks', ...args], {
+        cwd: candidate, encoding: 'utf8', env: { ...process.env, GIT_AUTHOR_NAME: 'fixture', GIT_AUTHOR_EMAIL: 'fixture@example.invalid',
+          GIT_COMMITTER_NAME: 'fixture', GIT_COMMITTER_EMAIL: 'fixture@example.invalid',
+          GIT_AUTHOR_DATE: '2000-01-01T00:00:00Z', GIT_COMMITTER_DATE: '2000-01-01T00:00:00Z' } });
+      assert.equal(result.status, 0, result.stderr);
+      return result.stdout;
+    };
+    candidateGit(['init', '-q']);
+    candidateGit(['add', 'Cargo.toml', 'Cargo.lock', 'README.md', 'polkadot/node/primitives/Cargo.toml',
+      'internal-link', candidate2611NodeVersionSource]);
+    candidateGit(['-c', 'commit.gpgsign=false', 'commit', '-q', '-m', 'fixture']);
+    candidateGit(['-c', 'tag.gpgSign=false', 'tag', '-a', '-m', 'fixture tag', 'polkadot-stable2611']);
+    const candidateIdentity = {
+      tag: 'polkadot-stable2611', tagObject: candidateGit(['rev-parse', '--verify', 'refs/tags/polkadot-stable2611']).trim(),
+      commit: candidateGit(['rev-parse', 'HEAD']).trim(), tree: candidateGit(['rev-parse', 'HEAD^{tree}']).trim(),
+      manifest: digest(path.join(candidate, 'Cargo.toml')), lock: digest(path.join(candidate, 'Cargo.lock')), nodeVersion: '1.26.0',
+    };
+    const candidateIndex = path.join(candidate, '.git/index');
+    const candidateBefore = { files: inventory(candidate), index: fs.existsSync(candidateIndex) ? digest(candidateIndex) : null };
+    assert.deepEqual(candidate2611SourceCheck(candidate, candidateIdentity), candidateIdentity);
+    assert.deepEqual(inventory(candidate), candidateBefore.files, 'Candidate source check mutated source tree');
+    assert.equal(fs.existsSync(candidateIndex) ? digest(candidateIndex) : null, candidateBefore.index, 'Candidate source check mutated git index');
+    assert.throws(() => candidate2611SourceCheck(candidate), /Candidate SDK commit drift/);
+    for (const field of Object.keys(candidateIdentity)) {
+      assert.throws(() => candidate2611SourceIdentity(candidate,
+        { ...candidateIdentity, [field]: field === 'nodeVersion' ? '1.26.1' : hash('unreviewed') }), /Candidate SDK .* drift/);
+    }
+    for (const [file, changed, pattern] of [
+      [path.join(candidate, 'Cargo.toml'), '[workspace]\n# drift\n', /Candidate SDK manifest drift/],
+      [path.join(candidate, 'Cargo.lock'), 'version = 4\n# drift\n', /Candidate SDK lock drift/],
+      [nodeSource, 'pub const NODE_VERSION: &\'static str = "1.26.1";\n', /Candidate SDK node version drift/],
+    ]) {
+      const bytes = fs.readFileSync(file, 'utf8');
+      fs.writeFileSync(file, changed);
+      assert.throws(() => candidate2611SourceIdentity(candidate, candidateIdentity), pattern);
+      fs.writeFileSync(file, bytes);
+    }
+    const nonPinned = path.join(candidate, 'README.md');
+    const nonPinnedBytes = fs.readFileSync(nonPinned, 'utf8');
+    fs.writeFileSync(nonPinned, 'unstaged drift\n');
+    assert.throws(() => candidate2611SourceIdentity(candidate, candidateIdentity), /Candidate SDK worktree drift/);
+    candidateGit(['add', 'README.md']);
+    assert.throws(() => candidate2611SourceIdentity(candidate, candidateIdentity), /Candidate SDK worktree drift/);
+    fs.writeFileSync(nonPinned, nonPinnedBytes);
+    candidateGit(['add', 'README.md']);
+    candidateGit(['-c', 'tag.gpgSign=false', 'tag', '-f', 'polkadot-stable2611', 'HEAD']);
+    assert.equal(candidateGit(['cat-file', '-t', 'refs/tags/polkadot-stable2611']).trim(), 'commit');
+    assert.throws(() => candidate2611SourceIdentity(candidate, candidateIdentity), /Candidate SDK tag type drift/);
+    candidateGit(['update-ref', 'refs/tags/polkadot-stable2611', candidateIdentity.tagObject]);
+    candidateGit(['-c', 'tag.gpgSign=false', 'tag', '-f', '-a', '-m', 'different fixture tag', 'polkadot-stable2611', 'HEAD']);
+    assert.notEqual(candidateGit(['rev-parse', '--verify', 'refs/tags/polkadot-stable2611']).trim(), candidateIdentity.tagObject);
+    assert.equal(candidateGit(['rev-parse', '--verify', 'refs/tags/polkadot-stable2611^{commit}']).trim(), candidateIdentity.commit);
+    assert.throws(() => candidate2611SourceIdentity(candidate, candidateIdentity), /Candidate SDK tag object drift/);
+    candidateGit(['update-ref', 'refs/tags/polkadot-stable2611', candidateIdentity.tagObject]);
+    assert.deepEqual(candidate2611SourceIdentity(candidate, candidateIdentity), candidateIdentity);
+    const candidateExclude = path.join(candidate, '.git/info/exclude');
+    const candidateExcludeBytes = fs.readFileSync(candidateExclude);
+    for (const [name, ignored] of [['untracked-extra', false], ['ignored-extra', true]]) {
+      const extra = path.join(candidate, name);
+      if (ignored) fs.writeFileSync(candidateExclude, candidateExcludeBytes + `${name}\n`);
+      fs.writeFileSync(extra, 'extra\n');
+      const withExtra = inventory(candidate);
+      const withExtraIndex = fs.existsSync(candidateIndex) ? digest(candidateIndex) : null;
+      try {
+        assert.throws(() => candidate2611SourceCheck(candidate, candidateIdentity), /Candidate SDK worktree drift/);
+        assert.deepEqual(inventory(candidate), withExtra, `Candidate source check mutated tree for ${name}`);
+        assert.equal(fs.existsSync(candidateIndex) ? digest(candidateIndex) : null, withExtraIndex,
+          `Candidate source check mutated git index for ${name}`);
+      } finally {
+        fs.unlinkSync(extra);
+        if (ignored) fs.writeFileSync(candidateExclude, candidateExcludeBytes);
+      }
+    }
+    assert.deepEqual(candidate2611SourceCheck(candidate, candidateIdentity), candidateIdentity);
+    const candidateGraph = path.join(fixture, 'candidate-graph-2611');
+    const stagedSdk = path.join(candidateGraph, 'sdk');
+    const stagedProvider = path.join(candidateGraph, 'vendor', provider2611Dir);
+    const sharedVendor = candidate2611SharedVendor;
+    fs.mkdirSync(candidateGraph, { recursive: true });
+    fs.cpSync(candidate, stagedSdk, { recursive: true, verbatimSymlinks: true, filter: source => {
+      const relative = path.relative(candidate, source);
+      return relative !== '.git' && !relative.startsWith(`.git${path.sep}`);
+    } });
+    fs.cpSync(sharedVendor, stagedProvider, { recursive: true, verbatimSymlinks: true });
+    const candidateManifest = fs.readFileSync(path.join(candidate, 'Cargo.toml'), 'utf8');
+    const candidateLock = fs.readFileSync(path.join(candidate, 'Cargo.lock'), 'utf8');
+    const stagedManifest = '[workspace]\n\n[patch.crates-io]\nstr0m-openssl = { path = "../vendor/str0m-openssl-0.7.0" }\n';
+    assert.equal(candidate2611PatchedManifest(candidateManifest), stagedManifest);
+    assert.equal(candidate2611PatchedManifest('[workspace]\n[patch.crates-io]\n'),
+      '[workspace]\n[patch.crates-io]\nstr0m-openssl = { path = "../vendor/str0m-openssl-0.7.0" }\n');
+    assert.throws(() => candidate2611PatchedManifest('[patch.crates-io]\nstr0m-openssl = { path = "x" }\n'),
+      /already patches provider/);
+    const manifestFile = path.join(stagedSdk, 'Cargo.toml');
+    const lockFile = path.join(stagedSdk, 'Cargo.lock');
+    fs.writeFileSync(manifestFile, stagedManifest);
+    const stagedLock = candidateLock.replace(`source = "${registry}"\nchecksum = "${provider2611Archive}"\n`, '');
+    assert.notEqual(stagedLock, candidateLock);
+    fs.writeFileSync(lockFile, stagedLock);
+    const stagedBefore = inventory(candidateGraph);
+    const sharedBefore = inventory(sharedVendor);
+    const stagedInputs = candidate2611StagedGraphInputs(candidateGraph, candidate, candidateIdentity);
+    assert.equal(stagedInputs.sdk, stagedSdk);
+    assert.equal(stagedInputs.vendor, path.join(candidateGraph, 'vendor'));
+    assert.equal(stagedInputs.providerDir, stagedProvider);
+    assert.equal(stagedInputs.sharedVendor, sharedVendor);
+    assert.deepEqual(inventory(candidateGraph), stagedBefore, 'Staged graph input check mutated graph');
+    assert.deepEqual(inventory(sharedVendor), sharedBefore, 'Staged graph input check mutated shared vendor');
+    for (const [name, ignored] of [['staged-untracked-extra', false], ['staged-ignored-extra', true]]) {
+      if (ignored) fs.writeFileSync(candidateExclude, candidateExcludeBytes + `${name}\n`);
+      const pristineExtra = path.join(candidate, name);
+      const stagedExtra = path.join(stagedSdk, name);
+      fs.writeFileSync(pristineExtra, 'identical extra\n');
+      fs.writeFileSync(stagedExtra, 'identical extra\n');
+      try {
+        assert.throws(() => candidate2611StagedGraphInputs(candidateGraph, candidate, candidateIdentity),
+          /Candidate SDK worktree drift/);
+      } finally {
+        fs.unlinkSync(pristineExtra);
+        fs.unlinkSync(stagedExtra);
+        if (ignored) fs.writeFileSync(candidateExclude, candidateExcludeBytes);
+      }
+    }
+    assert.deepEqual(inventory(candidateGraph), stagedBefore, 'Staged extra checks left graph state');
+    assert.deepEqual(inventory(candidate), candidateBefore.files, 'Staged extra checks left pristine state');
+    assert.throws(() => candidate2611StagedGraphInputs(candidateGraph, candidate,
+      { ...candidateIdentity, commit: hash('drift') }), /Candidate SDK commit drift/);
+    assert.throws(() => candidate2611StagedGraphInputs(`${candidateGraph}/sdk/..`, candidate, candidateIdentity),
+      /Candidate graph root must be canonical/);
+    const stagedMemberManifest = path.join(stagedSdk, 'polkadot/node/primitives/Cargo.toml');
+    const stagedMemberManifestBytes = fs.readFileSync(stagedMemberManifest);
+    fs.writeFileSync(stagedMemberManifest, '[package]\nname = "changed-member"\n');
+    assert.throws(() => candidate2611StagedGraphInputs(candidateGraph, candidate, candidateIdentity),
+      /Staged candidate sdk differs from pristine source/);
+    fs.writeFileSync(stagedMemberManifest, stagedMemberManifestBytes);
+    const stagedReadme = path.join(stagedSdk, 'README.md');
+    const stagedReadmeBytes = fs.readFileSync(stagedReadme);
+    fs.appendFileSync(stagedReadme, 'drift\n');
+    assert.throws(() => candidate2611StagedGraphInputs(candidateGraph, candidate, candidateIdentity),
+      /Staged candidate sdk differs from pristine source/);
+    fs.writeFileSync(stagedReadme, stagedReadmeBytes);
+    const stagedLink = path.join(stagedSdk, 'internal-link');
+    fs.unlinkSync(stagedLink);
+    fs.writeFileSync(stagedLink, stagedReadmeBytes);
+    assert.throws(() => candidate2611StagedGraphInputs(candidateGraph, candidate, candidateIdentity),
+      /Staged candidate sdk differs from pristine source/);
+    fs.unlinkSync(stagedLink);
+    fs.symlinkSync('README.md', stagedLink);
+    const stagedGit = path.join(stagedSdk, '.git');
+    fs.mkdirSync(stagedGit);
+    assert.throws(() => candidate2611StagedGraphInputs(candidateGraph, candidate, candidateIdentity),
+      /Staged candidate sdk must not contain \.git/);
+    fs.rmdirSync(stagedGit);
+    assert.equal(candidate2611StagedGraphInputs(candidateGraph, candidate, candidateIdentity).sdk, stagedSdk);
+    for (const [changed, pattern] of [
+      [`${stagedManifest}# extra\n`, /Candidate graph manifest differs beyond intended provider patch/],
+      [stagedManifest.replace(provider2611Dir, provider), /Candidate graph manifest differs beyond intended provider patch/],
+      [candidateManifest, /Candidate graph manifest differs beyond intended provider patch/],
+    ]) {
+      fs.writeFileSync(manifestFile, changed);
+      assert.throws(() => candidate2611StagedGraphInputs(candidateGraph, candidate, candidateIdentity), pattern);
+      fs.writeFileSync(manifestFile, stagedManifest);
+    }
+    for (const [changed, pattern] of [
+      [stagedLock.replace(' "libc",', ' "openssl",'), /Unrelated provider lock delta/],
+      [candidateLock, /already carries source or checksum/],
+      [`${stagedLock}\n[[package]]\nname = "extra"\nversion = "1"\n`, /Unrelated provider lock delta/],
+    ]) {
+      fs.writeFileSync(lockFile, changed);
+      assert.throws(() => candidate2611StagedGraphInputs(candidateGraph, candidate, candidateIdentity), pattern);
+      fs.writeFileSync(lockFile, stagedLock);
+    }
+    const stagedNote = path.join(stagedProvider, 'SECURITY-BACKPORT.md');
+    const stagedNoteBytes = fs.readFileSync(stagedNote);
+    fs.appendFileSync(stagedNote, 'drift\n');
+    assert.throws(() => candidate2611StagedGraphInputs(candidateGraph, candidate, candidateIdentity),
+      /Candidate provider vendor differs from shared vendor/);
+    fs.writeFileSync(stagedNote, stagedNoteBytes);
+    fs.renameSync(stagedSdk, `${stagedSdk}.real`);
+    fs.symlinkSync(`${stagedSdk}.real`, stagedSdk);
+    assert.throws(() => candidate2611StagedGraphInputs(candidateGraph, candidate, candidateIdentity),
+      /Staged candidate sdk must be a plain directory/);
+    fs.unlinkSync(stagedSdk);
+    fs.renameSync(`${stagedSdk}.real`, stagedSdk);
+    fs.renameSync(stagedProvider, `${stagedProvider}.real`);
+    fs.symlinkSync(sharedVendor, stagedProvider);
+    assert.throws(() => candidate2611StagedGraphInputs(candidateGraph, candidate, candidateIdentity),
+      /Staged candidate provider vendor must be a plain directory/);
+    fs.unlinkSync(stagedProvider);
+    fs.renameSync(`${stagedProvider}.real`, stagedProvider);
+    const syntheticProviderMetadata = {
+      workspace_root: stagedSdk,
+      packages: [
+        { id: 'root', name: 'polkadot-omni-node', version: '1', source: null, manifest_path: path.join(stagedSdk, 'Cargo.toml') },
+        { id: 'str0m', name: 'str0m', version: '0.25.0', source: registry, manifest_path: '/registry/str0m/Cargo.toml',
+          features: { openssl: [], vendored: [] } },
+        { id: 'ssl', name: provider, version: '0.7.0', source: null, manifest_path: path.join(stagedProvider, 'Cargo.toml'),
+          features: { dimpl: [], fips140: [], vendored: ['openssl/vendored'] } },
+      ],
+      resolve: { nodes: [
+        { id: 'str0m', features: ['openssl', 'vendored'], deps: [] },
+        { id: 'ssl', features: ['vendored'], deps: [] },
+      ] },
+    };
+    const syntheticTree = `0polkadot-omni-node v1 (${stagedSdk})|\n1str0m v0.25.0 (/registry/str0m)|openssl,vendored\n2${provider} v0.7.0 (${stagedProvider})|vendored\n`;
+    const synthetic = candidate2611ProviderGraph(JSON.stringify(syntheticProviderMetadata), syntheticTree, stagedSdk,
+      path.join(candidateGraph, 'vendor'));
+    assert(synthetic.some(pkg => pkg.name === provider && pkg.version === '0.7.0'));
+    assert.throws(() => candidate2611ProviderGraph(
+      JSON.stringify({ ...syntheticProviderMetadata, workspace_root: '/wrong' }), syntheticTree, stagedSdk,
+      path.join(candidateGraph, 'vendor')), /Candidate graph metadata workspace drift/);
+    const wrongFeatures = structuredClone(syntheticProviderMetadata);
+    wrongFeatures.resolve.nodes[1].features = ['dimpl'];
+    assert.throws(() => candidate2611ProviderGraph(JSON.stringify(wrongFeatures), syntheticTree, stagedSdk,
+      path.join(candidateGraph, 'vendor')), /Provider metadata must select Ossl vendored/);
+    const wrongVersion = structuredClone(syntheticProviderMetadata);
+    wrongVersion.packages[2].version = '0.6.0';
+    wrongVersion.resolve.nodes[1].id = 'ssl';
+    const wrongVersionTree = syntheticTree.replace(`${provider} v0.7.0`, `${provider} v0.6.0`);
+    assert.throws(() => candidate2611ProviderGraph(JSON.stringify(wrongVersion), wrongVersionTree, stagedSdk,
+      path.join(candidateGraph, 'vendor')), /Selected provider version drift/);
+    assert.deepEqual(inventory(candidateGraph), stagedBefore, 'Staged graph tests left state');
+    assert.deepEqual(inventory(sharedVendor), sharedBefore, 'Shared vendor tests left state');
+    // Reusable materialization derives both lock variants from fixed inputs in
+    // a new exclusive destination without touching pristine/shared sources.
+    const tinyProviderOnlyPin = hash(stagedLock);
+    const materializationPins = { providerOnlyLock: tinyProviderOnlyPin, family: candidate2611FamilyPins };
+    const materializedGraph = path.join(fixture, 'materialized-2611');
+    const materialized = candidate2611MaterializeGraph(candidate, materializedGraph, candidateIdentity,
+      false, materializationPins);
+    assert.equal(materialized.wasmtimeFamily, false);
+    assert.equal(materialized.graphRoot, materializedGraph);
+    assert.equal(materialized.sdk, path.join(materializedGraph, 'sdk'));
+    assert.equal(materialized.vendor, path.join(materializedGraph, 'vendor'));
+    assert.equal(materialized.providerDir, path.join(materializedGraph, 'vendor', provider2611Dir));
+    assert.equal(fs.readFileSync(path.join(materializedGraph, 'sdk/Cargo.toml'), 'utf8'), stagedManifest);
+    assert.equal(fs.readFileSync(path.join(materializedGraph, 'sdk/Cargo.lock'), 'utf8'), stagedLock);
+    assert.deepEqual(materialized.snapshots.graph, inventory(materializedGraph));
+    assert.deepEqual(inventory(candidate), candidateBefore.files, 'Materialization mutated pristine source');
+    assert.deepEqual(inventory(sharedVendor), sharedBefore, 'Materialization mutated shared vendor');
+    const existingDestination = path.join(fixture, 'existing-materialized-2611');
+    fs.mkdirSync(existingDestination);
+    fs.writeFileSync(path.join(existingDestination, 'keep'), 'existing');
+    assert.throws(() => candidate2611MaterializeGraph(candidate, existingDestination, candidateIdentity,
+      false, materializationPins), /Refusing existing candidate graph destination/);
+    assert.equal(fs.readFileSync(path.join(existingDestination, 'keep'), 'utf8'), 'existing');
+    const existingFile = path.join(fixture, 'existing-materialized-file');
+    fs.writeFileSync(existingFile, 'keep');
+    assert.throws(() => candidate2611MaterializeGraph(candidate, existingFile, candidateIdentity,
+      false, materializationPins), /Refusing existing candidate graph destination/);
+    assert.equal(fs.readFileSync(existingFile, 'utf8'), 'keep');
+    assert.throws(() => candidate2611MaterializeGraph(candidate, 'relative-materialized', candidateIdentity,
+      false, materializationPins), /normalized absolute path/);
+    const nestedPristine = path.join(candidate, 'nested-materialized-2611');
+    assert.throws(() => candidate2611MaterializeGraph(candidate, nestedPristine, candidateIdentity,
+      false, materializationPins), /must not nest with inputs/);
+    assert(!fs.lstatSync(nestedPristine, { throwIfNoEntry: false }));
+    const nestedShared = path.join(sharedVendor, 'nested-materialized-2611');
+    assert.throws(() => candidate2611MaterializeGraph(candidate, nestedShared, candidateIdentity,
+      false, materializationPins), /must not nest with inputs/);
+    assert(!fs.lstatSync(nestedShared, { throwIfNoEntry: false }));
+    assert.deepEqual(inventory(candidate), candidateBefore.files, 'Refused materialization mutated pristine source');
+    assert.deepEqual(inventory(sharedVendor), sharedBefore, 'Refused materialization mutated shared vendor');
     fs.appendFileSync(script, 'changed');
     assert.throws(() => verify(fixture), /Changed script/);
     fs.writeFileSync(script, 'original');
@@ -1173,6 +2612,423 @@ function selfTest() {
       { id: id('sc-network'), name: 'sc-network', version: '0.60.0', parents: [] },
     ];
     assertProviderGraph(fixture, chosen);
+    assert.throws(() => assertProviderGraph(fixture, chosen.map((pkg, i) => i ? pkg : {
+      ...pkg, manifest: path.join(fixture, `vendor/${provider}-0.7.0/Cargo.toml`),
+    })), /Selected provider path drift/);
+    // Exercise the 2611 provider transition with compact synthetic locks. The
+    // expected digest is pinned to the independently constructed baseline.
+    const v2611 = '0.7.0';
+    const checksum2611 = provider2611Archive;
+    const providerHeader2611 = `[[package]]\nname = "${provider}"\nversion = "${v2611}"\n`;
+    const baseline2611 = `version = 4\n\n[[package]]\nname = "str0m"\nversion = "0.23.1"\nsource = "${registry}"\nchecksum = "str0m-fixture"\ndependencies = [\n "str0m-openssl",\n]\n\n${providerHeader2611}source = "${registry}"\nchecksum = "${checksum2611}"\ndependencies = [\n "libc",\n]\n\n[[package]]\nname = "libc"\nversion = "0.2.180"\nsource = "${registry}"\nchecksum = "libc-fixture"\n`;
+    const patched2611 = baseline2611.replace(
+      `${providerHeader2611}source = "${registry}"\nchecksum = "${checksum2611}"\n`, providerHeader2611);
+    assert.notEqual(patched2611, baseline2611);
+    const baseline2611Digest = 'e6596457032c870197551684677d7171256c4fc92bb6fa7e9252b14dcfe827d4';
+    assert.equal(hash(baseline2611), baseline2611Digest);
+    assert.equal(restoreProviderLock(patched2611, v2611, checksum2611, baseline2611Digest), baseline2611);
+    assert.throws(() => restoreProviderLock(patched2611, '0.6.0', checksum2611, baseline2611Digest),
+      /Missing or duplicate provider lock/);
+    assert.throws(() => restoreProviderLock(patched2611.replace(`name = "${provider}"\nversion = "${v2611}"`,
+      `name = "str0m-wrong"\nversion = "${v2611}"`), v2611, checksum2611, baseline2611Digest),
+      /Missing or duplicate provider lock/);
+    assert.throws(() => restoreProviderLock(patched2611 + `\n${providerHeader2611}dependencies = []\n`,
+      v2611, checksum2611, baseline2611Digest), /Missing or duplicate provider lock/);
+    assert.throws(() => restoreProviderLock(patched2611, v2611, hash('wrong-checksum'), baseline2611Digest),
+      /Unrelated provider lock delta/);
+    assert.throws(() => restoreProviderLock(patched2611.replace(providerHeader2611,
+      `${providerHeader2611}source = "registry+https://wrong.invalid"\n`), v2611, checksum2611, baseline2611Digest),
+      /already carries source or checksum/);
+    assert.throws(() => restoreProviderLock(patched2611.replace(providerHeader2611,
+      `${providerHeader2611}checksum = "wrong"\n`), v2611, checksum2611, baseline2611Digest),
+      /already carries source or checksum/);
+    assert.throws(() => restoreProviderLock(patched2611.replace(' "libc",', ' "openssl",'),
+      v2611, checksum2611, baseline2611Digest), /Unrelated provider lock delta/);
+    assert.throws(() => restoreProviderLock(patched2611.replace(' "str0m-openssl",', ' "str0m-openssl 0.6.0",'),
+      v2611, checksum2611, baseline2611Digest), /Unrelated provider lock delta/);
+    const patched2611Digest = hash(patched2611);
+    assert.equal(candidate2611ProviderOnlyLockBaseline(baseline2611, patched2611Digest), patched2611);
+    assert.throws(() => candidate2611ProviderOnlyLockBaseline(patched2611, patched2611Digest),
+      /Missing or duplicate 0.7.0 provider lock source\/checksum/);
+    assert.throws(() => candidate2611ProviderOnlyLockBaseline(baseline2611.replace(
+      `${providerHeader2611}source = "${registry}"\n`, providerHeader2611), patched2611Digest),
+      /Missing or duplicate 0.7.0 provider lock source\/checksum/);
+    assert.throws(() => candidate2611ProviderOnlyLockBaseline(baseline2611.replace(
+      provider2611Archive, hash('wrong-provider-checksum')), patched2611Digest),
+      /Missing or duplicate 0.7.0 provider lock source\/checksum/);
+    assert.throws(() => candidate2611ProviderOnlyLockBaseline(baseline2611.replace(' "libc",', ' "openssl",'),
+      patched2611Digest), /Unexpected candidate provider-only lock delta/);
+    const legacyProvider = path.join(fixture, 'legacy-provider');
+    fs.mkdirSync(path.join(legacyProvider, 'sdk'), { recursive: true });
+    fs.writeFileSync(path.join(legacyProvider, 'sdk/Cargo.lock'), patched2611);
+    assert.throws(() => providerLock(legacyProvider), /Missing or duplicate provider lock/);
+    // Exercise the separate provider-plus-Wasmtime-family lock check with
+    // compact synthetic locks; exact digests pin both graph identities.
+    const familyProvider = `[[package]]\nname = "${provider}"\nversion = "${v2611}"\ndependencies = [\n "libc",\n]\n\n`;
+    const familyParent = `[[package]]\nname = "fixture-parent"\nversion = "1.0.0"\nsource = "${registry}"\nchecksum = "parent-fixture"\ndependencies = [\n "cranelift-codegen",\n "wasmtime",\n]\n\n`;
+    const familyFixtureChecksum = (name, side) => hash(`fixture-${side}-${name}`);
+    const familyBlocks = old => candidate2611WasmtimeFamily.map(([name, oldVersion, newVersion]) => {
+      const version = old ? oldVersion : newVersion;
+      const checksum = familyFixtureChecksum(name, old ? 'old' : 'new');
+      const dependencies = name === 'wasmtime' ? 'dependencies = [\n "wasmtime-environ",\n]\n\n'
+        : name === 'cranelift-codegen' ? 'dependencies = [\n "cranelift-bforest",\n]\n\n' : '\n';
+      return `[[package]]\nname = "${name}"\nversion = "${version}"\nsource = "${registry}"\nchecksum = "${checksum}"\n${dependencies}`;
+    }).join('');
+    const familyBaselineLock = `version = 4\n\n${familyProvider}${familyParent}${familyBlocks(true)}`;
+    const familyUpdatedLock = `version = 4\n\n${familyProvider}${familyParent}${familyBlocks(false)}`;
+    const familySourceLock = `version = 4\n\n${familyBlocks(false)}`;
+    const familyBaselineDigest = '9504353c20425783168704f290e237b6af409928f601b5bdc8e1a471053a2718';
+    const familyUpdatedDigest = '387ecb46635ff92710d6507ec69c783a92d24c8ee8944f2b2cc904eb7aa05377';
+    const familyTupleDigest = hash(JSON.stringify(candidate2611WasmtimeFamily.map(([name, oldVersion, newVersion]) =>
+      [name, oldVersion, familyFixtureChecksum(name, 'old'), newVersion, familyFixtureChecksum(name, 'new')])));
+    const familyDerive = (baseline = familyBaselineLock, source = familySourceLock,
+      expectedTuples = familyTupleDigest, expectedFamily = familyUpdatedDigest) =>
+      candidate2611DeriveWasmtimeFamilyLock(baseline, source, expectedTuples, expectedFamily);
+    const familyCheck = (text, expectedFamily = hash(text), source = familySourceLock) =>
+      candidate2611ProviderFamilyLockCheck(text, familyBaselineLock, source, expectedFamily,
+        familyBaselineDigest, familyTupleDigest);
+    assert.equal(hash(familyBaselineLock), familyBaselineDigest);
+    assert.equal(hash(familyUpdatedLock), familyUpdatedDigest);
+    assert.equal(familyDerive(), familyUpdatedLock);
+    assert.equal(familyCheck(familyUpdatedLock, familyUpdatedDigest), familyBaselineLock);
+    assert.throws(() => projectWasmtimeFamilyLock(familyBaselineLock, familySourceLock,
+      hash(familyUpdatedLock)), /Unexpected candidate Wasmtime family tuples/);
+    assert.throws(() => projectWasmtimeFamilyLock(familyBaselineLock, familySourceLock),
+      /requires a caller expected output SHA-256/);
+    assert.throws(() => projectWasmtimeFamilyLock(familyBaselineLock, familySourceLock, 'not-a-digest'),
+      /expected output must be a SHA-256 digest/);
+    assert.throws(() => projectWasmtimeFamilyLock(Buffer.from(familyBaselineLock), familySourceLock,
+      hash(familyUpdatedLock)), /baseline must be a string/);
+    const familyPristineLock = familyBaselineLock.replace(familyProvider,
+      `[[package]]\nname = "${provider}"\nversion = "${v2611}"\nsource = "${registry}"\nchecksum = "${checksum2611}"\ndependencies = [\n "libc",\n]\n\n`);
+    assert.notEqual(familyPristineLock, familyBaselineLock);
+    assert.equal(candidate2611ProviderOnlyLockBaseline(familyPristineLock, familyBaselineDigest), familyBaselineLock);
+    const familyPristineDigest = hash(familyPristineLock);
+    const familyPins = { text: familyUpdatedDigest, baseline: familyBaselineDigest, tuples: familyTupleDigest,
+      source: familySourceLock };
+    candidate2611RestoreStagedLock(familyUpdatedLock, familyPristineLock, familyPristineDigest, true, familyPins);
+    assert.throws(() => candidate2611RestoreStagedLock(familyUpdatedLock, familyPristineLock,
+      familyPristineDigest, false, familyPins), /Unrelated provider lock delta/);
+    assert.throws(() => candidate2611RestoreStagedLock(familyBaselineLock, familyPristineLock,
+      familyPristineDigest, true, familyPins), /Unexpected candidate Wasmtime family lock delta/);
+    assert.throws(() => candidate2611RestoreStagedLock(familyUpdatedLock, familyPristineLock,
+      hash('wrong-pristine'), true, familyPins), /Unrelated provider lock delta/);
+    assert.throws(() => candidate2611RestoreStagedLock(familyUpdatedLock, familyPristineLock,
+      familyPristineDigest, true, { ...familyPins, baseline: hash('wrong-baseline') }),
+      /Unexpected candidate provider-only lock delta/);
+    const familyCandidate = path.join(fixture, 'candidate-2611-family');
+    fs.mkdirSync(path.join(familyCandidate, 'polkadot/node/primitives/src'), { recursive: true });
+    fs.writeFileSync(path.join(familyCandidate, 'Cargo.toml'), '[workspace]\n');
+    fs.writeFileSync(path.join(familyCandidate, 'Cargo.lock'), familyPristineLock);
+    fs.writeFileSync(path.join(familyCandidate, 'README.md'), 'fixture family source\n');
+    fs.writeFileSync(path.join(familyCandidate, 'polkadot/node/primitives/Cargo.toml'),
+      '[package]\nname = "fixture-member"\n');
+    fs.writeFileSync(path.join(familyCandidate, candidate2611NodeVersionSource),
+      'pub const NODE_VERSION: &\'static str = "1.26.0";\n');
+    const familyGit = args => {
+      const result = spawnSync('git', ['-c', 'protocol.allow=never', '--no-optional-locks', ...args], {
+        cwd: familyCandidate, encoding: 'utf8', env: { ...process.env, GIT_AUTHOR_NAME: 'fixture',
+          GIT_AUTHOR_EMAIL: 'fixture@example.invalid', GIT_COMMITTER_NAME: 'fixture',
+          GIT_COMMITTER_EMAIL: 'fixture@example.invalid',
+          GIT_AUTHOR_DATE: '2000-01-01T00:00:00Z', GIT_COMMITTER_DATE: '2000-01-01T00:00:00Z' } });
+      assert.equal(result.status, 0, result.stderr);
+      return result.stdout;
+    };
+    familyGit(['init', '-q']);
+    familyGit(['add', 'Cargo.toml', 'Cargo.lock', 'README.md', 'polkadot/node/primitives/Cargo.toml',
+      candidate2611NodeVersionSource]);
+    familyGit(['-c', 'commit.gpgsign=false', 'commit', '-q', '-m', 'fixture']);
+    familyGit(['-c', 'tag.gpgSign=false', 'tag', '-a', '-m', 'fixture tag', 'polkadot-stable2611']);
+    const familyIdentity = {
+      tag: 'polkadot-stable2611',
+      tagObject: familyGit(['rev-parse', '--verify', 'refs/tags/polkadot-stable2611']).trim(),
+      commit: familyGit(['rev-parse', 'HEAD']).trim(),
+      tree: familyGit(['rev-parse', 'HEAD^{tree}']).trim(),
+      manifest: digest(path.join(familyCandidate, 'Cargo.toml')),
+      lock: digest(path.join(familyCandidate, 'Cargo.lock')),
+      nodeVersion: '1.26.0',
+    };
+    const familyBefore = inventory(familyCandidate);
+    const familyMaterializedGraph = path.join(fixture, 'materialized-2611-family');
+    const familyMaterialized = candidate2611MaterializeGraph(familyCandidate, familyMaterializedGraph,
+      familyIdentity, true, { providerOnlyLock: familyBaselineDigest, family: familyPins });
+    assert.equal(familyMaterialized.wasmtimeFamily, true);
+    assert.equal(fs.readFileSync(path.join(familyMaterializedGraph, 'sdk/Cargo.lock'), 'utf8'), familyUpdatedLock);
+    assert.equal(fs.readFileSync(path.join(familyMaterializedGraph, 'sdk/Cargo.toml'), 'utf8'),
+      candidate2611PatchedManifest('[workspace]\n'));
+    assert.deepEqual(inventory(familyCandidate), familyBefore, 'Family materialization mutated pristine source');
+    // Compose family materialization with the shared-vendor patch and exact
+    // seven package-root selection in an isolated disposable graph.
+    const sharedSelectionSource = path.join(fixture, 'shared-vendor-2611');
+    fs.mkdirSync(sharedSelectionSource);
+    for (const name of candidate2611SharedVendorPackageRoots) {
+      const root = path.join(sharedSelectionSource, name);
+      if (name === provider2611Dir) {
+        fs.cpSync(candidate2611SharedVendor, root, { recursive: true, verbatimSymlinks: true });
+      } else {
+        fs.mkdirSync(path.join(root, 'src/target'), { recursive: true });
+        fs.mkdirSync(path.join(root, 'target'), { recursive: true });
+        fs.mkdirSync(path.join(root, '.git'), { recursive: true });
+        fs.writeFileSync(path.join(root, 'Cargo.toml'), `name = "${name}"\n`);
+        fs.writeFileSync(path.join(root, 'src/lib.rs'), `// ${name}\n`);
+        fs.chmodSync(path.join(root, 'src/lib.rs'), 0o755);
+        fs.writeFileSync(path.join(root, 'src/target/kept.rs'), 'kept nested source\n');
+        fs.writeFileSync(path.join(root, 'target/ignored-output'), 'ignored package output\n');
+        fs.writeFileSync(path.join(root, '.git/config'), 'ignored vcs metadata\n');
+      }
+    }
+    const providerFixtureRoot = path.join(sharedSelectionSource, provider2611Dir);
+    fs.mkdirSync(path.join(providerFixtureRoot, 'target'), { recursive: true });
+    fs.mkdirSync(path.join(providerFixtureRoot, '.git'), { recursive: true });
+    fs.writeFileSync(path.join(providerFixtureRoot, 'target/ignored-output'), 'ignored provider output\n');
+    fs.writeFileSync(path.join(providerFixtureRoot, '.git/config'), 'ignored provider metadata\n');
+    const sharedSelectionEntries = candidate2611SharedVendorPackageRoots.map(name =>
+      [name, packageSourceInventory(path.join(sharedSelectionSource, name))]);
+    assert(sharedSelectionEntries.some(([name, entries]) => name === 'crypto-bigint' &&
+      entries.some(([relative]) => relative === path.join('src', 'target', 'kept.rs'))));
+    assert(!sharedSelectionEntries.some(([, entries]) => entries.some(([relative]) =>
+      relative === 'target' || relative === '.git' || relative.startsWith(`target${path.sep}`) ||
+      relative.startsWith(`.git${path.sep}`))));
+    const sharedSelectionDigest = hash(JSON.stringify(sharedSelectionEntries));
+    const sharedSelection = { source: sharedSelectionSource,
+      roots: candidate2611SharedVendorPackageRoots, digest: sharedSelectionDigest };
+    const sharedSelectionBefore = inventory(sharedSelectionSource);
+    const familyStagedManifest = candidate2611PatchedManifest(
+      fs.readFileSync(path.join(familyCandidate, 'Cargo.toml'), 'utf8'));
+    const fullFixturePatch = (file, before, after) => {
+      const beforeLines = (before.endsWith('\n') ? before.slice(0, -1) : before).split('\n');
+      const afterLines = (after.endsWith('\n') ? after.slice(0, -1) : after).split('\n');
+      return [`diff --git a/${file} b/${file}`, `--- a/${file}`, `+++ b/${file}`,
+        `@@ -1,${beforeLines.length} +1,${afterLines.length} @@`,
+        ...beforeLines.map(line => `-${line}`), ...afterLines.map(line => `+${line}`)].join('\n') + '\n';
+    };
+    const fixturePostManifest = `${familyStagedManifest}# shared vendor fixture\n`;
+    const fixturePostLock = `${familyUpdatedLock}# shared vendor fixture\n`;
+    const fixturePatchText = fullFixturePatch('sdk/Cargo.lock', familyUpdatedLock, fixturePostLock) +
+      fullFixturePatch('sdk/Cargo.toml', familyStagedManifest, fixturePostManifest);
+    const fixturePatchFile = path.join(fixture, 'shared-vendor-2611-fixture.patch');
+    fs.writeFileSync(fixturePatchFile, fixturePatchText);
+    const fixturePatchSpec = {
+      patchFile: fixturePatchFile, patchSha256: hash(fixturePatchText),
+      pre: { manifest: hash(familyStagedManifest), lock: hash(familyUpdatedLock) },
+      post: { manifest: hash(fixturePostManifest), lock: hash(fixturePostLock) },
+    };
+    const sharedMaterializedGraph = path.join(fixture, 'materialized-2611-shared-vendor');
+    const sharedMaterialized = candidate2611MaterializeSharedVendorGraph(familyCandidate, sharedMaterializedGraph,
+      familyIdentity, { providerOnlyLock: familyBaselineDigest, family: familyPins },
+      sharedSelection, fixturePatchSpec);
+    assert.equal(sharedMaterialized.wasmtimeFamily, true);
+    assert.equal(sharedMaterialized.graphRoot, sharedMaterializedGraph);
+    assert.equal(sharedMaterialized.sdk, path.join(sharedMaterializedGraph, 'sdk'));
+    assert.equal(sharedMaterialized.vendor, path.join(sharedMaterializedGraph, 'vendor'));
+    assert.equal(sharedMaterialized.providerDir, path.join(sharedMaterializedGraph, 'vendor', provider2611Dir));
+    assert.deepEqual(sharedMaterialized.sharedVendorRoots, [...candidate2611SharedVendorPackageRoots]);
+    assert.equal(sharedMaterialized.sharedVendorDigest, sharedSelectionDigest);
+    assert.equal(fs.readFileSync(path.join(sharedMaterializedGraph, 'sdk/Cargo.toml'), 'utf8'), fixturePostManifest);
+    assert.equal(fs.readFileSync(path.join(sharedMaterializedGraph, 'sdk/Cargo.lock'), 'utf8'), fixturePostLock);
+    assert.deepEqual(fs.readdirSync(sharedMaterializedGraph).sort(), ['sdk', 'vendor']);
+    assert.deepEqual(fs.readdirSync(path.join(sharedMaterializedGraph, 'vendor')).sort(),
+      [...candidate2611SharedVendorPackageRoots].sort());
+    for (const [name, entries] of sharedSelectionEntries) {
+      const root = path.join(sharedMaterializedGraph, 'vendor', name);
+      assert.deepEqual(inventory(root), entries, `Shared vendor root copy mismatch: ${name}`);
+      assert(!fs.existsSync(path.join(root, 'target')));
+      assert(!fs.existsSync(path.join(root, '.git')));
+    }
+    assert(fs.existsSync(path.join(sharedMaterializedGraph, 'vendor/crypto-bigint/src/target/kept.rs')));
+    assert.deepEqual(inventory(familyCandidate), familyBefore, 'Shared materialization mutated pristine source');
+    assert.deepEqual(inventory(sharedSelectionSource), sharedSelectionBefore,
+      'Shared materialization mutated shared package roots');
+    // Exercise the read-only shared-vendor staged graph verifier against the
+    // same isolated materialized fixture without invoking Cargo.
+    const sharedReadPins = { providerOnlyLock: familyBaselineDigest, family: familyPins };
+    const checkSharedRead = () => candidate2611SharedVendorStagedGraphInputs(sharedMaterializedGraph,
+      familyCandidate, familyIdentity, true, sharedReadPins, sharedSelection, fixturePatchSpec);
+    const sharedReadBefore = {
+      graph: inventory(sharedMaterializedGraph), pristine: inventory(familyCandidate),
+      selection: candidate2611SharedVendorInventories(sharedSelection),
+    };
+    const sharedRead = checkSharedRead();
+    assert.equal(sharedRead.sdk, path.join(sharedMaterializedGraph, 'sdk'));
+    assert.equal(sharedRead.vendor, path.join(sharedMaterializedGraph, 'vendor'));
+    assert.deepEqual(sharedRead.sharedEntries, sharedSelectionEntries);
+    assert.deepEqual(sharedRead.snapshots.graph, sharedReadBefore.graph);
+    assert.deepEqual({ graph: inventory(sharedMaterializedGraph), pristine: inventory(familyCandidate),
+      selection: candidate2611SharedVendorInventories(sharedSelection) }, sharedReadBefore,
+    'Shared vendor read-only check mutated inputs');
+    assert.throws(() => candidate2611SharedVendorStagedGraphInputs(sharedMaterializedGraph,
+      familyCandidate, familyIdentity, false, sharedReadPins, sharedSelection, fixturePatchSpec),
+    /Candidate shared-vendor graph requires --candidate-wasmtime-36-0-24/);
+    assert.throws(() => candidate2611SharedVendorStagedGraphInputs(sharedMaterializedGraph,
+      familyCandidate, familyIdentity, true, sharedReadPins,
+      { ...sharedSelection, digest: hash('wrong-selection') }, fixturePatchSpec),
+    /Shared 2611 vendor selection digest drift/);
+    const sharedReadManifestFile = path.join(sharedMaterializedGraph, 'sdk/Cargo.toml');
+    const sharedReadManifestBytes = fs.readFileSync(sharedReadManifestFile);
+    fs.appendFileSync(sharedReadManifestFile, '# drift\n');
+    assert.throws(checkSharedRead, /Candidate shared vendor manifest postimage drift/);
+    fs.writeFileSync(sharedReadManifestFile, sharedReadManifestBytes);
+    const sharedReadLockFile = path.join(sharedMaterializedGraph, 'sdk/Cargo.lock');
+    const sharedReadLockBytes = fs.readFileSync(sharedReadLockFile);
+    fs.appendFileSync(sharedReadLockFile, '# drift\n');
+    assert.throws(checkSharedRead, /Candidate shared vendor lock postimage drift/);
+    fs.writeFileSync(sharedReadLockFile, sharedReadLockBytes);
+    const sharedReadSdkNote = path.join(sharedMaterializedGraph, 'sdk/README.md');
+    const sharedReadSdkNoteBytes = fs.readFileSync(sharedReadSdkNote);
+    fs.appendFileSync(sharedReadSdkNote, 'drift\n');
+    assert.throws(checkSharedRead,
+      /Candidate shared vendor sdk inventory differs from pristine source beyond root Cargo\.toml\/Cargo\.lock postimages/);
+    fs.writeFileSync(sharedReadSdkNote, sharedReadSdkNoteBytes);
+    const sharedReadVendorSource = path.join(sharedMaterializedGraph, 'vendor/crypto-bigint/src/lib.rs');
+    const sharedReadVendorBytes = fs.readFileSync(sharedReadVendorSource);
+    fs.appendFileSync(sharedReadVendorSource, '// drift\n');
+    assert.throws(checkSharedRead, /Candidate shared vendor package root source drift: crypto-bigint/);
+    fs.writeFileSync(sharedReadVendorSource, sharedReadVendorBytes);
+    const sharedReadStray = path.join(sharedMaterializedGraph, 'stray');
+    fs.writeFileSync(sharedReadStray, 'stray\n');
+    assert.throws(checkSharedRead, /Candidate shared vendor graph has stray root paths/);
+    fs.unlinkSync(sharedReadStray);
+    const sharedReadExtraRoot = path.join(sharedMaterializedGraph, 'vendor', 'extra-root');
+    fs.mkdirSync(sharedReadExtraRoot);
+    assert.throws(checkSharedRead, /Candidate shared vendor graph must contain exactly seven package roots/);
+    fs.rmdirSync(sharedReadExtraRoot);
+    assert.throws(() => candidate2611ProviderGraph(JSON.stringify(syntheticProviderMetadata), syntheticTree,
+      stagedSdk, path.join(candidateGraph, 'vendor'), true),
+    /Candidate local provider root crypto-bigint must be a plain directory/);
+    const sharedPostCheck = () => candidate2611GraphPostCheck(sharedRead, sharedRead.snapshots,
+      familyIdentity, true, sharedSelection);
+    // Pre-existing package-root target/.git in the shared source are excluded
+    // from package-source inventories and accepted by the graph post-check.
+    assert(fs.lstatSync(path.join(sharedSelectionSource, 'crypto-bigint/target')).isDirectory());
+    assert(fs.lstatSync(path.join(sharedSelectionSource, 'crypto-bigint/.git')).isDirectory());
+    sharedPostCheck();
+    // A nested src/target source input remains sealed and must refuse drift.
+    const postCheckNested = path.join(sharedSelectionSource, 'crypto-bigint/src/target/kept.rs');
+    const postCheckNestedBytes = fs.readFileSync(postCheckNested);
+    fs.appendFileSync(postCheckNested, '// post-check drift\n');
+    assert.throws(sharedPostCheck, /Shared 2611 vendor selection digest drift/);
+    fs.writeFileSync(postCheckNested, postCheckNestedBytes);
+    sharedPostCheck();
+    // Generated output appearing in the staged graph must be refused.
+    const postCheckGeneratedDir = path.join(sharedMaterializedGraph, 'sdk/target');
+    fs.mkdirSync(postCheckGeneratedDir, { recursive: true });
+    fs.writeFileSync(path.join(postCheckGeneratedDir, 'generated-output'), 'generated\n');
+    assert.throws(sharedPostCheck, /Candidate graph inputs changed during graph check/);
+    fs.rmSync(postCheckGeneratedDir, { recursive: true, force: true });
+    sharedPostCheck();
+    assert.deepEqual({ graph: inventory(sharedMaterializedGraph), pristine: inventory(familyCandidate),
+      selection: candidate2611SharedVendorInventories(sharedSelection) }, sharedReadBefore,
+    'Shared vendor read-only refusal mutated inputs');
+    const nestedSource = path.join(sharedSelectionSource, 'crypto-bigint/src/target/kept.rs');
+    const nestedBytes = fs.readFileSync(nestedSource);
+    fs.appendFileSync(nestedSource, 'drift\n');
+    const nestedGraph = path.join(fixture, 'materialized-2611-shared-vendor-nested-drift');
+    assert.throws(() => candidate2611MaterializeSharedVendorGraph(familyCandidate, nestedGraph,
+      familyIdentity, { providerOnlyLock: familyBaselineDigest, family: familyPins },
+      sharedSelection, fixturePatchSpec), /Shared 2611 vendor selection digest drift/);
+    assert(!fs.lstatSync(nestedGraph, { throwIfNoEntry: false }));
+    fs.writeFileSync(nestedSource, nestedBytes);
+    const ignoredTarget = path.join(sharedSelectionSource, 'crypto-bigint/target/ignored-output');
+    fs.writeFileSync(ignoredTarget, 'changed ignored package output\n');
+    const rootIgnoredGraph = path.join(fixture, 'materialized-2611-shared-vendor-root-output');
+    const rootIgnored = candidate2611MaterializeSharedVendorGraph(familyCandidate, rootIgnoredGraph,
+      familyIdentity, { providerOnlyLock: familyBaselineDigest, family: familyPins },
+      sharedSelection, fixturePatchSpec);
+    assert.equal(rootIgnored.sharedVendorDigest, sharedSelectionDigest);
+    assert(!fs.existsSync(path.join(rootIgnoredGraph, 'vendor/crypto-bigint/target')));
+    const wrongPostGraph = path.join(fixture, 'materialized-2611-shared-vendor-wrong-post');
+    const wrongPostSpec = { ...fixturePatchSpec, post: { ...fixturePatchSpec.post, lock: hash('wrong-post') } };
+    assert.throws(() => candidate2611MaterializeSharedVendorGraph(familyCandidate, wrongPostGraph,
+      familyIdentity, { providerOnlyLock: familyBaselineDigest, family: familyPins },
+      sharedSelection, wrongPostSpec), /Candidate shared vendor lock postcondition drift/);
+    assert(!fs.lstatSync(wrongPostGraph, { throwIfNoEntry: false }));
+    const wrongPreGraph = path.join(fixture, 'materialized-2611-shared-vendor-wrong-pre');
+    const wrongPreSpec = { ...fixturePatchSpec, pre: { ...fixturePatchSpec.pre, manifest: hash('wrong-pre') } };
+    assert.throws(() => candidate2611MaterializeSharedVendorGraph(familyCandidate, wrongPreGraph,
+      familyIdentity, { providerOnlyLock: familyBaselineDigest, family: familyPins },
+      sharedSelection, wrongPreSpec), /Candidate shared vendor manifest precondition drift/);
+    assert(!fs.lstatSync(wrongPreGraph, { throwIfNoEntry: false }));
+    const strayPatchText = fixturePatchText + [
+      'diff --git a/sdk/stray-output b/sdk/stray-output',
+      'new file mode 100644',
+      '--- /dev/null',
+      '+++ b/sdk/stray-output',
+      '@@ -0,0 +1 @@',
+      '+stale intermediate output',
+      '',
+    ].join('\n');
+    const strayPatchFile = path.join(fixture, 'shared-vendor-2611-stray.patch');
+    fs.writeFileSync(strayPatchFile, strayPatchText);
+    const straySpec = { ...fixturePatchSpec, patchFile: strayPatchFile, patchSha256: hash(strayPatchText) };
+    const strayGraph = path.join(fixture, 'materialized-2611-shared-vendor-stray');
+    assert.throws(() => candidate2611MaterializeSharedVendorGraph(familyCandidate, strayGraph,
+      familyIdentity, { providerOnlyLock: familyBaselineDigest, family: familyPins },
+      sharedSelection, straySpec), /Materialized shared vendor graph contains stray paths or stale output/);
+    assert(!fs.lstatSync(strayGraph, { throwIfNoEntry: false }));
+    const productionSharedEntries = candidate2611SharedVendorInventories();
+    assert.equal(productionSharedEntries.length, 7);
+    assert.equal(productionSharedEntries.reduce((count, [, entries]) => count + entries.length, 0), 339);
+    assert.equal(hash(JSON.stringify(productionSharedEntries)), candidate2611SharedVendorInventoryDigest);
+    const familySourceBlocks = familySourceLock.split('[[package]]');
+    const familySourceIndex = familySourceBlocks.findIndex(block => block.includes('name = "cranelift-isle"'));
+    assert(familySourceIndex > 0);
+    const familySourceMissing = familySourceBlocks.filter((_, index) => index !== familySourceIndex).join('[[package]]');
+    const familySourceDuplicate = [...familySourceBlocks, familySourceBlocks[familySourceIndex]].join('[[package]]');
+    for (const source of [familySourceMissing, familySourceDuplicate]) {
+      assert.throws(() => familyDerive(familyBaselineLock, source),
+        /Missing or duplicate candidate family source: cranelift-isle@0\.123\.24/);
+      assert.throws(() => familyCheck(familyUpdatedLock, familyUpdatedDigest, source),
+        /Missing or duplicate candidate family source: cranelift-isle@0\.123\.24/);
+      assert.throws(() => candidate2611RestoreStagedLock(familyUpdatedLock, familyPristineLock,
+        familyPristineDigest, true, { ...familyPins, source }),
+        /Missing or duplicate candidate family source: cranelift-isle@0\.123\.24/);
+    }
+    const familySourceExtra = `${familySourceLock}[[package]]\nname = "wasmtime-extra"\nversion = "36.0.24"\nsource = "${registry}"\nchecksum = "extra"\n\n`;
+    assert.throws(() => familyDerive(familyBaselineLock, familySourceExtra),
+      /Unexpected candidate Wasmtime family source membership/);
+    assert.throws(() => familyCheck(familyUpdatedLock, familyUpdatedDigest, familySourceExtra),
+      /Unexpected candidate Wasmtime family source membership/);
+    assert.throws(() => candidate2611RestoreStagedLock(familyUpdatedLock, familyPristineLock,
+      familyPristineDigest, true, { ...familyPins, source: familySourceExtra }),
+      /Unexpected candidate Wasmtime family source membership/);
+    const familySourceRegistryDrift = familySourceLock.replace(
+      `name = "cranelift-isle"\nversion = "0.123.24"\nsource = "${registry}"`,
+      'name = "cranelift-isle"\nversion = "0.123.24"\nsource = "registry+https://wrong.invalid"');
+    assert.notEqual(familySourceRegistryDrift, familySourceLock);
+    assert.throws(() => familyDerive(familyBaselineLock, familySourceRegistryDrift),
+      /Changed candidate family source registry: cranelift-isle@0\.123\.24/);
+    assert.throws(() => familyCheck(familyUpdatedLock.replace(
+      familyFixtureChecksum('wasmtime', 'new'), hash('wrong-family-checksum')), familyUpdatedDigest),
+      /Unexpected candidate Wasmtime family lock delta/);
+    const familyParentDrift = familyUpdatedLock.replace(' "cranelift-codegen",\n', ' "cranelift-codegen 0.123.24",\n');
+    assert.notEqual(familyParentDrift, familyUpdatedLock);
+    assert.throws(() => familyCheck(familyParentDrift), /Unexpected candidate Wasmtime family lock delta/);
+    const familyUnrelatedDrift = familyUpdatedLock.replace(' "libc",\n', ' "openssl",\n');
+    assert.notEqual(familyUnrelatedDrift, familyUpdatedLock);
+    assert.throws(() => familyCheck(familyUnrelatedDrift), /Unexpected candidate Wasmtime family lock delta/);
+    const familyExtraLock = `${familyUpdatedLock}[[package]]\nname = "wasmtime-extra"\nversion = "36.0.24"\nsource = "${registry}"\nchecksum = "extra"\n\n`;
+    assert.throws(() => familyCheck(familyExtraLock), /Unexpected candidate Wasmtime family lock delta/);
+    assert.throws(() => familyDerive(`${familyBaselineLock}[[package]]\nname = "wasmtime-extra"\nversion = "36.0.24"\nsource = "${registry}"\nchecksum = "extra"\n\n`),
+      /Unexpected candidate Wasmtime family membership/);
+    const familySourceDrift = familyBaselineLock.replace(
+      `name = "cranelift-isle"\nversion = "0.123.19"\nsource = "${registry}"`,
+      'name = "cranelift-isle"\nversion = "0.123.19"\nsource = "registry+https://wrong.invalid"');
+    assert.notEqual(familySourceDrift, familyBaselineLock);
+    assert.throws(() => familyDerive(familySourceDrift), /Changed candidate family source: cranelift-isle/);
+    const familyVersionDrift = familyBaselineLock.replace(
+      `name = "cranelift-isle"\nversion = "0.123.19"`,
+      `name = "cranelift-isle"\nversion = "0.123.23"`);
+    assert.notEqual(familyVersionDrift, familyBaselineLock);
+    assert.throws(() => familyDerive(familyVersionDrift), /Missing or duplicate candidate family version: cranelift-isle/);
+    const familyChecksumDrift = familyBaselineLock.replace(
+      `checksum = "${familyFixtureChecksum('cranelift-isle', 'old')}"\n`, '');
+    assert.notEqual(familyChecksumDrift, familyBaselineLock);
+    assert.throws(() => familyDerive(familyChecksumDrift), /Missing or duplicate candidate family checksum: cranelift-isle/);
+    const familySourceChecksumDrift = familySourceLock.replace(
+      familyFixtureChecksum('cranelift-isle', 'new'), 'wrong-cranelift-isle-source-checksum');
+    assert.notEqual(familySourceChecksumDrift, familySourceLock);
+    assert.throws(() => familyDerive(familyBaselineLock, familySourceChecksumDrift),
+      /Unexpected candidate Wasmtime family tuples/);
     fs.writeFileSync(path.join(fixture, 'baseline-metadata.json'), JSON.stringify({ packages: [
       { name: provider, version: '0.6.0', source: registry, id: `${registry}#${provider}@0.6.0`, manifest_path: '/registry/str0m-openssl/Cargo.toml' },
     ] }));
@@ -1182,6 +3038,66 @@ function selfTest() {
     assert.throws(() => assertProviderGraph(fixture, [...chosen, chosen[0]]), /duplicate selected/);
     assert.throws(() => assertProviderGraph(fixture, chosen.map((pkg, i) => i ? pkg : { ...pkg, source: registry })), /Unpatched registry provider/);
     assert.throws(() => assertProviderGraph(fixture, chosen.map((pkg, i) => i ? pkg : { ...pkg, features: ['dimpl', 'vendored'] })), /not dimpl/);
+    const vendor2611 = path.join(fixture, 'vendor-2611');
+    const id2611 = name => `fixture-2611#${name}`;
+    const manifest2611 = path.join(vendor2611, `${provider}-0.7.0`, 'Cargo.toml');
+    const metadata2611 = {
+      packages: [{ id: id2611(provider), name: provider, version: '0.7.0', source: null,
+        manifest_path: manifest2611, features: { dimpl: [], fips140: [], vendored: ['openssl/vendored'] } }],
+      resolve: { nodes: [{ id: id2611(provider), features: ['vendored'], deps: [] }] },
+    };
+    const graph2611 = features => [
+      { id: id2611(provider), name: provider, version: '0.7.0', source: null, manifest: manifest2611, features, parents: [id2611('str0m')] },
+      { id: id2611('str0m'), name: 'str0m', version: '0.25.0', features: ['openssl', 'vendored'], parents: [] },
+    ];
+    const chosen2611 = graph2611(['vendored']);
+    assertProviderGraph2611(vendor2611, chosen2611, metadata2611);
+    assertProviderGraph2611(vendor2611, graph2611(['default', 'vendored']), metadata2611);
+    assert.throws(() => assertProviderGraph2611(vendor2611, [...chosen2611, chosen2611[0]], metadata2611), /duplicate selected/);
+    assert.throws(() => assertProviderGraph2611(vendor2611,
+      chosen2611.map((pkg, i) => i ? pkg : { ...pkg, version: '0.6.0' }), metadata2611), /Selected provider version drift/);
+    assert.throws(() => assertProviderGraph2611(vendor2611,
+      chosen2611.map((pkg, i) => i ? pkg : { ...pkg, source: registry }), metadata2611), /Unpatched registry provider/);
+    assert.throws(() => assertProviderGraph2611(fixture, chosen2611, metadata2611), /Selected provider path drift/);
+    assert.throws(() => assertProviderGraph2611(vendor2611,
+      chosen2611.map((pkg, i) => i ? pkg : { ...pkg, manifest: path.join(vendor2611, provider, 'Cargo.toml') }),
+      metadata2611), /Selected provider path drift/);
+    assert.throws(() => assertProviderGraph2611(vendor2611,
+      chosen2611.map((pkg, i) => i ? pkg : { ...pkg, manifest: path.join(vendor2611, `${provider}-0.6.0/Cargo.toml`) }),
+      metadata2611), /Selected provider path drift/);
+    assert.throws(() => assertProviderGraph2611(vendor2611, graph2611(['default']), metadata2611),
+      /Provider active features disagree with Cargo metadata/);
+    assert.throws(() => assertProviderGraph2611(vendor2611, graph2611(['dimpl', 'vendored']), metadata2611),
+      /Provider active features disagree with Cargo metadata/);
+    const activeDrift = structuredClone(metadata2611);
+    activeDrift.resolve.nodes[0].features = ['dimpl'];
+    assert.throws(() => assertProviderGraph2611(vendor2611, chosen2611, activeDrift),
+      /Provider metadata must select Ossl vendored, not dimpl/);
+    const declaredDefault = structuredClone(metadata2611);
+    declaredDefault.packages[0].features.default = [];
+    assert.throws(() => assertProviderGraph2611(vendor2611, graph2611(['default', 'vendored']), declaredDefault),
+      /Provider active features disagree with Cargo metadata/);
+    const defaultActive = structuredClone(declaredDefault);
+    defaultActive.resolve.nodes[0].features = ['default', 'vendored'];
+    assert.throws(() => assertProviderGraph2611(vendor2611, graph2611(['default', 'vendored']), defaultActive),
+      /Provider metadata must select Ossl vendored, not dimpl/);
+    const metadataPathDrift = structuredClone(metadata2611);
+    metadataPathDrift.packages[0].manifest_path = path.join(vendor2611, 'other/Cargo.toml');
+    assert.throws(() => assertProviderGraph2611(vendor2611, chosen2611, metadataPathDrift), /Provider metadata manifest drift/);
+    const metadataVersionDrift = structuredClone(metadata2611);
+    metadataVersionDrift.packages[0].version = '0.6.0';
+    assert.throws(() => assertProviderGraph2611(vendor2611, chosen2611, metadataVersionDrift), /Provider metadata version drift/);
+    const metadataSourceDrift = structuredClone(metadata2611);
+    metadataSourceDrift.packages[0].source = registry;
+    assert.throws(() => assertProviderGraph2611(vendor2611, chosen2611, metadataSourceDrift), /Provider metadata source drift/);
+    assert.throws(() => assertProviderGraph2611(vendor2611, chosen2611, { ...metadata2611, packages: [] }),
+      /Missing or duplicate provider metadata package/);
+    assert.throws(() => assertProviderGraph2611(vendor2611, chosen2611, { ...metadata2611, resolve: { nodes: [] } }),
+      /Missing or duplicate provider metadata node/);
+    assert.throws(() => assertProviderGraph2611(vendor2611,
+      chosen2611.map((pkg, i) => i ? { ...pkg, version: '0.23.1' } : pkg), metadata2611), /Selected str0m version drift/);
+    assert.throws(() => assertProviderGraph2611(vendor2611,
+      chosen2611.map((pkg, i) => i ? pkg : { ...pkg, parents: [] }), metadata2611), /Provider must be selected by str0m/);
     const treeMeta = { packages: [{ id: 'root', name: 'polkadot-omni-node', version: '1', manifest_path: '/sdk/Cargo.toml' },
       { id: 'a', name: 'a', version: '1', source: 'registry+fixture', manifest_path: '/registry/a/Cargo.toml' },
       { id: 'unused', name: 'unused', version: '1', manifest_path: '/sdk/unused/Cargo.toml' }] };
@@ -1441,26 +3357,90 @@ function referenceProofSelfTest() {
   console.log('Reference source/build receipt missing/mutation and compiler/profile/target/feature role boundaries passed (synthetic only)');
 }
 
-const [mode, ...args] = process.argv.slice(2);
-if (mode === 'export-reference-bundle') exportReferenceBundle(args[0]);
-else if (mode === 'check-reference-bundle') checkReferenceBundle(args[0]);
-else if (mode === 'reference-bundle-self-test') referenceBundleSelfTest(...args);
-else if (mode === 'import-reference-bundle') importReferenceBundle(...args);
-else if (mode === 'reference-source') referenceSource(args[0], true);
-else if (mode === 'copy-package-source') copyPackageSource(...args);
-else if (mode === 'reference-artifact') referenceArtifact(...args);
-else if (mode === 'patch') patch(...args);
-else if (mode === 'patch-provider') patchProvider(...args);
-else if (mode === 'retain-parents') retainParents(...args);
-else if (mode === 'compose-patches') composePatches(...args);
-else if (mode === 'compose-minimums') composeMinimums(...args);
-else if (mode === 'compose-retain') composeRetain(...args);
-else if (mode === 'compose-report') composeReport(...args);
-else if (mode === 'graph') graph(...args);
-else if (mode === 'source-preflight') sourcePreflight(...args);
-else if (mode === 'freeze') freeze(...args);
-else if (mode === 'freeze-existing') freezeComposed(...args);
-else if (mode === 'verify') verify(...args);
-else if (mode === 'environment') environment(...args);
-else if (mode === 'self-test') { referenceProofSelfTest(); selfTest(); }
-else throw Error('Internal support mode required');
+// Node runtimes without import.meta.main would otherwise silently skip direct
+// CLI dispatch and exit successfully. Fail closed with a pinned-runtime hint.
+if (typeof import.meta.main !== 'boolean') {
+  throw new Error('build-corrected-node.mjs requires a Node.js runtime exposing boolean import.meta.main; run it with the pinned Node.js 22.23.5 from .node-version');
+}
+
+if (import.meta.main) {
+  const [mode, ...args] = process.argv.slice(2);
+  if (mode === 'export-reference-bundle') exportReferenceBundle(args[0]);
+  else if (mode === 'check-reference-bundle') checkReferenceBundle(args[0]);
+  else if (mode === 'reference-bundle-self-test') referenceBundleSelfTest(...args);
+  else if (mode === 'import-reference-bundle') importReferenceBundle(...args);
+  else if (mode === 'reference-source') referenceSource(args[0], true);
+  else if (mode === 'copy-package-source') copyPackageSource(...args);
+  else if (mode === 'reference-artifact') referenceArtifact(...args);
+  else if (mode === 'patch') patch(...args);
+  else if (mode === 'patch-provider') patchProvider(...args);
+  else if (mode === 'retain-parents') retainParents(...args);
+  else if (mode === 'compose-patches') composePatches(...args);
+  else if (mode === 'compose-minimums') composeMinimums(...args);
+  else if (mode === 'compose-retain') composeRetain(...args);
+  else if (mode === 'compose-report') composeReport(...args);
+  else if (mode === 'graph') graph(...args);
+  else if (mode === 'source-preflight') sourcePreflight(...args);
+  else if (mode === 'candidate-2611-source-check') {
+    let optIn = false;
+    let sharedVendor = false;
+    const operands = [];
+    for (const arg of args) {
+      if (arg === '--candidate-wasmtime-36-0-24') {
+        assert(!optIn, '--candidate-wasmtime-36-0-24 requires one occurrence');
+        optIn = true;
+      } else if (arg === '--candidate-shared-vendor') {
+        assert(!sharedVendor, '--candidate-shared-vendor requires one occurrence');
+        sharedVendor = true;
+      } else {
+        assert(!arg.startsWith('--'), `Unknown candidate-2611-source-check flag: ${arg}`);
+        operands.push(arg);
+      }
+    }
+    assert(operands.length === 1 || operands.length === 2,
+      'candidate-2611-source-check requires one canonical source directory and optional staged graph root');
+    if (operands.length === 1) {
+      assert(!optIn, '--candidate-wasmtime-36-0-24 requires --candidate-graph-root');
+      assert(!sharedVendor,
+        '--candidate-shared-vendor requires --candidate-graph-root and --candidate-wasmtime-36-0-24');
+      const identity = candidate2611SourceCheck(operands[0]);
+      console.log(`Read-only candidate polkadot-stable2611 source check passed; no receipt, preparation or build: ${operands[0]} commit=${identity.commit} tree=${identity.tree} manifest=${identity.manifest} lock=${identity.lock} node=${identity.nodeVersion}`);
+    } else {
+      assert(!sharedVendor || optIn,
+        '--candidate-shared-vendor requires --candidate-graph-root and --candidate-wasmtime-36-0-24');
+      const result = candidate2611GraphCheck(operands[0], operands[1], candidate2611Source, optIn, sharedVendor);
+      console.log(`Read-only candidate polkadot-stable2611 staged graph check passed; no receipt, preparation, compilation or build: ${operands[0]} graph=${operands[1]} commit=${result.identity.commit} tree=${result.identity.tree} manifest=${result.identity.manifest} lock=${result.identity.lock} node=${result.identity.nodeVersion} packages=${result.selectedCount} provider=${provider}@0.7.0${optIn ? ' wasmtime-family=36.0.24' : ''}${sharedVendor ? ' shared-vendor-roots=7' : ''}`);
+    }
+  }
+  else if (mode === 'materialize-candidate-2611') {
+    let optIn = false;
+    let sharedVendor = false;
+    const operands = [];
+    for (const arg of args) {
+      if (arg === '--candidate-wasmtime-36-0-24') {
+        assert(!optIn, '--candidate-wasmtime-36-0-24 requires one occurrence');
+        optIn = true;
+      } else if (arg === '--candidate-shared-vendor') {
+        assert(!sharedVendor, '--candidate-shared-vendor requires one occurrence');
+        sharedVendor = true;
+      } else {
+        assert(!arg.startsWith('--'), `Unknown materialize-candidate-2611 flag: ${arg}`);
+        operands.push(arg);
+      }
+    }
+    assert(operands.length === 2,
+      'materialize-candidate-2611 requires one canonical pristine source directory and one new graph destination');
+    assert(!sharedVendor || optIn,
+      '--candidate-shared-vendor requires --candidate-wasmtime-36-0-24');
+    const result = sharedVendor
+      ? candidate2611MaterializeSharedVendorGraph(operands[0], operands[1], candidate2611Source)
+      : candidate2611MaterializeGraph(operands[0], operands[1], candidate2611Source, optIn);
+    console.log(`Materialized candidate polkadot-stable2611${sharedVendor ? ' shared-vendor' : ''} graph; no compilation, receipt, prepared/build admission or acceptance: source=${operands[0]} graph=${result.graphRoot} commit=${result.identity.commit} tree=${result.identity.tree} provider=${provider}@0.7.0${optIn ? ' wasmtime-family=36.0.24' : ''}${sharedVendor ? ` shared-vendor-roots=${result.sharedVendorRoots.length}` : ''}`);
+  }
+  else if (mode === 'freeze') freeze(...args);
+  else if (mode === 'freeze-existing') freezeComposed(...args);
+  else if (mode === 'verify') verify(...args);
+  else if (mode === 'environment') environment(...args);
+  else if (mode === 'self-test') { referenceProofSelfTest(); selfTest(); }
+  else throw Error('Internal support mode required');
+}

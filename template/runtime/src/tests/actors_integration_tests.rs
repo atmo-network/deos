@@ -12827,10 +12827,9 @@ fn message_queue_backlog_service_exceeds_context_quarter_headroom() {
 }
 
 #[cfg(not(feature = "runtime-benchmarks"))]
-#[ignore = "after the vendored fallible settles the meter assertion no longer fires, but this witness still encodes the stock 2611 price model (one page-bound decode charge) instead of the corrected per-message settle; re-derive its ledger under the M3 inbound decision"]
 #[test]
 fn xcmp_sdk_candidate_allowance_exposes_internal_and_outer_boundaries() {
-  use codec::DecodeAll;
+  use codec::{Decode, DecodeAll};
   use cumulus_primitives_parachain_inherent::MessageQueueChain;
   use cumulus_test_relay_sproof_builder::RelayStateSproofBuilder;
   use polkadot_sdk::{
@@ -12867,6 +12866,18 @@ fn xcmp_sdk_candidate_allowance_exposes_internal_and_outer_boundaries() {
     let bounded: BoundedSlice<'_, u8, MaxMessageLenOf<Runtime>> = payload.as_slice().try_into().unwrap();
     let mut wire = XcmpMessageFormat::ConcatenatedVersionedXcm.encode();
     wire.extend_from_slice(&payload);
+    let mut wire_cursor = wire.as_slice();
+    assert_eq!(
+      XcmpMessageFormat::decode(&mut wire_cursor).unwrap(),
+      XcmpMessageFormat::ConcatenatedVersionedXcm
+    );
+    assert_eq!(
+      VersionedXcm::<RuntimeCall>::decode_all(&mut wire_cursor)
+        .unwrap()
+        .encode(),
+      payload
+    );
+    assert!(wire_cursor.is_empty());
     let sender = ParaId::from(1u32);
     let sibling = AggregateMessageOrigin::Sibling(sender);
     let parent = AggregateMessageOrigin::Parent;
@@ -12881,27 +12892,86 @@ fn xcmp_sdk_candidate_allowance_exposes_internal_and_outer_boundaries() {
     assert_eq!(MessageQueue::footprint(parent.clone()).storage.count, 0);
     let root = || polkadot_sdk::sp_io::storage::root(crate::VERSION.state_version());
     let baseline_root = root();
-    let publication = |_first_sender_batch| {
-      // This single-message forecast uses at most one page, below every valid drop threshold.
-      let footprints = MessageQueue::get_batches_footprints(sibling.clone(), core::iter::once(bounded), 1);
-      W::enqueue_xcmp_messages(0, footprints.search_best_by(|_| core::cmp::Ordering::Less), false)
-    };
-    let cold_publication = publication(true);
+    let cold_footprints =
+      MessageQueue::get_batches_footprints(sibling.clone(), core::iter::once(bounded), 1);
+    assert_eq!(cold_footprints.first_page_pos, 0);
+    assert_eq!(cold_footprints.footprints.len(), 1);
+    assert_eq!(cold_footprints.footprints[0].msgs_count, 1);
+    assert_eq!(cold_footprints.footprints[0].size_in_bytes, payload.len());
+    assert_eq!(cold_footprints.footprints[0].new_pages_count, 1);
+    let cold_publication = W::enqueue_xcmp_messages(0, &cold_footprints.footprints[0], true);
     polkadot_sdk::sp_io::storage::start_transaction();
     <MessageQueue as EnqueueMessage<AggregateMessageOrigin>>::enqueue_message(bounded, sibling.clone());
-    let warm_publication = publication(false);
-    let persisted_publication = publication(true);
-    let legacy_footprints = MessageQueue::get_batches_footprints(sibling.clone(), core::iter::once(bounded), 1);
-    let legacy_publication = W::enqueue_xcmp_messages(legacy_footprints.first_page_pos.try_into().unwrap(), legacy_footprints.search_best_by(|_| core::cmp::Ordering::Less), true);
+    let tail_footprints =
+      MessageQueue::get_batches_footprints(sibling.clone(), core::iter::once(bounded), 1);
+    assert_eq!(tail_footprints.footprints.len(), 1);
+    let tail_pos: u32 = tail_footprints.first_page_pos.try_into().unwrap();
+    assert!(tail_pos > 0);
+    assert_eq!(tail_footprints.footprints[0].msgs_count, 1);
+    assert_eq!(tail_footprints.footprints[0].size_in_bytes, payload.len());
+    assert_eq!(tail_footprints.footprints[0].new_pages_count, 0);
+    let warm_publication = W::enqueue_xcmp_messages(tail_pos, &tail_footprints.footprints[0], false);
+    let persisted_publication = W::enqueue_xcmp_messages(tail_pos, &tail_footprints.footprints[0], true);
+    let legacy_footprints =
+      MessageQueue::get_batches_footprints(sibling.clone(), core::iter::once(bounded), 1);
+    let legacy_publication = W::enqueue_xcmp_messages(
+      legacy_footprints.first_page_pos.try_into().unwrap(),
+      legacy_footprints.search_best_by(|_| core::cmp::Ordering::Less),
+      true,
+    );
+    assert_eq!(legacy_publication, persisted_publication);
+    assert_eq!(warm_publication.ref_time(), persisted_publication.ref_time());
+    assert_eq!(warm_publication.proof_size(), 0);
+    assert!(persisted_publication.proof_size() > 0);
+    let tail_pair_footprints = MessageQueue::get_batches_footprints(
+      sibling.clone(),
+      [bounded, bounded].into_iter(),
+      1,
+    );
+    assert_eq!(tail_pair_footprints.footprints.len(), 2);
+    assert_eq!(tail_pair_footprints.first_page_pos, tail_footprints.first_page_pos);
+    assert_eq!(tail_pair_footprints.footprints[0], tail_footprints.footprints[0]);
+    assert_eq!(tail_pair_footprints.footprints[1].msgs_count, 2);
+    assert_eq!(tail_pair_footprints.footprints[1].size_in_bytes, payload.len() * 2);
+    let tail_pair_partial_publication = W::enqueue_xcmp_messages(
+      tail_pos,
+      &tail_pair_footprints.footprints[0],
+      false,
+    );
+    let tail_pair_full_publication = W::enqueue_xcmp_messages(
+      tail_pos,
+      &tail_pair_footprints.footprints[1],
+      false,
+    );
+    assert_eq!(tail_pair_partial_publication, warm_publication);
+    assert!(tail_pair_full_publication.any_gt(tail_pair_partial_publication));
+    <MessageQueue as EnqueueMessage<AggregateMessageOrigin>>::enqueue_message(bounded, sibling.clone());
+    let two_footprints =
+      MessageQueue::get_batches_footprints(sibling.clone(), core::iter::once(bounded), 1);
+    assert_eq!(two_footprints.footprints.len(), 1);
+    let two_pos: u32 = two_footprints.first_page_pos.try_into().unwrap();
+    assert!(two_pos > tail_pos);
+    assert_eq!(two_footprints.footprints[0].msgs_count, 1);
+    assert_eq!(two_footprints.footprints[0].size_in_bytes, payload.len());
+    assert_eq!(two_footprints.footprints[0].new_pages_count, 0);
+    let ready_tail_warm_publication =
+      W::enqueue_xcmp_messages(two_pos, &two_footprints.footprints[0], false);
+    assert_eq!(ready_tail_warm_publication.proof_size(), 0);
+    assert!(ready_tail_warm_publication.any_gt(warm_publication));
     polkadot_sdk::sp_io::storage::rollback_transaction();
     assert_eq!(root(), baseline_root);
     let bootstrap = W::uncached_enqueue_xcmp_messages();
+    let decoder_base = W::take_first_concatenated_xcm(0);
     let decode = W::take_first_concatenated_xcm(payload.len().try_into().unwrap());
-    let page_bound = <Runtime as polkadot_sdk::pallet_message_queue::Config>::HeapSize::get();
-    let queue_heap: u32 = <Runtime as polkadot_sdk::pallet_message_queue::Config>::HeapSize::get();
-    assert_eq!(page_bound, queue_heap);
-    let warm_access = W::take_first_concatenated_xcm(page_bound);
-    let allowance = bootstrap.checked_add(&decode).and_then(|w| w.checked_add(&decode)).and_then(|w| w.checked_add(&cold_publication)).and_then(|w| w.checked_add(&warm_publication)).and_then(|w| w.checked_add(&warm_access)).unwrap();
+    assert!(decode.any_gt(decoder_base));
+    // Selected 0.36 settles the per-message decoder through bootstrap + message length;
+    // there is no separate page-access owner.
+    let cold_page = bootstrap
+      .checked_add(&decode)
+      .and_then(|weight| weight.checked_add(&cold_publication))
+      .unwrap();
+    let warm_page = decode.checked_add(&warm_publication).unwrap();
+    let allowance = cold_page.checked_add(&warm_page).unwrap();
     assert!(allowance.proof_size() > 0);
     // This finite SDK-meter model is not a legal-domain/physical production bound.
     polkadot_sdk::sp_io::storage::start_transaction();
@@ -12967,8 +13037,8 @@ fn xcmp_sdk_candidate_allowance_exposes_internal_and_outer_boundaries() {
         "modelIsUpperBound": true, "priceQualified": false,
       })
     );
-    // The retired page-access owner no longer exists; keep the page bound out of the model.
-    assert_eq!(warm_access.proof_size(), 0);
+    // The retired page-access owner no longer exists; the selected decoder charge and the
+    // actual persisted enqueue tail above carry the model's proof cost.
     assert_ne!(root(), baseline_root);
     // Deliberate outer rejection after publication, not an Executive/root-invalid block.
     polkadot_sdk::sp_io::storage::rollback_transaction();
@@ -13003,10 +13073,13 @@ fn xcmp_sdk_candidate_allowance_exposes_internal_and_outer_boundaries() {
     polkadot_sdk::sp_io::storage::start_transaction();
     <MessageQueue as EnqueueMessage<AggregateMessageOrigin>>::enqueue_message(bounded, sibling.clone());
     let prefix_root = root();
-    let initialization = bootstrap.checked_add(&W::take_first_concatenated_xcm(page_bound)).unwrap();
+    // No separate page-access owner: bootstrap is the fixed initialization charge and each
+    // message pays its selected actual encoding decode plus the actual enqueue tail publication.
+    let initialization = bootstrap;
     // Same context, old MQ registration and packets; only the target queue now starts with a ready tail.
+    // The second processed page lands at the next selected tail position, not the first tail.
     let with_ready_tail = initialization
-      + decode + decode + persisted_publication + warm_publication + warm_access;
+      + decode + decode + persisted_publication + ready_tail_warm_publication;
     let context_with_ready_tail = dmp_charge + with_ready_tail + caller_charge;
     polkadot_sdk::sp_io::storage::start_transaction();
     ReservedXcmpWeightOverride::<Runtime>::put(with_ready_tail);
@@ -13025,8 +13098,6 @@ fn xcmp_sdk_candidate_allowance_exposes_internal_and_outer_boundaries() {
     let publication_edge = decode_edge.checked_add(&persisted_publication).unwrap();
     for (label, limit, publishes) in [
       ("exact", publication_edge, true),
-      ("original-decode-ref-1", bootstrap.checked_add(&decode).unwrap().checked_sub(&Weight::from_parts(1, 0)).unwrap(), false),
-      ("original-tail-proof-1", bootstrap.checked_add(&decode).unwrap().checked_add(&legacy_publication).unwrap().checked_sub(&Weight::from_parts(0, 1)).unwrap(), false),
       ("decode-ref-1", decode_edge.checked_sub(&Weight::from_parts(1, 0)).unwrap(), false),
       ("persisted-tail-proof-1", publication_edge.checked_sub(&Weight::from_parts(0, 1)).unwrap(), false),
       ("publication-ref-1", publication_edge.checked_sub(&Weight::from_parts(1, 0)).unwrap(), false),
@@ -13047,15 +13118,54 @@ fn xcmp_sdk_candidate_allowance_exposes_internal_and_outer_boundaries() {
     let truncated = &payload[..payload.len() - 1];
     let mut invalid_wire = XcmpMessageFormat::ConcatenatedVersionedXcm.encode();
     invalid_wire.extend_from_slice(truncated);
-    let invalid_decode = W::take_first_concatenated_xcm(truncated.len().try_into().unwrap());
-    let recovery_limit = publication_edge.checked_add(&invalid_decode).unwrap();
-    let recovery_used = <XcmpQueue as XcmpMessageHandler>::handle_xcmp_messages([(sender, 1, invalid_wire.as_slice()), (sender, 1, wire.as_slice())].into_iter(), recovery_limit).1;
+    // A truncated Simple decode fails before the byte-scaled extra is charged, so the
+    // malformed page pays bootstrap plus only the decoder base.
+    let truncated_decode = W::take_first_concatenated_xcm(truncated.len().try_into().unwrap());
+    assert!(truncated_decode.any_gt(decoder_base));
+    let malformed_page = bootstrap.checked_add(&decoder_base).unwrap();
+    // The malformed page ends with an empty batch but still records the sender as known, so
+    // the second page skips the first-sender bootstrap/proof and pays the warm tail quote.
+    let recovery_limit = malformed_page
+      .checked_add(&decode)
+      .and_then(|weight| weight.checked_add(&warm_publication))
+      .unwrap();
+    let (recovery_processed, recovery_used) =
+      <XcmpQueue as XcmpMessageHandler>::handle_xcmp_messages(
+        [(sender, 1, invalid_wire.as_slice()), (sender, 1, wire.as_slice())].into_iter(),
+        recovery_limit,
+      );
+    assert_eq!(recovery_processed, 2);
     assert_eq!(recovery_used, recovery_limit);
     assert_eq!(MessageQueue::footprint(sibling.clone()).storage.count, 2);
     polkadot_sdk::sp_io::storage::rollback_transaction();
     assert_eq!(root(), prefix_root);
+    assert_eq!(MessageQueue::footprint(sibling.clone()).storage.count, 1);
+    // Isolated malformed-only first Simple page on the same seeded tail, in its own rolled-back
+    // invocation. The combined recovery above proves that a latched first-sender initialization
+    // still carries the following valid page; it can only assert the *sum* of the two pages, so
+    // an accidental extra charge on the malformed page could be masked by an undercharge on the
+    // valid one. This separate invocation receives the same generous allowance and isolates the
+    // malformed page's own settlement: exactly one page processed and exactly
+    // bootstrap + decoder base charged, so a byte-scaled decoder extra, a publication quote, or a
+    // second bootstrap would move `used` away from `malformed_page`. Custody and root must stay
+    // at the seeded tail because an empty decoded batch writes nothing.
+    polkadot_sdk::sp_io::storage::start_transaction();
+    let (malformed_only_processed, malformed_only_used) =
+      <XcmpQueue as XcmpMessageHandler>::handle_xcmp_messages(
+        core::iter::once((sender, 1, invalid_wire.as_slice())),
+        recovery_limit,
+      );
+    assert_eq!(malformed_only_processed, 1);
+    assert_eq!(malformed_only_used, malformed_page);
+    assert!(malformed_only_used.any_lt(recovery_limit));
+    assert_eq!(MessageQueue::footprint(sibling.clone()).storage.count, 1);
+    assert_eq!(root(), prefix_root);
+    polkadot_sdk::sp_io::storage::rollback_transaction();
+    assert_eq!(root(), prefix_root);
+    assert_eq!(MessageQueue::footprint(sibling.clone()).storage.count, 1);
     polkadot_sdk::sp_io::storage::rollback_transaction();
     assert_eq!(root(), baseline_root);
+    assert_eq!(MessageQueue::footprint(sibling.clone()).storage.count, 0);
     assert_eq!(System::block_weight(), frame_before_context);
     assert_eq!(ReservedXcmpWeight::get().proof_size(), 0);
     println!("XCMP_SDK_ADMISSION_BOUNDARY_V1 {}", serde_json::json!({
@@ -13067,6 +13177,11 @@ fn xcmp_sdk_candidate_allowance_exposes_internal_and_outer_boundaries() {
       "coldAndSameInvocationWarmEnqueued": 2, "dmpEnqueued": 1,
       "refusals": refusals, "debugAssertions": cfg!(debug_assertions),
       "malformedThenFundedWarmRecovered": true, "emptyCandidatePreservesRoot": true,
+      "malformedOnlyFirstPageControl": {
+        "processed": malformed_only_processed,
+        "used": [malformed_only_used.ref_time(), malformed_only_used.proof_size()],
+        "exactBootstrapPlusDecoderBase": true, "custodyPreserved": true, "rootPreserved": true,
+      },
       "rootAndPriorMqRestored": true, "physicalQualification": false,
       "productionAllowanceChanged": false, "acceptedExecutiveHistory": false,
       "scope": "coherent native context and finite SDK-meter allowance; test-local override rolled back; no full-domain bound or production repair",
@@ -13437,6 +13552,111 @@ fn runtime_context_validator_accepts_exact_dmp_and_rejects_full_mixed_and_channe
       );
     }
   }
+}
+
+#[test]
+fn context_geometry_accepts_count_valid_full_hrmp_payload_above_constructor_byte_limit() {
+  use cumulus_primitives_parachain_inherent::HashedMessage;
+  use polkadot_sdk::cumulus_pallet_parachain_system::parachain_inherent::{
+    InboundDownwardMessages, InboundHrmpMessages, InboundMessagesData,
+  };
+
+  let max_block = crate::configs::RuntimeBlockWeights::get().max_block;
+  let constructor_limit = 2 * (max_block.proof_size() / 6) as usize;
+  let mandatory_length = (*crate::configs::RuntimeBlockLength::get()
+    .max
+    .get(DispatchClass::Mandatory)) as usize;
+  let message_size = 65_536usize;
+  let message_count = constructor_limit / message_size + 1;
+  assert!(u32::try_from(message_count).unwrap() <= MaxInboundHorizontalMessagesPerContext::get());
+  assert!(MaxInboundHorizontalChannelsPerContext::get() >= 1);
+  let sender = ParaId::from(1u32);
+  let messages = (0..message_count)
+    .map(|index| InboundHrmpMessage {
+      sent_at: u32::try_from(index + 1).unwrap(),
+      data: vec![0u8; message_size],
+    })
+    .collect::<Vec<_>>();
+  let mut bytes = usize::MAX;
+  let horizontal = InboundHrmpMessages::from_map(BTreeMap::from([(sender, messages.clone())]))
+    .into_abridged(&mut bytes);
+  let mut bytes = usize::MAX;
+  let downward = InboundDownwardMessages::new(Vec::new()).into_abridged(&mut bytes);
+  let inbound = InboundMessagesData::new(downward, horizontal);
+
+  let (downward_full, downward_hashed) = inbound.downward_messages.messages();
+  assert!(downward_full.is_empty());
+  assert!(downward_hashed.is_empty());
+  let (horizontal_full, horizontal_hashed) = inbound.horizontal_messages.messages();
+  assert_eq!(horizontal_full.len(), message_count);
+  assert!(horizontal_hashed.is_empty());
+  assert_eq!(
+    horizontal_full
+      .iter()
+      .map(|(sender, _)| *sender)
+      .collect::<BTreeSet<_>>(),
+    BTreeSet::from([sender])
+  );
+  assert!(
+    horizontal_full
+      .iter()
+      .all(|(_, message)| message.data.len() == message_size)
+  );
+
+  let payload_bytes = horizontal_full
+    .iter()
+    .map(|(_, message)| message.data.len())
+    .sum::<usize>();
+  assert!(payload_bytes > constructor_limit);
+  assert!(inbound.horizontal_messages.encode().len() > constructor_limit);
+  assert!(inbound.encode().len() < mandatory_length);
+  // Geometry-only admission: raw InboundMessagesData built with unlimited
+  // bytes, no relay-proof fixture or channel MQC heads and no dispatch.
+  assert_eq!(
+    crate::apis::validate_inbound_messages_geometry(&inbound),
+    Ok(())
+  );
+
+  // The same input through the real constructor split at the computed maximum
+  // combined budget with empty DMP: the all-full view above is therefore not
+  // constructor reachable.
+  let mut budget = constructor_limit;
+  let budgeted_downward = InboundDownwardMessages::new(Vec::new()).into_abridged(&mut budget);
+  assert_eq!(budget, constructor_limit);
+  let (budgeted_downward_full, budgeted_downward_hashed) = budgeted_downward.messages();
+  assert!(budgeted_downward_full.is_empty());
+  assert!(budgeted_downward_hashed.is_empty());
+  let budgeted_horizontal =
+    InboundHrmpMessages::from_map(BTreeMap::from([(sender, messages.clone())]))
+      .into_abridged(&mut budget);
+  let full_count = constructor_limit / message_size;
+  let hashed_count = message_count - full_count;
+  let remaining_bytes = constructor_limit - full_count * message_size;
+  let (budgeted_full, budgeted_hashed) = budgeted_horizontal.messages();
+  assert_eq!(hashed_count, 1);
+  assert_eq!(budgeted_full.len(), full_count);
+  assert_eq!(budgeted_hashed.len(), hashed_count);
+  assert_eq!(budget, remaining_bytes);
+  assert!(full_count < horizontal_full.len());
+  for (index, (actual_sender, actual_message)) in budgeted_full.iter().enumerate() {
+    assert_eq!(*actual_sender, sender);
+    assert_eq!(actual_message.sent_at, u32::try_from(index + 1).unwrap());
+    assert_eq!(actual_message.data, messages[index].data);
+  }
+  let expected_hashed = &messages[full_count];
+  let (hashed_sender, hashed_message) = budgeted_hashed
+    .first()
+    .expect("constructor budget leaves the derived hashed suffix");
+  assert_eq!(*hashed_sender, sender);
+  assert_eq!(*hashed_message, HashedMessage::from(expected_hashed));
+  let budgeted_inbound = InboundMessagesData::new(budgeted_downward, budgeted_horizontal);
+  // Count validity survives hashing, but fixture channel reachability (relay
+  // state proof and maximum-context-basic.scale channel MQC heads) remains a
+  // separate, unexercised obligation.
+  assert_eq!(
+    crate::apis::validate_inbound_messages_geometry(&budgeted_inbound),
+    Ok(())
+  );
 }
 
 #[test]
@@ -22216,4 +22436,470 @@ fn xcmp_decoder_charge_can_exceed_the_declared_fixed_component() {
     per_byte.any_lt(fixed_component),
     "a single 4 KiB message stays far below the whole declared component"
   );
+}
+
+/// Guard for the second DEOS fallible-settle site in `cumulus-pallet-xcmp-queue 0.36.0`:
+/// when no batch fits, `search_best_by` returns the default empty footprint and the enqueue
+/// base for that footprint is settled through `try_consume`. This witness first places one
+/// message on the sibling queue so the first page position (and therefore the empty-footprint
+/// position charge) is nonzero, then discriminates a failed empty-footprint settle from
+/// bootstrap and decoder starvation and from a fitting enqueue control.
+#[test]
+fn xcmp_enqueue_empty_footprint_settles_fallibly_at_boundary() {
+  use polkadot_sdk::{
+    cumulus_pallet_xcmp_queue::{WeightInfo, WeightInfoExt},
+    cumulus_primitives_core::{AggregateMessageOrigin, XcmpMessageFormat, XcmpMessageHandler},
+    frame_support::{
+      BoundedSlice,
+      traits::{BatchFootprint, EnqueueMessage, QueueFootprintQuery},
+      weights::WeightMeter,
+    },
+    pallet_message_queue::{ItemHeader, MaxMessageLenOf},
+    sp_runtime::codec::MaxEncodedLen,
+    staging_xcm::{
+      VersionedXcm,
+      latest::{Instruction::ClearOrigin, Xcm},
+    },
+  };
+  type W = <Runtime as polkadot_sdk::cumulus_pallet_xcmp_queue::Config>::WeightInfo;
+  seeded_test_ext().execute_with(|| {
+    let sender = ParaId::from(1u32);
+    let origin = AggregateMessageOrigin::Sibling(sender);
+    let payload = VersionedXcm::from(Xcm::<RuntimeCall>(vec![ClearOrigin])).encode();
+    let bounded: BoundedSlice<'_, u8, MaxMessageLenOf<Runtime>> =
+      payload.as_slice().try_into().unwrap();
+    let mut wire = XcmpMessageFormat::ConcatenatedVersionedXcm.encode();
+    wire.extend_from_slice(&payload);
+    // One existing message gives the first queue page a nonzero append position.
+    <MessageQueue as EnqueueMessage<AggregateMessageOrigin>>::enqueue_message(
+      bounded,
+      origin.clone(),
+    );
+    let baseline_footprint = MessageQueue::footprint(origin.clone());
+    assert_eq!(baseline_footprint.storage.count, 1);
+    assert_eq!(baseline_footprint.pages, 1);
+    assert_eq!(baseline_footprint.ready_pages, 1);
+    let root = || polkadot_sdk::sp_io::storage::root(crate::VERSION.state_version());
+    let baseline_root = root();
+    let footprints =
+      MessageQueue::get_batches_footprints(origin.clone(), core::iter::once(bounded), 1);
+    let first_page_pos: u32 = footprints.first_page_pos.try_into().unwrap();
+    assert!(first_page_pos > 0);
+    // `get_batches_footprints` starts at the last queue page's heap end: the existing item
+    // header plus payload. Only the first sender batch is charged that page position's proof.
+    assert_eq!(
+      usize::try_from(first_page_pos).unwrap(),
+      payload.len() + ItemHeader::<u32>::max_encoded_len()
+    );
+    let batch_footprint = footprints.footprints[0];
+    let bootstrap = W::uncached_enqueue_xcmp_messages();
+    let decoder_base = W::take_first_concatenated_xcm(0);
+    let decoder_full = W::take_first_concatenated_xcm(payload.len().try_into().unwrap());
+    assert!(decoder_full.any_gt(decoder_base));
+    let batch_required = W::enqueue_xcmp_messages(first_page_pos, &batch_footprint, true);
+    let empty_required = W::enqueue_xcmp_messages(first_page_pos, &BatchFootprint::default(), true);
+    assert!(empty_required.any_gt(Weight::zero()));
+    assert!(empty_required.proof_size() > 0);
+    assert!(batch_required.any_gt(empty_required));
+    let later_batch_empty_required =
+      W::enqueue_xcmp_messages(first_page_pos, &BatchFootprint::default(), false);
+    assert_eq!(
+      later_batch_empty_required.ref_time(),
+      empty_required.ref_time()
+    );
+    assert_eq!(later_batch_empty_required.proof_size(), 0);
+    // The actual search_best_by returns the default empty footprint when the remaining meter
+    // cannot pay for the first candidate batch.
+    let no_fit_meter = WeightMeter::with_limit(
+      empty_required
+        .checked_sub(&Weight::from_parts(1, 0))
+        .unwrap(),
+    );
+    let selected = footprints.search_best_by(|batch_info| {
+      let required = W::enqueue_xcmp_messages(first_page_pos, batch_info, true);
+      if no_fit_meter.can_consume(required) {
+        core::cmp::Ordering::Less
+      } else {
+        core::cmp::Ordering::Greater
+      }
+    });
+    assert_eq!(*selected, BatchFootprint::default());
+    assert!(!no_fit_meter.can_consume(empty_required));
+    let decoded_prefix = bootstrap.checked_add(&decoder_full).unwrap();
+    // Bootstrap starvation control: neither decoder nor enqueue is reached.
+    let bootstrap_starved = bootstrap.checked_sub(&Weight::from_parts(1, 0)).unwrap();
+    let (processed, consumed) = <XcmpQueue as XcmpMessageHandler>::handle_xcmp_messages(
+      core::iter::once((sender, 1, wire.as_slice())),
+      bootstrap_starved,
+    );
+    assert_eq!(processed, 1);
+    assert_eq!(consumed, Weight::zero());
+    assert_eq!(MessageQueue::footprint(origin.clone()), baseline_footprint);
+    assert_eq!(root(), baseline_root);
+    // Decoder starvation control: bootstrap and decoder base are paid, the extra is refused.
+    let decoder_starved = bootstrap.checked_add(&decoder_base).unwrap();
+    let (processed, consumed) = <XcmpQueue as XcmpMessageHandler>::handle_xcmp_messages(
+      core::iter::once((sender, 1, wire.as_slice())),
+      decoder_starved,
+    );
+    assert_eq!(processed, 1);
+    assert_eq!(consumed, decoder_starved);
+    assert!(consumed.any_gt(Weight::zero()));
+    assert_eq!(MessageQueue::footprint(origin.clone()), baseline_footprint);
+    assert_eq!(root(), baseline_root);
+    // Bootstrap and decoder fully funded, but after them the empty-footprint settle itself
+    // cannot be paid. The corrected handler drops the batch within the allowance; a
+    // saturating consumer here would report more than the allowance and trip the SDK meter.
+    let empty_settle_shortfall = empty_required
+      .checked_sub(&Weight::from_parts(1, 0))
+      .unwrap();
+    let failing_allowance = decoded_prefix.checked_add(&empty_settle_shortfall).unwrap();
+    let (processed, consumed) = <XcmpQueue as XcmpMessageHandler>::handle_xcmp_messages(
+      core::iter::once((sender, 1, wire.as_slice())),
+      failing_allowance,
+    );
+    assert_eq!(processed, 1);
+    assert_eq!(consumed, decoded_prefix);
+    assert!(consumed.all_lte(failing_allowance));
+    let remaining = failing_allowance.checked_sub(&consumed).unwrap();
+    assert!(!empty_required.all_lte(remaining));
+    assert!(!batch_required.all_lte(remaining));
+    assert_eq!(MessageQueue::footprint(origin.clone()), baseline_footprint);
+    assert_eq!(root(), baseline_root);
+    // ProofSize-only one-byte shortfall: ref_time fully funds the empty quote, proof_size is
+    // one byte short. The actual search still selects the empty footprint and the handler must
+    // refuse the empty-footprint settle without consuming its quote.
+    let proof_shortfall = empty_required
+      .checked_sub(&Weight::from_parts(0, 1))
+      .unwrap();
+    assert_eq!(proof_shortfall.ref_time(), empty_required.ref_time());
+    assert_eq!(
+      proof_shortfall.proof_size() + 1,
+      empty_required.proof_size()
+    );
+    let proof_no_fit_meter = WeightMeter::with_limit(proof_shortfall);
+    let selected = footprints.search_best_by(|batch_info| {
+      let required = W::enqueue_xcmp_messages(first_page_pos, batch_info, true);
+      if proof_no_fit_meter.can_consume(required) {
+        core::cmp::Ordering::Less
+      } else {
+        core::cmp::Ordering::Greater
+      }
+    });
+    assert_eq!(*selected, BatchFootprint::default());
+    assert!(!proof_no_fit_meter.can_consume(empty_required));
+    let proof_shortfall_allowance = decoded_prefix.checked_add(&proof_shortfall).unwrap();
+    let (proof_processed, proof_consumed) = <XcmpQueue as XcmpMessageHandler>::handle_xcmp_messages(
+      core::iter::once((sender, 1, wire.as_slice())),
+      proof_shortfall_allowance,
+    );
+    assert_eq!(proof_processed, 1);
+    assert_eq!(proof_consumed, decoded_prefix);
+    assert!(proof_consumed.all_lte(proof_shortfall_allowance));
+    let proof_remaining = proof_shortfall_allowance
+      .checked_sub(&proof_consumed)
+      .unwrap();
+    assert_eq!(proof_remaining.ref_time(), empty_required.ref_time());
+    assert_eq!(
+      proof_remaining.proof_size() + 1,
+      empty_required.proof_size()
+    );
+    assert!(!empty_required.all_lte(proof_remaining));
+    assert_eq!(MessageQueue::footprint(origin.clone()), baseline_footprint);
+    assert_eq!(root(), baseline_root);
+    // Exact empty quote control: funding the empty-footprint quote exactly settles it and
+    // enqueues zero messages; the batch is still dropped as out of weight, and the queue and
+    // root stay unchanged independently of the later fitting control.
+    let exact_empty_meter = WeightMeter::with_limit(empty_required);
+    let selected = footprints.search_best_by(|batch_info| {
+      let required = W::enqueue_xcmp_messages(first_page_pos, batch_info, true);
+      if exact_empty_meter.can_consume(required) {
+        core::cmp::Ordering::Less
+      } else {
+        core::cmp::Ordering::Greater
+      }
+    });
+    assert_eq!(*selected, BatchFootprint::default());
+    assert!(exact_empty_meter.can_consume(empty_required));
+    let empty_quote_allowance = decoded_prefix.checked_add(&empty_required).unwrap();
+    let (empty_quote_processed, empty_quote_consumed) =
+      <XcmpQueue as XcmpMessageHandler>::handle_xcmp_messages(
+        core::iter::once((sender, 1, wire.as_slice())),
+        empty_quote_allowance,
+      );
+    assert_eq!(empty_quote_processed, 1);
+    assert_eq!(empty_quote_consumed, empty_quote_allowance);
+    assert!(empty_quote_consumed.all_lte(empty_quote_allowance));
+    let empty_quote_remaining = empty_quote_allowance
+      .checked_sub(&empty_quote_consumed)
+      .unwrap();
+    assert_eq!(empty_quote_remaining, Weight::zero());
+    assert_eq!(MessageQueue::footprint(origin.clone()), baseline_footprint);
+    assert_eq!(root(), baseline_root);
+    // Fitting control: the complete batch charge fits exactly and enqueues one more message.
+    let fitting_allowance = decoded_prefix.checked_add(&batch_required).unwrap();
+    let (processed, consumed) = <XcmpQueue as XcmpMessageHandler>::handle_xcmp_messages(
+      core::iter::once((sender, 1, wire.as_slice())),
+      fitting_allowance,
+    );
+    assert_eq!(processed, 1);
+    assert_eq!(consumed, fitting_allowance);
+    assert!(consumed.all_lte(fitting_allowance));
+    let fitted_footprint = MessageQueue::footprint(origin.clone());
+    assert_eq!(fitted_footprint.storage.count, 2);
+    assert_eq!(fitted_footprint.pages, 1);
+    assert_ne!(root(), baseline_root);
+    let pair = |weight: Weight| [weight.ref_time(), weight.proof_size()];
+    println!(
+      "XCMP_ENQUEUE_EMPTY_FOOTPRINT_SETTLE_V1 {}",
+      serde_json::json!({
+        "sender": u32::from(sender),
+        "firstPagePos": first_page_pos,
+        "bootstrap": pair(bootstrap),
+        "decoderBase": pair(decoder_base),
+        "decoderFull": pair(decoder_full),
+        "batchRequired": pair(batch_required),
+        "emptyFootprintRequired": pair(empty_required),
+        "bootstrapStarvedConsumed": [0, 0],
+        "decoderStarvedConsumed": pair(decoder_starved),
+        "failingAllowance": pair(failing_allowance),
+        "failureReported": pair(decoded_prefix),
+        "failureRemaining": pair(remaining),
+        "emptySettleShortfall": true,
+        "emptyFootprintSelected": true,
+        "proofSettleShortfall": true,
+        "proofShortfallAllowance": pair(proof_shortfall_allowance),
+        "proofShortfallReported": pair(proof_consumed),
+        "proofShortfallRemaining": pair(proof_remaining),
+        "emptyQuoteAllowance": pair(empty_quote_allowance),
+        "emptyQuoteReported": pair(empty_quote_consumed),
+        "emptyQuoteRemaining": pair(empty_quote_remaining),
+        "emptyQuoteSettled": true,
+        "fittingAllowance": pair(fitting_allowance),
+        "fittingReported": pair(fitting_allowance),
+        "custodyBeforeRefusals": 1,
+        "custodyAfterRefusals": 1,
+        "custodyAfterFitting": 2,
+        "overReport": false,
+        "qualifiesPrice": false,
+      })
+    );
+  });
+}
+
+/// Guard for the later retryable page boundary after a successful first page in
+/// `cumulus-pallet-xcmp-queue 0.36.0`: a later page is retried as a whole, so the batch prefix
+/// it already enqueued rolls back with its suffix, while a non-retryable first page commits its
+/// affordable prefix and drops the suffix. Resubmitting the failed page recovers its messages
+/// exactly once.
+#[test]
+fn xcmp_later_retryable_page_rolls_back_after_first_page_and_recovers_exactly_once() {
+  use polkadot_sdk::{
+    cumulus_pallet_xcmp_queue::{WeightInfo, WeightInfoExt},
+    cumulus_primitives_core::{AggregateMessageOrigin, XcmpMessageFormat, XcmpMessageHandler},
+    frame_support::{BoundedSlice, traits::QueueFootprintQuery, weights::WeightMeter},
+    pallet_message_queue::MaxMessageLenOf,
+    staging_xcm::{
+      VersionedXcm,
+      latest::{Instruction::ClearOrigin, Xcm},
+    },
+  };
+  type W = <Runtime as polkadot_sdk::cumulus_pallet_xcmp_queue::Config>::WeightInfo;
+  seeded_test_ext().execute_with(|| {
+    let sender = ParaId::from(1u32);
+    let origin = AggregateMessageOrigin::Sibling(sender);
+    let payload = VersionedXcm::from(Xcm::<RuntimeCall>(vec![ClearOrigin])).encode();
+    let bounded: BoundedSlice<'_, u8, MaxMessageLenOf<Runtime>> =
+      payload.as_slice().try_into().unwrap();
+    let mut first_wire = XcmpMessageFormat::ConcatenatedVersionedXcm.encode();
+    first_wire.extend_from_slice(&payload);
+    let mut later_wire = XcmpMessageFormat::ConcatenatedVersionedXcm.encode();
+    later_wire.extend_from_slice(&payload);
+    later_wire.extend_from_slice(&payload);
+    let root = || polkadot_sdk::sp_io::storage::root(crate::VERSION.state_version());
+    let empty_root = root();
+    assert_eq!(MessageQueue::footprint(origin.clone()).storage.count, 0);
+    let bootstrap = W::uncached_enqueue_xcmp_messages();
+    let decode = W::take_first_concatenated_xcm(payload.len().try_into().unwrap());
+    let first_footprints =
+      MessageQueue::get_batches_footprints(origin.clone(), core::iter::once(bounded), 1);
+    assert_eq!(first_footprints.first_page_pos, 0);
+    assert_eq!(first_footprints.footprints.len(), 1);
+    let first_publication = W::enqueue_xcmp_messages(
+      first_footprints.first_page_pos.try_into().unwrap(),
+      &first_footprints.footprints[0],
+      true,
+    );
+    let first_page_required = bootstrap
+      .checked_add(&decode)
+      .and_then(|weight| weight.checked_add(&first_publication))
+      .unwrap();
+    // Two messages on a cold first page: the first message is affordable, the second is not.
+    // The non-retryable first page commits that prefix and drops the suffix.
+    let cold_pair_footprints = MessageQueue::get_batches_footprints(
+      origin.clone(),
+      [bounded, bounded].into_iter(),
+      1,
+    );
+    assert_eq!(cold_pair_footprints.first_page_pos, 0);
+    assert_eq!(cold_pair_footprints.footprints.len(), 2);
+    assert_eq!(cold_pair_footprints.footprints[0], first_footprints.footprints[0]);
+    let cold_pair_full_publication = W::enqueue_xcmp_messages(
+      cold_pair_footprints.first_page_pos.try_into().unwrap(),
+      &cold_pair_footprints.footprints[1],
+      true,
+    );
+    assert!(cold_pair_full_publication.any_gt(first_publication));
+    assert!(!cold_pair_full_publication.all_lte(first_publication));
+    let first_refusal_allowance = bootstrap
+      .checked_add(&decode)
+      .and_then(|weight| weight.checked_add(&decode))
+      .and_then(|weight| weight.checked_add(&first_publication))
+      .unwrap();
+    // Establish first-page custody and derive the later page's warm quotes, then roll back.
+    polkadot_sdk::sp_io::storage::start_transaction();
+    let (first_processed, first_consumed) =
+      <XcmpQueue as XcmpMessageHandler>::handle_xcmp_messages(
+        core::iter::once((sender, 1, first_wire.as_slice())),
+        first_page_required,
+      );
+    assert_eq!(first_processed, 1);
+    assert_eq!(first_consumed, first_page_required);
+    let root_after_first = root();
+    let footprint_after_first = MessageQueue::footprint(origin.clone());
+    assert_eq!(footprint_after_first.storage.count, 1);
+    let later_footprints = MessageQueue::get_batches_footprints(
+      origin.clone(),
+      [bounded, bounded].into_iter(),
+      1,
+    );
+    let later_pos: u32 = later_footprints.first_page_pos.try_into().unwrap();
+    assert!(later_pos > 0);
+    assert_eq!(later_footprints.footprints.len(), 2);
+    assert_eq!(later_footprints.footprints[0].msgs_count, 1);
+    assert_eq!(later_footprints.footprints[1].msgs_count, 2);
+    let later_prefix_required =
+      W::enqueue_xcmp_messages(later_pos, &later_footprints.footprints[0], false);
+    let later_full_required =
+      W::enqueue_xcmp_messages(later_pos, &later_footprints.footprints[1], false);
+    assert!(later_full_required.any_gt(later_prefix_required));
+    let later_decode = decode.checked_add(&decode).unwrap();
+    let failing_allowance = first_page_required
+      .checked_add(&later_decode)
+      .and_then(|weight| weight.checked_add(&later_prefix_required))
+      .unwrap();
+    // After the first page and both decodes, the remaining allowance pays for the page's first
+    // batch prefix exactly and cannot pay for the complete batch.
+    let mut later_meter = WeightMeter::with_limit(failing_allowance);
+    assert!(later_meter.try_consume(first_page_required).is_ok());
+    assert!(later_meter.try_consume(later_decode).is_ok());
+    let selected = later_footprints.search_best_by(|batch_info| {
+      let required = W::enqueue_xcmp_messages(later_pos, batch_info, false);
+      if later_meter.can_consume(required) {
+        core::cmp::Ordering::Less
+      } else {
+        core::cmp::Ordering::Greater
+      }
+    });
+    assert_eq!(selected.msgs_count, 1);
+    assert!(!later_meter.can_consume(later_full_required));
+    assert!(later_meter.try_consume(later_prefix_required).is_ok());
+    assert_eq!(later_meter.consumed(), failing_allowance);
+    polkadot_sdk::sp_io::storage::rollback_transaction();
+    assert_eq!(root(), empty_root);
+    assert_eq!(MessageQueue::footprint(origin.clone()).storage.count, 0);
+    // First-page non-retryable control: the same shortfall pays the prefix and leaves the suffix
+    // dropped, committing one queued message and reporting the page processed.
+    polkadot_sdk::sp_io::storage::start_transaction();
+    let (first_refusal_processed, first_refusal_consumed) =
+      <XcmpQueue as XcmpMessageHandler>::handle_xcmp_messages(
+        core::iter::once((sender, 1, later_wire.as_slice())),
+        first_refusal_allowance,
+      );
+    assert_eq!(first_refusal_processed, 1);
+    assert_eq!(first_refusal_consumed, first_refusal_allowance);
+    assert!(first_refusal_consumed.all_lte(first_refusal_allowance));
+    assert_eq!(MessageQueue::footprint(origin.clone()), footprint_after_first);
+    assert_eq!(root(), root_after_first);
+    polkadot_sdk::sp_io::storage::rollback_transaction();
+    assert_eq!(root(), empty_root);
+    // Later retryable page after a successful first page with the same shortfall: the first
+    // page remains committed as the processed prefix, while the later page's enqueued batch
+    // prefix and dropped suffix both roll back.
+    let (combined_processed, combined_consumed) =
+      <XcmpQueue as XcmpMessageHandler>::handle_xcmp_messages(
+        [
+          (sender, 1, first_wire.as_slice()),
+          (sender, 2, later_wire.as_slice()),
+        ]
+        .into_iter(),
+        failing_allowance,
+      );
+    assert_eq!(combined_processed, 1);
+    assert_eq!(combined_consumed, failing_allowance);
+    assert!(combined_consumed.all_lte(failing_allowance));
+    assert_eq!(MessageQueue::footprint(origin.clone()), footprint_after_first);
+    assert_eq!(root(), root_after_first);
+    assert_ne!(root(), empty_root);
+    // Resubmitting the failed page as a fresh first sender batch requires the bootstrap and the
+    // first-batch tail proof again, and recovers both messages exactly once.
+    let recovery_footprints = MessageQueue::get_batches_footprints(
+      origin.clone(),
+      [bounded, bounded].into_iter(),
+      1,
+    );
+    assert_eq!(
+      recovery_footprints.first_page_pos,
+      later_footprints.first_page_pos
+    );
+    assert_eq!(recovery_footprints.footprints, later_footprints.footprints);
+    let recovery_pos: u32 = recovery_footprints.first_page_pos.try_into().unwrap();
+    let recovery_publication = W::enqueue_xcmp_messages(
+      recovery_pos,
+      &recovery_footprints.footprints[1],
+      true,
+    );
+    assert!(recovery_publication.any_gt(later_full_required));
+    let recovery_allowance = bootstrap
+      .checked_add(&later_decode)
+      .and_then(|weight| weight.checked_add(&recovery_publication))
+      .unwrap();
+    let (recovered_processed, recovered_consumed) =
+      <XcmpQueue as XcmpMessageHandler>::handle_xcmp_messages(
+        core::iter::once((sender, 2, later_wire.as_slice())),
+        recovery_allowance,
+      );
+    assert_eq!(recovered_processed, 1);
+    assert_eq!(recovered_consumed, recovery_allowance);
+    let recovered_footprint = MessageQueue::footprint(origin.clone());
+    assert_eq!(recovered_footprint.storage.count, 3);
+    assert_eq!(
+      recovered_footprint.storage.count,
+      footprint_after_first.storage.count + 2
+    );
+    assert_ne!(root(), root_after_first);
+    let pair = |weight: Weight| [weight.ref_time(), weight.proof_size()];
+    println!(
+      "XCMP_LATER_RETRYABLE_PAGE_ROLLBACK_V1 {}",
+      serde_json::json!({
+        "firstPageRequired": pair(first_page_required),
+        "laterPrefixRequired": pair(later_prefix_required),
+        "laterFullRequired": pair(later_full_required),
+        "failingAllowance": pair(failing_allowance),
+        "combinedProcessedPages": combined_processed,
+        "combinedReported": pair(combined_consumed),
+        "firstPageCustody": footprint_after_first.storage.count,
+        "custodyAfterRollback": footprint_after_first.storage.count,
+        "rootRestoredToFirstPage": true,
+        "firstPageRefusalProcessedPages": first_refusal_processed,
+        "firstPageRefusalReported": pair(first_refusal_consumed),
+        "firstPageRefusalCommittedPrefix": footprint_after_first.storage.count,
+        "recoveryAllowance": pair(recovery_allowance),
+        "recoveryReported": pair(recovered_consumed),
+        "custodyAfterRecovery": recovered_footprint.storage.count,
+        "recoveredExactlyOnce": true,
+        "scope": "selected vendored XCMP 0.36 later retry rollback and first-page prefix drop; no physical pricing",
+      })
+    );
+  });
 }

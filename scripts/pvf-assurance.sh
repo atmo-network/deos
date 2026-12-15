@@ -17,7 +17,8 @@ usage() {
     cat <<'EOF'
 Usage: pvf-assurance.sh --fixtures DIR --para-id ID [OPTIONS]
 
-Validate exported PVF candidates with the exact-tag SDK ValidationHost and pinned workers.
+Validate exported PVF candidates with the exact-tag Git polkadot-stable2611 ValidationHost
+and the downloader's pinned prepare/execute workers.
 
 Options:
   --fixtures DIR       Existing proof-bound params/PVD/block/expected-result export
@@ -30,12 +31,16 @@ Options:
   -h, --help           Show this help
 
 Inputs:
-  Isolated locked host workspace at template/tools/pvf-validation (exact stable2609-2
-  SDK commit; not the runtime registry graph); exported SCALE inputs and complete results;
+  Isolated locked Host workspace at template/tools/pvf-validation (exact Git
+  polkadot-stable2611 tag ab6dc252..., source node version 1.26.0; not the runtime
+  registry graph); exported SCALE inputs and complete results;
   CARGO_TARGET_DIR may select an absolute host build/output directory (default: tool/target).
   The native compiler host triple is passed explicitly to Cargo and used for execution;
   ambient CARGO_BUILD_TARGET or Cargo build.target cannot select a stale native output.
-  checksum-pinned prepare/execute workers selected through DEOS_BINARY_DIR;
+  checksum-pinned prepare/execute workers selected through DEOS_BINARY_DIR (downloader
+  pins still select polkadot-stable2609-2 workers reporting 1.25.2; the Host refuses
+  that mismatch before ValidationHost startup or candidate execution; matched workers
+  remain a separate supply and acceptance gate);
   unrelated relay/Omni/bencher executables and the full-bundle marker are not required.
   Native SDK build prerequisites: C/C++ toolchain, Perl core modules and protoc.
   Standard PERL5LIB/PROTOC/LD_LIBRARY_PATH overrides may select an isolated toolchain.

@@ -1,7 +1,6 @@
 //! The relay packet count is not the number of programs handed to MQ.
 use super::*;
-use polkadot_sdk::cumulus_pallet_xcmp_queue::weights::WeightInfo as _;
-use polkadot_sdk::pallet_message_queue::Event;
+use polkadot_sdk::{cumulus_primitives_core::XcmpMessageHandler, pallet_message_queue::Event};
 
 #[test]
 fn one_or_eight_hrmp_packets_admit_the_same_ordered_paid_programs() {
@@ -26,26 +25,50 @@ fn one_or_eight_hrmp_packets_admit_the_same_ordered_paid_programs() {
     .collect();
   let total_bytes = payloads.iter().map(|(_, body)| body.len()).sum::<usize>();
   let (genesis, _) = funded_genesis(&signer, para, amount * COUNT as u128, &payloads[0].1);
-  // One common diagnostic allowance covers cold bootstrap, both possible batch shapes,
-  // and repeated page work in the split arm. No change to the stock service budget.
-  let enqueue_quote = |count, bytes| {
-    Xcmp::enqueue_xcmp_messages(
+  // Both arms send `ConcatenatedOpaqueVersionedXcm` (`Double`) pages. The selected 0.36
+  // handler splits those pages with `take_first_concatenated_opaque_xcm`, which carries no
+  // decoder weight, then prices each decoded batch through `enqueue_xcmp_messages`. The
+  // cold `uncached_enqueue_xcmp_messages` charge is paid once for the first page of the
+  // sender in the context, not once per page. In the packed arm all eight bodies decode
+  // into one batch that opens a new page at position zero as the first-sender batch. In the
+  // split arm each single-message page is one batch: the first opens that page as the
+  // first-sender batch, and the other seven append to it at their current heap positions,
+  // with `new_pages_count: 0` and `is_first_sender_batch: false`.
+  use polkadot_sdk::frame_support::traits::Get;
+  type HeapSize = <Runtime as polkadot_sdk::pallet_message_queue::Config>::HeapSize;
+  let heap_bytes = HeapSize::get();
+  let item_header =
+    heap_bytes - polkadot_sdk::pallet_message_queue::MaxMessageLenOf::<Runtime>::get();
+  assert!((total_bytes + COUNT * usize::try_from(item_header).unwrap()) as u32 <= heap_bytes);
+  let bootstrap = Xcmp::uncached_enqueue_xcmp_messages();
+  let packed_ledger = bootstrap
+    + Xcmp::enqueue_xcmp_messages(
       0,
       &BatchFootprint {
-        msgs_count: count,
-        size_in_bytes: bytes,
+        msgs_count: COUNT,
+        size_in_bytes: total_bytes,
         new_pages_count: 1,
       },
-      false,
-    )
-  };
-  // 0.36 has no stored inbound page and no page-access owner; each message is decoded by
-  // `take_first_concatenated_xcm` and published through the batch quote below.
-  let mut ingress = Xcmp::uncached_enqueue_xcmp_messages() + enqueue_quote(COUNT, total_bytes);
-  for (_, body) in &payloads {
-    ingress += Xcmp::take_first_concatenated_xcm(body.len().try_into().unwrap());
-    ingress += enqueue_quote(1, body.len());
+      true,
+    );
+  let mut split_ledger = bootstrap;
+  let mut page_pos = 0u32;
+  for (index, (_, body)) in payloads.iter().enumerate() {
+    let first = index == 0;
+    split_ledger += Xcmp::enqueue_xcmp_messages(
+      if first { 0 } else { page_pos },
+      &BatchFootprint {
+        msgs_count: 1,
+        size_in_bytes: body.len(),
+        new_pages_count: u32::from(first),
+      },
+      first,
+    );
+    page_pos += item_header + u32::try_from(body.len()).unwrap();
   }
+  // One shared diagnostic allowance covers cold bootstrap and both exercised batch shapes;
+  // each arm uses only its own exact ledger. No change to the stock service budget.
+  let ingress = packed_ledger.max(split_ledger);
   let (genesis, balance) = TestExternalities::new(genesis).execute_with(|| {
     parachain_system::ReservedXcmpWeightOverride::<Runtime>::put(ingress);
     (current_top_storage(), Balances::free_balance(&bob))
@@ -88,6 +111,28 @@ fn one_or_eight_hrmp_packets_admit_the_same_ordered_paid_programs() {
       .iter()
       .map(|(_, packet)| packet.data.len())
       .sum::<usize>();
+    // The actual handler independently reports the processed page count and the exact
+    // ledger consumed by this arm under the same shared allowance.
+    let (expected_pages, expected_weight) = if split {
+      (COUNT, split_ledger)
+    } else {
+      (1, packed_ledger)
+    };
+    TestExternalities::new(genesis.clone()).execute_with(|| {
+      let (processed_pages, consumed) =
+        <crate::XcmpQueue as XcmpMessageHandler>::handle_xcmp_messages(
+          packets.iter().map(|(sender, packet)| {
+            (
+              ParaId::from(*sender),
+              packet.sent_at,
+              packet.data.as_slice(),
+            )
+          }),
+          ingress,
+        );
+      assert_eq!(processed_pages, expected_pages);
+      assert_eq!(consumed, expected_weight);
+    });
     let mut relay = RelayQueues::default();
     let context = context_with_hrmp_packets(
       &parent,

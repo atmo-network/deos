@@ -23040,8 +23040,10 @@ fn check_signed_proof_shortfall(authored: &AuthoredBlock, split: usize) {
   }
 }
 
-// This sufficient screen gives no credit for a smaller FRAME charge than
-// economic settlement. It does not impose a new reserve on dispatch.
+// This sufficient worst-case screen gives no credit for a smaller FRAME charge
+// than economic settlement. It reserves the full XCMP idle declaration even
+// though idle rotation can place Actors before XCMP, so it does not measure a
+// particular invocation and does not impose a new reserve on dispatch.
 fn check_drain_headroom(
   m: &FullExecutiveBlockMetrics,
   after_inherents: Weight,
@@ -23053,6 +23055,8 @@ fn check_drain_headroom(
   let maximum = crate::configs::RuntimeBlockWeights::get().max_block;
   assert_eq!(maximum, budget.maximum_block());
   let xcmp = crate::XcmpQueue::on_idle_weight();
+  // Actors' own invocation floor. A worst-case rotation can place the full XCMP
+  // declaration before Actors, so both charges remain separate.
   let floor = W::scheduler_on_idle_base() + W::block_resource_finalize();
   assert!(floor.all_lte(<Runtime as pallet_deos_actors::Config>::ActorOnIdleReserve::get()));
   let fixed_prefix = maximum
@@ -23089,7 +23093,10 @@ fn check_drain_headroom(
     .unwrap()
     .checked_sub(&positive_gap)
     .expect("positive correction must fit on both axes");
-  let actual = m
+  // Conservative headroom computed after the full XCMP declaration and the
+  // Actors invocation floor. This is worst-case over idle rotations, not the
+  // room available to an Actors-first invocation.
+  let conservative_headroom = m
     .pre_idle_remaining
     .checked_sub(&xcmp)
     .unwrap()
@@ -23099,10 +23106,12 @@ fn check_drain_headroom(
     conservative
       .checked_add(&m.user_dispatch.saturating_sub(signed_frame))
       .unwrap(),
-    actual
+    conservative_headroom
   );
+  // Keep the existing `actual` key for diagnostic schema compatibility; it
+  // reports the conservative worst-case headroom above, not an invocation bound.
   println!(
-    "Drain coverage: calls={} fixed_prefix={fixed_prefix:?} unused_control={unused_control:?} unused_shared={unused_shared:?} positive_gap={positive_gap:?} conservative={conservative:?} actual={actual:?}",
+    "Drain coverage: calls={} fixed_prefix={fixed_prefix:?} unused_control={unused_control:?} unused_shared={unused_shared:?} positive_gap={positive_gap:?} conservative={conservative:?} actual={conservative_headroom:?} actual_scope=conservative_full_xcmp_not_invocation",
     m.user_calls
   );
 }

@@ -3,20 +3,41 @@ set -euo pipefail
 
 usage() {
   printf '%s\n' 'Usage: check-native.sh [--hrmp-benchmarks] /path/to/cargo/registry/cache/index.crates.io-...' \
+    '       check-native.sh --check-2611-source /path/to/cargo/registry/cache/index.crates.io-...' \
+    '       check-native.sh --check-2611-lock /path/to/cargo/registry/cache/index.crates.io-...' \
     'Tests controlled DMP ingress on the native relay Runtime. Requires Rust 1.94.1, git, sha256sum, tar and the cached Cargo graph.' \
     'Verifies published source archives, applies formation.patch to a temporary copy, then tests and lints the locked harness offline.' \
     'With --hrmp-benchmarks, stage the separate FRAME benchmark overlay and verify its direct HRMP fixtures without timing.' \
+    'With --check-2611-source, verify only the cached 31.0.0 source archive and formation-2611.patch in a disposable copy: exact pre/post hashes, then check and apply with zero context and whitespace errors. Requires only git, sha256sum and tar; runs no Cargo, build, tests or network.' \
+    'With --check-2611-lock, reuse --check-2611-source, then verify the cached rococo-runtime 41.0.0 archive and lock, preseed the root registry identity, and run cargo +1.94.1 update --offline --workspace to derive and verify the exact lock digest (559 packages, pallet-recovery 51.0.0). Requires Rust 1.94.1, git, sha256sum and tar; checks lock derivation only, not full metadata, graph validation, compilation or tests, and uses no network.' \
     'Uses CARGO_TARGET_DIR if set; otherwise removes build outputs with the temporary workspace. No node, Wasm, ChainSpec or network.'
 }
 case ${1:-} in -h|--help) usage; exit 0;; esac
 bench=0
 if [[ ${1:-} == --hrmp-benchmarks ]]; then bench=1; shift; fi
+source2611=0
+lock2611=0
+if [[ ${1:-} == --check-2611-source ]]; then
+  ((!bench)) || { usage >&2; exit 2; }
+  source2611=1; shift
+elif [[ ${1:-} == --check-2611-lock ]]; then
+  ((!bench)) || { usage >&2; exit 2; }
+  lock2611=1; shift
+fi
 [[ $# == 1 && -d $1 ]] || { usage >&2; exit 2; }
 archives=$(cd "$1" && pwd)
 profile=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 work=$(mktemp -d); trap 'rm -rf -- "$work"' EXIT
 export SKIP_WASM_BUILD=1 CARGO_NET_OFFLINE=true
 source "$profile/_profile.sh"
+if ((source2611)); then
+  check_2611_source "$profile" "$archives" "$work"
+  exit 0
+fi
+if ((lock2611)); then
+  check_2611_lock "$profile" "$archives" "$work"
+  exit 0
+fi
 stage_profile "$profile" "$archives" "$work"
 cd "$work"
 if ((bench)); then

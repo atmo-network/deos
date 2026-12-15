@@ -26,8 +26,8 @@ function active(residence, executionPhase = { type: 'Ready' }) {
   };
 }
 
-test('prepared eligibility retains both Service kinds and Disabled', () => {
-  for (const kind of ['Pending', 'Live']) {
+test('prepared eligibility retains all Service kinds and Disabled', () => {
+  for (const kind of ['Pending', 'Live', 'Closing']) {
     const view = projectActorEligibility(
       active({ type: 'Service', value: { type: kind } }),
     );
@@ -59,7 +59,10 @@ test('prepared eligibility keeps Deadline payloads distinct and exact', () => {
 });
 
 test('prepared eligibility retains typed Park reasons and optional review block', () => {
-  for (const reason of ['ParkedBalanceBelowThreshold']) {
+  for (const reason of [
+    'ParkedBalanceBelowThreshold',
+    'OpeningFundingInsufficient',
+  ]) {
     for (const reviewAt of [undefined, 104]) {
       const view = projectActorEligibility(
         active({
@@ -103,8 +106,13 @@ test('prepared eligibility refuses obsolete placement and malformed residences',
     { type: 'Queue', value: 9n },
     { type: 'Wakeup', value: { type: 'Tick', value: 21n } },
     { type: 'Service', value: { type: 'Unknown' } },
+    { type: 'Service', value: { type: 'Closing', value: 1 } },
     { type: 'Deadline', value: { type: 'Unknown', value: 1 } },
     { type: 'Parked', value: { reason: { type: 'Unknown' } } },
+    {
+      type: 'Parked',
+      value: { reason: { type: 'OpeningFundingInsufficient', value: 1 } },
+    },
     {
       type: 'Parked',
       value: { reason: { type: 'ParkedBalanceBelowThreshold' }, review_at: -1 },

@@ -8,7 +8,7 @@ COMMIT=9448fe4f252936d241b8d2663506813b884f94f3
 TREE=97a1f73479286fdbd94e4bed0c5062999fab3073
 LOCK=f12148367523411902f1cceade3d28d14b94101049dce41f5eb9644775bc0356
 LEAF="$SCRIPT_DIR/build-corrected-node.mjs"
-MODE= WORK= EVIDENCE=
+MODE= WORK= EVIDENCE= GRAPH= OUTPUT= FAMILY= SHARED=
 
 usage() {
     cat <<'HELP'
@@ -16,6 +16,8 @@ Usage: build-corrected-node.sh --prepare --sdk-source SDK_PATH --work-dir NEW_PA
        build-corrected-node.sh --explore --sdk-source SDK_PATH --work-dir NEW_PATH
        build-corrected-node.sh --acquire-reference --sdk-source SDK_PATH --work-dir NEW_PATH
        build-corrected-node.sh --source-preflight --sdk-source COMPOSED_SDK --work-dir NEW_EVIDENCE_PATH
+       build-corrected-node.sh --candidate-2611-source-check --sdk-source SDK_PATH [--candidate-graph-root DIR [--candidate-wasmtime-36-0-24 [--candidate-shared-vendor]]]
+       build-corrected-node.sh --materialize-candidate-2611 --sdk-source PRISTINE --graph-output NEW_DIR [--candidate-wasmtime-36-0-24 [--candidate-shared-vendor]]
        build-corrected-node.sh --freeze-existing --work-dir COMPOSED_PATH --source-evidence PREFLIGHT_PATH
        build-corrected-node.sh --build --work-dir PREPARED_PATH
        build-corrected-node.sh --self-test|--help
@@ -57,6 +59,52 @@ Build/acquisition corrected Omni route; never installs or selects a node.
   must match the fixed accepted graph. Mixed historical/acquired graphs refuse.
   It writes no source, prepared.json, build receipt or ELF and clears no finding.
   Its inventories are unreviewed evidence, not an installed Native operation proof.
+--candidate-2611-source-check performs a strictly read-only identity check of
+  one existing canonical polkadot-stable2611 checkout (tag/commit/tree,
+  Cargo.toml/Cargo.lock digest, source node version and clean tracked worktree)
+  against fixed candidate pins. It accepts only --sdk-source and optional
+  --candidate-graph-root DIR, writes no evidence, prepared/build receipt or
+  source, and is separate from the default accepted stable2609-2 route.
+  With --candidate-graph-root DIR, it additionally validates one canonical
+  staged root whose distinct sdk/ and vendor/str0m-openssl-0.7.0/ directories
+  carry only the intended Cargo.toml provider patch, the exact provider lock
+  restoration and shared template vendor file identity relative to the
+  mandatory pristine --sdk-source. It then applies the existing source
+  environment guards and pinned Rust 1.94.1 toolchain before a read-only
+  offline locked Cargo metadata/tree check of the reviewed 2611 provider graph.
+  --candidate-shared-vendor requires --candidate-graph-root and
+  --candidate-wasmtime-36-0-24; it validates the same staged composition with
+  the exact seven shared template vendor package roots, the pinned
+  shared-vendor Cargo.toml/Cargo.lock postimages and final graph inventory, and
+  the full pristine SDK inventory except those exact two transformed files,
+  then checks the joint active provider identities. It writes nothing and never
+  falls back to the provider-only composition.
+  No compilation, receipts, acceptance or SDK input mutation is performed.
+  --candidate-wasmtime-36-0-24 is an explicit graph-only opt-in that accepts
+  only the reviewed provider-plus-Wasmtime 36.0.19->36.0.24/Cranelift
+  0.123.19->0.123.24 family lock instead of the default provider-only lock.
+  It requires --candidate-2611-source-check with --candidate-graph-root, or
+  --materialize-candidate-2611 with --graph-output, canonical --sdk-source;
+  the provider-only baseline is derived from the pinned pristine lock by exact
+  removal of the 0.7.0 registry source/checksum and both pinned digests must
+  match. Without this opt-in, updated family locks refuse exactly as before.
+  Mixed modes refuse.
+--materialize-candidate-2611 validates one canonical pristine
+  polkadot-stable2611 checkout plus the shared template provider vendor and
+  tracked template lock, then materializes a new exclusive graph directory
+  containing sdk/ and vendor/str0m-openssl-0.7.0/ with only the intended
+  provider Cargo.toml patch and derived lock. It accepts only canonical
+  --sdk-source, a new canonical absolute --graph-output beneath an existing
+  canonical parent, and optional --candidate-wasmtime-36-0-24 for the reviewed
+  provider-plus-Wasmtime family lock. --candidate-shared-vendor requires
+  --candidate-wasmtime-36-0-24 and additionally copies the exact seven reviewed
+  template vendor package roots and applies the pinned shared-vendor patch
+  binding both Cargo.toml and Cargo.lock; the read-only
+  --candidate-2611-source-check accepts the same flag only with
+  --candidate-graph-root and --candidate-wasmtime-36-0-24 and verifies that
+  composition without writing. Existing destinations and nesting with inputs
+  refuse; no compilation, Cargo resolution, receipt, prepared/build admission
+  or source mutation is performed.
 --freeze-existing technically freezes the SAME existing unqualified composed
   workspace using fresh source-preflight evidence for that exact source root.
   It rechecks offline graphs, consumer inputs, refs, configuration and current
@@ -103,16 +151,44 @@ fail() { log_error "$*" >&2; exit 1; }
 parse_args() {
     while (($#)); do
         case "$1" in
-            --help|-h) [[ $# == 1 && -z "$MODE$WORK$SOURCE$EVIDENCE" ]] || fail '--help is exclusive'; usage; exit 0 ;;
-            --prepare|--explore|--acquire-reference|--source-preflight|--freeze-existing|--build|--self-test) [[ -z "$MODE" ]] || fail 'Choose exactly one mode'; MODE="$1"; shift ;;
+            --help|-h) [[ $# == 1 && -z "$MODE$WORK$SOURCE$EVIDENCE$GRAPH$OUTPUT$FAMILY$SHARED" ]] || fail '--help is exclusive'; usage; exit 0 ;;
+            --prepare|--explore|--acquire-reference|--source-preflight|--freeze-existing|--build|--candidate-2611-source-check|--materialize-candidate-2611|--self-test) [[ -z "$MODE" ]] || fail 'Choose exactly one mode'; MODE="$1"; shift ;;
             --work-dir) [[ $# -ge 2 && -n "$2" && -z "$WORK" ]] || fail '--work-dir requires one path'; WORK="$2"; shift 2 ;;
             --source-evidence) [[ $# -ge 2 && -n "$2" && -z "$EVIDENCE" ]] || fail '--source-evidence requires one path'; EVIDENCE="$2"; shift 2 ;;
             --sdk-source) [[ $# -ge 2 && -n "$2" && -z "$SOURCE" ]] || fail '--sdk-source requires one path'; SOURCE="$2"; shift 2 ;;
+            --candidate-graph-root) [[ $# -ge 2 && -n "$2" && -z "$GRAPH" ]] || fail '--candidate-graph-root requires one path'; GRAPH="$2"; shift 2 ;;
+            --graph-output) [[ $# -ge 2 && -n "$2" && -z "$OUTPUT" ]] || fail '--graph-output requires one path'; OUTPUT="$2"; shift 2 ;;
+            --candidate-wasmtime-36-0-24) [[ -z "$FAMILY" ]] || fail '--candidate-wasmtime-36-0-24 requires one occurrence'; FAMILY=1; shift ;;
+            --candidate-shared-vendor) [[ -z "$SHARED" ]] || fail '--candidate-shared-vendor requires one occurrence'; SHARED=1; shift ;;
             *) fail "Unknown argument: $1" ;;
         esac
     done
     [[ -n "$MODE" ]] || fail 'Choose --prepare, --build or --self-test'
-    if [[ "$MODE" == --self-test ]]; then [[ -z "$WORK$SOURCE$EVIDENCE" ]] || fail '--self-test is exclusive'; return; fi
+    if [[ "$MODE" == --self-test ]]; then [[ -z "$WORK$SOURCE$EVIDENCE$GRAPH$OUTPUT$FAMILY$SHARED" ]] || fail '--self-test is exclusive'; return; fi
+    if [[ "$MODE" == --candidate-2611-source-check ]]; then
+        [[ -z "$SHARED" || ( -n "$GRAPH" && -n "$FAMILY" ) ]] || fail '--candidate-shared-vendor requires --candidate-graph-root and --candidate-wasmtime-36-0-24'
+        [[ -z "$WORK$EVIDENCE$OUTPUT" ]] || fail '--candidate-2611-source-check is read-only and accepts no --work-dir, --source-evidence or --graph-output'
+        [[ -z "$FAMILY" || -n "$GRAPH" ]] || fail '--candidate-wasmtime-36-0-24 requires --candidate-graph-root'
+        [[ "$SOURCE" == /* && -d "$SOURCE" && "$(realpath "$SOURCE")" == "$SOURCE" ]] || fail 'Candidate source check requires a canonical --sdk-source directory'
+        [[ -z "$GRAPH" || ( "$GRAPH" == /* && -d "$GRAPH" && "$(realpath "$GRAPH")" == "$GRAPH" ) ]] || fail 'Candidate graph check requires a canonical --candidate-graph-root directory'
+        return
+    fi
+    if [[ "$MODE" == --materialize-candidate-2611 ]]; then
+        [[ -z "$WORK$EVIDENCE$GRAPH" ]] || fail '--materialize-candidate-2611 accepts no --work-dir, --source-evidence or --candidate-graph-root'
+        [[ -z "$SHARED" || -n "$FAMILY" ]] || fail '--candidate-shared-vendor requires --candidate-wasmtime-36-0-24'
+        [[ "$SOURCE" == /* && -d "$SOURCE" && "$(realpath "$SOURCE")" == "$SOURCE" ]] || fail 'Candidate materialization requires a canonical --sdk-source directory'
+        [[ -n "$OUTPUT" && "$OUTPUT" == /* && "$OUTPUT" != *$'\n'* ]] || fail 'Candidate materialization requires an absolute --graph-output path'
+        local output_parent
+        output_parent="$(dirname "$OUTPUT")"
+        [[ -d "$output_parent" && "$(realpath "$output_parent")" == "$output_parent" ]] || fail 'Candidate graph output requires a canonical existing parent directory'
+        [[ "$OUTPUT" == "$(realpath -m -- "$OUTPUT")" ]] || fail 'Candidate graph output must be canonical, without symlink or dot components'
+        [[ ! -e "$OUTPUT" && ! -L "$OUTPUT" ]] || fail 'Refusing existing candidate graph destination'
+        return
+    fi
+    [[ -z "$GRAPH" ]] || fail '--candidate-graph-root is candidate-2611-source-check-only'
+    [[ -z "$OUTPUT" ]] || fail '--graph-output is materialize-candidate-2611-only'
+    [[ -z "$FAMILY" ]] || fail '--candidate-wasmtime-36-0-24 is candidate-2611-only'
+    [[ -z "$SHARED" ]] || fail '--candidate-shared-vendor is materialize-candidate-2611-only'
     if [[ "$MODE" == --freeze-existing ]]; then
         [[ "$EVIDENCE" == /* && -d "$EVIDENCE" && "$(realpath "$EVIDENCE")" == "$EVIDENCE" ]] || fail 'Freeze requires canonical --source-evidence'
     else
@@ -130,6 +206,10 @@ parse_args() {
 git_read() { git -c protocol.allow=never --no-optional-locks "$@"; }
 
 check_prerequisites() {
+    if [[ "$MODE" == --candidate-2611-source-check || "$MODE" == --materialize-candidate-2611 ]]; then
+        require_commands node git
+        return 0
+    fi
     require_commands node git cargo rustup sha256sum realpath cp tee diff cmp stat
     [[ "$MODE" != --self-test ]] || return 0
     local name
@@ -310,7 +390,7 @@ build() (
 self_test() {
     node "$LEAF" self-test
     local arg
-    for arg in '--unknown' '--prepare --build' '--build' '--self-test --work-dir /tmp/no' '--self-test --sdk-source /tmp/no' '--prepare --work-dir /tmp/no' "--prepare --work-dir $CACHE/../unsafe"; do
+    for arg in '--unknown' '--prepare --build' '--build' '--self-test --work-dir /tmp/no' '--self-test --sdk-source /tmp/no' '--prepare --work-dir /tmp/no' "--prepare --work-dir $CACHE/../unsafe" '--candidate-2611-source-check' '--candidate-2611-source-check --sdk-source /no/such/candidate-source' '--candidate-2611-source-check --sdk-source relative' '--candidate-2611-source-check --prepare --sdk-source /tmp/no' '--help --candidate-2611-source-check' '--candidate-graph-root /tmp' '--prepare --work-dir /tmp/no --candidate-graph-root /tmp' '--self-test --candidate-graph-root /tmp' '--help --candidate-graph-root /tmp' '--candidate-2611-source-check --sdk-source /tmp/no --candidate-graph-root' '--candidate-2611-source-check --sdk-source /tmp/no --candidate-graph-root relative' '--candidate-2611-source-check --sdk-source /tmp/no --candidate-graph-root /no/such/candidate-graph' '--candidate-2611-source-check --sdk-source /tmp/no --candidate-graph-root /tmp --candidate-graph-root /tmp' '--candidate-2611-source-check --sdk-source /tmp/no --candidate-graph-root /tmp --work-dir /tmp/no' '--candidate-wasmtime-36-0-24' '--candidate-2611-source-check --sdk-source /tmp/no --candidate-wasmtime-36-0-24' '--prepare --work-dir /tmp/no --candidate-wasmtime-36-0-24' '--self-test --candidate-wasmtime-36-0-24' '--help --candidate-wasmtime-36-0-24' '--candidate-2611-source-check --sdk-source /tmp/no --candidate-graph-root /tmp --candidate-wasmtime-36-0-24 --candidate-wasmtime-36-0-24' '--candidate-2611-source-check --sdk-source /tmp/no --candidate-wasmtime-36-0-24 --candidate-graph-root /tmp' '--materialize-candidate-2611' '--materialize-candidate-2611 --sdk-source /tmp/no' '--materialize-candidate-2611 --sdk-source /tmp/no --graph-output relative' '--materialize-candidate-2611 --sdk-source relative --graph-output /tmp/no-new-output' '--materialize-candidate-2611 --sdk-source /tmp/no --graph-output' '--materialize-candidate-2611 --sdk-source /tmp/no --graph-output /tmp/a --graph-output /tmp/b' '--materialize-candidate-2611 --sdk-source /tmp/no --graph-output /tmp/no --work-dir /tmp/no' '--materialize-candidate-2611 --sdk-source /tmp/no --graph-output /tmp/no --source-evidence /tmp/no' '--materialize-candidate-2611 --sdk-source /tmp/no --graph-output /tmp/no --candidate-graph-root /tmp' '--materialize-candidate-2611 --prepare --sdk-source /tmp/no --graph-output /tmp/no' '--materialize-candidate-2611 --sdk-source /tmp/no --graph-output /tmp/no --candidate-wasmtime-36-0-24 --candidate-wasmtime-36-0-24' '--graph-output /tmp/no' '--graph-output' '--prepare --work-dir /tmp/no --graph-output /tmp/no' '--self-test --graph-output /tmp/no' '--help --graph-output /tmp/no' '--candidate-2611-source-check --sdk-source /tmp/no --graph-output /tmp/no' '--candidate-shared-vendor' '--candidate-2611-source-check --sdk-source /tmp/no --candidate-shared-vendor' '--candidate-2611-source-check --sdk-source /tmp/no --candidate-graph-root /tmp --candidate-shared-vendor' '--candidate-2611-source-check --sdk-source /tmp/no --candidate-wasmtime-36-0-24 --candidate-shared-vendor' '--candidate-2611-source-check --sdk-source /tmp/no --candidate-graph-root /tmp --candidate-wasmtime-36-0-24 --candidate-shared-vendor --candidate-shared-vendor' '--candidate-2611-source-check --sdk-source /tmp/no --candidate-graph-root /tmp --candidate-wasmtime-36-0-24 --candidate-shared-vendor' '--prepare --work-dir /tmp/no --candidate-shared-vendor' '--self-test --candidate-shared-vendor' '--help --candidate-shared-vendor' '--materialize-candidate-2611 --sdk-source /tmp/no --graph-output /tmp/no --candidate-shared-vendor' '--materialize-candidate-2611 --sdk-source /tmp/no --graph-output /tmp/no --candidate-wasmtime-36-0-24 --candidate-shared-vendor --candidate-shared-vendor' '--materialize-candidate-2611 --sdk-source /tmp/no --graph-output /tmp/no --candidate-shared-vendor --candidate-wasmtime-36-0-24 --work-dir /tmp/no'; do
         if bash "$SCRIPT_DIR/build-corrected-node.sh" $arg >/dev/null 2>&1; then fail "Invalid CLI accepted: $arg"; fi
     done
     local fixture
@@ -355,6 +435,69 @@ self_test() {
         if ( admit_attempt ); then fail 'Concurrent build admitted'; fi
         [[ -d "$WORK/build-admission" ]] || fail 'Foreign admission removed'
     )
+    local candidate_fixture candidate_work candidate_before
+    candidate_fixture="$(realpath "$(mktemp -d)")"
+    candidate_before="$(ls -A "$candidate_fixture")"
+    candidate_work="$candidate_fixture/work"
+    if bash "$SCRIPT_DIR/build-corrected-node.sh" --candidate-2611-source-check --sdk-source "$candidate_fixture" --work-dir "$candidate_work" >/dev/null 2>&1; then fail 'Candidate source check accepted --work-dir'; fi
+    [[ ! -e "$candidate_work" ]] || fail 'Mixed candidate mode created work state'
+    if bash "$SCRIPT_DIR/build-corrected-node.sh" --candidate-2611-source-check --sdk-source "$candidate_fixture" --source-evidence "$candidate_work" >/dev/null 2>&1; then fail 'Candidate source check accepted --source-evidence'; fi
+    [[ ! -e "$candidate_work" ]] || fail 'Mixed candidate evidence mode created state'
+    if bash "$SCRIPT_DIR/build-corrected-node.sh" --candidate-2611-source-check --prepare --sdk-source "$candidate_fixture" >/dev/null 2>&1; then fail 'Candidate source check accepted a second mode'; fi
+    if bash "$SCRIPT_DIR/build-corrected-node.sh" --candidate-2611-source-check --sdk-source "$candidate_fixture" >/dev/null 2>&1; then fail 'Candidate source check accepted non-git source'; fi
+    if bash "$SCRIPT_DIR/build-corrected-node.sh" --candidate-2611-source-check --sdk-source "$candidate_fixture" --candidate-graph-root "$candidate_fixture" >/dev/null 2>&1; then fail 'Candidate graph check accepted non-git pristine source'; fi
+    if bash "$SCRIPT_DIR/build-corrected-node.sh" --candidate-2611-source-check --sdk-source "$candidate_fixture" --candidate-graph-root "$candidate_fixture" --work-dir "$candidate_work" >/dev/null 2>&1; then fail 'Candidate graph check accepted --work-dir'; fi
+    if bash "$SCRIPT_DIR/build-corrected-node.sh" --candidate-2611-source-check --sdk-source "$candidate_fixture" --candidate-wasmtime-36-0-24 >/dev/null 2>&1; then fail 'Candidate family opt-in accepted missing --candidate-graph-root'; fi
+    [[ ! -e "$candidate_work" ]] || fail 'Mixed candidate family opt-in created work state'
+    local candidate_family_output
+    if candidate_family_output="$(bash "$SCRIPT_DIR/build-corrected-node.sh" --candidate-2611-source-check --sdk-source "$candidate_fixture" --candidate-graph-root "$candidate_fixture" --candidate-wasmtime-36-0-24 2>&1)"; then fail 'Candidate graph check accepted non-git pristine source with family opt-in'; fi
+    [[ "$candidate_family_output" == *'Candidate source git failed'* ]] || fail 'Candidate family opt-in did not reach the graph check'
+    [[ "$(ls -A "$candidate_fixture")" == "$candidate_before" && ! -e "$candidate_work" ]] || fail 'Candidate source check wrote state'
+    if bash "$SCRIPT_DIR/build-corrected-node.sh" --materialize-candidate-2611 --sdk-source "$candidate_fixture" --graph-output "$candidate_fixture" >/dev/null 2>&1; then fail 'Candidate materialization accepted existing directory destination'; fi
+    [[ "$(ls -A "$candidate_fixture")" == "$candidate_before" ]] || fail 'Existing destination refusal wrote state'
+    local candidate_existing_file="$candidate_fixture/existing-output"
+    printf 'keep\n' >"$candidate_existing_file"
+    if bash "$SCRIPT_DIR/build-corrected-node.sh" --materialize-candidate-2611 --sdk-source "$candidate_fixture" --graph-output "$candidate_existing_file" >/dev/null 2>&1; then fail 'Candidate materialization accepted existing file destination'; fi
+    [[ "$(<"$candidate_existing_file")" == keep ]] || fail 'Existing destination refusal changed file'
+    rm "$candidate_existing_file"
+    local candidate_output="$candidate_fixture/materialized-2611" candidate_materialize_output
+    if bash "$SCRIPT_DIR/build-corrected-node.sh" --materialize-candidate-2611 --sdk-source "$candidate_fixture" --graph-output "$candidate_output" >/dev/null 2>&1; then fail 'Candidate materialization accepted non-git pristine source'; fi
+    [[ ! -e "$candidate_output" ]] || fail 'Refused candidate materialization created output'
+    if candidate_materialize_output="$(bash "$SCRIPT_DIR/build-corrected-node.sh" --materialize-candidate-2611 --sdk-source "$candidate_fixture" --graph-output "$candidate_output" --candidate-wasmtime-36-0-24 2>&1)"; then fail 'Candidate materialization accepted non-git pristine source with family opt-in'; fi
+    [[ "$candidate_materialize_output" == *'Candidate source git failed'* ]] || fail 'Candidate materialization family opt-in did not reach graph materialization'
+    [[ ! -e "$candidate_output" ]] || fail 'Refused family materialization created output'
+    if bash "$SCRIPT_DIR/build-corrected-node.sh" --materialize-candidate-2611 --sdk-source "$candidate_fixture" --graph-output "$candidate_output" --candidate-shared-vendor >/dev/null 2>&1; then fail 'Candidate shared-vendor materialization accepted missing family opt-in'; fi
+    [[ ! -e "$candidate_output" ]] || fail 'Incomplete shared-vendor materialization created output'
+    if bash "$SCRIPT_DIR/build-corrected-node.sh" --candidate-2611-source-check --sdk-source "$candidate_fixture" --candidate-graph-root "$candidate_fixture" --candidate-shared-vendor >/dev/null 2>&1; then fail 'Candidate read-only graph check accepted shared-vendor without family opt-in'; fi
+    if bash "$SCRIPT_DIR/build-corrected-node.sh" --candidate-2611-source-check --sdk-source "$candidate_fixture" --candidate-wasmtime-36-0-24 --candidate-shared-vendor >/dev/null 2>&1; then fail 'Candidate read-only graph check accepted shared-vendor without graph root'; fi
+    local candidate_shared_read_output
+    if candidate_shared_read_output="$(bash "$SCRIPT_DIR/build-corrected-node.sh" --candidate-2611-source-check --sdk-source "$candidate_fixture" --candidate-graph-root "$candidate_fixture" --candidate-wasmtime-36-0-24 --candidate-shared-vendor 2>&1)"; then fail 'Candidate shared-vendor graph check accepted non-git pristine source'; fi
+    [[ "$candidate_shared_read_output" == *'Candidate source git failed'* ]] || fail 'Candidate shared-vendor opt-in did not reach the graph check'
+    local candidate_shared_output
+    if candidate_shared_output="$(bash "$SCRIPT_DIR/build-corrected-node.sh" --materialize-candidate-2611 --sdk-source "$candidate_fixture" --graph-output "$candidate_output" --candidate-wasmtime-36-0-24 --candidate-shared-vendor 2>&1)"; then fail 'Candidate shared-vendor materialization accepted non-git pristine source'; fi
+    [[ "$candidate_shared_output" == *'Candidate source git failed'* ]] || fail 'Candidate shared-vendor materialization did not reach graph materialization'
+    [[ ! -e "$candidate_output" ]] || fail 'Refused shared-vendor materialization created output'
+    if node "$LEAF" materialize-candidate-2611 >/dev/null 2>&1; then fail 'Materialize leaf accepted missing operands'; fi
+    if node "$LEAF" materialize-candidate-2611 "$candidate_fixture" >/dev/null 2>&1; then fail 'Materialize leaf accepted missing destination'; fi
+    if node "$LEAF" materialize-candidate-2611 "$candidate_fixture" "$candidate_output" --unknown >/dev/null 2>&1; then fail 'Materialize leaf accepted unknown flag'; fi
+    if node "$LEAF" materialize-candidate-2611 "$candidate_fixture" "$candidate_output" --candidate-shared-vendor >/dev/null 2>&1; then fail 'Materialize leaf accepted shared-vendor without family opt-in'; fi
+    if node "$LEAF" materialize-candidate-2611 "$candidate_fixture" "$candidate_output" --candidate-wasmtime-36-0-24 --candidate-shared-vendor --candidate-shared-vendor >/dev/null 2>&1; then fail 'Materialize leaf accepted duplicate shared-vendor flag'; fi
+    if node "$LEAF" candidate-2611-source-check "$candidate_fixture" "$candidate_fixture" --candidate-shared-vendor >/dev/null 2>&1; then fail 'Read-only candidate leaf accepted shared-vendor without family opt-in'; fi
+    if node "$LEAF" candidate-2611-source-check "$candidate_fixture" --candidate-wasmtime-36-0-24 --candidate-shared-vendor >/dev/null 2>&1; then fail 'Read-only candidate leaf accepted shared-vendor without graph root'; fi
+    if node "$LEAF" candidate-2611-source-check "$candidate_fixture" "$candidate_fixture" --candidate-wasmtime-36-0-24 --candidate-shared-vendor --candidate-shared-vendor >/dev/null 2>&1; then fail 'Read-only candidate leaf accepted duplicate shared-vendor flag'; fi
+    if node "$LEAF" candidate-2611-source-check "$candidate_fixture" "$candidate_fixture" --candidate-shared-vendor --candidate-wasmtime-36-0-24 --unknown >/dev/null 2>&1; then fail 'Read-only candidate leaf accepted unknown flag'; fi
+    local candidate_leaf_shared_output
+    if candidate_leaf_shared_output="$(node "$LEAF" candidate-2611-source-check "$candidate_fixture" "$candidate_fixture" --candidate-shared-vendor --candidate-wasmtime-36-0-24 2>&1)"; then fail 'Read-only candidate leaf shared-vendor accepted non-git source'; fi
+    [[ "$candidate_leaf_shared_output" == *'Candidate source git failed'* ]] || fail 'Read-only candidate leaf shared-vendor did not reach the graph check'
+    [[ "$(ls -A "$candidate_fixture")" == "$candidate_before" && ! -e "$candidate_work" && ! -e "$candidate_output" ]] || fail 'Candidate materialization CLI rails wrote state'
+    bash "$SCRIPT_DIR/build-corrected-node.sh" --help | grep -q -- '--candidate-2611-source-check' || fail 'Help omits candidate source check'
+    bash "$SCRIPT_DIR/build-corrected-node.sh" --help | grep -q -- '--candidate-graph-root' || fail 'Help omits candidate graph root'
+    bash "$SCRIPT_DIR/build-corrected-node.sh" --help | grep -q -- '--candidate-wasmtime-36-0-24' || fail 'Help omits candidate Wasmtime family opt-in'
+    bash "$SCRIPT_DIR/build-corrected-node.sh" --help | grep -q -- '--materialize-candidate-2611' || fail 'Help omits candidate materialization mode'
+    bash "$SCRIPT_DIR/build-corrected-node.sh" --help | grep -q -- '--graph-output' || fail 'Help omits candidate graph output'
+    bash "$SCRIPT_DIR/build-corrected-node.sh" --help | grep -q -- '--candidate-shared-vendor' || fail 'Help omits candidate shared vendor opt-in'
+    bash "$SCRIPT_DIR/build-corrected-node.sh" --help | grep -q -- '--candidate-shared-vendor requires --candidate-graph-root and' || fail 'Help omits read-only shared vendor requirement'
+    rm -r "$candidate_fixture"
     rm -r "$fixture"
     if [[ -n "${DEOS_REFERENCE_TEST_SDK_SOURCE:-}" ]]; then
         local root="${DEOS_REFERENCE_TEST_ROOT:?Existing owned evidence root required}" acquired
@@ -402,6 +545,30 @@ main() {
     fi
     if [[ "$MODE" == --freeze-existing ]]; then
         node "$LEAF" freeze-existing "$WORK" "$EVIDENCE"
+        return
+    fi
+    if [[ "$MODE" == --candidate-2611-source-check ]]; then
+        if [[ -n "$GRAPH" ]]; then
+            if [[ -n "$SHARED" ]]; then
+                node "$LEAF" candidate-2611-source-check "$SOURCE" "$GRAPH" --candidate-wasmtime-36-0-24 --candidate-shared-vendor
+            elif [[ -n "$FAMILY" ]]; then
+                node "$LEAF" candidate-2611-source-check "$SOURCE" "$GRAPH" --candidate-wasmtime-36-0-24
+            else
+                node "$LEAF" candidate-2611-source-check "$SOURCE" "$GRAPH"
+            fi
+        else
+            node "$LEAF" candidate-2611-source-check "$SOURCE"
+        fi
+        return
+    fi
+    if [[ "$MODE" == --materialize-candidate-2611 ]]; then
+        if [[ -n "$SHARED" ]]; then
+            node "$LEAF" materialize-candidate-2611 "$SOURCE" "$OUTPUT" --candidate-wasmtime-36-0-24 --candidate-shared-vendor
+        elif [[ -n "$FAMILY" ]]; then
+            node "$LEAF" materialize-candidate-2611 "$SOURCE" "$OUTPUT" --candidate-wasmtime-36-0-24
+        else
+            node "$LEAF" materialize-candidate-2611 "$SOURCE" "$OUTPUT"
+        fi
         return
     fi
     unset SKIP_WASM_BUILD

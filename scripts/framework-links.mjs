@@ -14,10 +14,18 @@ import fs from 'node:fs';
 import path from 'node:path';
 import assert from 'node:assert/strict';
 
-const LINK = /\[[^\]]{0,200}?\]\(([^)\s]+)\)/g;
+const LINK = /\[([^\]]{0,200}?)\]\(([^)\s]+)\)/g;
 const IGNORED_SCHEME = /^(?:https?:|mailto:|asset:|#)/;
 // Our own notes live directly under `template/vendor/` or one package directory deep.
-const OUR_VENDOR_NOTE = /^template\/vendor\/(?:README\.md|[^/]+\/(?:DEOS-BACKPORT|SECURITY-BACKPORT)\.md)$/;
+const OUR_VENDOR_NOTE = /^template\/vendor\/(?:README\.md|[^/]+\/(?:DEOS-BACKPORT|DEOS-CORRECTION|SECURITY-BACKPORT)\.md)$/;
+// Iverson brackets pair a comparison label with an arithmetic neighbour such as
+// [t>0](48+2t-1); a relative path like 05-not-shipped.sh is a real link.
+const IVERSON_LABEL = /[<>=]/;
+const IVERSON_TARGET = /^\d[^./\\]*$/;
+
+function isIverson(label, target) {
+  return IVERSON_LABEL.test(label) && IVERSON_TARGET.test(target);
+}
 
 function isOurDocument(rel) {
   if (!rel.endsWith('.md')) return false;
@@ -47,10 +55,10 @@ export function scan(root) {
     if (!stat.isFile() || !isOurDocument(rel)) return;
     const text = fs.readFileSync(absolute, 'utf8');
     for (const match of text.matchAll(LINK)) {
-      const raw = match[1];
+      const [, label, raw] = match;
       if (IGNORED_SCHEME.test(raw)) continue;
       const target = decode(raw);
-      if (!target || /^\d/.test(target)) continue; // Iverson bracket, not a link
+      if (!target || isIverson(label, target)) continue;
       const resolved = path.resolve(path.dirname(absolute), target);
       const inside = path.relative(root, resolved);
       if (inside.startsWith('..') || path.isAbsolute(inside)) {
@@ -72,7 +80,7 @@ function selfTest(work) {
   fs.mkdirSync(path.join(root, 'shipped'), { recursive: true });
   fs.writeFileSync(path.join(root, 'shipped', 'target.md'), '# target\n');
   const good = '# Good\n\n[target](../shipped/target.md) [anchor](#x) [url](https://example.org/a.md)\n' +
-    'Iverson: `[t>0]` with (48 + 2t - 1) stays prose.\n';
+    'Iverson: `[t>0]` with (48 + 2t - 1) stays prose; `[t>0](48+2t-1)` stays math.\n';
   fs.writeFileSync(path.join(root, 'docs', 'good.md'), good);
   assert.deepEqual(scan(root), [], 'a valid payload has no findings');
 
@@ -92,6 +100,21 @@ function selfTest(work) {
   fs.writeFileSync(path.join(root, 'template', 'vendor', 'pkg', 'README.md'), '[third-party](absent.md)\n');
   fs.writeFileSync(path.join(root, 'template', 'vendor', 'README.md'), '[ours](../../shipped/target.md)\n');
   assert.deepEqual(scan(root), [], 'upstream vendor prose is not our contract');
+
+  fs.writeFileSync(path.join(root, 'template', 'vendor', 'pkg', 'DEOS-CORRECTION.md'),
+    '[missing relative](absent.md)\n');
+  const correction = scan(root);
+  assert.equal(correction.length, 1, 'a missing target in our vendor correction note is reported');
+  assert.equal(correction[0].file, 'template/vendor/pkg/DEOS-CORRECTION.md');
+  assert.equal(correction[0].reason, 'missing target');
+  fs.rmSync(path.join(root, 'template', 'vendor', 'pkg', 'DEOS-CORRECTION.md'));
+
+  fs.writeFileSync(path.join(root, 'docs', 'bad.md'), '# Bad\n\n[stage](05-not-shipped.sh)\n');
+  const numbered = scan(root);
+  assert.equal(numbered.length, 1, 'a missing numbered script is reported');
+  assert.equal(numbered[0].target, '05-not-shipped.sh');
+  assert.equal(numbered[0].reason, 'missing target');
+  fs.rmSync(path.join(root, 'docs', 'bad.md'));
 
   fs.writeFileSync(path.join(root, 'template', 'vendor', 'README.md'), '[ours](../../absent.md)\n');
   assert.equal(scan(root).length, 1, 'our own vendor note is still checked');

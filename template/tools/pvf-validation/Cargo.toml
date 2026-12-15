@@ -94,20 +94,18 @@ zero-prefixed-literal = { level = "allow", priority = 2 }
 [workspace.dependencies]
 codec = { package = "parity-scale-codec", version = "3.6", default-features = false, features = ["derive"] }
 serde_json = { version = "1.0", default-features = false, features = ["alloc"] }
-polkadot-sdk = { git = "https://github.com/paritytech/polkadot-sdk", rev = "9448fe4f252936d241b8d2663506813b884f94f3", version = "=2609.3.0", default-features = false }
+polkadot-sdk = { git = "https://github.com/paritytech/polkadot-sdk", rev = "ab6dc25243abd566abec27f3024e80b104759edc", version = "=2611.0.0", default-features = false }
 
 [patch.crates-io]
 # Reuse the project-owned compatible sources; package notes retain advisory limits.
 crypto-bigint = { path = "../../vendor/crypto-bigint" }
 hickory-proto = { path = "../../vendor/hickory-proto" }
-hickory-proto-026 = { package = "hickory-proto", path = "../../vendor/hickory-proto-026" }
 webpki-roots = { path = "../../vendor/webpki-roots" }
-str0m-openssl = { path = "../../vendor/str0m-openssl" }
 lru-07 = { package = "lru", path = "../../vendor/lru-0.7.8" }
 lru-012 = { package = "lru", path = "../../vendor/lru-0.12.3" }
 memmap2-05 = { package = "memmap2", path = "../../vendor/memmap2-0.5.10" }
-# Immutable SDK sources require exactly 0.3.19; retain that identity with a local backport.
-tracing-subscriber = { path = "vendor/tracing-subscriber-0.3.19" }
+# Published 0.7.0 requires the DEOS 0.6.0 IoBuffer::read return-count correction; retain it as a shared versioned source.
+str0m-openssl = { path = "../../vendor/str0m-openssl-0.7.0" }
 
 [profile.dev]
 debug = 0
