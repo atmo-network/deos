@@ -99,3 +99,19 @@ check_2611_lock() (
   [[ $(grep -c '^\[\[package\]\]$' Cargo.lock) == 559 ]] || { echo 'unexpected derived 2611 lock package count' >&2; exit 1; }
   [[ $(awk '/^name = "pallet-recovery"$/{getline; print}' Cargo.lock) == 'version = "51.0.0"' ]] || { echo 'unexpected derived pallet-recovery version' >&2; exit 1; }
 )
+
+# 2611 native probe. Reuses source and lock verification, then runs the shipped
+# 12-test suite and all-targets Clippy against the derived lock offline.
+check_2611_native() (
+  local profile=$1 archives=$2 stage=$3
+  check_2611_lock "$profile" "$archives" "$stage"
+  cd "$stage"
+  printf '%s  Cargo.lock\n' "$derived_2611_lock_sha" | sha256sum --check
+  local log=$stage/tests.log
+  cargo +1.94.1 test --locked --offline --test bounded_dmp -- --test-threads=1 >"$log" 2>&1 || { tail -80 "$log" >&2; exit 1; }
+  grep -E 'test .*\.\.\.|test result:' "$log" || { tail -80 "$log" >&2; exit 1; }
+  [[ $(grep -cE '^test result: ' "$log") == 1 ]] || { echo 'unexpected 2611 test result summaries' >&2; tail -80 "$log" >&2; exit 1; }
+  grep -qE '^test result: ok\. 12 passed; 0 failed; 0 ignored; [0-9]+ measured; 0 filtered out; finished in [0-9.]+s$' "$log" || { echo 'unexpected 2611 test result count' >&2; tail -80 "$log" >&2; exit 1; }
+  [[ $(grep -cE '^test .* \.\.\. ok$' "$log") == 12 ]] || { echo 'unexpected 2611 passed test lines' >&2; tail -80 "$log" >&2; exit 1; }
+  cargo +1.94.1 clippy --locked --offline --all-targets -- -D warnings
+)
