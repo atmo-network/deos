@@ -8,6 +8,11 @@ rococo_2611_sha=f7763b6d812a4d9e4c1ef8bead8e93248bba2885990b4ca2efa6f08fa07d0ca8
 rococo_2611_lock_sha=44521346fe0c1543e8574f4c66d97d112b5d8310db3ab82bd97d33a30a0a6a71
 preseed_2611_lock_sha=ab1f8671c7fb549e3efc84f94fa6e8200b1119f42f031f18992567f3a0b34e70
 derived_2611_lock_sha=81b6a71b5e4ecb2608dc8f1a9f79ebb47f937705bd10c67f0ef5f11709a21474
+hrmp_benchmark_pre_sha=4f0e4b4d5f8244e8cc92eba9bb353e36164a4842dea6b6d1d5b3da4dcabacdc6
+hrmp_benchmark_patch_sha=6a90486cb9529180a0c15e324c9c8504174004187a0eec2fc525a1ffcf8400af
+hrmp_benchmark_post_sha=e73a4476307365100d35df9756dfb5fdac9fce1ac74c1ae6bb1b3d8c92306b7c
+hrmp_direct_notification_sha=a02dfdf0fc8b66f1063cc604acf4bbfca2c0a8415c7e8602913e51a25568e243
+hrmp_benchmark_tests_sha=9d8f0c3b5e7a2614dc04337546eb92008230049ca36d59b4c7a261e1fc9f67c4
 
 stage_profile() (
   local profile=$1 archives=$2 stage=$3
@@ -38,7 +43,7 @@ EOF
 stage_hrmp_benchmarks() (
   local profile=$1 src
   src=polkadot/runtime/parachains/src/hrmp
-  printf '%s  %s\n' 4f0e4b4d5f8244e8cc92eba9bb353e36164a4842dea6b6d1d5b3da4dcabacdc6 "$src/benchmarking.rs" | sha256sum --check
+  printf '%s  %s\n' "$hrmp_benchmark_pre_sha" "$src/benchmarking.rs" | sha256sum --check
   git apply --unidiff-zero "$profile/hrmp-benchmark.patch"
   cp "$profile/hrmp-benchmark.rs" "$src/direct_notification.rs"
 )
@@ -100,6 +105,27 @@ check_2611_lock() (
   [[ $(awk '/^name = "pallet-recovery"$/{getline; print}' Cargo.lock) == 'version = "51.0.0"' ]] || { echo 'unexpected derived pallet-recovery version' >&2; exit 1; }
 )
 
+# Shared locked-offline test and Clippy flow for the staged 2611 profiles.
+run_2611_suite() (
+  local stage=$1 count=$2 features=$3
+  shift 3
+  local -a flags=()
+  [[ -z $features ]] || flags=(--features "$features")
+  local log=$stage/tests.log
+  cargo +1.94.1 test --locked --offline "${flags[@]}" --test bounded_dmp -- --test-threads=1 >"$log" 2>&1 || { tail -80 "$log" >&2; exit 1; }
+  grep -E 'test .*\.\.\.|test result:' "$log" || { tail -80 "$log" >&2; exit 1; }
+  [[ $(grep -cE '^test result: ' "$log") == 1 ]] || { echo 'unexpected 2611 test result summaries' >&2; tail -80 "$log" >&2; exit 1; }
+  grep -qE "^test result: ok\. $count passed; 0 failed; 0 ignored; [0-9]+ measured; 0 filtered out; finished in [0-9.]+s$" "$log" || { echo 'unexpected 2611 test result count' >&2; tail -80 "$log" >&2; exit 1; }
+  [[ $(grep -cE '^test .* \.\.\. ok$' "$log") == "$count" ]] || { echo 'unexpected 2611 passed test lines' >&2; tail -80 "$log" >&2; exit 1; }
+  if (($#)); then
+    local actual expected
+    actual=$(grep -E '^test .* \.\.\. ok$' "$log" | sed -E 's/^test (.*) \.\.\. ok$/\1/' | LC_ALL=C sort)
+    expected=$(printf '%s\n' "$@" | LC_ALL=C sort)
+    [[ $actual == "$expected" ]] || { echo 'unexpected 2611 passed test names' >&2; tail -80 "$log" >&2; exit 1; }
+  fi
+  cargo +1.94.1 clippy --locked --offline "${flags[@]}" --all-targets -- -D warnings
+)
+
 # 2611 native probe. Reuses source and lock verification, then runs the shipped
 # 12-test suite and all-targets Clippy against the derived lock offline.
 check_2611_native() (
@@ -107,11 +133,28 @@ check_2611_native() (
   check_2611_lock "$profile" "$archives" "$stage"
   cd "$stage"
   printf '%s  Cargo.lock\n' "$derived_2611_lock_sha" | sha256sum --check
-  local log=$stage/tests.log
-  cargo +1.94.1 test --locked --offline --test bounded_dmp -- --test-threads=1 >"$log" 2>&1 || { tail -80 "$log" >&2; exit 1; }
-  grep -E 'test .*\.\.\.|test result:' "$log" || { tail -80 "$log" >&2; exit 1; }
-  [[ $(grep -cE '^test result: ' "$log") == 1 ]] || { echo 'unexpected 2611 test result summaries' >&2; tail -80 "$log" >&2; exit 1; }
-  grep -qE '^test result: ok\. 12 passed; 0 failed; 0 ignored; [0-9]+ measured; 0 filtered out; finished in [0-9.]+s$' "$log" || { echo 'unexpected 2611 test result count' >&2; tail -80 "$log" >&2; exit 1; }
-  [[ $(grep -cE '^test .* \.\.\. ok$' "$log") == 12 ]] || { echo 'unexpected 2611 passed test lines' >&2; tail -80 "$log" >&2; exit 1; }
-  cargo +1.94.1 clippy --locked --offline --all-targets -- -D warnings
+  run_2611_suite "$stage" 12 ''
+)
+
+# 2611 HRMP benchmark fixture probe. Reuses source and lock verification, stages
+# the HRMP benchmark overlay with exact pre/post hashes, then runs the five-test
+# suite and all-targets Clippy with runtime benchmarks against the derived lock.
+check_2611_hrmp_benchmarks() (
+  local profile=$1 archives=$2 stage=$3
+  check_2611_lock "$profile" "$archives" "$stage"
+  cd "$stage"
+  printf '%s  Cargo.lock\n' "$derived_2611_lock_sha" | sha256sum --check
+  local src=polkadot/runtime/parachains/src/hrmp
+  printf '%s  %s\n' "$hrmp_benchmark_pre_sha" "$src/benchmarking.rs" | sha256sum --check
+  printf '%s  %s\n' "$hrmp_benchmark_patch_sha" "$profile/hrmp-benchmark.patch" | sha256sum --check
+  git apply --check --unidiff-zero --whitespace=error "$profile/hrmp-benchmark.patch"
+  git apply --unidiff-zero --whitespace=error "$profile/hrmp-benchmark.patch"
+  printf '%s  %s\n' "$hrmp_benchmark_post_sha" "$src/benchmarking.rs" | sha256sum --check
+  printf '%s  %s\n' "$hrmp_direct_notification_sha" "$profile/hrmp-benchmark.rs" | sha256sum --check
+  cp "$profile/hrmp-benchmark.rs" "$src/direct_notification.rs"
+  printf '%s  %s\n' "$hrmp_direct_notification_sha" "$src/direct_notification.rs" | sha256sum --check
+  printf '%s  %s\n' "$hrmp_benchmark_tests_sha" "$profile/hrmp-benchmark-tests.rs" | sha256sum --check
+  cp "$profile/hrmp-benchmark-tests.rs" formation_checks.rs
+  run_2611_suite "$stage" 5 rococo-runtime/runtime-benchmarks \
+    non_system_reservation_and_rollback open_last_slot open_full accept_last_slot accept_full
 )
