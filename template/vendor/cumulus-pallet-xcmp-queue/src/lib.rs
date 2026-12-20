@@ -55,7 +55,7 @@ pub use weights_ext::WeightInfoExt;
 
 extern crate alloc;
 
-use alloc::{collections::BTreeMap, vec, vec::Vec};
+use alloc::{collections::BTreeSet, vec, vec::Vec};
 use bitflags::bitflags;
 use bounded_collections::{BoundedBTreeSet, BoundedSlice, BoundedVec};
 use codec::{Compact, Decode, DecodeLimit, Encode, MaxEncodedLen};
@@ -66,10 +66,12 @@ use cumulus_primitives_core::{
 
 use frame_support::{
 	defensive, defensive_assert,
+	pallet_prelude::DispatchResult,
 	traits::{
 		Defensive, DefensiveTruncateFrom, EnqueueMessage, EnsureOrigin, Get, Len, QueueFootprint,
 		QueueFootprintQuery, QueuePausedQuery,
 	},
+	transactional,
 	weights::{Weight, WeightMeter},
 };
 use pallet_message_queue::OnQueueChanged;
@@ -77,7 +79,7 @@ use polkadot_runtime_common::xcm_sender::PriceForMessageDelivery;
 use polkadot_runtime_parachains::{FeeTracker, GetMinFeeFactor};
 use scale_info::TypeInfo;
 use sp_core::MAX_POSSIBLE_ALLOCATION;
-use sp_runtime::{FixedU128, WeakBoundedVec};
+use sp_runtime::{DispatchError, FixedU128, SaturatedConversion, WeakBoundedVec};
 use xcm::{latest::prelude::*, VersionedLocation, VersionedXcm, WrapVersion, MAX_XCM_DECODE_DEPTH};
 use xcm_builder::InspectMessageQueues;
 use xcm_executor::traits::ConvertOrigin;
@@ -130,12 +132,6 @@ pub mod pallet {
 		/// assumes that this hook will eventually process all the pushed messages.
 		type XcmpQueue: EnqueueMessage<ParaId>
 			+ QueueFootprintQuery<ParaId, MaxMessageLen = MaxXcmpMessageLenOf<Self>>;
-
-		/// Upper bound on the inbound queue's page heap position, including message headers.
-		/// Must cover every position returned by `XcmpQueue::get_batches_footprints`.
-		/// An empty ready footprint must imply no persisted append tail (position zero).
-		/// This is independent of the outbound HRMP `MaxPageSize`.
-		type MaxInboundPageSize: Get<u32>;
 
 		/// The maximum number of inbound XCMP channels that can be suspended simultaneously.
 		///
@@ -316,6 +312,8 @@ pub mod pallet {
 		TooManyActiveOutboundChannels,
 		/// The message is too big.
 		TooBig,
+		/// The page couldn't be processed, but it should be retried.
+		RetryPage,
 	}
 
 	/// The suspended inbound XCMP channels. All others are not suspended.
@@ -493,9 +491,9 @@ impl QueueConfigData {
 	///
 	/// Should be called prior to accepting this as new config.
 	pub fn validate<T: crate::Config>(&self) -> sp_runtime::DispatchResult {
-		if self.resume_threshold < self.suspend_threshold
-			&& self.suspend_threshold <= self.drop_threshold
-			&& self.resume_threshold > 0
+		if self.resume_threshold < self.suspend_threshold &&
+			self.suspend_threshold <= self.drop_threshold &&
+			self.resume_threshold > 0
 		{
 			Ok(())
 		} else {
@@ -506,10 +504,20 @@ impl QueueConfigData {
 
 #[derive(PartialEq, Eq, Copy, Clone, Encode, Decode, TypeInfo)]
 pub enum ChannelSignal {
-	#[codec(index = 0)]
 	Suspend,
-	#[codec(index = 1)]
 	Resume,
+}
+
+#[derive(Debug, PartialEq)]
+enum TakeXcmError {
+	InvalidData,
+	OutOfWeight,
+}
+
+#[derive(Default, Debug)]
+struct EnqueueXcmpMessagesResult {
+	has_dropped_msgs: bool,
+	has_out_of_weight_msgs: bool,
 }
 
 impl<T: Config> Pallet<T> {
@@ -620,23 +628,20 @@ impl<T: Config> Pallet<T> {
 			// We need to add a new page.
 			channel_details.last_index += 1;
 			let new_page = format.encode();
-			channel_details.queued_bytes = channel_details
-				.queued_bytes
-				.saturating_add(new_page.len() as u32);
+			channel_details.queued_bytes =
+				channel_details.queued_bytes.saturating_add(new_page.len() as u32);
 			new_page
 		});
 
 		current_page.append(&mut encoded_fragment);
-		channel_details.queued_bytes = channel_details
-			.queued_bytes
-			.saturating_add(encoded_fragment_len as u32);
+		channel_details.queued_bytes =
+			channel_details.queued_bytes.saturating_add(encoded_fragment_len as u32);
 		let current_page = WeakBoundedVec::try_from(current_page).map_err(|error| {
 			tracing::debug!(target: LOG_TARGET, ?error, "Failed to create bounded message page");
 			MessageSendError::TooBig
 		})?;
-		let page_count = channel_details
-			.last_index
-			.saturating_sub(channel_details.first_index) as u32;
+		let page_count =
+			channel_details.last_index.saturating_sub(channel_details.first_index) as u32;
 		<OutboundXcmpMessages<T>>::insert(recipient, channel_details.last_index - 1, current_page);
 
 		let threshold = channel_info.max_total_size / delivery_fee_constants::THRESHOLD_FACTOR;
@@ -656,11 +661,10 @@ impl<T: Config> Pallet<T> {
 		if let Some(details) = s.iter_mut().find(|item| item.recipient == dest) {
 			details.signals_exist = true;
 		} else {
-			s.try_push(OutboundChannelDetails::new(dest).with_signals())
-				.map_err(|error| {
-					tracing::debug!(target: LOG_TARGET, ?error, "Failed to activate XCMP channel");
-					Error::<T>::TooManyActiveOutboundChannels
-				})?;
+			s.try_push(OutboundChannelDetails::new(dest).with_signals()).map_err(|error| {
+				tracing::debug!(target: LOG_TARGET, ?error, "Failed to activate XCMP channel");
+				Error::<T>::TooManyActiveOutboundChannels
+			})?;
 		}
 
 		let page = BoundedVec::<u8, T::MaxPageSize>::try_from(
@@ -684,9 +688,7 @@ impl<T: Config> Pallet<T> {
 				defensive_assert!(ok, "WARNING: Attempt to suspend channel that was not Ok.");
 				details.state = OutboundState::Suspended;
 			} else {
-				if s.try_push(OutboundChannelDetails::new(target).with_suspended_state())
-					.is_err()
-				{
+				if s.try_push(OutboundChannelDetails::new(target).with_suspended_state()).is_err() {
 					defensive!("Cannot pause channel; too many outbound channels");
 				}
 			}
@@ -715,56 +717,80 @@ impl<T: Config> Pallet<T> {
 	fn enqueue_xcmp_messages<'a>(
 		sender: ParaId,
 		xcms: &[BoundedSlice<'a, u8, MaxXcmpMessageLenOf<T>>],
-		page_access_prepaid: bool,
+		is_first_sender_batch: bool,
 		meter: &mut WeightMeter,
-	) -> Result<(), ()> {
-		if !page_access_prepaid {
-			// Original-tail proof was funded by initialization. Repeated page work is not free.
-			let access =
-				T::WeightInfo::enqueue_xcmp_page_access(T::MaxInboundPageSize::get(), false);
-			meter.try_consume(access)?;
+	) -> EnqueueXcmpMessagesResult {
+		let mut result = EnqueueXcmpMessagesResult::default();
+
+		if xcms.is_empty() {
+			return result;
 		}
+
 		let QueueConfigData { drop_threshold, .. } = <QueueConfig<T>>::get();
 		let batches_footprints =
 			T::XcmpQueue::get_batches_footprints(sender, xcms.iter().copied(), drop_threshold);
-		if batches_footprints.first_page_pos > T::MaxInboundPageSize::get() as usize {
-			tracing::error!(target: LOG_TARGET, "Inbound queue violated its page-position bound");
-			return Err(());
+
+		let msgs_count = batches_footprints
+			.footprints
+			.last()
+			.map(|batch_footprint| batch_footprint.msgs_count)
+			.unwrap_or(0);
+		if msgs_count < xcms.len() {
+			tracing::error!(
+				target: LOG_TARGET,
+				"Drop threshold exceeded: cannot enqueue entire XCMP messages batch; \
+				dropped some or all messages in batch."
+			);
+			result.has_dropped_msgs = true;
 		}
-		// Page discovery/rewrite has its own prepaid owner. Do not charge its position twice.
+
 		let best_batch_footprint = batches_footprints.search_best_by(|batch_info| {
-			let required = T::WeightInfo::enqueue_xcmp_messages(0, batch_info, false);
-			if meter.can_consume(required) {
-				core::cmp::Ordering::Less
-			} else {
-				core::cmp::Ordering::Greater
+			let required_weight = T::WeightInfo::enqueue_xcmp_messages(
+				batches_footprints.first_page_pos.saturated_into(),
+				batch_info,
+				is_first_sender_batch,
+			);
+
+			match meter.can_consume(required_weight) {
+				true => core::cmp::Ordering::Less,
+				false => core::cmp::Ordering::Greater,
 			}
 		});
-		if best_batch_footprint.msgs_count == 0 {
-			// An empty input is a bounded metadata-only operation (also used by benchmarks).
-			// A refused nonempty batch must not publish an empty ready-ring entry or callback.
-			return if xcms.is_empty() { Ok(()) } else { Err(()) };
+
+		// DEOS correction: when no batch fits, `search_best_by` returns an empty footprint and
+		// the enqueue base weight can still exceed the meter; settle it fallibly instead of
+		// saturating past the limit.
+		if meter
+			.try_consume(T::WeightInfo::enqueue_xcmp_messages(
+				batches_footprints.first_page_pos.saturated_into(),
+				best_batch_footprint,
+				is_first_sender_batch,
+			))
+			.is_err()
+		{
+			tracing::error!(
+				target: LOG_TARGET,
+				"Out of weight: cannot pay for the enqueue attempt; dropping the batch."
+			);
+			result.has_out_of_weight_msgs = true;
+			return result;
 		}
-		meter.try_consume(T::WeightInfo::enqueue_xcmp_messages(
-			0,
-			best_batch_footprint,
-			false,
-		))?;
 		T::XcmpQueue::enqueue_messages(
 			xcms.iter().take(best_batch_footprint.msgs_count).copied(),
 			sender,
 		);
 
-		if best_batch_footprint.msgs_count < xcms.len() {
+		if best_batch_footprint.msgs_count < msgs_count {
 			tracing::error!(
 				target: LOG_TARGET,
 				used_weight=?meter.consumed_ratio(),
 				"Out of weight: cannot enqueue entire XCMP messages batch; \
 				dropped some or all messages in batch."
 			);
-			return Err(());
+			result.has_out_of_weight_msgs = true;
 		}
-		Ok(())
+
+		result
 	}
 
 	/// Split concatenated encoded `VersionedXcm`s into individual items.
@@ -776,37 +802,37 @@ impl<T: Config> Pallet<T> {
 	pub(crate) fn take_first_concatenated_xcm<'a>(
 		data: &mut &'a [u8],
 		meter: &mut WeightMeter,
-	) -> Result<BoundedSlice<'a, u8, MaxXcmpMessageLenOf<T>>, ()> {
+	) -> Result<BoundedSlice<'a, u8, MaxXcmpMessageLenOf<T>>, TakeXcmError> {
+		// Let's make sure that we can decode at least an empty xcm message.
 		let base_weight = T::WeightInfo::take_first_concatenated_xcm(0);
-		meter.try_consume(base_weight)?;
-		// The stream is not length-delimited. Its remaining bytes bound the next decode,
-		// including a failed decode; preflight before touching the decoder.
-		let bound = u32::try_from(data.len()).map_err(|_| ())?;
-		let upper = T::WeightInfo::take_first_concatenated_xcm(bound)
-			.checked_sub(&base_weight)
-			.ok_or(())?;
-		if !meter.can_consume(upper) {
-			return Err(());
+		if meter.try_consume(base_weight).is_err() {
+			tracing::error!("Out of weight; could not decode all; dropping");
+			return Err(TakeXcmError::OutOfWeight);
 		}
-		let mut input_data = &data[..];
-		let mut input = codec::CountedInput::new(&mut input_data);
-		let result = VersionedXcm::<()>::decode_with_depth_limit(MAX_XCM_DECODE_DEPTH, &mut input);
-		let count = input.count();
-		let extra = T::WeightInfo::take_first_concatenated_xcm(count.try_into().map_err(|_| ())?)
-			.checked_sub(&base_weight)
-			.ok_or(())?;
-		// WeightInfo must be monotone in the encoded-byte domain. The preflight covers this
-		// charge even on decode failure; this is settlement, not post-work admission.
-		if extra.any_gt(upper) {
-			return Err(());
-		}
-		meter.try_consume(extra)?;
-		result.map_err(|error| {
-			tracing::debug!(target: LOG_TARGET, ?error, "Failed to decode XCM with depth limit");
-			()
-		})?;
-		let (xcm_data, remaining_data) = data.split_at(count as usize);
+
+		let input_data = &mut &data[..];
+		let mut input = codec::CountedInput::new(input_data);
+		VersionedXcm::<()>::decode_with_depth_limit(MAX_XCM_DECODE_DEPTH, &mut input).map_err(
+			|error| {
+				tracing::debug!(target: LOG_TARGET, ?error, "Failed to decode XCM with depth limit");
+				TakeXcmError::InvalidData
+			},
+		)?;
+		let (xcm_data, remaining_data) = data.split_at(input.count() as usize);
 		*data = remaining_data;
+
+		// Consume the extra weight that it took to decode this message.
+		// This depends on the message len in bytes.
+		// Saturates if it's over the limit.
+		let extra_weight = T::WeightInfo::take_first_concatenated_xcm(xcm_data.len() as u32)
+			.saturating_sub(base_weight);
+		// DEOS correction: settle the byte-scaled decode through the fallible path so a page
+		// that cannot pay for its decided message is retried or dropped instead of reporting
+		// more weight than the reservation allowed.
+		if meter.try_consume(extra_weight).is_err() {
+			tracing::error!("Out of weight; the decided message does not fit; retrying or dropping");
+			return Err(TakeXcmError::OutOfWeight);
+		}
 
 		let xcm = BoundedSlice::try_from(xcm_data).map_err(|error| {
 			tracing::error!(
@@ -814,7 +840,7 @@ impl<T: Config> Pallet<T> {
 				?error,
 				"Failed to take XCM after decoding: message is too long"
 			);
-			()
+			TakeXcmError::InvalidData
 		})?;
 
 		Ok(xcm)
@@ -825,17 +851,17 @@ impl<T: Config> Pallet<T> {
 	/// This method is not benchmarked because it's almost free.
 	pub(crate) fn take_first_concatenated_opaque_xcm<'a>(
 		data: &mut &'a [u8],
-	) -> Result<BoundedSlice<'a, u8, MaxXcmpMessageLenOf<T>>, ()> {
+	) -> Result<BoundedSlice<'a, u8, MaxXcmpMessageLenOf<T>>, TakeXcmError> {
 		let xcm_len = Compact::<u32>::decode(data).map_err(|error| {
 			tracing::debug!(target: LOG_TARGET, ?error, "Failed to decode opaque XCM length");
-			()
+			TakeXcmError::InvalidData
 		})?;
 		let (xcm_data, remaining_data) = match data.split_at_checked(xcm_len.0 as usize) {
 			Some((xcm_data, remaining_data)) => (xcm_data, remaining_data),
 			None => {
 				tracing::debug!(target: LOG_TARGET, ?xcm_len, "Wrong opaque XCM length");
-				return Err(());
-			}
+				return Err(TakeXcmError::InvalidData);
+			},
 		};
 		*data = remaining_data;
 
@@ -845,7 +871,7 @@ impl<T: Config> Pallet<T> {
 				?error,
 				"Failed to take opaque XCM after decoding: message is too long"
 			);
-			()
+			TakeXcmError::InvalidData
 		})?;
 
 		Ok(xcm)
@@ -861,7 +887,7 @@ impl<T: Config> Pallet<T> {
 		meter: &mut WeightMeter,
 	) -> Result<
 		Vec<BoundedSlice<'a, u8, MaxXcmpMessageLenOf<T>>>,
-		Vec<BoundedSlice<'a, u8, MaxXcmpMessageLenOf<T>>>,
+		(TakeXcmError, Vec<BoundedSlice<'a, u8, MaxXcmpMessageLenOf<T>>>),
 	> {
 		let mut batch = vec![];
 		loop {
@@ -879,10 +905,134 @@ impl<T: Config> Pallet<T> {
 					if batch.len() >= batch_size {
 						return Ok(batch);
 					}
-				}
-				Err(_) => return Err(batch),
+				},
+				Err(e) => return Err((e, batch)),
 			}
 		}
+	}
+
+	/// Handle XCMP page containing signals.
+	///
+	/// If `can_retry_page` is true, and we are out of weight, the method will return an error,
+	/// rolling back all the storage operations and informing the caller to retry the page in the
+	/// next block.
+	#[transactional]
+	fn handle_signals_page<'a>(
+		sender: ParaId,
+		data: &mut &'a [u8],
+		meter: &mut WeightMeter,
+		can_retry_page: bool,
+	) -> Result<(), DispatchError> {
+		let mut signal_count = 0;
+		while !data.is_empty() {
+			signal_count += 1;
+			if signal_count > MAX_SIGNALS_PER_PAGE {
+				tracing::error!(
+					"Already processed {} signals for HRMP page. Dropping the rest.",
+					MAX_SIGNALS_PER_PAGE
+				);
+				return Ok(());
+			}
+
+			match ChannelSignal::decode(data) {
+				Ok(ChannelSignal::Suspend) => {
+					if meter.try_consume(T::WeightInfo::suspend_channel()).is_err() {
+						tracing::error!("Not enough weight to process suspend signal");
+						if can_retry_page {
+							return Err(Error::<T>::RetryPage.into());
+						}
+						break;
+					}
+					Self::suspend_channel(sender)
+				},
+				Ok(ChannelSignal::Resume) => {
+					if meter.try_consume(T::WeightInfo::resume_channel()).is_err() {
+						tracing::error!("Not enough weight to process resume signal - dropping");
+						if can_retry_page {
+							return Err(Error::<T>::RetryPage.into());
+						}
+						break;
+					}
+					Self::resume_channel(sender)
+				},
+				Err(_) => {
+					defensive!("Undecodable channel signal - dropping");
+					break;
+				},
+			}
+		}
+
+		Ok(())
+	}
+
+	/// Handle XCMP page containing XCM messages.
+	///
+	/// If `can_retry_page` is true, and we are out of weight, the method will return an error,
+	/// rolling back all the storage operations and informing the caller to retry the page in the
+	/// next block.
+	#[transactional]
+	fn handle_xcms_page<'a>(
+		sender: ParaId,
+		encoding: XcmEncoding,
+		data: &mut &'a [u8],
+		known_xcm_senders: &mut BTreeSet<ParaId>,
+		meter: &mut WeightMeter,
+		can_retry_page: bool,
+	) -> Result<(), DispatchError> {
+		let mut is_first_sender_batch = !known_xcm_senders.contains(&sender);
+		if is_first_sender_batch {
+			if meter.try_consume(T::WeightInfo::uncached_enqueue_xcmp_messages()).is_err() {
+				tracing::error!(
+					"Out of weight: cannot enqueue XCMP messages; dropping page; \
+                                    Used weight: {:?}",
+					meter.consumed_ratio()
+				);
+
+				if can_retry_page {
+					return Err(Error::<T>::RetryPage.into());
+				} else {
+					return Ok(());
+				}
+			}
+		}
+
+		let mut can_process_next_batch = true;
+		while can_process_next_batch {
+			let batch =
+				match Self::take_first_concatenated_xcms(data, encoding, XCM_BATCH_SIZE, meter) {
+					Ok(batch) => batch,
+					Err((e, batch)) => {
+						if e == TakeXcmError::OutOfWeight && can_retry_page {
+							return Err(Error::<T>::RetryPage.into());
+						}
+
+						can_process_next_batch = false;
+						tracing::error!("HRMP inbound decode stream broke; page will be dropped.");
+						batch
+					},
+				};
+			if batch.is_empty() {
+				break;
+			}
+
+			let enqueueing_result =
+				Self::enqueue_xcmp_messages(sender, &batch, is_first_sender_batch, meter);
+			if enqueueing_result.has_out_of_weight_msgs {
+				if can_retry_page {
+					return Err(Error::<T>::RetryPage.into());
+				}
+
+				break;
+			}
+			if enqueueing_result.has_dropped_msgs {
+				break;
+			}
+			is_first_sender_batch = false;
+		}
+
+		// Now that we know that the changes won't be rolled back, let's update `known_xcm_senders`.
+		known_xcm_senders.insert(sender);
+		Ok(())
 	}
 
 	/// The worst-case weight of `on_idle`.
@@ -893,32 +1043,23 @@ impl<T: Config> Pallet<T> {
 
 	#[cfg(feature = "bridging")]
 	fn is_inbound_channel_suspended(sender: ParaId) -> bool {
-		<InboundXcmpSuspended<T>>::get()
-			.iter()
-			.any(|c| c == &sender)
+		<InboundXcmpSuspended<T>>::get().iter().any(|c| c == &sender)
 	}
 
 	#[cfg(feature = "bridging")]
 	/// Returns tuple of `OutboundState` and number of queued pages.
 	fn outbound_channel_state(target: ParaId) -> Option<(OutboundState, u16)> {
-		<OutboundXcmpStatus<T>>::get()
-			.iter()
-			.find(|c| c.recipient == target)
-			.map(|c| {
-				let queued_pages = c.last_index.saturating_sub(c.first_index);
-				(c.state, queued_pages)
-			})
+		<OutboundXcmpStatus<T>>::get().iter().find(|c| c.recipient == target).map(|c| {
+			let queued_pages = c.last_index.saturating_sub(c.first_index);
+			(c.state, queued_pages)
+		})
 	}
 }
 
 impl<T: Config> OnQueueChanged<ParaId> for Pallet<T> {
 	// Suspends/Resumes the queue when certain thresholds are reached.
 	fn on_queue_changed(para: ParaId, fp: QueueFootprint) {
-		let QueueConfigData {
-			resume_threshold,
-			suspend_threshold,
-			..
-		} = <QueueConfig<T>>::get();
+		let QueueConfigData { resume_threshold, suspend_threshold, .. } = <QueueConfig<T>>::get();
 
 		let mut suspended_channels = <InboundXcmpSuspended<T>>::get();
 		let suspended = suspended_channels.contains(&para);
@@ -969,16 +1110,15 @@ impl<T: Config> QueuePausedQuery<ParaId> for Pallet<T> {
 			(Parent, Parachain((*para).into())),
 			OriginKind::Superuser,
 		);
-		let is_controller = sender_origin.map_or(false, |origin| {
-			T::ControllerOrigin::try_origin(origin).is_ok()
-		});
+		let is_controller =
+			sender_origin.map_or(false, |origin| T::ControllerOrigin::try_origin(origin).is_ok());
 
 		!is_controller
 	}
 }
 
 /// The encoding of the XCM messages in an XCMP page.
-#[derive(Copy, Clone)]
+#[derive(Copy, Clone, PartialEq)]
 enum XcmEncoding {
 	/// Simple encoded (`xcm.encode()`)
 	///
@@ -999,51 +1139,37 @@ impl<T: Config> XcmpMessageHandler for Pallet<T> {
 	fn handle_xcmp_messages<'a, I: Iterator<Item = (ParaId, RelayBlockNumber, &'a [u8])>>(
 		iter: I,
 		max_weight: Weight,
-	) -> Weight {
+	) -> (usize, Weight) {
+		let mut num_processed_pages = 0;
 		let mut meter = WeightMeter::with_limit(max_weight);
 
-		// One invocation-local cache: membership means complete initialization is funded;
-		// the bool carries one prepaid first page access across empty/failed decode packets.
-		let mut known_xcm_senders = BTreeMap::<ParaId, bool>::new();
+		let mut known_xcm_senders = BTreeSet::new();
 		for (sender, _sent_at, mut data) in iter {
+			// We can retry a page only if it's not the first one. If it was the first one,
+			// and it failed it means that even with the max allocated weight we couldn't process
+			// it completely. So we leave it partially processed.
+			let can_retry_page = num_processed_pages > 0;
+
 			let format = match XcmpMessageFormat::decode(&mut data) {
 				Ok(f) => f,
 				Err(_) => {
-					defensive!("Unknown XCMP message format - dropping");
+					tracing::error!("Unknown XCMP message format - dropping");
+					num_processed_pages += 1;
 					continue;
-				}
+				},
 			};
 
 			match format {
 				XcmpMessageFormat::Signals => {
-					let mut signal_count = 0;
-					while !data.is_empty() && signal_count < MAX_SIGNALS_PER_PAGE {
-						signal_count += 1;
-						// Signal owners include the one-byte enum decode. Select from its explicit
-						// SCALE tag before decoding, preserving exact valid-signal admission.
-						// An unknown tag pays the existing maximum, without any status access.
-						let signal_weight = match data.first() {
-							Some(0) => T::WeightInfo::suspend_channel(),
-							Some(1) => T::WeightInfo::resume_channel(),
-							_ => T::WeightInfo::suspend_channel()
-								.max(T::WeightInfo::resume_channel()),
-						};
-						if meter.try_consume(signal_weight).is_err() {
-							tracing::debug!(target: LOG_TARGET, "Insufficient signal allowance; dropping remainder");
-							break;
-						}
-						match ChannelSignal::decode(&mut data) {
-							Ok(ChannelSignal::Suspend) => Self::suspend_channel(sender),
-							Ok(ChannelSignal::Resume) => Self::resume_channel(sender),
-							Err(_) => {
-								tracing::debug!(target: LOG_TARGET, "Undecodable channel signal; dropping remainder");
-								break;
-							}
-						}
+					if let Err(_) =
+						Self::handle_signals_page(sender, &mut data, &mut meter, can_retry_page)
+					{
+						break;
 					}
-				}
-				XcmpMessageFormat::ConcatenatedVersionedXcm
-				| XcmpMessageFormat::ConcatenatedOpaqueVersionedXcm => {
+					num_processed_pages += 1;
+				},
+				XcmpMessageFormat::ConcatenatedVersionedXcm |
+				XcmpMessageFormat::ConcatenatedOpaqueVersionedXcm => {
 					let encoding = match format {
 						XcmpMessageFormat::ConcatenatedVersionedXcm => XcmEncoding::Simple,
 						XcmpMessageFormat::ConcatenatedOpaqueVersionedXcm => {
@@ -1058,80 +1184,35 @@ impl<T: Config> XcmpMessageHandler for Pallet<T> {
 							<OutboundXcmpStatus<T>>::put(all_channels);
 
 							XcmEncoding::Double
-						}
+						},
 						_ => {
 							// This branch is unreachable.
+							num_processed_pages += 1;
 							continue;
-						}
+						},
 					};
 
-					if !known_xcm_senders.contains_key(&sender) {
-						if meter
-							.try_consume(T::WeightInfo::uncached_enqueue_xcmp_messages())
-							.is_err()
-						{
-							tracing::debug!(target: LOG_TARGET, "Insufficient bootstrap allowance; dropping page");
-							continue;
-						}
-						// The metadata read is covered by the paid bootstrap. Prepay the complete
-						// original-tail access before either decoding or footprint discovery.
-						let bound = if T::XcmpQueue::footprint(sender).ready_pages > 0 {
-							T::MaxInboundPageSize::get()
-						} else {
-							0
-						};
-						if meter
-							.try_consume(T::WeightInfo::enqueue_xcmp_page_access(bound, true))
-							.is_err()
-						{
-							continue;
-						}
-						known_xcm_senders.insert(sender, true);
+					if let Err(_) = Self::handle_xcms_page(
+						sender,
+						encoding,
+						&mut data,
+						&mut known_xcm_senders,
+						&mut meter,
+						can_retry_page,
+					) {
+						break;
 					}
-
-					let mut can_process_next_batch = true;
-					while can_process_next_batch {
-						let batch = match Self::take_first_concatenated_xcms(
-							&mut data,
-							encoding,
-							XCM_BATCH_SIZE,
-							&mut meter,
-						) {
-							Ok(batch) => batch,
-							Err(batch) => {
-								can_process_next_batch = false;
-								tracing::debug!(target: LOG_TARGET, "HRMP inbound decode refused; dropping remainder");
-								batch
-							}
-						};
-						if batch.is_empty() {
-							break;
-						}
-
-						let Some(pending) = known_xcm_senders.get_mut(&sender) else {
-							break;
-						};
-						let page_access_prepaid = core::mem::replace(pending, false);
-						if Self::enqueue_xcmp_messages(
-							sender,
-							&batch,
-							page_access_prepaid,
-							&mut meter,
-						)
-						.is_err()
-						{
-							break;
-						}
-					}
-				}
+					num_processed_pages += 1;
+				},
 				XcmpMessageFormat::ConcatenatedEncodedBlob => {
-					defensive!("Blob messages are unhandled - dropping");
+					tracing::error!("Blob messages are unhandled - dropping page");
+					num_processed_pages += 1;
 					continue;
-				}
+				},
 			}
 		}
 
-		meter.consumed()
+		(num_processed_pages, meter.consumed())
 	}
 }
 
@@ -1167,7 +1248,7 @@ impl<T: Config> XcmpMessageSource for Pallet<T> {
 						<SignalMessages<T>>::remove(*para_id);
 					}
 					return false;
-				},
+				}
 				ChannelStatus::Full => return true,
 				ChannelStatus::Ready(max_size_now, max_size_ever) => (max_size_now, max_size_ever),
 			};
@@ -1226,7 +1307,7 @@ impl<T: Config> XcmpMessageSource for Pallet<T> {
 							}
 							flags.notice_concatenated_opaque_versioned_xcm_notification_sent();
 							break 'page_fetch page;
-						},
+						}
 						Err(_) => {
 							defensive!("XcmpMessageFormat should fit into a single page");
 							return true;
@@ -1258,7 +1339,7 @@ impl<T: Config> XcmpMessageSource for Pallet<T> {
 					tracing::warn!(target: LOG_TARGET, "calling `get_channel_info` with no RelevantMessagingState?!");
 					// We use this as a fallback in case the messaging state is not present
 					MAX_POSSIBLE_ALLOCATION
-				},
+				}
 			};
 			let threshold = max_total_size.saturating_div(delivery_fee_constants::THRESHOLD_FACTOR);
 			if *queued_bytes <= threshold {
@@ -1267,10 +1348,7 @@ impl<T: Config> XcmpMessageSource for Pallet<T> {
 
 			true
 		});
-		debug_assert!(
-			!statuses.iter().any(|s| s.signals_exist),
-			"Signals should be handled"
-		);
+		debug_assert!(!statuses.iter().any(|s| s.signals_exist), "Signals should be handled");
 		let mut statuses = BoundedVec::defensive_truncate_from(statuses);
 
 		// Sort the outbound messages by ascending recipient para id to satisfy the acceptance
@@ -1283,11 +1361,9 @@ impl<T: Config> XcmpMessageSource for Pallet<T> {
 		// to change the order. Otherwise, the next `on_finalize` we will again give attention
 		// only to those channels that happen to be in the beginning, until they are emptied.
 		// This leads to "starvation" of the channels near to the end.
-		let _ = statuses
-			.try_rotate_left(result.len().saturating_sub(pruned))
-			.defensive_proof(
-				"Could not store HRMP channels config. Some HRMP channels may be broken.",
-			);
+		let _ = statuses.try_rotate_left(result.len().saturating_sub(pruned)).defensive_proof(
+			"Could not store HRMP channels config. Some HRMP channels may be broken.",
+		);
 
 		<OutboundXcmpStatus<T>>::put(statuses);
 
@@ -1318,13 +1394,13 @@ impl<T: Config> SendXcm for Pallet<T> {
 					.map_err(|()| SendError::ExceedsMaxMessageSize)?;
 
 				Ok(((id, versioned_xcm), price))
-			}
+			},
 			_ => {
 				// Anything else is unhandled. This includes a message that is not meant for us.
 				// We need to make sure that dest/msg is not consumed here.
 				*dest = Some(d);
 				Err(SendError::NotApplicable)
-			}
+			},
 		}
 	}
 
@@ -1335,10 +1411,7 @@ impl<T: Config> SendXcm for Pallet<T> {
 		let mut all_channels = <OutboundXcmpStatus<T>>::get();
 		if let Some(channel_details) = Self::try_get_outbound_channel(&mut all_channels, recipient)
 		{
-			if channel_details
-				.flags
-				.has_concatenated_opaque_versioned_xcm_support()
-			{
+			if channel_details.flags.has_concatenated_opaque_versioned_xcm_support() {
 				encoding = XcmEncoding::Double;
 			}
 		}
@@ -1346,7 +1419,7 @@ impl<T: Config> SendXcm for Pallet<T> {
 		let result = match encoding {
 			XcmEncoding::Simple => {
 				Self::send_fragment(recipient, XcmpMessageFormat::ConcatenatedVersionedXcm, xcm)
-			}
+			},
 			XcmEncoding::Double => Self::send_fragment(
 				recipient,
 				XcmpMessageFormat::ConcatenatedOpaqueVersionedXcm,
@@ -1357,11 +1430,11 @@ impl<T: Config> SendXcm for Pallet<T> {
 			Ok(_) => {
 				Self::deposit_event(Event::XcmpMessageSent { message_hash: hash });
 				Ok(hash)
-			}
+			},
 			Err(e) => {
 				tracing::error!(target: LOG_TARGET, error=?e, "Deliver error");
 				Err(SendError::Transport(e.into()))
-			}
+			},
 		}
 	}
 }
@@ -1392,13 +1465,13 @@ impl<T: Config> InspectMessageQueues for Pallet<T> {
 					let message_bytes = match decoded_format {
 						XcmpMessageFormat::ConcatenatedVersionedXcm => {
 							Self::take_first_concatenated_xcm(data, &mut WeightMeter::new())
-						}
+						},
 						XcmpMessageFormat::ConcatenatedOpaqueVersionedXcm => {
 							Self::take_first_concatenated_opaque_xcm(data)
-						}
+						},
 						unexpected_format => {
 							panic!("Unexpected XCMP format: {unexpected_format:?}!")
-						}
+						},
 					}
 					.unwrap();
 					let decoded_message = VersionedXcm::<()>::decode_all_with_mem_and_depth_limit(

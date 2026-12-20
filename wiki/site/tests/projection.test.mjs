@@ -6,7 +6,7 @@ Excludes: Browser/iframe acceptance, production headers and semantic source revi
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { assertChromeIcons, assertPageIcons, basePath, loadCorpus, localizeLinks, pageRoute } from '../src/corpus.mjs';
 import { contextScript } from '../src/context.mjs';
@@ -358,6 +358,59 @@ test('native output validation refuses a missing localized SVG at the Pages pref
     writeFileSync(join(root, 'ru/deos/concepts/actor-wakeup.svg'), svg);
     assert.equal(checkOutput(root).localTargets, 2);
   } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test('native output binds each localized PNG reference and its bytes to the corpus', t => {
+  const name = 'tmctol-selloff-chart.png';
+  const image = name => `<img alt='' src='${name}'>`;
+  for (const basePath of ['/', '/deos/']) {
+    const root = mkdtempSync(join(tmpdir(), 'deos-mdbook-png-'));
+    t.after(() => rmSync(root, { recursive: true, force: true }));
+    writeFileSync(join(root, 'graph.json'), JSON.stringify({ base_path: basePath, nodes: [], edges: [], linear_order: [] }));
+    const chapters = new Map();
+    for (const plane of corpus.planes) {
+      for (const page of plane.pages.values()) {
+        const pngs = [...page.images].filter(([name]) => name.endsWith('.png'));
+        if (!pngs.length) continue;
+        const path = join(root, pageRoute(page.locale, plane.id, page.sourcePath, basePath).slice(basePath.length));
+        mkdirSync(dirname(path), { recursive: true });
+        for (const [name, bytes] of pngs) writeFileSync(join(dirname(path), name), bytes);
+        writeFileSync(path, pngs.map(([name]) => image(name)).join('\n'));
+        chapters.set(path, new Map(pngs));
+      }
+    }
+    const chapter = join(root, 'ru/deos/tmctol-formulas.html');
+    const asset = join(dirname(chapter), name);
+    const pngs = chapters.get(chapter);
+    const bytes = pngs.get(name);
+    assert.ok(bytes, 'Russian chapter must reference the chart');
+    const otherImages = [...pngs.keys()].filter(other => other !== name).map(image).join('\n');
+    const valid = `<a href="https://example.org/${name}">External chart link</a><link rel="shortcut icon" href="../favicon.png"><p>Текст <img alt='График' src='${name}'></p>${otherImages}`;
+    // Shell icons are resolved as links, not interpreted as article PNGs.
+    writeFileSync(join(root, 'ru/favicon.png'), 'shell fixture');
+    writeFileSync(chapter, valid);
+    assert.doesNotThrow(() => checkOutput(root, corpus));
+    for (const [html, reason] of [
+      [`<img SRC='//example.org/${name}'>`, /image left the static origin/],
+      ['<img src=https://example.org/no-extension>', /image left the static origin/],
+      [`<img src="${name}" srcset="https://example.org/${name} 2x">`, /unexpected output srcset/],
+      [`<p>${name}</p>${otherImages}`, /ru\/deos\/tmctol-formulas\.html: missing rendered PNG ru\/deos\/tmctol-selloff-chart\.png/],
+    ]) {
+      writeFileSync(chapter, html);
+      assert.throws(() => checkOutput(root, corpus), reason);
+    }
+    writeFileSync(chapter, valid);
+    rmSync(asset);
+    assert.throws(() => checkOutput(root, corpus), /ru\/deos\/tmctol-formulas\.html: missing output target/);
+    writeFileSync(asset, bytes.subarray(0, -1));
+    assert.throws(() => checkOutput(root, corpus), /truncated/);
+    const different = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGD4DwABBAEAX+XDSwAAAABJRU5ErkJggg==', 'base64');
+    writeFileSync(asset, different);
+    assert.throws(() => checkOutput(root, corpus), /PNG differs from corpus/);
+    writeFileSync(asset, bytes);
+    rmSync(chapter);
+    assert.throws(() => checkOutput(root, corpus), /Missing rendered PNG article: ru\/deos\/tmctol-formulas\.html/);
+  }
 });
 
 test('native output validation rejects missing files, headings and executable destinations', () => {

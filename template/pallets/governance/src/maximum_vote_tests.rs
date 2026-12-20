@@ -26,7 +26,7 @@ fn prepare(
     },
     H256::default(),
   ));
-  let maximum = <Test as crate::Config>::MaxWinningVoteAccountsPerCall::get();
+  let maximum: u32 = <Test as crate::Config>::MaxWinningVoteAccountsPerCall::get();
   let power = U256::from(u128::MAX) * U256::from(7);
   set_vote_weight(VOTER, power);
   set_veto_total_issuance(100);

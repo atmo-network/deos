@@ -1,0 +1,50 @@
+diff --git a/polkadot/runtime/parachains/src/hrmp/deposits.rs b/polkadot/runtime/parachains/src/hrmp/deposits.rs
+index 4ae8bedae243..e3a6ed2075e6 100644
+--- a/polkadot/runtime/parachains/src/hrmp/deposits.rs
++++ b/polkadot/runtime/parachains/src/hrmp/deposits.rs
+@@ -272,0 +273,4 @@ impl<T: Config> Pallet<T> {
++		#[cfg(feature = "std")]
++		if request.action == DepositAction::Release {
++			super::release_trace::record(super::release_trace::Entry::Provider(request.channel_id.clone()));
++		}
+@@ -285,0 +290,2 @@ impl<T: Config> Pallet<T> {
++		#[cfg(feature = "std")]
++		super::release_trace::record(super::release_trace::Entry::Request(channel_id.clone()));
+diff --git a/polkadot/runtime/parachains/src/hrmp.rs b/polkadot/runtime/parachains/src/hrmp.rs
+index 9864a3c5f9a2..464c8e76b94d 100644
+--- a/polkadot/runtime/parachains/src/hrmp.rs
++++ b/polkadot/runtime/parachains/src/hrmp.rs
+@@ -56,0 +57,26 @@ mod benchmarking;
++// Only installed in the disposable native observation workspace.
++#[cfg(feature = "std")]
++pub mod release_trace {
++	use super::HrmpChannelId;
++	use std::cell::RefCell;
++
++	#[derive(Debug, PartialEq, Eq)]
++	pub enum Entry {
++		Request(HrmpChannelId),
++		Provider(HrmpChannelId),
++		Session { outgoing: u32, open: u32, close: u32 },
++	}
++
++	std::thread_local! {
++		static TRACE: RefCell<Vec<Entry>> = const { RefCell::new(Vec::new()) };
++	}
++
++	pub(super) fn record(entry: Entry) {
++		TRACE.with(|trace| trace.borrow_mut().push(entry));
++	}
++
++	pub fn take() -> Vec<Entry> {
++		TRACE.with(RefCell::take)
++	}
++}
++
+@@ -943,0 +970,6 @@ impl<T: Config> Pallet<T> {
++		#[cfg(feature = "std")]
++		release_trace::record(release_trace::Entry::Session {
++			outgoing: released_outgoing,
++			open: released_open,
++			close: released_close,
++		});

@@ -1,7 +1,7 @@
 //! Cumulative native authoring cuts. No intermediate storage-root calculation or observer reads.
 use super::*;
 use crate::tests::wasm_replay::reconstruct_committed_root_proof;
-use polkadot_sdk::sp_state_machine::StorageChanges;
+use polkadot_sdk::{frame_support::dispatch::DispatchClass, sp_state_machine::StorageChanges};
 
 fn check_root_reconstruction(
   parent: H256,
@@ -56,6 +56,53 @@ fn check_root_reconstruction(
     final_nodes.difference(&before).count(),
     !root_after_cut.is_empty(),
   );
+}
+
+// Disposable replay of only the context extrinsic on a fresh state. No recorder,
+// no root assertion, and no comparison against a derived price.
+pub(super) fn context_weight_increment(
+  authored: &AuthoredBlock,
+  parent: &Header,
+  label: &str,
+) -> Weight {
+  let version = crate::VERSION.state_version();
+  assert_eq!(version, StateVersion::V1);
+  assert_eq!(authored.block.header.parent_hash(), &parent.hash());
+  assert_eq!(authored.block.extrinsics.len(), 3);
+  assert!(matches!(
+    authored.block.extrinsics[0].function,
+    RuntimeCall::ParachainSystem(parachain_system::Call::set_validation_data { .. })
+  ));
+  let input_header = Header::new(
+    *authored.block.header.number(),
+    Default::default(),
+    Default::default(),
+    parent.hash(),
+    Digest {
+      logs: vec![authored.block.header.digest().logs[0].clone()],
+    },
+  );
+  let mut ext =
+    TestExternalities::new_with_code_and_state(&[], authored.pre_state.clone(), version);
+  assert_eq!(*ext.as_backend().root(), *parent.state_root());
+  ext.execute_with(|| {
+    Executive::initialize_block(&input_header);
+    let before = *System::block_weight().get(DispatchClass::Mandatory);
+    Executive::apply_extrinsic(authored.block.extrinsics[0].clone())
+      .unwrap()
+      .unwrap();
+    let after = *System::block_weight().get(DispatchClass::Mandatory);
+    let increment = after
+      .checked_sub(&before)
+      .expect("context extrinsic must not decrease Mandatory block weight");
+    println!(
+      "REWARD_EXPIRY_CONTEXT_INCREMENT label={label} block={} actualRef={} actualProof={}",
+      authored.block.header.number(),
+      increment.ref_time(),
+      increment.proof_size(),
+    );
+    increment
+  })
 }
 
 pub(super) fn capture(

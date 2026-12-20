@@ -23,6 +23,9 @@ Options:
   --skip-chain-spec  Skip 04-generate-chain-spec.sh
   -h, --help         Show this help message
 
+For the accepted stable2609-2 reference, use all four --skip-* options and the
+separate prepared installation described in scripts/README.md. This still spawns.
+
 Environment:
   SKIP_DOWNLOAD=0|1
   SKIP_TOOLS=0|1
@@ -81,6 +84,15 @@ display_endpoints() {
 }
 
 run_bootstrap_steps() {
+    if [[ -e "$BIN_DIR/.deos-omni-node-acceptance.json" || -L "$BIN_DIR/.deos-omni-node-acceptance.json" ]]; then
+        if (( SKIP_DOWNLOAD != 1 || SKIP_TOOLS != 1 || SKIP_BUILD != 1 || SKIP_CHAINSPEC != 1 )); then
+            log_error "Reference inputs in $BIN_DIR require all four --skip-* options; prepare in a separate root"
+            return 1
+        fi
+    elif (( SKIP_DOWNLOAD == 0 )) && [[ -f "$BIN_DIR/.polkadot-sdk-release" && "$(<"$BIN_DIR/.polkadot-sdk-release")" == polkadot-stable2609-2 ]]; then
+        log_error "Default download cannot use historical inputs in $BIN_DIR; use --skip-download or a separate binary root"
+        return 1
+    fi
     export CHAIN_TYPE
 
     if (( SKIP_DOWNLOAD == 0 )); then

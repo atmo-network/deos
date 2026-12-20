@@ -4,6 +4,8 @@ use cumulus_primitives_parachain_inherent::HashedMessage;
 
 #[path = "dmp_frontier.rs"]
 mod dmp_frontier;
+#[path = "single_head.rs"]
+mod single_head;
 
 #[test]
 fn deferred_dmp_links_do_not_change_delivered_messages() {

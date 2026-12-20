@@ -7,9 +7,11 @@ Excludes: Markdown rendering, network link checking and generic untrusted-HTML s
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { dirname, extname, join, relative, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { loadCorpus, pageRoute } from '../src/corpus.mjs';
+import { readStaticPng } from '../src/png.mjs';
 import { resolveMovedRoutes } from '../src/routes.mjs';
 
-export function checkOutput(directory) {
+export function checkOutput(directory, corpus) {
   const root = resolve(directory), pages = [];
   function walk(path) {
     for (const entry of readdirSync(path, { withFileTypes: true })) {
@@ -28,6 +30,15 @@ export function checkOutput(directory) {
   const basePath = graph.base_path ?? '/';
   if (typeof basePath !== 'string' || !/^\/(?:[^/]+\/)*$/.test(basePath)) throw new Error('Invalid composed graph base path');
   const site = new URL(basePath, 'https://wiki-output.invalid/');
+  const expectedPngs = new Map(), checkedPngs = new Map();
+  for (const plane of corpus?.planes ?? []) {
+    for (const page of plane.pages.values()) {
+      const pngs = [...page.images].filter(([name]) => name.endsWith('.png'));
+      if (!pngs.length) continue;
+      const owner = pageRoute(page.locale, plane.id, page.sourcePath, basePath).slice(basePath.length);
+      expectedPngs.set(join(root, owner), new Map(pngs.map(([name, bytes]) => [join(root, dirname(owner), name), bytes])));
+    }
+  }
   let targets = 0;
   function targetFor(url, owner) {
     if (!url.pathname.startsWith(basePath)) throw new Error(`${owner}: destination ${url.pathname} is outside the site base path ${basePath}`);
@@ -45,17 +56,40 @@ export function checkOutput(directory) {
       if (at && !ids.get(target)?.has(at)) throw new Error(`${owner}: missing heading target ${url.pathname}${url.hash}`);
     }
     targets++;
+    return target;
   }
   for (const path of pages) {
     const owner = relative(root, path).replaceAll('\\', '/');
     const base = new URL(owner, site);
-    for (const tag of source.get(path).matchAll(/<(?:a|script|link|img|iframe)\b[^>]*>/gi)) {
-      for (const attribute of tag[0].matchAll(/\b(?:href|src)="([^"]*)"/g)) {
-        const url = new URL(attribute[1].replaceAll('&amp;', '&'), base);
+    const expected = expectedPngs.get(path), seen = new Set();
+    for (const [, element, attributes] of source.get(path).matchAll(/<(a|script|link|img|iframe|source)\b((?:[^"'<>]|"[^"]*"|'[^']*')*)>/gi)) {
+      const kind = element.toLowerCase();
+      let imageSources = 0;
+      for (const [, attribute, double, single, bare] of attributes.matchAll(/\s+([^\s=/>]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/g)) {
+        const key = attribute.toLowerCase();
+        if ((kind === 'img' || kind === 'source') && key === 'srcset') throw new Error(`${owner}: unexpected output srcset`);
+        if (key !== 'href' && key !== 'src') continue;
+        const reference = double ?? single ?? bare;
+        const image = kind === 'img' && key === 'src';
+        if (image && (++imageSources !== 1 || !reference)) throw new Error(`${owner}: expected one nonempty image src`);
+        const url = new URL((reference ?? '').replaceAll('&amp;', '&'), base);
+        if (image && url.origin !== base.origin) throw new Error(`${owner}: image left the static origin`);
         if (!['https:', 'http:', 'mailto:'].includes(url.protocol)) throw new Error(`${owner}: unsupported output URL scheme ${url.protocol}`);
-        if (url.origin === base.origin) targetFor(url, owner);
+        if (url.origin !== base.origin) continue;
+        const target = targetFor(url, owner);
+        if (image && extname(target).toLowerCase() === '.png') {
+          if (!checkedPngs.has(target)) checkedPngs.set(target, readStaticPng(target));
+          const bytes = expected?.get(target);
+          if (bytes && !bytes.equals(checkedPngs.get(target))) throw new Error(`${owner}: PNG differs from corpus: ${url.pathname}`);
+          seen.add(target);
+        }
       }
+      if (kind === 'img' && !imageSources) throw new Error(`${owner}: expected one nonempty image src`);
     }
+    for (const target of expected?.keys() ?? []) {
+      if (!seen.has(target)) throw new Error(`${owner}: missing rendered PNG ${relative(root, target)}`);
+    }
+    expectedPngs.delete(path);
     for (const script of source.get(path).matchAll(/<script>([\s\S]*?)<\/script>/g)) {
       const binding = script[1].match(/window\.path_to_searchindex_js = "([^"]+)";/);
       if (!binding) continue;
@@ -64,6 +98,7 @@ export function checkOutput(directory) {
       targetFor(url, owner);
     }
   }
+  if (expectedPngs.size) throw new Error(`Missing rendered PNG article: ${relative(root, expectedPngs.keys().next().value)}`);
   if (!Array.isArray(graph.nodes) || !Array.isArray(graph.edges) || !Array.isArray(graph.linear_order)) throw new Error('Missing composed graph contract');
   for (const node of graph.nodes) for (const url of Object.values(node.url)) targetFor(new URL(url, site), node.id);
   if (graph.layers !== undefined) {
@@ -159,6 +194,6 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   if (process.argv.includes('--help') || process.argv.includes('-h')) console.log('Usage: check-output.mjs STATIC_DIRECTORY');
   else {
     if (process.argv.length !== 3) throw new Error('Provide exactly one static output directory');
-    console.log(`Static mdBook output passed: ${JSON.stringify(checkOutput(process.argv[2]))}`);
+    console.log(`Static mdBook output passed: ${JSON.stringify(checkOutput(process.argv[2], loadCorpus()))}`);
   }
 }

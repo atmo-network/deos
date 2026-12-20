@@ -67,6 +67,7 @@ fn hold_breakdown_value(breakdown: pallet_deos_actors::ActorStateHoldBreakdown<B
     "contractBody": breakdown.contract_body.to_string(),
     "detector": breakdown.detector.to_string(),
     "run": breakdown.run.to_string(),
+    "declarativeLifecycle": breakdown.declarative_lifecycle.to_string(),
   })
 }
 

@@ -36,7 +36,7 @@ jobs:
         with:
           node-version-file: .node-version
 
-      - name: Validate the unpacked framework and independent PVF host
+      - name: Validate the unpacked framework (host-free source profile)
         run: |
           export CARGO_TARGET_DIR="$RUNNER_TEMP/deos-framework-target"
           ./scripts/package-framework.sh --source HEAD --output "$RUNNER_TEMP/deos-framework-artifacts"

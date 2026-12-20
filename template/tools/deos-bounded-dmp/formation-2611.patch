@@ -1,0 +1,90 @@
+--- a/polkadot/runtime/parachains/src/dmp.rs
++++ b/polkadot/runtime/parachains/src/dmp.rs
+@@ -77,0 +78,5 @@
++// Controlled fresh-relay profile; not a new default for other destinations.
++pub(crate) const BOUNDED_DMP_DESTINATION: u32 = 2000;
++const BOUNDED_DMP_BODY_BYTES: usize = 105_467;
++const BOUNDED_DMP_DEPTH: u32 = 33;
++
+@@ -274,2 +279,4 @@
+-		let serialized_len = msg.len() as u32;
+-		if serialized_len > config.max_downward_message_size {
++		let bounded = u32::from(*para) == BOUNDED_DMP_DESTINATION;
++		if msg.len() > config.max_downward_message_size as usize ||
++			(bounded && (msg.is_empty() || msg.len() > BOUNDED_DMP_BODY_BYTES))
++		{
+@@ -280 +287,4 @@
+-		if Self::dmq_length(*para) > Self::dmq_max_length(config.max_downward_message_size) {
++		let old_len = Self::dmq_length(*para);
++		if (bounded && old_len >= BOUNDED_DMP_DEPTH) ||
++			old_len > Self::dmq_max_length(config.max_downward_message_size)
++		{
+--- a/polkadot/runtime/parachains/src/hrmp.rs
++++ b/polkadot/runtime/parachains/src/hrmp.rs
+@@ -395,0 +396,2 @@
++		/// The required notification was not accepted by the bounded destination.
++		NotificationNotQueued,
+@@ -1564 +1566 @@
+-	) {
++	) -> Result<(), Error<T>> {
+@@ -1594 +1596 @@
+-		);
++		)?;
+@@ -1601,0 +1604 @@
++		Ok(())
+@@ -1656 +1659 @@
+-	fn finish_accept_open_channel(channel_id: &HrmpChannelId) {
++	fn finish_accept_open_channel(channel_id: &HrmpChannelId) -> Result<(), Error<T>> {
+@@ -1662 +1665 @@
+-			return;
++			return Ok(());
+@@ -1679 +1682 @@
+-		);
++		)?;
+@@ -1681,0 +1685 @@
++		Ok(())
+@@ -1747 +1751,2 @@
+-	fn close_channel(origin: ParaId, channel_id: HrmpChannelId) -> Result<(), Error<T>> {
++	#[frame_support::transactional]
++	fn close_channel(origin: ParaId, channel_id: HrmpChannelId) -> DispatchResult {
+@@ -1782 +1787 @@
+-		);
++		)?;
+@@ -2036 +2041 @@
+-	) {
++	) -> Result<(), Error<T>> {
+@@ -2041,3 +2046,5 @@
+-		if let Err(dmp::QueueDownwardMessageError::ExceedsMaxMessageSize) =
+-			dmp::Pallet::<T>::queue_downward_message(&config, dest, notification_bytes)
+-		{
++		let result = dmp::Pallet::<T>::queue_downward_message(config, dest, notification_bytes);
++		if u32::from(dest) == dmp::BOUNDED_DMP_DESTINATION {
++			return result.map_err(|_| Error::<T>::NotificationNotQueued)
++		}
++		if let Err(dmp::QueueDownwardMessageError::ExceedsMaxMessageSize) = result {
+@@ -2051,0 +2059 @@
++		Ok(())
+--- a/polkadot/runtime/parachains/src/hrmp/deposits.rs
++++ b/polkadot/runtime/parachains/src/hrmp/deposits.rs
+@@ -328 +328 @@
+-				);
++				)?;
+@@ -351,2 +351,2 @@
+-				);
+-				Self::finish_accept_open_channel(channel_id);
++				)?;
++				Self::finish_accept_open_channel(channel_id)?;
+@@ -381 +381 @@
+-				Self::finish_accept_open_channel(channel_id);
++				Self::finish_accept_open_channel(channel_id)?;
+--- a/polkadot/runtime/parachains/src/dmp/inbound_downward_queue.rs
++++ b/polkadot/runtime/parachains/src/dmp/inbound_downward_queue.rs
+@@ -47 +47 @@
+-	pub fn push_back(
++	pub(super) fn push_back(
+@@ -57 +57 @@
+-	pub fn push_back_inbound(
++	pub(super) fn push_back_inbound(
+@@ -71 +71 @@
+-	pub fn push_back_inbound_v1(
++	pub(super) fn push_back_inbound_v1(

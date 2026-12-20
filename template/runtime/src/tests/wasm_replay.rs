@@ -207,6 +207,7 @@ fn replay_block_inner<H: sc_executor::HostFunctions>(
     &mut extensions,
     &runtime_code,
     IMPORT_CONTEXT,
+    crate::VERSION.state_version(),
   )
   .set_parent_hash(*block.header().parent_hash())
   .execute();
@@ -292,6 +293,7 @@ fn replay_block_inner<H: sc_executor::HostFunctions>(
     &mut verifier_extensions,
     &runtime_code,
     IMPORT_CONTEXT,
+    crate::VERSION.state_version(),
   )
   .set_parent_hash(*block.header().parent_hash())
   .execute()
@@ -391,6 +393,7 @@ pub(crate) fn replay_prepass_framing(
       &mut extensions,
       &runtime_code,
       CallContext::Onchain { import: false },
+      crate::VERSION.state_version(),
     )
     .set_parent_hash(parent_hash)
     .execute()
@@ -406,9 +409,14 @@ pub(crate) fn replay_prepass_framing(
     };
     let body_proof = recorder.to_storage_proof();
     let root = H256::decode_all(
-      &mut polkadot_sdk::sp_state_machine::Ext::new(&mut overlay, &proving, None)
-        .storage_root(state_version)
-        .as_slice(),
+      &mut polkadot_sdk::sp_state_machine::Ext::new(
+        &mut overlay,
+        &proving,
+        None,
+        crate::VERSION.state_version(),
+      )
+      .storage_root_with_version(state_version)
+      .as_slice(),
     )
     .map_err(|error| format!("Phase root: {error}"))?;
     // This full-state map is diagnostic output only. Proof-only execution below receives none.
@@ -457,14 +465,20 @@ pub(crate) fn replay_prepass_framing(
         &mut verifier_extensions,
         &runtime_code,
         CallContext::Onchain { import: false },
+        crate::VERSION.state_version(),
       )
       .set_parent_hash(parent_hash)
       .execute()
       .map_err(|error| error.to_string());
       let root = H256::decode_all(
-        &mut polkadot_sdk::sp_state_machine::Ext::new(&mut verifier_overlay, &checking, None)
-          .storage_root(state_version)
-          .as_slice(),
+        &mut polkadot_sdk::sp_state_machine::Ext::new(
+          &mut verifier_overlay,
+          &checking,
+          None,
+          crate::VERSION.state_version(),
+        )
+        .storage_root_with_version(state_version)
+        .as_slice(),
       )
       .map_err(|error| format!("Proof phase {index} root: {error}"))?;
       if output != observed.output || root != observed.root {
@@ -630,6 +644,7 @@ fn check_inherents<B: Backend<Blake2Hasher>, H: sc_executor::HostFunctions>(
     &mut extensions,
     runtime_code,
     IMPORT_CONTEXT,
+    crate::VERSION.state_version(),
   )
   .set_parent_hash(*block.header().parent_hash())
   .execute()

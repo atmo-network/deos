@@ -1,0 +1,20 @@
+[package]
+name = "bounded-dmp-qualification"
+version = "0.0.0"
+edition = "2021"
+publish = false
+[workspace]
+[dependencies]
+rococo-runtime = "=41.0.0"
+polkadot-runtime-parachains = "=31.0.0"
+polkadot-primitives = "=27.0.0"
+frame-support = "=50.0.0"
+codec = { package = "parity-scale-codec", version = "=3.7.5" }
+sp-io = "=50.0.0"
+sp-runtime = "=50.0.0"
+xcm = { package = "staging-xcm", version = "=26.0.0" }
+[[test]]
+name = "bounded_dmp"
+path = "formation_checks.rs"
+[patch.crates-io]
+polkadot-runtime-parachains = { path = "polkadot/runtime/parachains" }

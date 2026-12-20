@@ -75,28 +75,87 @@ test('runtime metadata omits the retired Trigger-state bond quote', () => {
   );
 });
 
-test('terminal and Park reasons exactly match the selected runtime metadata', () => {
+function lifecycleVariant(path) {
   const { metadata } = eligibilityMethod();
-  const closeReason = metadata.lookup.find(
-    (node) =>
-      node.path.join('::') ===
-      'pallet_deos_actors::types::lifecycle::CloseReason',
+  const node = metadata.lookup.find(
+    (candidate) =>
+      candidate.path.join('::') ===
+      `pallet_deos_actors::types::lifecycle::${path}`,
   );
-  assert(closeReason, 'CloseReason must remain reachable from Actors metadata');
+  assert(node, `${path} must remain reachable from Actors metadata`);
+  return node.def.value.map(({ name, index }) => ({ name, index }));
+}
+
+test('terminal and Park reasons exactly match the selected runtime metadata', () => {
   assert.deepEqual(
-    closeReason.def.value.map((variant) => variant.name),
+    lifecycleVariant('CloseReason').map(({ name }) => name),
     ACTOR_CLOSE_REASONS,
   );
-  const parkReason = metadata.lookup.find(
-    (node) =>
-      node.path.join('::') ===
-      'pallet_deos_actors::types::lifecycle::ParkNegativeReason',
-  );
-  assert(parkReason, 'Park reason must remain reachable from Actors metadata');
-  assert.deepEqual(
-    parkReason.def.value.map(({ name, index }) => ({ name, index })),
-    [{ name: 'ParkedBalanceBelowThreshold', index: 0 }],
-  );
+  assert.deepEqual(lifecycleVariant('ParkNegativeReason'), [
+    { name: 'ParkedBalanceBelowThreshold', index: 0 },
+    { name: 'OpeningFundingInsufficient', index: 1 },
+  ]);
+});
+
+test('metadata Service and Park variants project read-only without enabling lifecycle', () => {
+  const serviceKinds = lifecycleVariant('ServiceResidenceKind');
+  assert.deepEqual(serviceKinds, [
+    { name: 'Live', index: 0 },
+    { name: 'Pending', index: 1 },
+    { name: 'Closing', index: 2 },
+  ]);
+  const parkReasons = lifecycleVariant('ParkNegativeReason');
+  const active = (residence) => ({
+    success: true,
+    value: {
+      type: 'Active',
+      value: {
+        trigger: { type: 'Manual' },
+        pending_signal: false,
+        financial_wait: undefined,
+        residence,
+        eligibility: {
+          terminal_reason: undefined,
+          execution_phase: { type: 'Ready' },
+        },
+      },
+    },
+  });
+  for (const { name: kind } of serviceKinds) {
+    const decoded = encodeProjection(
+      active({ type: 'Service', value: { type: kind } }),
+    );
+    assert.deepEqual(projectActorEligibility(decoded).residence, {
+      type: 'Service',
+      kind,
+    });
+  }
+  for (const { name: reason } of parkReasons) {
+    for (const reviewAt of [undefined, 104]) {
+      const decoded = encodeProjection(
+        active({
+          type: 'Parked',
+          value: { reason: { type: reason }, review_at: reviewAt },
+        }),
+      );
+      assert.deepEqual(projectActorEligibility(decoded).residence, {
+        type: 'Parked',
+        reason,
+        reviewAt: reviewAt ?? null,
+      });
+    }
+  }
+  for (const residence of [
+    { type: 'Service', value: { type: 'Closing', value: 1 } },
+    { type: 'Service', value: { type: 'Closng' } },
+    {
+      type: 'Parked',
+      value: { reason: { type: 'OpeningFundingInsufficient', value: 1 } },
+    },
+    { type: 'Parked', value: { reason: { type: 'OpenedFunding' } } },
+  ]) {
+    assert.throws(() => projectActorEligibility(active(residence)));
+  }
 });
 
 test('projectActorEligibility projects canonical active classification', () => {

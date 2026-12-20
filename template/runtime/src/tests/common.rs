@@ -370,7 +370,7 @@ pub(crate) fn with_benchmarking_host<R>(
   };
   let host = sc_client_db::BenchmarkingState::new(genesis, None, true, true).unwrap();
   let mut overlay = OverlayedChanges::default();
-  let mut ext = Ext::new(&mut overlay, &host, None);
+  let mut ext = Ext::new(&mut overlay, &host, None, crate::VERSION.state_version());
   set_and_run_with_externalities(&mut ext, || run(&host))
 }
 

@@ -34,7 +34,9 @@ fn assert_import_from_serialized_witness(
     TestExternalities::new_with_code_and_state(&[], authored.pre_state.clone(), version);
   assert_eq!(*full.as_backend().root(), parent_root);
   let sealed = full.execute_with(|| seal_complete_native_block(&authored.block));
-  let execute = || {
+  // Decide the auxiliary prechecks before execution recording starts, so they cannot move the
+  // first proof baseline; only block execution is recorded.
+  full.execute_with(|| {
     crate::apis::validate_context_inherent_geometry(&authored.inherent_data).unwrap();
     assert!(
       authored
@@ -42,6 +44,8 @@ fn assert_import_from_serialized_witness(
         .check_extrinsics(&sealed.clone().into())
         .ok()
     );
+  });
+  let execute = || {
     <BlockExecutor<Runtime, Executive> as ExecuteBlock<Block>>::execute_block(
       sealed.clone().into(),
     );
@@ -84,7 +88,12 @@ fn assert_import_from_serialized_witness(
     replay_recorder,
   )));
   let mut overlay = OverlayedChanges::default();
-  let mut ext = Ext::new(&mut overlay, &recording_backend, Some(&mut extensions));
+  let mut ext = Ext::new(
+    &mut overlay,
+    &recording_backend,
+    Some(&mut extensions),
+    crate::VERSION.state_version(),
+  );
   set_and_run_with_externalities(&mut ext, execute);
   assert_eq!(overlay.transaction_depth(), 0);
   println!(

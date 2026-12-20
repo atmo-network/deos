@@ -1,5 +1,5 @@
 use super::common::{
-  ALICE, BOB, actor_fee_sink_account, create_test_asset, mint_tokens, new_test_ext,
+  ALICE, BOB, CHARLIE, actor_fee_sink_account, create_test_asset, mint_tokens, new_test_ext,
 };
 use crate::configs::governance_config::{
   RuntimeProposalPayloadExecutor, RuntimeProposalPayloadPreimageProvider,
@@ -7625,6 +7625,1101 @@ fn unanimous_veto_pass_executes_runtime_upgrade_immediately() {
   });
 }
 
+// Every slot is a distinct funded protection voter, including the vector interior.
+// No zero-power prepared companions are used.
+fn prepare_funded_protection_voter_proposal_with_power(
+  item_id: u32,
+  code_hash: crate::Hash,
+  voter_power: u128,
+) -> (Vec<crate::AccountId>, u32) {
+  let veto_asset = primitives::ecosystem::protocol_tokens::VETO_ASSET_ID;
+  let max = <Runtime as pallet_governance::Config>::MaxWinningVoteAccountsPerCall::get();
+  assert!(voter_power > 0);
+  let encoded_payload = StrategicRuntimeUpgradePayload { code_hash }.encode();
+  let payload_hash = <Runtime as frame_system::Config>::Hashing::hash(&encoded_payload);
+  assert_ok!(Preimage::note_preimage(
+    RuntimeOrigin::signed(ALICE),
+    encoded_payload,
+  ));
+  if !<Assets as FungiblesInspect<_>>::asset_exists(veto_asset) {
+    assert_ok!(Assets::force_create(
+      RuntimeOrigin::root(),
+      veto_asset,
+      MultiAddress::Id(ALICE),
+      true,
+      1,
+    ));
+  }
+  let voters = (0..max)
+    .map(|index| {
+      let mut bytes = [0x96; 32];
+      bytes[..16].copy_from_slice(b"deos/n256/voter/");
+      bytes[28..].copy_from_slice(&index.to_le_bytes());
+      crate::AccountId::new(bytes)
+    })
+    .collect::<Vec<_>>();
+  assert_eq!(voters.len(), max as usize);
+  for voter in &voters {
+    assert_ok!(
+      <crate::Assets as FungiblesMutate<crate::AccountId>>::mint_into(
+        veto_asset,
+        voter,
+        voter_power,
+      )
+    );
+  }
+  assert_eq!(
+    <Assets as FungiblesInspect<_>>::total_issuance(veto_asset),
+    voter_power * u128::from(max)
+  );
+  submit_root_action_proposal(item_id, payload_hash);
+  (voters, max)
+}
+
+fn prepare_funded_protection_voter_proposal(
+  item_id: u32,
+  code_hash: crate::Hash,
+) -> (Vec<crate::AccountId>, u32) {
+  prepare_funded_protection_voter_proposal_with_power(item_id, code_hash, 1)
+}
+
+#[test]
+fn full_protection_pass_vector_fold_authorizes_runtime_upgrade_immediately() {
+  use crate::configs::governance_config::{
+    ProposalEnactmentDelay, ProposalUrgentVotingPeriod, governance_vote_power_custody_account,
+  };
+  use pallet_governance::{
+    GovernanceLock, MaturingProposalTouch, ProposalEnactmentOutcome, ProposalExecutionDetail,
+    ProposalExecutionSuccessDetail, ProposalVoteKind, U256, VotePowerCustodyPosition,
+  };
+
+  new_test_ext().execute_with(|| {
+    let domain = PROTOCOL_GOVERNANCE_DOMAIN;
+    let item_id = 116;
+    let veto_asset = primitives::ecosystem::protocol_tokens::VETO_ASSET_ID;
+    let code_hash = crate::Hash::repeat_byte(23);
+    let (voters, max) = prepare_funded_protection_voter_proposal(item_id, code_hash);
+    assert_eq!(max, 256);
+
+    let now = System::block_number();
+    assert_eq!(now, 1);
+    let timing = Governance::proposal_timing(domain, item_id).unwrap();
+    assert_eq!(timing.submitted_epoch, now);
+    let ordinary = Governance::proposal_scheduled_maturity_epoch(domain, item_id).unwrap();
+    assert_eq!(ordinary, timing.ordinary_primary_close_epoch);
+    let urgent = now + ProposalUrgentVotingPeriod::get();
+    assert!(urgent < ordinary);
+    let expected_lock_until = timing.ordinary_primary_close_epoch + ProposalEnactmentDelay::get();
+
+    for voter in &voters[..voters.len() - 1] {
+      assert_eq!(Assets::balance(veto_asset, voter), 1);
+      assert_ok!(Governance::cast_vote(
+        RuntimeOrigin::signed(voter.clone()),
+        domain,
+        item_id,
+        ProposalVoteKind::Pass,
+      ));
+    }
+
+    let pending = Governance::proposal_votes(domain, item_id).unwrap();
+    assert_eq!(pending.passes.len(), (max - 1) as usize);
+    assert_eq!(
+      pending
+        .passes
+        .iter()
+        .map(|ballot| ballot.account.clone())
+        .collect::<Vec<_>>(),
+      voters[..voters.len() - 1]
+    );
+    assert!(
+      pending.ayes.is_empty()
+        && pending.nays.is_empty()
+        && pending.amplifies.is_empty()
+        && pending.approves.is_empty()
+        && pending.reduces.is_empty()
+        && pending.vetoes.is_empty()
+    );
+    assert!(
+      pending
+        .passes
+        .iter()
+        .all(|ballot| ballot.raw_power == U256::from(1u128))
+    );
+    let pending_raw = pending
+      .passes
+      .iter()
+      .try_fold(U256::zero(), |total, ballot| {
+        total.checked_add(ballot.raw_power)
+      })
+      .unwrap();
+    assert_eq!(pending_raw, U256::from(u128::from(max - 1)));
+    assert!(pallet_governance::ActiveProposals::<Runtime>::contains_key(
+      domain, item_id
+    ));
+    assert_eq!(
+      Governance::proposal_urgent_authorized_at(domain, item_id),
+      None
+    );
+    assert_eq!(
+      Governance::finalized_proposal_outcome(domain, item_id),
+      None
+    );
+    assert_eq!(Governance::authorized_runtime_upgrade(), None);
+    assert_eq!(
+      Assets::balance(veto_asset, &governance_vote_power_custody_account()),
+      u128::from(max - 1)
+    );
+    let events_before = System::events();
+    assert_eq!(
+      events_before
+        .iter()
+        .filter(|record| matches!(
+          record.event,
+          RuntimeEvent::Governance(pallet_governance::Event::ProposalVoteCast { .. })
+        ))
+        .count(),
+      (max - 1) as usize
+    );
+    assert!(!events_before.iter().any(|record| matches!(
+      record.event,
+      RuntimeEvent::Governance(pallet_governance::Event::ProposalUrgentAuthorized { .. })
+    )));
+    assert!(!events_before.iter().any(|record| matches!(
+      record.event,
+      RuntimeEvent::Governance(pallet_governance::Event::ProposalUrgentAccelerationRefused { .. })
+    )));
+    let penultimate = &voters[voters.len() - 2];
+    assert!(events_before.iter().any(|record| {
+      record.event
+        == RuntimeEvent::Governance(pallet_governance::Event::ProposalVoteCast {
+          domain,
+          item_id,
+          account: penultimate.clone(),
+          vote: ProposalVoteKind::Pass,
+          replaced_vote: None,
+          vote_epoch: now,
+          aye_count: 0,
+          nay_count: 0,
+          veto_count: 0,
+          pass_count: max - 1,
+        })
+    }));
+
+    let last_voter = &voters[voters.len() - 1];
+    assert_eq!(Assets::balance(veto_asset, last_voter), 1);
+    assert_ok!(Governance::cast_vote(
+      RuntimeOrigin::signed(last_voter.clone()),
+      domain,
+      item_id,
+      ProposalVoteKind::Pass,
+    ));
+
+    assert_eq!(
+      Governance::finalized_proposal_outcome(domain, item_id),
+      Some(approved_outcome(
+        now,
+        0,
+        ProposalEnactmentOutcome::Enacted { epoch: now },
+      ))
+    );
+    assert_eq!(
+      Governance::authorized_runtime_upgrade(),
+      Some(pallet_governance::AuthorizedRuntimeUpgrade {
+        code_hash,
+        check_version: true,
+      })
+    );
+    assert_eq!(
+      Governance::proposal_execution_detail(domain, item_id),
+      Some(ProposalExecutionDetail::Succeeded(
+        ProposalExecutionSuccessDetail::RuntimeUpgradeAuthorized { code_hash }
+      ))
+    );
+    assert!(!pallet_governance::ActiveProposals::<Runtime>::contains_key(domain, item_id));
+    assert!(Governance::proposal_votes(domain, item_id).is_none());
+    assert_eq!(
+      Governance::proposal_urgent_authorized_at(domain, item_id),
+      None
+    );
+    assert_eq!(
+      Governance::proposal_pending_enactment_at(domain, item_id),
+      None
+    );
+    assert!(pallet_governance::PendingEnactments::<Runtime>::get().is_empty());
+    assert_eq!(
+      Governance::proposal_scheduled_maturity_epoch(domain, item_id),
+      None
+    );
+    assert!(Governance::proposal_timing(domain, item_id).is_none());
+    assert!(Governance::proposal_maturity_bucket(ordinary).is_empty());
+    assert_eq!(
+      Governance::proposal_maturity_bucket(urgent).as_slice(),
+      &[MaturingProposalTouch { domain, item_id }]
+    );
+
+    let custody_account = governance_vote_power_custody_account();
+    assert_eq!(
+      Assets::balance(veto_asset, &custody_account),
+      u128::from(max)
+    );
+    assert_eq!(Assets::total_issuance(veto_asset), u128::from(max));
+    for voter in &voters {
+      assert_eq!(Assets::balance(veto_asset, voter), 0);
+      assert_eq!(
+        Governance::vote_power_custody(voter, veto_asset),
+        Some(VotePowerCustodyPosition {
+          amount: 1,
+          lock_until: expected_lock_until,
+        })
+      );
+      assert_eq!(
+        Governance::governance_lock(voter),
+        Some(GovernanceLock {
+          lock_until: expected_lock_until,
+        })
+      );
+    }
+
+    let events = System::events();
+    assert_eq!(
+      events
+        .iter()
+        .filter(|record| matches!(
+          record.event,
+          RuntimeEvent::Governance(pallet_governance::Event::ProposalVoteCast { .. })
+        ))
+        .count(),
+      max as usize
+    );
+    assert!(events.iter().any(|record| {
+      record.event
+        == RuntimeEvent::Governance(pallet_governance::Event::ProposalVoteCast {
+          domain,
+          item_id,
+          account: last_voter.clone(),
+          vote: ProposalVoteKind::Pass,
+          replaced_vote: None,
+          vote_epoch: now,
+          aye_count: 0,
+          nay_count: 0,
+          veto_count: 0,
+          pass_count: max,
+        })
+    }));
+    let urgent_authorizations = events
+      .iter()
+      .filter(|record| {
+        matches!(
+          record.event,
+          RuntimeEvent::Governance(pallet_governance::Event::ProposalUrgentAuthorized { .. })
+        )
+      })
+      .count();
+    assert_eq!(urgent_authorizations, 1);
+    assert!(events.iter().any(|record| {
+      record.event
+        == RuntimeEvent::Governance(pallet_governance::Event::ProposalUrgentAuthorized {
+          domain,
+          item_id,
+          authorization_epoch: now,
+          pass_weight: U256::from(u128::from(max)),
+          total_protection_supply: U256::from(u128::from(max)),
+        })
+    }));
+    assert!(!events.iter().any(|record| matches!(
+      record.event,
+      RuntimeEvent::Governance(pallet_governance::Event::ProposalUrgentAccelerationRefused { .. })
+    )));
+    assert!(events.iter().any(|record| {
+      record.event
+        == RuntimeEvent::Governance(pallet_governance::Event::ProposalRuntimeUpgradeAuthorized {
+          domain,
+          item_id,
+          approved_epoch: now,
+          executed_epoch: now,
+          code_hash,
+        })
+    }));
+  });
+}
+
+#[test]
+fn full_terminal_bucket_refuses_256th_protection_pass_then_recovers_next_epoch() {
+  use crate::configs::governance_config::{
+    ProposalEnactmentDelay, ProposalUrgentVotingPeriod, governance_vote_power_custody_account,
+  };
+  use pallet_governance::{
+    FinalizedProposalOutcomeExpiryBuckets, FinalizedProposalTouch, GovernanceLock,
+    MaturingProposalTouch, PendingEnactments, ProposalEnactmentOutcome, ProposalExecutionDetail,
+    ProposalExecutionSuccessDetail, ProposalMaturityBuckets, ProposalMaturityReservedAt,
+    ProposalUrgentAuthorizedAt, ProposalVoteKind, U256, VotePowerCustodyPosition,
+  };
+  use polkadot_sdk::sp_core::storage::StateVersion;
+
+  new_test_ext().execute_with(|| {
+    let domain = PROTOCOL_GOVERNANCE_DOMAIN;
+    let item_id = 117;
+    let veto_asset = primitives::ecosystem::protocol_tokens::VETO_ASSET_ID;
+    let code_hash = crate::Hash::repeat_byte(24);
+    let (voters, max) = prepare_funded_protection_voter_proposal(item_id, code_hash);
+    let capacity =
+      <Runtime as pallet_governance::Config>::MaxFinalizedProposalOutcomesPerEpoch::get();
+    let retention =
+      <Runtime as pallet_governance::Config>::FinalizedProposalOutcomeRetentionEpochs::get();
+    assert_eq!((max, capacity, retention), (256, 1024, 16));
+
+    let now = System::block_number();
+    assert_eq!(now, 1);
+    let timing = Governance::proposal_timing(domain, item_id).unwrap();
+    let ordinary = Governance::proposal_scheduled_maturity_epoch(domain, item_id).unwrap();
+    assert_eq!(timing.submitted_epoch, now);
+    assert_eq!(ordinary, timing.ordinary_primary_close_epoch);
+    let urgent = now + ProposalUrgentVotingPeriod::get();
+    assert!(urgent < ordinary);
+    let expected_lock_until = timing.ordinary_primary_close_epoch + ProposalEnactmentDelay::get();
+    assert_eq!(
+      Governance::proposal_maturity_bucket(ordinary).as_slice(),
+      &[MaturingProposalTouch { domain, item_id }]
+    );
+    assert!(Governance::proposal_maturity_bucket(urgent).is_empty());
+
+    // Reachable dispatch history: the 255-voter prefix uses real funded custody and ballots.
+    for voter in &voters[..voters.len() - 1] {
+      assert_eq!(Assets::balance(veto_asset, voter), 1);
+      assert_ok!(Governance::cast_vote(
+        RuntimeOrigin::signed(voter.clone()),
+        domain,
+        item_id,
+        ProposalVoteKind::Pass,
+      ));
+    }
+    let pending = Governance::proposal_votes(domain, item_id).unwrap();
+    assert_eq!(pending.passes.len(), (max - 1) as usize);
+    assert_eq!(
+      pending
+        .passes
+        .iter()
+        .map(|ballot| ballot.account.clone())
+        .collect::<Vec<_>>(),
+      voters[..voters.len() - 1]
+    );
+    assert!(
+      pending
+        .passes
+        .iter()
+        .all(|ballot| ballot.raw_power == U256::from(1u128))
+    );
+    assert!(
+      pending.ayes.is_empty()
+        && pending.nays.is_empty()
+        && pending.amplifies.is_empty()
+        && pending.approves.is_empty()
+        && pending.reduces.is_empty()
+        && pending.vetoes.is_empty()
+    );
+    let prefix_events = System::events();
+    assert_eq!(
+      prefix_events
+        .iter()
+        .filter(|record| matches!(
+          record.event,
+          RuntimeEvent::Governance(pallet_governance::Event::ProposalVoteCast { .. })
+        ))
+        .count(),
+      (max - 1) as usize
+    );
+    assert!(!prefix_events.iter().any(|record| matches!(
+      record.event,
+      RuntimeEvent::Governance(pallet_governance::Event::ProposalUrgentAuthorized { .. })
+    )));
+    let custody_account = governance_vote_power_custody_account();
+    assert_eq!(
+      Assets::balance(veto_asset, &custody_account),
+      u128::from(max - 1)
+    );
+    for voter in &voters[..voters.len() - 1] {
+      assert_eq!(Assets::balance(veto_asset, voter), 0);
+      assert_eq!(
+        Governance::vote_power_custody(voter, veto_asset),
+        Some(VotePowerCustodyPosition {
+          amount: 1,
+          lock_until: expected_lock_until,
+        })
+      );
+      assert_eq!(
+        Governance::governance_lock(voter),
+        Some(GovernanceLock {
+          lock_until: expected_lock_until,
+        })
+      );
+    }
+    let last_voter = &voters[voters.len() - 1];
+    assert_eq!(Assets::balance(veto_asset, last_voter), 1);
+    assert_eq!(Governance::vote_power_custody(last_voter, veto_asset), None);
+    assert_eq!(Governance::governance_lock(last_voter), None);
+    assert_eq!(
+      Governance::govxp_counters(domain, last_voter.clone()),
+      pallet_governance::GovXpCounters {
+        rolling_winning_participation: 0,
+        total_participations: 0,
+        total_winning_participations: 0,
+        total_authored_proposals: 0,
+        total_successful_authored_proposals: 0,
+      }
+    );
+    assert_eq!(
+      Governance::proposal_urgent_authorized_at(domain, item_id),
+      None
+    );
+    assert_eq!(
+      Governance::finalized_proposal_outcome(domain, item_id),
+      None
+    );
+    assert_eq!(Governance::authorized_runtime_upgrade(), None);
+    assert_eq!(
+      Governance::proposal_scheduled_maturity_epoch(domain, item_id),
+      Some(ordinary)
+    );
+    assert!(pallet_governance::ActiveProposals::<Runtime>::contains_key(
+      domain, item_id
+    ));
+    assert!(PendingEnactments::<Runtime>::get().is_empty());
+
+    // Prepared saturation only: direct occupancy of the terminal expiry bucket proves the
+    // refusal path, not that public history fills 1024 outcomes before this vote.
+    let expiry = now + retention;
+    assert_eq!(expiry, 17);
+    let saturation_domain = 8u32;
+    let saturation_base = 1000u32;
+    let saturated = polkadot_sdk::frame_support::BoundedVec::try_from(
+      (0..capacity)
+        .map(|offset| FinalizedProposalTouch {
+          domain: saturation_domain,
+          item_id: saturation_base + offset,
+        })
+        .collect::<Vec<_>>(),
+    )
+    .expect("terminal expiry bucket saturation fits the configured bound");
+    FinalizedProposalOutcomeExpiryBuckets::<Runtime>::insert(expiry, &saturated);
+    assert!(
+      pallet_governance::FinalizedProposals::<Runtime>::get(saturation_domain, saturation_base)
+        .is_none()
+    );
+    assert!(
+      Governance::finalized_proposal_ids(saturation_domain).is_empty(),
+      "prepared bucket occupancy is not finalized proposal history"
+    );
+    assert!(Governance::finalized_proposal_ids(domain).is_empty());
+    assert_eq!(
+      FinalizedProposalOutcomeExpiryBuckets::<Runtime>::get(expiry),
+      saturated
+    );
+    assert!(FinalizedProposalOutcomeExpiryBuckets::<Runtime>::get(expiry + 1).is_empty());
+
+    let votes_before = Governance::proposal_votes(domain, item_id)
+      .unwrap()
+      .encode();
+    let asset_balances_before = voters
+      .iter()
+      .map(|voter| Assets::balance(veto_asset, voter))
+      .collect::<Vec<_>>();
+    let custody_before = Assets::balance(veto_asset, &custody_account);
+    let ordinary_bucket_before = ProposalMaturityBuckets::<Runtime>::get(ordinary);
+    let urgent_bucket_before = ProposalMaturityBuckets::<Runtime>::get(urgent);
+    let reservation_before = ProposalMaturityReservedAt::<Runtime>::get(domain, item_id);
+    let upgrade_before = Governance::authorized_runtime_upgrade();
+    let outcome_before = Governance::finalized_proposal_outcome(domain, item_id);
+    let execution_before = Governance::proposal_execution_detail(domain, item_id);
+    let events_before = System::events();
+    let root_before = polkadot_sdk::sp_io::storage::root(StateVersion::V1);
+
+    assert_noop!(
+      Governance::cast_vote(
+        RuntimeOrigin::signed(last_voter.clone()),
+        domain,
+        item_id,
+        ProposalVoteKind::Pass,
+      ),
+      pallet_governance::Error::<Runtime>::FinalizedProposalOutcomeExpiryBucketFull
+    );
+
+    assert_eq!(
+      polkadot_sdk::sp_io::storage::root(StateVersion::V1),
+      root_before
+    );
+    assert_eq!(System::events(), events_before);
+    assert_eq!(
+      Governance::proposal_votes(domain, item_id)
+        .unwrap()
+        .encode(),
+      votes_before
+    );
+    assert_eq!(
+      voters
+        .iter()
+        .map(|voter| Assets::balance(veto_asset, voter))
+        .collect::<Vec<_>>(),
+      asset_balances_before
+    );
+    assert_eq!(
+      Assets::balance(veto_asset, &custody_account),
+      custody_before
+    );
+    assert_eq!(Assets::total_issuance(veto_asset), u128::from(max));
+    assert_eq!(Governance::vote_power_custody(last_voter, veto_asset), None);
+    assert_eq!(Governance::governance_lock(last_voter), None);
+    assert_eq!(
+      Governance::govxp_counters(domain, last_voter.clone()),
+      pallet_governance::GovXpCounters {
+        rolling_winning_participation: 0,
+        total_participations: 0,
+        total_winning_participations: 0,
+        total_authored_proposals: 0,
+        total_successful_authored_proposals: 0,
+      }
+    );
+    assert_eq!(
+      Governance::proposal_scheduled_maturity_epoch(domain, item_id),
+      reservation_before
+    );
+    assert_eq!(reservation_before, Some(ordinary));
+    assert_eq!(
+      ProposalMaturityBuckets::<Runtime>::get(ordinary),
+      ordinary_bucket_before
+    );
+    assert_eq!(
+      ProposalMaturityBuckets::<Runtime>::get(urgent),
+      urgent_bucket_before
+    );
+    assert_eq!(
+      ProposalUrgentAuthorizedAt::<Runtime>::get(domain, item_id),
+      None
+    );
+    assert_eq!(Governance::authorized_runtime_upgrade(), upgrade_before);
+    assert_eq!(
+      Governance::finalized_proposal_outcome(domain, item_id),
+      outcome_before
+    );
+    assert_eq!(
+      Governance::proposal_execution_detail(domain, item_id),
+      execution_before
+    );
+    assert!(pallet_governance::ActiveProposals::<Runtime>::contains_key(
+      domain, item_id
+    ));
+    assert_eq!(
+      FinalizedProposalOutcomeExpiryBuckets::<Runtime>::get(expiry),
+      saturated
+    );
+    assert!(FinalizedProposalOutcomeExpiryBuckets::<Runtime>::get(expiry + 1).is_empty());
+    assert!(PendingEnactments::<Runtime>::get().is_empty());
+
+    let next_epoch = now + 1;
+    System::set_block_number(next_epoch);
+    for _ in 0..128 {
+      if pallet_governance::LastProcessedEpoch::<Runtime>::get() >= next_epoch
+        && pallet_governance::CurrentEpochServicePhase::<Runtime>::get()
+          == pallet_governance::EpochServicePhase::Maturing
+      {
+        break;
+      }
+      let _ = Governance::on_initialize(next_epoch);
+    }
+    assert!(pallet_governance::LastProcessedEpoch::<Runtime>::get() >= next_epoch);
+    assert_eq!(
+      pallet_governance::CurrentEpochServicePhase::<Runtime>::get(),
+      pallet_governance::EpochServicePhase::Maturing
+    );
+    assert!(
+      FinalizedProposalOutcomeExpiryBuckets::<Runtime>::get(next_epoch + retention).is_empty()
+    );
+
+    assert_ok!(Governance::cast_vote(
+      RuntimeOrigin::signed(last_voter.clone()),
+      domain,
+      item_id,
+      ProposalVoteKind::Pass,
+    ));
+
+    assert_eq!(
+      Governance::finalized_proposal_outcome(domain, item_id),
+      Some(approved_outcome(
+        next_epoch,
+        0,
+        ProposalEnactmentOutcome::Enacted { epoch: next_epoch },
+      ))
+    );
+    assert_eq!(
+      Governance::authorized_runtime_upgrade(),
+      Some(pallet_governance::AuthorizedRuntimeUpgrade {
+        code_hash,
+        check_version: true,
+      })
+    );
+    assert_eq!(
+      Governance::proposal_execution_detail(domain, item_id),
+      Some(ProposalExecutionDetail::Succeeded(
+        ProposalExecutionSuccessDetail::RuntimeUpgradeAuthorized { code_hash }
+      ))
+    );
+    assert!(!pallet_governance::ActiveProposals::<Runtime>::contains_key(domain, item_id));
+    assert!(Governance::proposal_votes(domain, item_id).is_none());
+    assert_eq!(
+      ProposalUrgentAuthorizedAt::<Runtime>::get(domain, item_id),
+      None
+    );
+    assert_eq!(
+      Governance::proposal_scheduled_maturity_epoch(domain, item_id),
+      None
+    );
+    assert_eq!(
+      Governance::proposal_pending_enactment_at(domain, item_id),
+      None
+    );
+    assert!(PendingEnactments::<Runtime>::get().is_empty());
+    assert_eq!(
+      Governance::vote_power_custody(last_voter, veto_asset),
+      Some(VotePowerCustodyPosition {
+        amount: 1,
+        lock_until: expected_lock_until,
+      })
+    );
+    assert_eq!(
+      Governance::governance_lock(last_voter),
+      Some(GovernanceLock {
+        lock_until: expected_lock_until,
+      })
+    );
+    assert_eq!(
+      Assets::balance(veto_asset, &custody_account),
+      u128::from(max)
+    );
+    assert_eq!(Assets::total_issuance(veto_asset), u128::from(max));
+    for voter in &voters {
+      assert_eq!(Assets::balance(veto_asset, voter), 0);
+      assert_eq!(
+        Governance::vote_power_custody(voter, veto_asset),
+        Some(VotePowerCustodyPosition {
+          amount: 1,
+          lock_until: expected_lock_until,
+        })
+      );
+    }
+    assert!(ProposalMaturityBuckets::<Runtime>::get(ordinary).is_empty());
+    let recovery_urgent = next_epoch + ProposalUrgentVotingPeriod::get();
+    assert_eq!(
+      ProposalMaturityBuckets::<Runtime>::get(recovery_urgent).as_slice(),
+      &[MaturingProposalTouch { domain, item_id }]
+    );
+    assert_eq!(
+      FinalizedProposalOutcomeExpiryBuckets::<Runtime>::get(expiry),
+      saturated
+    );
+    assert_eq!(
+      FinalizedProposalOutcomeExpiryBuckets::<Runtime>::get(next_epoch + retention).as_slice(),
+      &[FinalizedProposalTouch { domain, item_id }]
+    );
+    let recovery_events = System::events();
+    assert!(recovery_events.iter().any(|record| {
+      record.event
+        == RuntimeEvent::Governance(pallet_governance::Event::ProposalVoteCast {
+          domain,
+          item_id,
+          account: last_voter.clone(),
+          vote: ProposalVoteKind::Pass,
+          replaced_vote: None,
+          vote_epoch: next_epoch,
+          aye_count: 0,
+          nay_count: 0,
+          veto_count: 0,
+          pass_count: max,
+        })
+    }));
+    assert!(recovery_events.iter().any(|record| {
+      record.event
+        == RuntimeEvent::Governance(pallet_governance::Event::ProposalUrgentAuthorized {
+          domain,
+          item_id,
+          authorization_epoch: next_epoch,
+          pass_weight: U256::from(u128::from(max)),
+          total_protection_supply: U256::from(u128::from(max)),
+        })
+    }));
+    assert!(!recovery_events.iter().any(|record| matches!(
+      record.event,
+      RuntimeEvent::Governance(pallet_governance::Event::ProposalUrgentAccelerationRefused { .. })
+    )));
+    assert!(recovery_events.iter().any(|record| {
+      record.event
+        == RuntimeEvent::Governance(pallet_governance::Event::ProposalRuntimeUpgradeAuthorized {
+          domain,
+          item_id,
+          approved_epoch: next_epoch,
+          executed_epoch: next_epoch,
+          code_hash,
+        })
+    }));
+  });
+}
+
+#[test]
+fn full_funded_protection_pass_refuses_full_urgent_bucket_and_enacts_immediately() {
+  use crate::configs::governance_config::{
+    MaxMaturingProposalsPerEpoch, ProposalEnactmentDelay, ProposalUrgentVotingPeriod,
+    governance_vote_power_custody_account,
+  };
+  use pallet_governance::{
+    GovernanceLock, MaturingProposalTouch, ProposalEnactmentOutcome, ProposalExecutionDetail,
+    ProposalExecutionSuccessDetail, ProposalMaturityBuckets, ProposalVoteKind, U256,
+    VotePowerCustodyPosition,
+  };
+
+  new_test_ext().execute_with(|| {
+    let domain = PROTOCOL_GOVERNANCE_DOMAIN;
+    let item_id = 118;
+    let veto_asset = primitives::ecosystem::protocol_tokens::VETO_ASSET_ID;
+    let code_hash = crate::Hash::repeat_byte(25);
+    // Small real funded power per voter, not a synthetic wide-value witness.
+    let voter_power = 2u128;
+    let (voters, max) =
+      prepare_funded_protection_voter_proposal_with_power(item_id, code_hash, voter_power);
+    assert_eq!(max, 256);
+    let total_supply = U256::from(voter_power * u128::from(max));
+
+    let now = System::block_number();
+    assert_eq!(now, 1);
+    let timing = Governance::proposal_timing(domain, item_id).unwrap();
+    assert_eq!(timing.submitted_epoch, now);
+    let ordinary = Governance::proposal_scheduled_maturity_epoch(domain, item_id).unwrap();
+    assert_eq!(ordinary, timing.ordinary_primary_close_epoch);
+    let urgent = now + ProposalUrgentVotingPeriod::get();
+    assert!(urgent < ordinary);
+    let expected_lock_until = timing.ordinary_primary_close_epoch + ProposalEnactmentDelay::get();
+    assert_eq!(
+      Governance::proposal_maturity_bucket(ordinary).as_slice(),
+      &[MaturingProposalTouch { domain, item_id }]
+    );
+
+    // Prepared saturation only: direct occupancy of the full urgent maturity bucket isolates
+    // the refusal path; it is not claimed to be reachable public scheduling history.
+    let mut peers = Governance::proposal_maturity_bucket(urgent);
+    assert!(peers.is_empty());
+    for offset in 0..MaxMaturingProposalsPerEpoch::get() {
+      peers
+        .try_push(MaturingProposalTouch {
+          domain,
+          item_id: 900 + offset,
+        })
+        .unwrap();
+    }
+    ProposalMaturityBuckets::<Runtime>::insert(urgent, &peers);
+    assert_eq!(Governance::proposal_maturity_bucket(urgent), peers);
+
+    for voter in &voters[..voters.len() - 1] {
+      assert_eq!(Assets::balance(veto_asset, voter), voter_power);
+      assert_ok!(Governance::cast_vote(
+        RuntimeOrigin::signed(voter.clone()),
+        domain,
+        item_id,
+        ProposalVoteKind::Pass,
+      ));
+    }
+
+    let pending = Governance::proposal_votes(domain, item_id).unwrap();
+    assert_eq!(pending.passes.len(), (max - 1) as usize);
+    assert_eq!(
+      pending
+        .passes
+        .iter()
+        .map(|ballot| ballot.account.clone())
+        .collect::<Vec<_>>(),
+      voters[..voters.len() - 1]
+    );
+    assert!(
+      pending
+        .passes
+        .iter()
+        .all(|ballot| ballot.raw_power == U256::from(voter_power))
+    );
+    let pending_raw = pending
+      .passes
+      .iter()
+      .try_fold(U256::zero(), |total, ballot| {
+        total.checked_add(ballot.raw_power)
+      })
+      .unwrap();
+    assert_eq!(pending_raw, U256::from(voter_power * u128::from(max - 1)));
+    assert!(
+      pending.ayes.is_empty()
+        && pending.nays.is_empty()
+        && pending.amplifies.is_empty()
+        && pending.approves.is_empty()
+        && pending.reduces.is_empty()
+        && pending.vetoes.is_empty()
+    );
+    assert!(
+      pending_raw < total_supply,
+      "prefix leaves one funded voter short of unanimity"
+    );
+    assert!(pallet_governance::ActiveProposals::<Runtime>::contains_key(
+      domain, item_id
+    ));
+    assert_eq!(
+      Governance::proposal_urgent_authorized_at(domain, item_id),
+      None
+    );
+    assert_eq!(
+      Governance::finalized_proposal_outcome(domain, item_id),
+      None
+    );
+    assert_eq!(Governance::authorized_runtime_upgrade(), None);
+    assert_eq!(
+      Governance::proposal_scheduled_maturity_epoch(domain, item_id),
+      Some(ordinary)
+    );
+    assert_eq!(
+      Governance::proposal_maturity_bucket(ordinary).as_slice(),
+      &[MaturingProposalTouch { domain, item_id }]
+    );
+    assert_eq!(Governance::proposal_maturity_bucket(urgent), peers);
+    let custody_account = governance_vote_power_custody_account();
+    assert_eq!(
+      Assets::balance(veto_asset, &custody_account),
+      voter_power * u128::from(max - 1)
+    );
+    assert_eq!(
+      Assets::total_issuance(veto_asset),
+      voter_power * u128::from(max)
+    );
+    for voter in &voters[..voters.len() - 1] {
+      assert_eq!(Assets::balance(veto_asset, voter), 0);
+      assert_eq!(
+        Governance::vote_power_custody(voter, veto_asset),
+        Some(VotePowerCustodyPosition {
+          amount: voter_power,
+          lock_until: expected_lock_until,
+        })
+      );
+      assert_eq!(
+        Governance::governance_lock(voter),
+        Some(GovernanceLock {
+          lock_until: expected_lock_until,
+        })
+      );
+    }
+    let last_voter = &voters[voters.len() - 1];
+    assert_eq!(Assets::balance(veto_asset, last_voter), voter_power);
+    assert_eq!(Governance::vote_power_custody(last_voter, veto_asset), None);
+    assert_eq!(Governance::governance_lock(last_voter), None);
+    let prefix_events = System::events();
+    assert_eq!(
+      prefix_events
+        .iter()
+        .filter(|record| matches!(
+          record.event,
+          RuntimeEvent::Governance(pallet_governance::Event::ProposalVoteCast { .. })
+        ))
+        .count(),
+      (max - 1) as usize
+    );
+    assert!(!prefix_events.iter().any(|record| matches!(
+      record.event,
+      RuntimeEvent::Governance(pallet_governance::Event::ProposalUrgentAuthorized { .. })
+    )));
+    assert!(!prefix_events.iter().any(|record| matches!(
+      record.event,
+      RuntimeEvent::Governance(pallet_governance::Event::ProposalUrgentAccelerationRefused { .. })
+    )));
+    assert!(!prefix_events.iter().any(|record| matches!(
+      record.event,
+      RuntimeEvent::Governance(pallet_governance::Event::ProposalRuntimeUpgradeAuthorized { .. })
+    )));
+    let penultimate = &voters[voters.len() - 2];
+    assert!(prefix_events.iter().any(|record| {
+      record.event
+        == RuntimeEvent::Governance(pallet_governance::Event::ProposalVoteCast {
+          domain,
+          item_id,
+          account: penultimate.clone(),
+          vote: ProposalVoteKind::Pass,
+          replaced_vote: None,
+          vote_epoch: now,
+          aye_count: 0,
+          nay_count: 0,
+          veto_count: 0,
+          pass_count: max - 1,
+        })
+    }));
+
+    assert_ok!(Governance::cast_vote(
+      RuntimeOrigin::signed(last_voter.clone()),
+      domain,
+      item_id,
+      ProposalVoteKind::Pass,
+    ));
+
+    assert_eq!(
+      Governance::finalized_proposal_outcome(domain, item_id),
+      Some(approved_outcome(
+        now,
+        0,
+        ProposalEnactmentOutcome::Enacted { epoch: now },
+      ))
+    );
+    assert_eq!(
+      Governance::authorized_runtime_upgrade(),
+      Some(pallet_governance::AuthorizedRuntimeUpgrade {
+        code_hash,
+        check_version: true,
+      })
+    );
+    assert_eq!(
+      Governance::proposal_execution_detail(domain, item_id),
+      Some(ProposalExecutionDetail::Succeeded(
+        ProposalExecutionSuccessDetail::RuntimeUpgradeAuthorized { code_hash }
+      ))
+    );
+    assert!(!pallet_governance::ActiveProposals::<Runtime>::contains_key(domain, item_id));
+    assert!(Governance::proposal_votes(domain, item_id).is_none());
+    assert_eq!(
+      Governance::proposal_urgent_authorized_at(domain, item_id),
+      None
+    );
+    assert_eq!(
+      Governance::proposal_pending_enactment_at(domain, item_id),
+      None
+    );
+    assert!(pallet_governance::PendingEnactments::<Runtime>::get().is_empty());
+    assert_eq!(
+      Governance::proposal_scheduled_maturity_epoch(domain, item_id),
+      None
+    );
+    assert!(Governance::proposal_timing(domain, item_id).is_none());
+    assert_eq!(
+      Governance::proposal_maturity_bucket(ordinary).as_slice(),
+      &[MaturingProposalTouch { domain, item_id }]
+    );
+    assert_eq!(Governance::proposal_maturity_bucket(urgent), peers);
+
+    assert_eq!(
+      Assets::balance(veto_asset, &custody_account),
+      voter_power * u128::from(max)
+    );
+    assert_eq!(
+      Assets::total_issuance(veto_asset),
+      voter_power * u128::from(max)
+    );
+    for voter in &voters {
+      assert_eq!(Assets::balance(veto_asset, voter), 0);
+      assert_eq!(
+        Governance::vote_power_custody(voter, veto_asset),
+        Some(VotePowerCustodyPosition {
+          amount: voter_power,
+          lock_until: expected_lock_until,
+        })
+      );
+      assert_eq!(
+        Governance::governance_lock(voter),
+        Some(GovernanceLock {
+          lock_until: expected_lock_until,
+        })
+      );
+    }
+
+    let events = System::events();
+    assert_eq!(
+      events
+        .iter()
+        .filter(|record| matches!(
+          record.event,
+          RuntimeEvent::Governance(pallet_governance::Event::ProposalVoteCast { .. })
+        ))
+        .count(),
+      max as usize
+    );
+    assert!(events.iter().any(|record| {
+      record.event
+        == RuntimeEvent::Governance(pallet_governance::Event::ProposalVoteCast {
+          domain,
+          item_id,
+          account: last_voter.clone(),
+          vote: ProposalVoteKind::Pass,
+          replaced_vote: None,
+          vote_epoch: now,
+          aye_count: 0,
+          nay_count: 0,
+          veto_count: 0,
+          pass_count: max,
+        })
+    }));
+    assert_eq!(
+      events
+        .iter()
+        .filter(|record| matches!(
+          record.event,
+          RuntimeEvent::Governance(pallet_governance::Event::ProposalUrgentAuthorized { .. })
+        ))
+        .count(),
+      1
+    );
+    assert!(events.iter().any(|record| {
+      record.event
+        == RuntimeEvent::Governance(pallet_governance::Event::ProposalUrgentAuthorized {
+          domain,
+          item_id,
+          authorization_epoch: now,
+          pass_weight: total_supply,
+          total_protection_supply: total_supply,
+        })
+    }));
+    assert_eq!(
+      events
+        .iter()
+        .filter(|record| matches!(
+          record.event,
+          RuntimeEvent::Governance(
+            pallet_governance::Event::ProposalUrgentAccelerationRefused { .. }
+          )
+        ))
+        .count(),
+      1
+    );
+    assert!(events.iter().any(|record| {
+      record.event
+        == RuntimeEvent::Governance(
+          pallet_governance::Event::ProposalUrgentAccelerationRefused {
+            domain,
+            item_id,
+            authorization_epoch: now,
+            reserved_maturity_epoch: Some(ordinary),
+          },
+        )
+    }));
+    assert_eq!(
+      events
+        .iter()
+        .filter(|record| matches!(
+          record.event,
+          RuntimeEvent::Governance(
+            pallet_governance::Event::ProposalRuntimeUpgradeAuthorized { .. }
+          )
+        ))
+        .count(),
+      1
+    );
+    assert!(events.iter().any(|record| {
+      record.event
+        == RuntimeEvent::Governance(pallet_governance::Event::ProposalRuntimeUpgradeAuthorized {
+          domain,
+          item_id,
+          approved_epoch: now,
+          executed_epoch: now,
+          code_hash,
+        })
+    }));
+  });
+}
+
 fn prepare_veto_holder_runtime_upgrade_proposal(item_id: u32) -> crate::Hash {
   let code_hash = crate::Hash::repeat_byte(22);
   let encoded_payload = StrategicRuntimeUpgradePayload { code_hash }.encode();
@@ -7648,6 +8743,600 @@ fn prepare_veto_holder_runtime_upgrade_proposal(item_id: u32) -> crate::Hash {
   ));
   submit_root_action_proposal(item_id, payload_hash);
   code_hash
+}
+
+// Boundary discriminator for the protection normalization cap. This pins the current
+// accepted-zero-ballot behavior at T=C+1; it does not claim that behavior is intended policy.
+#[test]
+fn protection_normalization_cap_boundary_accepts_zero_unit_ballot_without_unanimity() {
+  use crate::configs::governance_config::{
+    ProposalEnactmentDelay, RuntimeVetoVotePowerProvider, governance_vote_power_custody_account,
+  };
+  use pallet_governance::{
+    ProposalEnactmentOutcome, ProposalExecutionDetail, ProposalExecutionSuccessDetail,
+    ProposalVoteKind, U256, VetoVotePowerProvider, VotePowerCustodyPosition,
+  };
+
+  let cap = u64::MAX / 7;
+  for (item_id, total_issuance, high_balance, expected_high_raw, expected_unit_raw) in [
+    (131u32, u128::from(cap), u128::from(cap - 1), cap - 1, 1u64),
+    (132u32, u128::from(cap) + 1, u128::from(cap), cap - 1, 0u64),
+  ] {
+    new_test_ext().execute_with(|| {
+      let domain = PROTOCOL_GOVERNANCE_DOMAIN;
+      let veto_asset = primitives::ecosystem::protocol_tokens::VETO_ASSET_ID;
+      let code_hash = prepare_veto_holder_runtime_upgrade_proposal(item_id);
+      assert_eq!(Assets::balance(veto_asset, &ALICE), 100);
+      assert_ok!(<Assets as FungiblesMutate<_>>::mint_into(
+        veto_asset,
+        &ALICE,
+        high_balance - 100,
+      ));
+      assert_ok!(<Assets as FungiblesMutate<_>>::mint_into(
+        veto_asset, &BOB, 1,
+      ));
+      assert_eq!(
+        <Assets as FungiblesInspect<_>>::total_issuance(veto_asset),
+        total_issuance
+      );
+      assert_eq!(RuntimeVetoVotePowerProvider::total_issuance(domain), cap);
+      assert_eq!(
+        RuntimeVetoVotePowerProvider::raw_vote_weight(domain, &ALICE),
+        expected_high_raw
+      );
+      assert_eq!(
+        RuntimeVetoVotePowerProvider::raw_vote_weight(domain, &BOB),
+        expected_unit_raw
+      );
+
+      let now = System::block_number();
+      assert_eq!(now, 1);
+      let timing = Governance::proposal_timing(domain, item_id).unwrap();
+      let expected_lock_until = timing.ordinary_primary_close_epoch + ProposalEnactmentDelay::get();
+      let custody_account = governance_vote_power_custody_account();
+      assert_eq!(Assets::balance(veto_asset, &custody_account), 0);
+
+      assert_ok!(Governance::cast_vote(
+        RuntimeOrigin::signed(ALICE),
+        domain,
+        item_id,
+        ProposalVoteKind::Pass,
+      ));
+      assert_eq!(Assets::balance(veto_asset, &ALICE), 0);
+      assert_eq!(Assets::balance(veto_asset, &BOB), 1);
+      assert_eq!(Assets::balance(veto_asset, &custody_account), high_balance);
+      assert_eq!(
+        Governance::vote_power_custody(ALICE, veto_asset),
+        Some(VotePowerCustodyPosition {
+          amount: high_balance,
+          lock_until: expected_lock_until,
+        })
+      );
+      let after_high =
+        Governance::proposal_votes(domain, item_id).expect("high holder ballot is stored");
+      assert_eq!(after_high.passes.len(), 1);
+      assert_eq!(after_high.passes[0].account, ALICE);
+      assert_eq!(
+        after_high.passes[0].raw_power,
+        U256::from(expected_high_raw)
+      );
+      assert_eq!(
+        after_high.passes[0].weight,
+        U256::from(expected_high_raw) * U256::from(7u64)
+      );
+      assert_eq!(
+        Governance::finalized_proposal_outcome(domain, item_id),
+        None
+      );
+      assert_eq!(
+        Governance::proposal_urgent_authorized_at(domain, item_id),
+        None
+      );
+      assert_eq!(Governance::authorized_runtime_upgrade(), None);
+      assert!(!System::events().iter().any(|record| matches!(
+        record.event,
+        RuntimeEvent::Governance(pallet_governance::Event::ProposalUrgentAuthorized { .. })
+      )));
+
+      assert_ok!(Governance::cast_vote(
+        RuntimeOrigin::signed(BOB),
+        domain,
+        item_id,
+        ProposalVoteKind::Pass,
+      ));
+      assert_eq!(Assets::balance(veto_asset, &ALICE), 0);
+      assert_eq!(Assets::balance(veto_asset, &BOB), 0);
+      assert_eq!(
+        Assets::balance(veto_asset, &custody_account),
+        total_issuance
+      );
+      assert_eq!(
+        Governance::vote_power_custody(ALICE, veto_asset),
+        Some(VotePowerCustodyPosition {
+          amount: high_balance,
+          lock_until: expected_lock_until,
+        })
+      );
+      assert_eq!(
+        Governance::vote_power_custody(BOB, veto_asset),
+        Some(VotePowerCustodyPosition {
+          amount: 1,
+          lock_until: expected_lock_until,
+        })
+      );
+
+      let events = System::events();
+      if total_issuance == u128::from(cap) {
+        assert_eq!(
+          Governance::finalized_proposal_outcome(domain, item_id),
+          Some(approved_outcome(
+            now,
+            0,
+            ProposalEnactmentOutcome::Enacted { epoch: now },
+          ))
+        );
+        assert_eq!(
+          Governance::authorized_runtime_upgrade(),
+          Some(pallet_governance::AuthorizedRuntimeUpgrade {
+            code_hash,
+            check_version: true,
+          })
+        );
+        assert_eq!(
+          Governance::proposal_execution_detail(domain, item_id),
+          Some(ProposalExecutionDetail::Succeeded(
+            ProposalExecutionSuccessDetail::RuntimeUpgradeAuthorized { code_hash }
+          ))
+        );
+        assert!(Governance::proposal_votes(domain, item_id).is_none());
+        assert!(!pallet_governance::ActiveProposals::<Runtime>::contains_key(domain, item_id));
+        assert!(events.iter().any(|record| {
+          record.event
+            == RuntimeEvent::Governance(pallet_governance::Event::ProposalUrgentAuthorized {
+              domain,
+              item_id,
+              authorization_epoch: now,
+              pass_weight: U256::from(cap),
+              total_protection_supply: U256::from(cap),
+            })
+        }));
+      } else {
+        let votes = Governance::proposal_votes(domain, item_id)
+          .expect("zero-normalized unit ballot is accepted, not refused or rolled back");
+        assert_eq!(votes.passes.len(), 2);
+        assert_eq!(votes.passes[0].account, ALICE);
+        assert_eq!(votes.passes[1].account, BOB);
+        assert_eq!(votes.passes[1].raw_power, U256::zero());
+        assert_eq!(votes.passes[1].weight, U256::zero());
+        let pass_raw = votes
+          .passes
+          .iter()
+          .try_fold(U256::zero(), |total, ballot| {
+            total.checked_add(ballot.raw_power)
+          })
+          .unwrap();
+        assert_eq!(pass_raw, U256::from(cap - 1));
+        assert_eq!(
+          U256::from(RuntimeVetoVotePowerProvider::total_issuance(domain)),
+          U256::from(cap)
+        );
+        assert!(pass_raw < U256::from(cap));
+        assert_eq!(
+          Governance::finalized_proposal_outcome(domain, item_id),
+          None
+        );
+        assert_eq!(
+          Governance::proposal_urgent_authorized_at(domain, item_id),
+          None
+        );
+        assert_eq!(Governance::authorized_runtime_upgrade(), None);
+        assert!(pallet_governance::ActiveProposals::<Runtime>::contains_key(
+          domain, item_id
+        ));
+        assert!(!events.iter().any(|record| matches!(
+          record.event,
+          RuntimeEvent::Governance(
+            pallet_governance::Event::ProposalUrgentAuthorized { .. }
+              | pallet_governance::Event::ProposalUrgentAccelerationRefused { .. }
+              | pallet_governance::Event::ProposalRuntimeUpgradeAuthorized { .. }
+          )
+        )));
+        assert!(events.iter().any(|record| matches!(
+          &record.event,
+          RuntimeEvent::Governance(pallet_governance::Event::ProposalVoteCast {
+            domain: event_domain,
+            item_id: event_item_id,
+            account,
+            vote: ProposalVoteKind::Pass,
+            replaced_vote: None,
+            pass_count: 2,
+            ..
+          }) if *event_domain == domain && *event_item_id == item_id && account == &BOB
+        )));
+      }
+    });
+  }
+}
+
+// Synthetic issuance constructed solely to expose normalization floor arithmetic at T=C+1.
+// Both holders produce positive normalized power yet still cannot reach the normalized cap.
+// This pins the current arithmetic behavior; it does not endorse it as intended policy.
+#[test]
+fn protection_normalization_cap_boundary_separates_floor_loss_from_zero_ballot() {
+  use crate::configs::governance_config::{
+    ProposalEnactmentDelay, RuntimeVetoVotePowerProvider, governance_vote_power_custody_account,
+  };
+  use pallet_governance::{
+    ProposalVoteKind, U256, VetoVotePowerProvider, VotePowerCustodyPosition,
+  };
+
+  let cap = u64::MAX / 7;
+  let total_issuance = u128::from(cap) + 1;
+  let high_balance = u128::from(cap - 1);
+  let expected_high_raw = cap - 2;
+  let expected_low_raw = 1u64;
+
+  new_test_ext().execute_with(|| {
+    let domain = PROTOCOL_GOVERNANCE_DOMAIN;
+    let item_id = 133;
+    let veto_asset = primitives::ecosystem::protocol_tokens::VETO_ASSET_ID;
+    let _code_hash = prepare_veto_holder_runtime_upgrade_proposal(item_id);
+    assert_eq!(Assets::balance(veto_asset, &ALICE), 100);
+    assert_ok!(<Assets as FungiblesMutate<_>>::mint_into(
+      veto_asset,
+      &ALICE,
+      high_balance - 100,
+    ));
+    assert_ok!(<Assets as FungiblesMutate<_>>::mint_into(
+      veto_asset, &BOB, 2,
+    ));
+    assert_eq!(
+      <Assets as FungiblesInspect<_>>::total_issuance(veto_asset),
+      total_issuance
+    );
+    assert_eq!(RuntimeVetoVotePowerProvider::total_issuance(domain), cap);
+    assert_eq!(
+      RuntimeVetoVotePowerProvider::raw_vote_weight(domain, &ALICE),
+      expected_high_raw
+    );
+    assert_eq!(
+      RuntimeVetoVotePowerProvider::raw_vote_weight(domain, &BOB),
+      expected_low_raw
+    );
+    assert!(expected_high_raw > 0);
+    assert!(expected_low_raw > 0);
+
+    let now = System::block_number();
+    assert_eq!(now, 1);
+    let timing = Governance::proposal_timing(domain, item_id).unwrap();
+    let expected_lock_until = timing.ordinary_primary_close_epoch + ProposalEnactmentDelay::get();
+    let custody_account = governance_vote_power_custody_account();
+    assert_eq!(Assets::balance(veto_asset, &custody_account), 0);
+
+    assert_ok!(Governance::cast_vote(
+      RuntimeOrigin::signed(ALICE),
+      domain,
+      item_id,
+      ProposalVoteKind::Pass,
+    ));
+    assert_eq!(Assets::balance(veto_asset, &ALICE), 0);
+    assert_eq!(Assets::balance(veto_asset, &BOB), 2);
+    assert_eq!(Assets::balance(veto_asset, &custody_account), high_balance);
+    assert_eq!(
+      Governance::vote_power_custody(ALICE, veto_asset),
+      Some(VotePowerCustodyPosition {
+        amount: high_balance,
+        lock_until: expected_lock_until,
+      })
+    );
+    let after_high =
+      Governance::proposal_votes(domain, item_id).expect("high holder ballot is stored");
+    assert_eq!(after_high.passes.len(), 1);
+    assert_eq!(
+      after_high.passes[0].raw_power,
+      U256::from(expected_high_raw)
+    );
+    assert_eq!(
+      Governance::finalized_proposal_outcome(domain, item_id),
+      None
+    );
+    assert_eq!(
+      Governance::proposal_urgent_authorized_at(domain, item_id),
+      None
+    );
+    assert_eq!(Governance::authorized_runtime_upgrade(), None);
+    assert!(pallet_governance::ActiveProposals::<Runtime>::contains_key(
+      domain, item_id
+    ));
+
+    assert_ok!(Governance::cast_vote(
+      RuntimeOrigin::signed(BOB),
+      domain,
+      item_id,
+      ProposalVoteKind::Pass,
+    ));
+    assert_eq!(Assets::balance(veto_asset, &ALICE), 0);
+    assert_eq!(Assets::balance(veto_asset, &BOB), 0);
+    assert_eq!(
+      Assets::balance(veto_asset, &custody_account),
+      total_issuance
+    );
+    assert_eq!(
+      Governance::vote_power_custody(ALICE, veto_asset),
+      Some(VotePowerCustodyPosition {
+        amount: high_balance,
+        lock_until: expected_lock_until,
+      })
+    );
+    assert_eq!(
+      Governance::vote_power_custody(BOB, veto_asset),
+      Some(VotePowerCustodyPosition {
+        amount: 2,
+        lock_until: expected_lock_until,
+      })
+    );
+
+    let votes = Governance::proposal_votes(domain, item_id)
+      .expect("both positive normalized holders remain on the active proposal");
+    assert_eq!(votes.passes.len(), 2);
+    assert_eq!(votes.passes[0].account, ALICE);
+    assert_eq!(votes.passes[0].raw_power, U256::from(expected_high_raw));
+    assert_eq!(votes.passes[1].account, BOB);
+    assert_eq!(votes.passes[1].raw_power, U256::from(expected_low_raw));
+    let pass_raw = votes
+      .passes
+      .iter()
+      .try_fold(U256::zero(), |total, ballot| {
+        total.checked_add(ballot.raw_power)
+      })
+      .unwrap();
+    assert_eq!(pass_raw, U256::from(cap - 1));
+    assert_eq!(
+      U256::from(RuntimeVetoVotePowerProvider::total_issuance(domain)),
+      U256::from(cap)
+    );
+    assert!(pass_raw < U256::from(cap));
+    assert_eq!(
+      Governance::finalized_proposal_outcome(domain, item_id),
+      None
+    );
+    assert_eq!(
+      Governance::proposal_urgent_authorized_at(domain, item_id),
+      None
+    );
+    assert_eq!(Governance::authorized_runtime_upgrade(), None);
+    assert!(pallet_governance::ActiveProposals::<Runtime>::contains_key(
+      domain, item_id
+    ));
+    let events = System::events();
+    assert!(!events.iter().any(|record| matches!(
+      record.event,
+      RuntimeEvent::Governance(
+        pallet_governance::Event::ProposalUrgentAuthorized { .. }
+          | pallet_governance::Event::ProposalUrgentAccelerationRefused { .. }
+          | pallet_governance::Event::ProposalRuntimeUpgradeAuthorized { .. }
+      )
+    )));
+    assert!(events.iter().any(|record| matches!(
+      &record.event,
+      RuntimeEvent::Governance(pallet_governance::Event::ProposalVoteCast {
+        domain: event_domain,
+        item_id: event_item_id,
+        account,
+        vote: ProposalVoteKind::Pass,
+        replaced_vote: None,
+        pass_count: 2,
+        ..
+      }) if *event_domain == domain && *event_item_id == item_id && account == &BOB
+    )));
+  });
+}
+
+// Synthetic issuance growth between signed Pass ballots exposes the gap between stored
+// per-vote numerators and the live denominator while an unvoted holder keeps one unit.
+// This pins the current arithmetic behavior; it does not endorse it as intended policy.
+#[test]
+fn protection_normalization_cap_boundary_accepts_unvoted_holder_after_issuance_growth() {
+  use crate::configs::governance_config::{
+    ProposalEnactmentDelay, RuntimeVetoVotePowerProvider, governance_vote_power_custody_account,
+  };
+  use pallet_governance::{
+    ProposalEnactmentOutcome, ProposalExecutionDetail, ProposalExecutionSuccessDetail,
+    ProposalVoteKind, U256, VetoVotePowerProvider, VotePowerCustodyPosition,
+  };
+
+  let cap = u64::MAX / 7;
+  let high_balance = u128::from(cap - 1);
+  let initial_issuance = u128::from(cap);
+  let grown_issuance = u128::from(cap) + 2;
+
+  new_test_ext().execute_with(|| {
+    let domain = PROTOCOL_GOVERNANCE_DOMAIN;
+    let item_id = 134;
+    let veto_asset = primitives::ecosystem::protocol_tokens::VETO_ASSET_ID;
+    let code_hash = prepare_veto_holder_runtime_upgrade_proposal(item_id);
+    assert_eq!(Assets::balance(veto_asset, &ALICE), 100);
+    assert_ok!(<Assets as FungiblesMutate<_>>::mint_into(
+      veto_asset,
+      &ALICE,
+      high_balance - 100,
+    ));
+    assert_ok!(<Assets as FungiblesMutate<_>>::mint_into(
+      veto_asset, &BOB, 1,
+    ));
+    assert_eq!(
+      <Assets as FungiblesInspect<_>>::total_issuance(veto_asset),
+      initial_issuance
+    );
+    assert_eq!(RuntimeVetoVotePowerProvider::total_issuance(domain), cap);
+    assert_eq!(
+      RuntimeVetoVotePowerProvider::raw_vote_weight(domain, &ALICE),
+      cap - 1
+    );
+    assert_eq!(
+      RuntimeVetoVotePowerProvider::raw_vote_weight(domain, &BOB),
+      1
+    );
+
+    let now = System::block_number();
+    assert_eq!(now, 1);
+    let timing = Governance::proposal_timing(domain, item_id).unwrap();
+    let expected_lock_until = timing.ordinary_primary_close_epoch + ProposalEnactmentDelay::get();
+    let custody_account = governance_vote_power_custody_account();
+    assert_eq!(Assets::balance(veto_asset, &custody_account), 0);
+
+    assert_ok!(Governance::cast_vote(
+      RuntimeOrigin::signed(ALICE),
+      domain,
+      item_id,
+      ProposalVoteKind::Pass,
+    ));
+    assert_eq!(Assets::balance(veto_asset, &ALICE), 0);
+    assert_eq!(Assets::balance(veto_asset, &BOB), 1);
+    assert_eq!(Assets::balance(veto_asset, &CHARLIE), 0);
+    assert_eq!(Assets::balance(veto_asset, &custody_account), high_balance);
+    assert_eq!(
+      Governance::vote_power_custody(ALICE, veto_asset),
+      Some(VotePowerCustodyPosition {
+        amount: high_balance,
+        lock_until: expected_lock_until,
+      })
+    );
+    let after_high =
+      Governance::proposal_votes(domain, item_id).expect("first pass ballot is stored");
+    assert_eq!(after_high.passes.len(), 1);
+    assert_eq!(after_high.passes[0].account, ALICE);
+    assert_eq!(after_high.passes[0].raw_power, U256::from(cap - 1));
+    assert_eq!(
+      after_high.passes[0].weight,
+      U256::from(cap - 1) * U256::from(7u64)
+    );
+    assert_eq!(
+      Governance::finalized_proposal_outcome(domain, item_id),
+      None
+    );
+    assert_eq!(
+      Governance::proposal_urgent_authorized_at(domain, item_id),
+      None
+    );
+    assert_eq!(Governance::authorized_runtime_upgrade(), None);
+
+    // Grow issuance after Alice's ballot while leaving an unvoted holder positive.
+    assert_ok!(<Assets as FungiblesMutate<_>>::mint_into(
+      veto_asset, &BOB, 1,
+    ));
+    assert_ok!(<Assets as FungiblesMutate<_>>::mint_into(
+      veto_asset, &CHARLIE, 1,
+    ));
+    assert_eq!(
+      <Assets as FungiblesInspect<_>>::total_issuance(veto_asset),
+      grown_issuance
+    );
+    assert_eq!(Assets::balance(veto_asset, &BOB), 2);
+    assert_eq!(Assets::balance(veto_asset, &CHARLIE), 1);
+    assert_eq!(RuntimeVetoVotePowerProvider::total_issuance(domain), cap);
+    // A live re-normalization would shrink Alice's power; the stored ballot keeps its old value.
+    assert_eq!(
+      RuntimeVetoVotePowerProvider::raw_vote_weight(domain, &ALICE),
+      cap - 3
+    );
+    assert_eq!(
+      RuntimeVetoVotePowerProvider::raw_vote_weight(domain, &BOB),
+      1
+    );
+    assert_eq!(
+      RuntimeVetoVotePowerProvider::raw_vote_weight(domain, &CHARLIE),
+      0
+    );
+    let after_mint =
+      Governance::proposal_votes(domain, item_id).expect("stored ballot survives issuance growth");
+    assert_eq!(after_mint.passes.len(), 1);
+    assert_eq!(after_mint.passes[0].raw_power, U256::from(cap - 1));
+    assert_eq!(
+      Governance::finalized_proposal_outcome(domain, item_id),
+      None
+    );
+
+    assert_ok!(Governance::cast_vote(
+      RuntimeOrigin::signed(BOB),
+      domain,
+      item_id,
+      ProposalVoteKind::Pass,
+    ));
+    assert_eq!(Assets::balance(veto_asset, &ALICE), 0);
+    assert_eq!(Assets::balance(veto_asset, &BOB), 0);
+    assert_eq!(Assets::balance(veto_asset, &CHARLIE), 1);
+    assert_eq!(
+      Assets::balance(veto_asset, &custody_account),
+      u128::from(cap) + 1
+    );
+    assert_eq!(
+      <Assets as FungiblesInspect<_>>::total_issuance(veto_asset),
+      grown_issuance
+    );
+    assert_eq!(
+      Governance::vote_power_custody(ALICE, veto_asset),
+      Some(VotePowerCustodyPosition {
+        amount: high_balance,
+        lock_until: expected_lock_until,
+      })
+    );
+    assert_eq!(
+      Governance::vote_power_custody(BOB, veto_asset),
+      Some(VotePowerCustodyPosition {
+        amount: 2,
+        lock_until: expected_lock_until,
+      })
+    );
+    assert!(Governance::vote_power_custody(CHARLIE, veto_asset).is_none());
+    // Represented custody C+1 and unvoted balance 1 remain below grown issuance C+2, yet
+    // stored numerators (C-1) + 1 equal the clamped normalized supply C.
+    assert!(Assets::balance(veto_asset, &custody_account) < grown_issuance);
+    assert_eq!(
+      Governance::finalized_proposal_outcome(domain, item_id),
+      Some(approved_outcome(
+        now,
+        0,
+        ProposalEnactmentOutcome::Enacted { epoch: now },
+      ))
+    );
+    assert_eq!(
+      Governance::authorized_runtime_upgrade(),
+      Some(pallet_governance::AuthorizedRuntimeUpgrade {
+        code_hash,
+        check_version: true,
+      })
+    );
+    assert_eq!(
+      Governance::proposal_execution_detail(domain, item_id),
+      Some(ProposalExecutionDetail::Succeeded(
+        ProposalExecutionSuccessDetail::RuntimeUpgradeAuthorized { code_hash }
+      ))
+    );
+    assert!(Governance::proposal_votes(domain, item_id).is_none());
+    assert!(!pallet_governance::ActiveProposals::<Runtime>::contains_key(domain, item_id));
+    let events = System::events();
+    assert!(events.iter().any(|record| {
+      record.event
+        == RuntimeEvent::Governance(pallet_governance::Event::ProposalUrgentAuthorized {
+          domain,
+          item_id,
+          authorization_epoch: now,
+          pass_weight: U256::from(cap),
+          total_protection_supply: U256::from(cap),
+        })
+    }));
+    assert!(events.iter().any(|record| {
+      record.event
+        == RuntimeEvent::Governance(pallet_governance::Event::ProposalRuntimeUpgradeAuthorized {
+          domain,
+          item_id,
+          approved_epoch: now,
+          executed_epoch: now,
+          code_hash,
+        })
+    }));
+  });
 }
 
 #[test]

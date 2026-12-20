@@ -3,18 +3,37 @@ set -euo pipefail
 
 usage() {
   printf '%s\n' 'Usage: check-wasm-build.sh [--hrmp-benchmarks] CARGO_REGISTRY_ARCHIVES NEW_BUILD_DIRECTORY' \
-    'Rebuilds the pinned diagnostic relay guest (ordinary default features) with Rust 1.94.1 and wasm32v1-none.' \
+    '       check-wasm-build.sh --check-2611-producer [--hrmp-benchmarks] CARGO_REGISTRY_ARCHIVES NEW_STAGE_DIRECTORY' \
+    'Rebuilds the pinned 2609 diagnostic relay guest (ordinary default features) with Rust 1.94.1 and wasm32v1-none.' \
     'With --hrmp-benchmarks, build a separate diagnostic guest with the four extra HRMP cases, not an ordinary-guest reproduction.' \
     'Needs the offline Cargo graph, SDK native build tools and several GiB. Never reuses an existing build directory.' \
-    'Retains staged sources, logs and target even on failure. No node, genesis, onboarding or production qualification.'
+    'Retains staged sources, logs and target even on failure. No node, genesis, onboarding or production qualification.' \
+    'With --check-2611-producer, only stage the production producer sources and verify the derived lock and locked metadata offline.' \
+    'Add --hrmp-benchmarks to stage the verified HRMP overlay and resolve rococo-runtime/runtime-benchmarks.' \
+    'The 2611 mode needs a separate offline CARGO_HOME and Rust 1.94.1, but no Wasm target; it never compiles or qualifies a guest.'
 }
 case ${1:-} in -h|--help) usage; exit 0;; esac
 bench=0
-if [[ ${1:-} == --hrmp-benchmarks ]]; then bench=1; shift; fi
-[[ $# == 2 && -d $1 && ! -e $2 && ! -L $2 ]] || { usage >&2; exit 2; }
+producer=0
+while [[ ${1:-} == -* ]]; do
+  case $1 in
+    --hrmp-benchmarks) ((bench == 0)) || { usage >&2; exit 2; }; bench=1;;
+    --check-2611-producer) ((producer == 0)) || { usage >&2; exit 2; }; producer=1;;
+    *) usage >&2; exit 2;;
+  esac
+  shift
+done
+[[ $# == 2 && $2 != -* && -d $1 && ! -e $2 && ! -L $2 ]] || { usage >&2; exit 2; }
 archives=$(realpath "$1"); work=$(realpath -m "$2")
 profile=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 source "$profile/_profile.sh"
+if ((producer)); then
+  mkdir -- "$work"
+  printf 'stage=%s\n' "$work"
+  stage_2611_producer "$profile" "$archives" "$work" "$bench"
+  printf 'PASS 2611 producer staged; locked offline metadata verified (hrmp-benchmarks=%s). No Wasm built.\n' "$bench"
+  exit 0
+fi
 cargo_home=$(realpath "${CARGO_HOME:-$HOME/.cargo}"); rustup_home=$(realpath "${RUSTUP_HOME:-$HOME/.rustup}")
 # SDK splits WASM_BUILD_RUSTFLAGS on spaces.
 [[ $work$cargo_home$rustup_home != *[[:space:]]* ]] || { echo 'Build and toolchain paths must have no whitespace' >&2; exit 2; }

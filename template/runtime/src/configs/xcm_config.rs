@@ -1,8 +1,11 @@
+#[cfg(all(test, not(feature = "runtime-benchmarks")))]
+use super::close_binding::CloseBinding as SiblingRouter;
 use super::{PriceForParentDelivery, RuntimeAddressEventIngress, RuntimeFeeCollector};
+#[cfg(any(not(test), feature = "runtime-benchmarks"))]
+use crate::XcmpQueue as SiblingRouter;
 use crate::{
   AccountId, AllPalletsWithSystem, AssetRegistry, Assets, Balance, Balances, ParachainInfo,
   ParachainSystem, PolkadotXcm, Runtime, RuntimeCall, RuntimeEvent, RuntimeOrigin, WeightToFee,
-  XcmpQueue,
 };
 #[cfg(any(test, feature = "runtime-benchmarks"))]
 use alloc::boxed::Box;
@@ -538,11 +541,16 @@ impl Contains<(Location, Vec<Asset>)> for ReserveAssetsFrom {
   }
 }
 
-pub type Barrier = TrailingSetTopicAsId<
+#[cfg(any(not(test), feature = "runtime-benchmarks"))]
+pub type Barrier = MessageBarrier<TakeWeightCredit>;
+#[cfg(all(test, not(feature = "runtime-benchmarks")))]
+pub type Barrier = MessageBarrier<(TakeWeightCredit, super::close_binding::CloseBinding)>;
+
+pub type MessageBarrier<Credit> = TrailingSetTopicAsId<
   DenyThenTry<
     DenyRecursively<DenyReserveTransferToRelayChain>,
     (
-      TakeWeightCredit,
+      Credit,
       WithComputedOrigin<
         (
           AllowTopLevelPaidExecutionFrom<Everything>,
@@ -566,7 +574,7 @@ pub type XcmRouter = WithUniqueTopic<(
   // Two routers - use UMP to communicate with the relay chain:
   cumulus_primitives_utility::ParentAsUmp<ParachainSystem, PolkadotXcm, PriceForParentDelivery>,
   // ..and XCMP to communicate with the sibling chains.
-  XcmpQueue,
+  SiblingRouter,
 )>;
 
 pub struct XcmConfig;
@@ -580,7 +588,10 @@ impl xcm_executor::Config for XcmConfig {
   type CallDispatcher = RuntimeCall;
   type FeeManager = ();
   type HrmpChannelAcceptedHandler = ();
+  #[cfg(any(not(test), feature = "runtime-benchmarks"))]
   type HrmpChannelClosingHandler = ();
+  #[cfg(all(test, not(feature = "runtime-benchmarks")))]
+  type HrmpChannelClosingHandler = super::close_binding::CloseBinding;
   type HrmpNewChannelOpenRequestHandler = ();
   type IsReserve = (NativeAsset, ForeignAssetsFromSibling);
   type IsTeleporter = (); // Teleporting is disabled.

@@ -1920,12 +1920,10 @@ fn runtime_typed_storage_key_widths_cover_empty_actor_prefix_proofs() {
     let first_count_prefix = codec::Compact::<u32>::max_encoded_len();
     assert_eq!((first_count_prefix, 206 + first_count_prefix), (5, 211));
     assert_eq!(endowed + released + closed, 131);
-    let asset_id_bytes = 1
-      + polkadot_sdk::staging_xcm::v3::AssetId::max_encoded_len()
-        .max(polkadot_sdk::staging_xcm::v4::AssetId::max_encoded_len())
-        .max(polkadot_sdk::staging_xcm::v5::AssetId::max_encoded_len());
+    // `polkadot-stable2611` no longer adds a variant byte on top of the widest `AssetId`:
+    // the versioned width equals the encoded width, and the total key width stays 712.
+    let asset_id_bytes = VersionedAssetId::max_encoded_len();
     assert_eq!(712, 32 + 8 + 4 + 16 + 32 + 16 + asset_id_bytes);
-    assert_eq!(VersionedAssetId::max_encoded_len() + 1, asset_id_bytes);
     let junction = polkadot_sdk::staging_xcm::v3::Junction::AccountId32 {
       network: Some(polkadot_sdk::staging_xcm::v3::NetworkId::ByFork {
         block_number: u64::MAX,

@@ -2840,7 +2840,8 @@ fn xcmp_status_witness_is_shared_only_within_one_recorded_parent() {
           let used = <crate::XcmpQueue as XcmpMessageHandler>::handle_xcmp_messages(
             core::iter::once(item),
             limit,
-          );
+          )
+          .1;
           assert_eq!(used, limit);
           recorder.estimate_encoded_size()
         };
@@ -2871,9 +2872,16 @@ fn xcmp_status_witness_is_shared_only_within_one_recorded_parent() {
         .changes()
         .map(|(k, entry)| (k.clone(), entry.clone().value().cloned()))
         .collect::<Vec<_>>();
-      assert_eq!(delta.len(), 1);
-      assert_eq!(delta[0].0.as_slice(), key.as_slice());
-      original = delta[0].1.clone();
+      // `polkadot-stable2611` runs the signal handler inside a FRAME transactional layer, so the
+      // overlay also carries the framework bookkeeping key `:transaction_level:` (removed again at
+      // commit). Only `XcmpQueue::OutboundXcmpStatus` is protocol state.
+      let protocol: Vec<_> = delta
+        .iter()
+        .filter(|(changed, _)| changed.as_slice() != b":transaction_level:")
+        .collect();
+      assert_eq!(protocol.len(), 1);
+      assert_eq!(protocol[0].0.as_slice(), key.as_slice());
+      original = protocol[0].1.clone();
       assert_eq!(
         original.as_ref().unwrap().len(),
         1 + 36 * (round as usize + 1)
@@ -3161,6 +3169,27 @@ fn reference_genesis_storage(wasm: &[u8]) -> Storage {
     wasm,
     &polkadot_sdk::sp_genesis_builder::DEV_RUNTIME_PRESET.into(),
   )
+}
+
+fn genesis_storage_for_para_id(para_id: u32) -> Storage {
+  let preset = crate::genesis_config_presets::get_preset(
+    &polkadot_sdk::sp_genesis_builder::DEV_RUNTIME_PRESET.into(),
+  )
+  .expect("development preset is declared by the runtime");
+  let mut config = serde_json::to_value(RuntimeGenesisConfig::default())
+    .expect("default runtime genesis serializes");
+  merge_genesis_patch(
+    &mut config,
+    serde_json::from_slice(&preset).expect("runtime-owned preset is JSON"),
+  );
+  let mut config: RuntimeGenesisConfig =
+    serde_json::from_value(config).expect("complete runtime preset deserializes");
+  config.parachain_info.parachain_id = para_id.into();
+  let mut storage = config.build_storage().expect("custom-para genesis builds");
+  storage
+    .top
+    .insert(well_known_keys::CODE.to_vec(), Vec::new());
+  storage
 }
 
 pub(super) fn preset_genesis_storage(
@@ -4882,7 +4911,12 @@ fn author_complete_block_after_with_expected_dispatch(
       },
     );
     Executive::initialize_block(&header);
-    let mut extrinsics = inherent_data.create_extrinsics();
+    let mut extrinsics = if crate::configs::unsigned::single_head::SingleHead::get() {
+      use polkadot_sdk::sp_block_builder::runtime_decl_for_block_builder::BlockBuilder;
+      <Runtime as BlockBuilder<Block>>::inherent_extrinsics(inherent_data.clone())
+    } else {
+      inherent_data.create_extrinsics()
+    };
     assert!(
       extrinsics.len() >= 3,
       "runtime inherent order must include parachain context, timestamp, and Actor Prepass"
@@ -5178,7 +5212,9 @@ fn assert_complete_block_replays_natively(authored: &AuthoredBlock, wasm: &[u8])
   let recorder = Recorder::<polkadot_sdk::sp_core::Blake2Hasher>::default();
   let proof_size = RecordingProofSizeProvider::new(recorder.clone());
   replay.register_extension(ProofSizeExt::new(proof_size));
-  replay.execute_with_recorder(recorder, || {
+  // Match `validate_block`: auxiliary prechecks decide before execution recording starts, so they
+  // cannot move the first proof baseline and the replay root sees only block execution.
+  replay.execute_with(|| {
     crate::apis::validate_context_inherent_geometry(&authored.inherent_data)
       .expect("full block context geometry is bounded");
     assert!(
@@ -5187,6 +5223,8 @@ fn assert_complete_block_replays_natively(authored: &AuthoredBlock, wasm: &[u8])
         .check_extrinsics(&authored.block.clone().into())
         .ok()
     );
+  });
+  replay.execute_with_recorder(recorder, || {
     Executive::execute_block(authored.block.clone().into());
   });
 }
@@ -8920,9 +8958,12 @@ fn replay_signed_admission_with_pvf(
     importer.register_extension(ProofSizeExt::new(RecordingProofSizeProvider::new(
       recorder.clone(),
     )));
-    importer.execute_with_recorder(recorder.clone(), || {
+    // Prechecks decide before recording starts; the recorder sees admission and execution only.
+    importer.execute_with(|| {
       crate::apis::validate_context_inherent_geometry(&data).unwrap();
       assert!(data.check_extrinsics(&block.clone().into()).ok());
+    });
+    importer.execute_with_recorder(recorder.clone(), || {
       if end == SignedAdmissionReplayEnd::SealedPreparation {
         use polkadot_sdk::{
           cumulus_pallet_aura_ext::BlockExecutor, frame_support::traits::ExecuteBlock,
@@ -10105,7 +10146,8 @@ fn sealed_aura_blocks_preserve_native_parachain_context_and_custody() {
       replay.register_extension(ProofSizeExt::new(RecordingProofSizeProvider::new(
         recorder.clone(),
       )));
-      replay.execute_with_recorder(recorder, || {
+      // Prechecks decide before recording starts; the recorder sees the sealed execution only.
+      replay.execute_with(|| {
         crate::apis::validate_context_inherent_geometry(&authored.inherent_data).unwrap();
         assert!(
           authored
@@ -10113,6 +10155,8 @@ fn sealed_aura_blocks_preserve_native_parachain_context_and_custody() {
             .check_extrinsics(&sealed.clone().into())
             .ok()
         );
+      });
+      replay.execute_with_recorder(recorder, || {
         <AuraExecutor as ExecuteBlock<Block>>::execute_block(sealed.clone().into());
       });
       // Diagnostics run after the complete recorded import, never inside its proof accounting.
@@ -10787,10 +10831,19 @@ fn full_hash_windows_survive_sealed_native_pruning_and_horizon() {
       assert_eq!(aggregate.encode(), bytes);
       parachain::AggregatedUnincludedSegment::<Runtime>::put(aggregate);
       parachain::HrmpWatermark::<Runtime>::put(number - 1);
-      let mut last = parachain::LastProcessedHrmpMessage::<Runtime>::get().unwrap();
-      assert_eq!(last.reverse_idx, 0);
-      last.sent_at = number - 1;
-      parachain::LastProcessedHrmpMessage::<Runtime>::put(last);
+      // 0.33 replaces the flat id with a Generic/Specific enum, and genesis no longer
+      // seeds the item. Keep the intent: when a specific sender id exists it starts at
+      // reverse index zero and is advanced to the previous relay block.
+      if let Some(last) = parachain::LastProcessedHrmpMessage::<Runtime>::get() {
+        let advanced = match last {
+          polkadot_sdk::cumulus_pallet_parachain_system::parachain_inherent::InboundHrmpMessageId::Specific { sender, reverse_idx, .. } => {
+            assert_eq!(reverse_idx, 0);
+            polkadot_sdk::cumulus_pallet_parachain_system::parachain_inherent::InboundHrmpMessageId::Specific { sent_at: number - 1, sender, reverse_idx }
+          },
+          _ => panic!("expected a specific HRMP message id"),
+        };
+        parachain::LastProcessedHrmpMessage::<Runtime>::put(advanced);
+      }
       let mut tracker = parachain::PoVMessagesTracker::<Runtime>::get().unwrap();
       assert_eq!(tracker.core_selector, 0);
       assert_eq!(tracker.bundle_index, 0);
@@ -22186,7 +22239,12 @@ fn check_host_inherent_construction(authored: &AuthoredBlock, expected: &[usize]
   let mut extensions = Extensions::default();
   extensions.register(ProofSizeExt::new(provider.clone()));
   set_and_run_with_externalities(
-    &mut Ext::new(&mut overlay, &backend, Some(&mut extensions)),
+    &mut Ext::new(
+      &mut overlay,
+      &backend,
+      Some(&mut extensions),
+      crate::VERSION.state_version(),
+    ),
     || {
       Executive::initialize_block(&authored.block.header);
     },
@@ -22198,25 +22256,38 @@ fn check_host_inherent_construction(authored: &AuthoredBlock, expected: &[usize]
     &recorder,
     &provider,
     |overlay, extensions| {
-      set_and_run_with_externalities(&mut Ext::new(overlay, &backend, Some(extensions)), || {
-        let calls =
-          <Runtime as BlockBuilder<Block>>::inherent_extrinsics(authored.inherent_data.clone());
-        let during = recorder.estimate_encoded_size();
-        assert!(
-          during > before,
-          "construction must exercise recorder rollback"
-        );
-        println!(
-          "Host construction: block={} before={before} during={during}",
-          authored.block.header.number()
-        );
-        calls
-      })
+      set_and_run_with_externalities(
+        &mut Ext::new(
+          overlay,
+          &backend,
+          Some(extensions),
+          crate::VERSION.state_version(),
+        ),
+        || {
+          let calls =
+            <Runtime as BlockBuilder<Block>>::inherent_extrinsics(authored.inherent_data.clone());
+          let during = recorder.estimate_encoded_size();
+          assert!(
+            during > before,
+            "construction must exercise recorder rollback"
+          );
+          println!(
+            "Host construction: block={} before={before} during={during}",
+            authored.block.header.number()
+          );
+          calls
+        },
+      )
     },
   );
   assert_eq!(calls.encode(), authored.block.extrinsics[..3].encode());
   let header = set_and_run_with_externalities(
-    &mut Ext::new(&mut overlay, &backend, Some(&mut extensions)),
+    &mut Ext::new(
+      &mut overlay,
+      &backend,
+      Some(&mut extensions),
+      crate::VERSION.state_version(),
+    ),
     || {
       for xt in calls
         .into_iter()
@@ -22253,7 +22324,12 @@ fn check_host_rejected_remark(authored: &AuthoredBlock) {
     let mut extensions = Extensions::default();
     extensions.register(ProofSizeExt::new(provider.clone()));
     let candidate = set_and_run_with_externalities(
-      &mut Ext::new(&mut overlay, &backend, Some(&mut extensions)),
+      &mut Ext::new(
+        &mut overlay,
+        &backend,
+        Some(&mut extensions),
+        crate::VERSION.state_version(),
+      ),
       || {
         Executive::initialize_block(&authored.block.header);
         for xt in &authored.block.extrinsics {
@@ -22318,7 +22394,12 @@ fn check_host_rejected_remark(authored: &AuthoredBlock) {
         &provider,
         |overlay, extensions| {
           let result = set_and_run_with_externalities(
-            &mut Ext::new(overlay, &backend, Some(extensions)),
+            &mut Ext::new(
+              overlay,
+              &backend,
+              Some(extensions),
+              crate::VERSION.state_version(),
+            ),
             || Executive::apply_extrinsic(candidate.clone()),
           );
           assert_eq!(result, Err(InvalidTransaction::ExhaustsResources.into()));
@@ -22331,7 +22412,12 @@ fn check_host_rejected_remark(authored: &AuthoredBlock) {
       );
     }
     let header = set_and_run_with_externalities(
-      &mut Ext::new(&mut overlay, &backend, Some(&mut extensions)),
+      &mut Ext::new(
+        &mut overlay,
+        &backend,
+        Some(&mut extensions),
+        crate::VERSION.state_version(),
+      ),
       Executive::finalize_block,
     );
     assert_eq!(header, authored.block.header);
@@ -22980,8 +23066,10 @@ fn check_signed_proof_shortfall(authored: &AuthoredBlock, split: usize) {
   }
 }
 
-// This sufficient screen gives no credit for a smaller FRAME charge than
-// economic settlement. It does not impose a new reserve on dispatch.
+// This sufficient worst-case screen gives no credit for a smaller FRAME charge
+// than economic settlement. It reserves the full XCMP idle declaration even
+// though idle rotation can place Actors before XCMP, so it does not measure a
+// particular invocation and does not impose a new reserve on dispatch.
 fn check_drain_headroom(
   m: &FullExecutiveBlockMetrics,
   after_inherents: Weight,
@@ -22993,6 +23081,8 @@ fn check_drain_headroom(
   let maximum = crate::configs::RuntimeBlockWeights::get().max_block;
   assert_eq!(maximum, budget.maximum_block());
   let xcmp = crate::XcmpQueue::on_idle_weight();
+  // Actors' own invocation floor. A worst-case rotation can place the full XCMP
+  // declaration before Actors, so both charges remain separate.
   let floor = W::scheduler_on_idle_base() + W::block_resource_finalize();
   assert!(floor.all_lte(<Runtime as pallet_deos_actors::Config>::ActorOnIdleReserve::get()));
   let fixed_prefix = maximum
@@ -23029,7 +23119,10 @@ fn check_drain_headroom(
     .unwrap()
     .checked_sub(&positive_gap)
     .expect("positive correction must fit on both axes");
-  let actual = m
+  // Conservative headroom computed after the full XCMP declaration and the
+  // Actors invocation floor. This is worst-case over idle rotations, not the
+  // room available to an Actors-first invocation.
+  let conservative_headroom = m
     .pre_idle_remaining
     .checked_sub(&xcmp)
     .unwrap()
@@ -23039,10 +23132,12 @@ fn check_drain_headroom(
     conservative
       .checked_add(&m.user_dispatch.saturating_sub(signed_frame))
       .unwrap(),
-    actual
+    conservative_headroom
   );
+  // Keep the existing `actual` key for diagnostic schema compatibility; it
+  // reports the conservative worst-case headroom above, not an invocation bound.
   println!(
-    "Drain coverage: calls={} fixed_prefix={fixed_prefix:?} unused_control={unused_control:?} unused_shared={unused_shared:?} positive_gap={positive_gap:?} conservative={conservative:?} actual={actual:?}",
+    "Drain coverage: calls={} fixed_prefix={fixed_prefix:?} unused_control={unused_control:?} unused_shared={unused_shared:?} positive_gap={positive_gap:?} conservative={conservative:?} actual={conservative_headroom:?} actual_scope=conservative_full_xcmp_not_invocation",
     m.user_calls
   );
 }

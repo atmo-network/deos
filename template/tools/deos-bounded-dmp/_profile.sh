@@ -1,5 +1,19 @@
 # Shared inputs for the native and guest checks. Source from Bash with errexit and pipefail.
 profile_wasm_sha=e891b57f255ea3643c24317bdf636deb34c91ebd4e4ee0c398de51eaf5639461
+parachains_2611_crate=polkadot-runtime-parachains-31.0.0.crate
+parachains_2611_sha=9bdfeb431e5083c4e1c6f668be82985b39b65d6e40e9d6c4b8fca6d95933d00a
+formation_2611_sha=3afc644d3ba3edd53898a0975ce05440e2c42748c3cc0887199e3a29784c977b
+rococo_2611_crate=rococo-runtime-41.0.0.crate
+rococo_2611_sha=f7763b6d812a4d9e4c1ef8bead8e93248bba2885990b4ca2efa6f08fa07d0ca8
+rococo_2611_lock_sha=44521346fe0c1543e8574f4c66d97d112b5d8310db3ab82bd97d33a30a0a6a71
+preseed_2611_lock_sha=ab1f8671c7fb549e3efc84f94fa6e8200b1119f42f031f18992567f3a0b34e70
+derived_2611_lock_sha=81b6a71b5e4ecb2608dc8f1a9f79ebb47f937705bd10c67f0ef5f11709a21474
+producer_2611_lock_sha=1bffbf350ab791974bc9a23aaeb2620ada6f22bb471d67200729570ee9ad6709
+hrmp_benchmark_pre_sha=4f0e4b4d5f8244e8cc92eba9bb353e36164a4842dea6b6d1d5b3da4dcabacdc6
+hrmp_benchmark_patch_sha=6a90486cb9529180a0c15e324c9c8504174004187a0eec2fc525a1ffcf8400af
+hrmp_benchmark_post_sha=e73a4476307365100d35df9756dfb5fdac9fce1ac74c1ae6bb1b3d8c92306b7c
+hrmp_direct_notification_sha=a02dfdf0fc8b66f1063cc604acf4bbfca2c0a8415c7e8602913e51a25568e243
+hrmp_benchmark_tests_sha=9d8f0c3b5e7a2614dc04337546eb92008230049ca36d59b4c7a261e1fc9f67c4
 
 stage_profile() (
   local profile=$1 archives=$2 stage=$3
@@ -30,7 +44,184 @@ EOF
 stage_hrmp_benchmarks() (
   local profile=$1 src
   src=polkadot/runtime/parachains/src/hrmp
-  printf '%s  %s\n' 4f0e4b4d5f8244e8cc92eba9bb353e36164a4842dea6b6d1d5b3da4dcabacdc6 "$src/benchmarking.rs" | sha256sum --check
+  printf '%s  %s\n' "$hrmp_benchmark_pre_sha" "$src/benchmarking.rs" | sha256sum --check
   git apply --unidiff-zero "$profile/hrmp-benchmark.patch"
   cp "$profile/hrmp-benchmark.rs" "$src/direct_notification.rs"
+)
+
+# Source-only 2611 probe. Applies only to a fresh disposable extraction.
+check_2611_source() (
+  local profile=$1 archives=$2 stage=$3
+  printf '%s  %s\n' "$parachains_2611_sha" "$archives/$parachains_2611_crate" | sha256sum --check
+  printf '%s  %s\n' "$formation_2611_sha" "$profile/formation-2611.patch" | sha256sum --check
+  cd "$stage"
+  mkdir -p polkadot/runtime/parachains
+  tar -xzf "$archives/$parachains_2611_crate" --strip-components=1 -C polkadot/runtime/parachains
+  sha256sum --check <<'EOF'
+678f535789344a3ee7497d574b4a8b1b08bff9b33fefd5cbcc97bc6560cd5b71  polkadot/runtime/parachains/src/dmp.rs
+56ea7e269dc7df068fba56424049d9c7592361262b5ffcebf89470b68f41c92d  polkadot/runtime/parachains/src/hrmp.rs
+1e1b77adeb784d76695f55b0748dfbd43418dbef3758ecd6c53a178d0938cf9e  polkadot/runtime/parachains/src/hrmp/deposits.rs
+b91e831d36cfbf7cb98a2af6b5f6ecf1dcc5125224dbabaabf33b97691f4f456  polkadot/runtime/parachains/src/dmp/inbound_downward_queue.rs
+EOF
+  git apply --check --unidiff-zero --whitespace=error "$profile/formation-2611.patch"
+  git apply --unidiff-zero --whitespace=error "$profile/formation-2611.patch"
+  sha256sum --check <<'EOF'
+cb1ee98cde6629ff9b6ef0ee7089c84369c2f040e9323ecb05cba10dbac75b7a  polkadot/runtime/parachains/src/dmp.rs
+88a72dac19e17c5796ef44ce8d790b979e1c980a76f48f2e17147d82c76108a6  polkadot/runtime/parachains/src/hrmp.rs
+48cd42c3ffdc94ed5ef9f06baf16f901040dcbc31028364abe46a271115f97d9  polkadot/runtime/parachains/src/hrmp/deposits.rs
+7022ce9b38cfbd4ef7851749be75ddea0a40f525161833536a9adfc41ddc6f2f  polkadot/runtime/parachains/src/dmp/inbound_downward_queue.rs
+EOF
+)
+
+ordinary_2611_sha=4ed9c3b798889942cf158ced6e12f3d1b3830a26cc640c934cac88319e404ca8
+
+# Consume only private copies of the pinned 2611 diagnostic inputs.
+copy_2611_diagnostic_inputs() {
+  local cli_input=$1 wasm_input=$2 work=$3 cli_sha
+  [[ $(uname -s) == Linux && $(uname -m) == x86_64 ]] || { echo '2611 diagnostic requires Linux x86_64' >&2; return 2; }
+  case ${4:-ordinary} in
+    ordinary)
+      bin=$work/polkadot
+      cli_sha=5a37c2fd8f5183a1ce450dd972622d1eefe0d2424c86e2cfc42a84f5c7751df8
+      sha=$ordinary_2611_sha ;;
+    hrmp-benchmarks)
+      bin=$work/frame-omni-bencher
+      cli_sha=0603e5c3910aa8a7e901705cfa111ba367f5ba0464ca3df1bac9cd51ae6b9fae
+      sha=b6b5fb4b388ea52d2489f0e729922e4d55d24f97160ec67593a43fb44c3d6491 ;;
+    *) echo 'Unknown 2611 diagnostic role' >&2; return 2 ;;
+  esac
+  wasm=$work/guest.wasm
+  cp -- "$cli_input" "$bin"
+  cp -- "$wasm_input" "$wasm"
+  if ! printf '%s  %s\n' "$cli_sha" "$bin" | sha256sum --check --status; then
+    echo "2611 diagnostic ${bin##*/} SHA256 mismatch" >&2; return 2
+  fi
+  if ! printf '%s  %s\n' "$sha" "$wasm" | sha256sum --check --status; then
+    echo "2611 diagnostic ${4:-ordinary} guest SHA256 mismatch" >&2; return 2
+  fi
+  chmod u+x -- "$bin"
+}
+
+# Both 2611 workspaces start from the same verified registry preseed.
+preseed_2611_lock() (
+  local profile=$1 archives=$2 stage=$3
+  check_2611_source "$profile" "$archives" "$stage"
+  printf '%s  %s\n' "$rococo_2611_sha" "$archives/$rococo_2611_crate" | sha256sum --check
+  cd "$stage"
+  tar -xOzf "$archives/$rococo_2611_crate" rococo-runtime-41.0.0/Cargo.lock > Cargo.lock
+  printf '%s  Cargo.lock\n' "$rococo_2611_lock_sha" | sha256sum --check
+  local name_line version_line
+  [[ $(grep -cxF 'name = "rococo-runtime"' Cargo.lock) == 1 ]]
+  name_line=$(grep -nxF 'name = "rococo-runtime"' Cargo.lock | cut -d: -f1)
+  version_line=$((name_line + 1))
+  [[ $(sed -n "$((name_line - 1))p" Cargo.lock) == '[[package]]' ]]
+  [[ $(sed -n "${version_line}p" Cargo.lock) == 'version = "41.0.0"' ]]
+  [[ $(sed -n "$((version_line + 1))p" Cargo.lock) == 'dependencies = [' ]]
+  awk -v at="$version_line" \
+    -v src='source = "registry+https://github.com/rust-lang/crates.io-index"' \
+    -v csum="checksum = \"$rococo_2611_sha\"" '
+    NR == at { print; print src; print csum; next }
+    { print }
+  ' Cargo.lock > Cargo.lock.preseed
+  mv Cargo.lock.preseed Cargo.lock
+  printf '%s  Cargo.lock\n' "$preseed_2611_lock_sha" | sha256sum --check
+)
+
+derive_2611_lock() (
+  local expected=$1 log=update.log
+  cargo +1.94.1 update --offline --workspace >"$log" 2>&1 || { tail -80 "$log" >&2; exit 1; }
+  printf '%s  Cargo.lock\n' "$expected" | sha256sum --check
+  [[ $(grep -c '^\[\[package\]\]$' Cargo.lock) == 559 ]] || { echo 'unexpected derived 2611 lock package count' >&2; exit 1; }
+  [[ $(awk '/^name = "pallet-recovery"$/{getline; print}' Cargo.lock) == 'version = "51.0.0"' ]] || { echo 'unexpected derived pallet-recovery version' >&2; exit 1; }
+)
+
+# Lock-only native derivation; no full metadata, compilation or tests.
+check_2611_lock() (
+  local profile=$1 archives=$2 stage=$3
+  preseed_2611_lock "$profile" "$archives" "$stage"
+  cd "$stage"
+  cp "$profile/native-check-2611.toml" Cargo.toml
+  cp "$profile/formation_checks.rs" .
+  derive_2611_lock "$derived_2611_lock_sha"
+)
+
+# Stage the production producer graph without invoking any build script.
+stage_2611_producer() (
+  local profile=$1 archives=$2 stage=$3 bench=$4
+  preseed_2611_lock "$profile" "$archives" "$stage"
+  cd "$stage"
+  # Reconstruct the exact Rococo lib.rs from stable2611 (ab6dc252); never edit the registry.
+  local runtime=rococo-runtime-41.0.0
+  tar -xzf "$archives/$rococo_2611_crate" "$runtime"
+  printf '%s  %s\n' af566f55e53751ee5acafb0b6c419f3fe9c7bc9d011cf9be6fb3325da1091345 "$runtime/src/lib.rs" | sha256sum --check
+  sed -i 's/spec_version: 1_026_000,/spec_version: 1_026_001,/' "$runtime/src/lib.rs"
+  printf '%s  %s\n' d8e06d707f4694bce306140fce9f914edc3437906d659158f87f546cc1fd35c9 "$runtime/src/lib.rs" | sha256sum --check
+  cp "$profile/wasm-producer-2611.toml" Cargo.toml
+  printf '%s  Cargo.toml\n' 68aaa28aa8dd330e6fc6937606b1659bd744ff902c857e21ab7f26d7812223dc | sha256sum --check
+  mkdir src
+  printf '%s\n' '// Minimal workspace member target used only to host the rococo-runtime Wasm producer dependency.' > src/lib.rs
+  derive_2611_lock "$producer_2611_lock_sha"
+  local -a features=()
+  if ((bench)); then
+    stage_2611_hrmp_overlay "$profile"
+    features=(--features rococo-runtime/runtime-benchmarks)
+  fi
+  cargo +1.94.1 metadata --offline --locked --format-version 1 "${features[@]}" >/dev/null
+  printf '%s  Cargo.lock\n' "$producer_2611_lock_sha" | sha256sum --check
+)
+
+# Shared locked-offline test and Clippy flow for the staged 2611 profiles.
+run_2611_suite() (
+  local stage=$1 count=$2 features=$3
+  shift 3
+  local -a flags=()
+  [[ -z $features ]] || flags=(--features "$features")
+  local log=$stage/tests.log
+  cargo +1.94.1 test --locked --offline "${flags[@]}" --test bounded_dmp -- --test-threads=1 >"$log" 2>&1 || { tail -80 "$log" >&2; exit 1; }
+  grep -E 'test .*\.\.\.|test result:' "$log" || { tail -80 "$log" >&2; exit 1; }
+  [[ $(grep -cE '^test result: ' "$log") == 1 ]] || { echo 'unexpected 2611 test result summaries' >&2; tail -80 "$log" >&2; exit 1; }
+  grep -qE "^test result: ok\. $count passed; 0 failed; 0 ignored; [0-9]+ measured; 0 filtered out; finished in [0-9.]+s$" "$log" || { echo 'unexpected 2611 test result count' >&2; tail -80 "$log" >&2; exit 1; }
+  [[ $(grep -cE '^test .* \.\.\. ok$' "$log") == "$count" ]] || { echo 'unexpected 2611 passed test lines' >&2; tail -80 "$log" >&2; exit 1; }
+  if (($#)); then
+    local actual expected
+    actual=$(grep -E '^test .* \.\.\. ok$' "$log" | sed -E 's/^test (.*) \.\.\. ok$/\1/' | LC_ALL=C sort)
+    expected=$(printf '%s\n' "$@" | LC_ALL=C sort)
+    [[ $actual == "$expected" ]] || { echo 'unexpected 2611 passed test names' >&2; tail -80 "$log" >&2; exit 1; }
+  fi
+  cargo +1.94.1 clippy --locked --offline "${flags[@]}" --all-targets -- -D warnings
+)
+
+# 2611 native probe. Reuses source and lock verification, then runs the shipped
+# 12-test suite and all-targets Clippy against the derived lock offline.
+check_2611_native() (
+  local profile=$1 archives=$2 stage=$3
+  check_2611_lock "$profile" "$archives" "$stage"
+  cd "$stage"
+  printf '%s  Cargo.lock\n' "$derived_2611_lock_sha" | sha256sum --check
+  run_2611_suite "$stage" 12 ''
+)
+
+stage_2611_hrmp_overlay() (
+  local profile=$1 src=polkadot/runtime/parachains/src/hrmp
+  printf '%s  %s\n' "$hrmp_benchmark_pre_sha" "$src/benchmarking.rs" | sha256sum --check
+  printf '%s  %s\n' "$hrmp_benchmark_patch_sha" "$profile/hrmp-benchmark.patch" | sha256sum --check
+  git apply --check --unidiff-zero --whitespace=error "$profile/hrmp-benchmark.patch"
+  git apply --unidiff-zero --whitespace=error "$profile/hrmp-benchmark.patch"
+  printf '%s  %s\n' "$hrmp_benchmark_post_sha" "$src/benchmarking.rs" | sha256sum --check
+  printf '%s  %s\n' "$hrmp_direct_notification_sha" "$profile/hrmp-benchmark.rs" | sha256sum --check
+  cp "$profile/hrmp-benchmark.rs" "$src/direct_notification.rs"
+  printf '%s  %s\n' "$hrmp_direct_notification_sha" "$src/direct_notification.rs" | sha256sum --check
+)
+
+# 2611 HRMP benchmark fixture probe; only the native harness needs the tests.
+check_2611_hrmp_benchmarks() (
+  local profile=$1 archives=$2 stage=$3
+  check_2611_lock "$profile" "$archives" "$stage"
+  cd "$stage"
+  printf '%s  Cargo.lock\n' "$derived_2611_lock_sha" | sha256sum --check
+  stage_2611_hrmp_overlay "$profile"
+  printf '%s  %s\n' "$hrmp_benchmark_tests_sha" "$profile/hrmp-benchmark-tests.rs" | sha256sum --check
+  cp "$profile/hrmp-benchmark-tests.rs" formation_checks.rs
+  run_2611_suite "$stage" 5 rococo-runtime/runtime-benchmarks \
+    non_system_reservation_and_rollback open_last_slot open_full accept_last_slot accept_full
 )

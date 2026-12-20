@@ -380,6 +380,17 @@ fn options(args: &[String]) -> Result<Options<'_>> {
   Ok(options)
 }
 
+fn check_worker_version(path: &Path, version: &str) -> Result<()> {
+  if version == NODE_VERSION {
+    Ok(())
+  } else {
+    Err(format!(
+      "worker {} reports {version}; SDK requires {NODE_VERSION}",
+      path.display()
+    ))
+  }
+}
+
 #[tokio::main]
 async fn main() -> Result<()> {
   let args = std::env::args().skip(1).collect::<Vec<_>>();
@@ -408,12 +419,7 @@ async fn main() -> Result<()> {
   let execute = workers.join(pvf::EXECUTE_BINARY_NAME);
   for path in [&prepare, &execute] {
     let version = pvf::get_worker_version(path).map_err(|e| format!("worker version: {e}"))?;
-    if version != NODE_VERSION {
-      return Err(format!(
-        "worker {} reports {version}; SDK requires {NODE_VERSION}",
-        path.display()
-      ));
-    }
+    check_worker_version(path, &version)?;
   }
   let trace = trace_path
     .map(|path| CpuTrace::install(Path::new(path)))

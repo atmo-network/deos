@@ -432,19 +432,23 @@ fn first_mixed_calendar_block_binds_the_one_item_prework_screen() {
       audit.opening.parachain_measured_proof_upper,
       audit.opening.rpsr_digest_bytes,
     ),
-    (31, 1_260, 16_605, 42)
+    // polkadot-stable2611 coordinates; the 2609-2 selection recorded 1_260/16_605.
+    (31, 1_252, 16_597, 42)
   );
   assert_eq!(
     audit.parachain_measured_and_digest_proof,
-    Weight::from_parts(0, 16_647)
+    // polkadot-stable2611 coordinate; 2609-2 recorded 16_647.
+    Weight::from_parts(0, 16_639)
   );
   assert_eq!(
     audit.known_total,
-    Weight::from_parts(442_905_364_252, 2_448_987)
+    // polkadot-stable2611 coordinate; 2609-2 recorded 2_448_987 proof bytes.
+    Weight::from_parts(442_905_364_252, 2_448_979)
   );
   assert_eq!(
     remaining_for_unpriced,
-    Weight::from_parts(57_094_635_748, 172_453)
+    // polkadot-stable2611 coordinate; 2609-2 recorded 172_453 proof bytes.
+    Weight::from_parts(57_094_635_748, 172_461)
   );
   // Even on 1 maturity visit, substituting the sole existing complete `set_validation_data`
   // benchmark (`MaximumContextMeasuredWeight`) exceeds the system quarter on RefTime.
@@ -601,7 +605,8 @@ fn reachable_two_visit_maturity_block_refuses_the_one_visit_prework_reserve() {
   };
   // Even with zero context/length/ParachainSystem cost, 2 maturity visits already exceed both axes.
   assert_eq!(governance_only_excess, [5_654_879_724, 358_679]);
-  assert_eq!(known_total_excess, [10_581_914_832, 493_915]);
+  // polkadot-stable2611 coordinate; the 2609-2 selection recorded 493_915 proof bytes.
+  assert_eq!(known_total_excess, [10_581_914_832, 493_907]);
 
   println!(
     "CALENDAR_PREWORK_2VISIT block={FIRST} parent={:?} contextXtHash={:?} opening={:?} govMaturity={:?} knownTotal={:?} govOnlyExcess={governance_only_excess:?} knownTotalExcess={known_total_excess:?} verdict=refused_over_quarter",

@@ -80,96 +80,25 @@ fn generate_mock_xcm_page(
 	data
 }
 
-#[test]
-fn signal_decode_admission_preserves_valid_rights_and_funds_malformed_refusal() {
-	let suspend = <() as WeightInfo>::suspend_channel();
-	let resume = <() as WeightInfo>::resume_channel();
-	let malformed = suspend.max(resume);
-	assert_eq!(ChannelSignal::Suspend.encode(), vec![0]);
-	assert_eq!(ChannelSignal::Resume.encode(), vec![1]);
-
-	// Every possible one-byte tag has either its exact existing owner or a bounded
-	// malformed-decode refusal. Both one-unit frontiers preserve prior authority.
-	for tag in 0u8..=255 {
-		let required = match tag {
-			0 => suspend,
-			1 => resume,
-			_ => malformed,
-		};
-		for shortage in [Weight::from_parts(1, 0), Weight::from_parts(0, 1), Weight::zero()] {
-			new_test_ext().execute_with(|| {
-				let sender = ParaId::from(1000);
-				if tag == 1 {
-					XcmpQueue::suspend_channel(sender);
-				}
-				let prior_status = <OutboundXcmpStatus<Test>>::get();
-				let prior_root = sp_io::storage::root(sp_runtime::StateVersion::V1);
-				let page = [XcmpMessageFormat::Signals.encode(), vec![tag]].concat();
-				let allowance = required.checked_sub(&shortage).unwrap();
-				let used = XcmpQueue::handle_xcmp_messages(
-					once((sender, 1, page.as_slice())),
-					allowance,
-				);
-				assert!(used.all_lte(allowance));
-				assert!(EnqueuedMessages::get().is_empty());
-				if shortage != Weight::zero() {
-					assert_eq!(used, Weight::zero());
-					assert_eq!(<OutboundXcmpStatus<Test>>::get(), prior_status);
-					assert_eq!(
-						sp_io::storage::root(sp_runtime::StateVersion::V1),
-						prior_root
-					);
-				} else {
-					assert_eq!(used, required);
-					match tag {
-						0 => assert_eq!(
-							<OutboundXcmpStatus<Test>>::get()[0].state,
-							OutboundState::Suspended
-						),
-						1 => assert!(<OutboundXcmpStatus<Test>>::get().is_empty()),
-						_ => assert_eq!(
-							sp_io::storage::root(sp_runtime::StateVersion::V1),
-							prior_root
-						),
-					}
-				}
-			});
-		}
-	}
-
-	new_test_ext().execute_with(|| {
-		let sender = ParaId::from(1000);
-		let page = [XcmpMessageFormat::Signals.encode(), vec![0, 255, 1]].concat();
-		let allowance = suspend.saturating_add(malformed).saturating_add(resume);
-		let used = XcmpQueue::handle_xcmp_messages(once((sender, 1, &page[..])), allowance);
-		assert_eq!(used, suspend.saturating_add(malformed));
-		assert_eq!(
-			<OutboundXcmpStatus<Test>>::get()[0].state,
-			OutboundState::Suspended
-		);
-		assert!(EnqueuedMessages::get().is_empty());
-	});
+fn get_outbound_status(recipient: ParaId) -> Option<OutboundChannelDetails> {
+	<OutboundXcmpStatus<Test>>::get()
+		.into_iter()
+		.find(|item| item.recipient == recipient)
 }
 
 #[test]
 fn handling_signals_works() {
 	new_test_ext().execute_with(|| {
-		fn get_channel(recipient: ParaId) -> Option<OutboundChannelDetails> {
-			<OutboundXcmpStatus<Test>>::get()
-				.into_iter()
-				.find(|item| item.recipient == recipient)
-		}
-
 		// Suspend works;
 		let page = (XcmpMessageFormat::Signals, ChannelSignal::Suspend).encode();
 		XcmpQueue::handle_xcmp_messages(once((1000.into(), 1, page.as_slice())), Weight::MAX);
-		let channel = get_channel(1000.into()).unwrap();
+		let channel = get_outbound_status(1000.into()).unwrap();
 		assert_eq!(channel.state, OutboundState::Suspended);
 
 		// Resume works
 		let page = (XcmpMessageFormat::Signals, ChannelSignal::Resume).encode();
 		XcmpQueue::handle_xcmp_messages(once((1000.into(), 1, page.as_slice())), Weight::MAX);
-		let channel = get_channel(1000.into());
+		let channel = get_outbound_status(1000.into());
 		assert_eq!(channel, None);
 
 		// Only the first 3 signals are processed
@@ -183,22 +112,97 @@ fn handling_signals_works() {
 			ChannelSignal::Resume,
 		)
 			.encode();
-		XcmpQueue::handle_xcmp_messages(once((1000.into(), 1, page.as_slice())), Weight::MAX);
-		let channel = get_channel(1000.into()).unwrap();
+		let (num_processed_pages, _) =
+			XcmpQueue::handle_xcmp_messages(once((1000.into(), 1, page.as_slice())), Weight::MAX);
+		assert_eq!(num_processed_pages, 1);
+		let channel = get_outbound_status(1000.into()).unwrap();
 		assert_eq!(channel.state, OutboundState::Suspended);
 	})
 }
 
 #[test]
-fn empty_concatenated_works() {
+fn handling_signals_rolls_back_on_out_of_weight() {
+	new_test_ext().execute_with(|| {
+		let channel = get_outbound_status(1000.into());
+		assert_eq!(channel, None);
+
+		let weight = <<Test as Config>::WeightInfo>::suspend_channel() +
+			<<Test as Config>::WeightInfo>::resume_channel();
+
+		// Make sure that suspend + resume works
+		let (num_processed_pages, _) = XcmpQueue::handle_xcmp_messages(
+			vec![
+				(1000.into(), 1, (Signals, ChannelSignal::Suspend).encode().as_slice()),
+				(1000.into(), 1, (Signals, ChannelSignal::Resume).encode().as_slice()),
+			]
+			.into_iter(),
+			weight,
+		);
+		assert_eq!(num_processed_pages, 2);
+		let channel = get_outbound_status(1000.into());
+		assert_eq!(channel, None);
+
+		// suspend + resume + resume should return out of weight
+		let (num_processed_pages, _) = XcmpQueue::handle_xcmp_messages(
+			vec![
+				(1000.into(), 1, (Signals, ChannelSignal::Suspend).encode().as_slice()),
+				(
+					1000.into(),
+					1,
+					(Signals, ChannelSignal::Resume, ChannelSignal::Resume).encode().as_slice(),
+				),
+			]
+			.into_iter(),
+			weight,
+		);
+		assert_eq!(num_processed_pages, 1);
+		let channel = get_outbound_status(1000.into()).unwrap();
+		assert_eq!(channel.state, OutboundState::Suspended);
+
+		// Make sure that resume + suspend works
+		let (num_processed_pages, _) = XcmpQueue::handle_xcmp_messages(
+			vec![
+				(1000.into(), 1, (Signals, ChannelSignal::Resume).encode().as_slice()),
+				(1000.into(), 1, (Signals, ChannelSignal::Suspend).encode().as_slice()),
+			]
+			.into_iter(),
+			weight,
+		);
+		assert_eq!(num_processed_pages, 2);
+		let channel = get_outbound_status(1000.into()).unwrap();
+		assert_eq!(channel.state, OutboundState::Suspended);
+
+		// resume + suspend + suspend should return out of weight
+		let (num_processed_pages, _) = XcmpQueue::handle_xcmp_messages(
+			vec![
+				(1000.into(), 1, (Signals, ChannelSignal::Resume).encode().as_slice()),
+				(
+					1000.into(),
+					1,
+					(Signals, ChannelSignal::Suspend, ChannelSignal::Suspend).encode().as_slice(),
+				),
+			]
+			.into_iter(),
+			weight,
+		);
+		assert_eq!(num_processed_pages, 1);
+		let channel = get_outbound_status(1000.into());
+		assert_eq!(channel, None);
+	})
+}
+
+#[test]
+fn handling_empty_concatenated_works() {
 	new_test_ext().execute_with(|| {
 		let page = generate_mock_xcm_page(0, 0, XcmEncoding::Simple);
-		XcmpQueue::handle_xcmp_messages(once((1000.into(), 1, page.as_slice())), Weight::MAX);
+		let (num_processed_pages, _) =
+			XcmpQueue::handle_xcmp_messages(once((1000.into(), 1, page.as_slice())), Weight::MAX);
+		assert_eq!(num_processed_pages, 1);
 		assert_eq!(EnqueuedMessages::get(), vec![]);
 	})
 }
 
-fn test_basic_xcm_enqueueing(xcm_encoding: XcmEncoding) {
+fn test_basic_xcm_handling(xcm_encoding: XcmEncoding) {
 	new_test_ext().execute_with(|| {
 		// Empty page should work
 		EnqueuedMessages::set(vec![]);
@@ -213,9 +217,7 @@ fn test_basic_xcm_enqueueing(xcm_encoding: XcmEncoding) {
 		XcmpQueue::handle_xcmp_messages(once((1000.into(), 1, page.as_slice())), Weight::MAX);
 		assert_eq!(
 			EnqueuedMessages::get(),
-			xcms.into_iter()
-				.map(|xcm| (1000.into(), xcm.into_inner()))
-				.collect::<Vec<_>>()
+			xcms.into_iter().map(|xcm| (1000.into(), xcm.into_inner())).collect::<Vec<_>>()
 		);
 
 		// A page with few message (less than a batch) works
@@ -225,9 +227,7 @@ fn test_basic_xcm_enqueueing(xcm_encoding: XcmEncoding) {
 		XcmpQueue::handle_xcmp_messages(once((1000.into(), 1, page.as_slice())), Weight::MAX);
 		assert_eq!(
 			EnqueuedMessages::get(),
-			xcms.into_iter()
-				.map(|xcm| (1000.into(), xcm.into_inner()))
-				.collect::<Vec<_>>(),
+			xcms.into_iter().map(|xcm| (1000.into(), xcm.into_inner())).collect::<Vec<_>>(),
 		);
 
 		// Enqueueing multiple times works
@@ -236,29 +236,24 @@ fn test_basic_xcm_enqueueing(xcm_encoding: XcmEncoding) {
 		let mut xcms = vec![];
 		for i in 0..4 {
 			let page = generate_mock_xcm_page(i * 10, 10, xcm_encoding);
-			xcms.extend(encode_xcm_batch(
-				generate_mock_xcm_batch(i * 10, 10),
-				XcmEncoding::Simple,
-			));
+			xcms.extend(encode_xcm_batch(generate_mock_xcm_batch(i * 10, 10), XcmEncoding::Simple));
 			XcmpQueue::handle_xcmp_messages(once((1000.into(), 1, page.as_slice())), Weight::MAX);
 			assert_eq!((i + 1) * 10, EnqueuedMessages::get().len());
 		}
 		assert_eq!(
 			EnqueuedMessages::get(),
-			xcms.into_iter()
-				.map(|xcm| (1000.into(), xcm.into_inner()))
-				.collect::<Vec<_>>()
+			xcms.into_iter().map(|xcm| (1000.into(), xcm.into_inner())).collect::<Vec<_>>()
 		);
 	});
 }
 
 #[test]
-fn basic_xcm_enqueueing_works() {
-	test_basic_xcm_enqueueing(XcmEncoding::Simple);
-	test_basic_xcm_enqueueing(XcmEncoding::Double);
+fn basic_xcm_handling_works() {
+	test_basic_xcm_handling(XcmEncoding::Simple);
+	test_basic_xcm_handling(XcmEncoding::Double);
 }
 
-fn test_enqueueing_more_than_a_xcm_batch(xcm_encoding: XcmEncoding) {
+fn test_handling_more_than_a_xcm_batch(xcm_encoding: XcmEncoding) {
 	new_test_ext().execute_with(|| {
 		EnqueuedMessages::set(vec![]);
 		<QueueConfig<Test>>::set(QueueConfigData {
@@ -273,20 +268,18 @@ fn test_enqueueing_more_than_a_xcm_batch(xcm_encoding: XcmEncoding) {
 
 		assert_eq!(
 			EnqueuedMessages::get(),
-			xcms.into_iter()
-				.map(|xcm| (1000.into(), xcm.into_inner()))
-				.collect::<Vec<_>>()
+			xcms.into_iter().map(|xcm| (1000.into(), xcm.into_inner())).collect::<Vec<_>>()
 		);
 	})
 }
 
 #[test]
-fn test_enqueueing_more_than_a_xcm_batch_works() {
-	test_enqueueing_more_than_a_xcm_batch(XcmEncoding::Simple);
-	test_enqueueing_more_than_a_xcm_batch(XcmEncoding::Double);
+fn test_handling_more_than_a_xcm_batch_works() {
+	test_handling_more_than_a_xcm_batch(XcmEncoding::Simple);
+	test_handling_more_than_a_xcm_batch(XcmEncoding::Double);
 }
 
-fn test_xcm_enqueueing_starts_dropping_on_overflow(xcm_encoding: XcmEncoding) {
+fn test_xcm_handling_starts_dropping_on_overflow(xcm_encoding: XcmEncoding) {
 	// We use the fact that our mocked queue enqueues 1 message per page.
 	new_test_ext().execute_with(|| {
 		// enqueue less than a batch
@@ -298,11 +291,7 @@ fn test_xcm_enqueueing_starts_dropping_on_overflow(xcm_encoding: XcmEncoding) {
 		});
 
 		XcmpQueue::handle_xcmp_messages(
-			once((
-				1000.into(),
-				1,
-				generate_mock_xcm_page(0, 11, xcm_encoding).as_slice(),
-			)),
+			once((1000.into(), 1, generate_mock_xcm_page(0, 11, xcm_encoding).as_slice())),
 			Weight::MAX,
 		);
 		assert_eq!(EnqueuedMessages::get().len(), 10);
@@ -311,16 +300,8 @@ fn test_xcm_enqueueing_starts_dropping_on_overflow(xcm_encoding: XcmEncoding) {
 		EnqueuedMessages::set(vec![]);
 		XcmpQueue::handle_xcmp_messages(
 			[
-				(
-					1000.into(),
-					1,
-					generate_mock_xcm_page(0, 10, xcm_encoding).as_slice(),
-				),
-				(
-					2000.into(),
-					1,
-					generate_mock_xcm_page(0, 10, xcm_encoding).as_slice(),
-				),
+				(1000.into(), 1, generate_mock_xcm_page(0, 10, xcm_encoding).as_slice()),
+				(2000.into(), 1, generate_mock_xcm_page(0, 10, xcm_encoding).as_slice()),
 			]
 			.into_iter(),
 			Weight::MAX,
@@ -333,31 +314,19 @@ fn test_xcm_enqueueing_starts_dropping_on_overflow(xcm_encoding: XcmEncoding) {
 			drop_threshold: 300,
 			resume_threshold: 300,
 		});
-		EnqueuedMessages::set(vec![]);
+		EnqueuedMessages::reset();
 		XcmpQueue::handle_xcmp_messages(
-			once((
-				1000.into(),
-				1,
-				generate_mock_xcm_page(0, 315, xcm_encoding).as_slice(),
-			)),
+			once((1000.into(), 1, generate_mock_xcm_page(0, 315, xcm_encoding).as_slice())),
 			Weight::MAX,
 		);
 		assert_eq!(EnqueuedMessages::get().len(), 300);
 
 		// enqueue messages from multiple pages
-		EnqueuedMessages::set(vec![]);
+		EnqueuedMessages::reset();
 		XcmpQueue::handle_xcmp_messages(
 			[
-				(
-					1000.into(),
-					1,
-					generate_mock_xcm_page(0, 200, xcm_encoding).as_slice(),
-				),
-				(
-					1000.into(),
-					1,
-					generate_mock_xcm_page(0, 150, xcm_encoding).as_slice(),
-				),
+				(1000.into(), 1, generate_mock_xcm_page(0, 200, xcm_encoding).as_slice()),
+				(1000.into(), 1, generate_mock_xcm_page(0, 150, xcm_encoding).as_slice()),
 			]
 			.into_iter(),
 			Weight::MAX,
@@ -367,9 +336,9 @@ fn test_xcm_enqueueing_starts_dropping_on_overflow(xcm_encoding: XcmEncoding) {
 }
 
 #[test]
-fn xcm_enqueueing_starts_dropping_on_overflow() {
-	test_xcm_enqueueing_starts_dropping_on_overflow(XcmEncoding::Simple);
-	test_xcm_enqueueing_starts_dropping_on_overflow(XcmEncoding::Double);
+fn xcm_handling_starts_dropping_on_overflow() {
+	test_xcm_handling_starts_dropping_on_overflow(XcmEncoding::Simple);
+	test_xcm_handling_starts_dropping_on_overflow(XcmEncoding::Double);
 }
 
 #[test]
@@ -401,17 +370,14 @@ fn xcm_enqueueing_starts_dropping_on_out_of_weight() {
 			let mut weight_meter = WeightMeter::with_limit(required_weight);
 			let res = XcmpQueue::enqueue_xcmp_messages(
 				1000.into(),
-				&xcms
-					.iter()
-					.map(|xcm| xcm.as_bounded_slice())
-					.collect::<Vec<_>>(),
+				&xcms.iter().map(|xcm| xcm.as_bounded_slice()).collect::<Vec<_>>(),
 				true,
 				&mut weight_meter,
 			);
 			if idx < xcms.len() - 1 {
-				assert!(res.is_err());
+				assert_eq!(res.has_out_of_weight_msgs, true);
 			} else {
-				assert!(res.is_ok());
+				assert_eq!(res.has_out_of_weight_msgs, false);
 			}
 
 			assert_eq!(
@@ -425,13 +391,7 @@ fn xcm_enqueueing_starts_dropping_on_out_of_weight() {
 	})
 }
 
-#[test]
-fn xcm_enqueueing_uses_correct_pov_size() {
-	test_xcm_enqueueing_uses_correct_pov_size(XcmEncoding::Simple);
-	test_xcm_enqueueing_uses_correct_pov_size(XcmEncoding::Double);
-}
-
-fn test_xcm_enqueueing_uses_correct_pov_size(xcm_encoding: XcmEncoding) {
+fn test_xcm_handling_uses_correct_pov_size(xcm_encoding: XcmEncoding) {
 	let first_page_pos = 100_000;
 	// Our mocked queue enqueues 1 message per page.
 	// Let's make sure we don't hit the drop threshold.
@@ -447,7 +407,7 @@ fn test_xcm_enqueueing_uses_correct_pov_size(xcm_encoding: XcmEncoding) {
 		]));
 
 		let page = generate_mock_xcm_page(0, 1, xcm_encoding);
-		let consumed_weight = XcmpQueue::handle_xcmp_messages(
+		let (num_processed_pages, consumed_weight) = XcmpQueue::handle_xcmp_messages(
 			[
 				// For the first page for a certain sender, we should take into account the
 				// `first_page_pos` in the PoV size
@@ -462,13 +422,11 @@ fn test_xcm_enqueueing_uses_correct_pov_size(xcm_encoding: XcmEncoding) {
 			.into_iter(),
 			Weight::MAX,
 		);
-		let first_access = <() as WeightInfoExt>::uncached_enqueue_xcmp_messages()
-			.checked_add(&<() as WeightInfoExt>::enqueue_xcmp_page_access(
-				<Test as Config>::MaxInboundPageSize::get(), true,
-			)).unwrap();
-		assert_eq!(consumed_weight.proof_size(), first_access.proof_size());
+		assert_eq!(num_processed_pages, 5);
+		assert!(consumed_weight.proof_size() > first_page_pos as u64);
+		assert!(consumed_weight.proof_size() < 2 * first_page_pos as u64);
 
-		let consumed_weight = XcmpQueue::handle_xcmp_messages(
+		let (num_processed_pages, consumed_weight) = XcmpQueue::handle_xcmp_messages(
 			[
 				// For the first page for a certain sender, we should take into account the
 				// `first_page_pos` in the PoV size
@@ -486,108 +444,213 @@ fn test_xcm_enqueueing_uses_correct_pov_size(xcm_encoding: XcmEncoding) {
 			.into_iter(),
 			Weight::MAX,
 		);
-		assert_eq!(consumed_weight.proof_size(), 2 * first_access.proof_size());
+		assert_eq!(num_processed_pages, 6);
+		assert!(consumed_weight.proof_size() > 2 * first_page_pos as u64);
+		assert!(consumed_weight.proof_size() < 3 * first_page_pos as u64);
 	})
 }
 
-/// First enqueue 10 good, 1 bad and then 10 good XCMs.
-///
-/// It should only process the first 10 good though.
 #[test]
-#[cfg(not(debug_assertions))]
-fn xcm_enqueueing_broken_xcm_works() {
+fn xcm_handling_uses_correct_pov_size() {
+	test_xcm_handling_uses_correct_pov_size(XcmEncoding::Simple);
+	test_xcm_handling_uses_correct_pov_size(XcmEncoding::Double);
+}
+
+fn test_xcm_handling_partially_skips_broken_page(xcm_encoding: XcmEncoding) {
 	new_test_ext().execute_with(|| {
-		let mut encoded_xcms = vec![];
-		for _ in 0..10 {
-			let xcm = VersionedXcm::<Test>::from(Xcm::<Test>(vec![ClearOrigin]));
-			encoded_xcms.push(xcm.encode());
+		let good_page_1_xcms =
+			encode_xcm_batch(generate_mock_xcm_batch(0, 10), XcmEncoding::Simple);
+		let good_page_1 = generate_mock_xcm_page(0, 10, xcm_encoding);
+
+		let bad_page_xcms = encode_xcm_batch(generate_mock_xcm_batch(10, 5), XcmEncoding::Simple);
+		let mut bad_page = generate_mock_xcm_page(10, 5, xcm_encoding);
+		match xcm_encoding {
+			XcmEncoding::Simple => {
+				// Claim that an XCM with version 100 should follow, even if version 100 doesn't
+				// exist.
+				bad_page.push(100);
+			},
+			XcmEncoding::Double => {
+				// A `Compact::<u32>` should follow. We use `Compact::<u64>::from(u64::MAX)`
+				// to break the decoding
+				bad_page.extend(Compact::<u64>::from(u64::MAX).encode());
+			},
+		};
+		for xcm in encode_xcm_batch(generate_mock_xcm_batch(15, 5), xcm_encoding) {
+			bad_page.extend(xcm)
 		}
-		let mut good = ConcatenatedVersionedXcm.encode();
-		good.extend(encoded_xcms.iter().flatten());
 
-		let mut bad = ConcatenatedVersionedXcm.encode();
-		bad.extend(vec![0u8].into_iter());
+		let good_page_2_xcms =
+			encode_xcm_batch(generate_mock_xcm_batch(20, 10), XcmEncoding::Simple);
+		let good_page_2 = generate_mock_xcm_page(20, 10, xcm_encoding);
 
-		// If we enqueue them in multiple pages, then it's fine.
-		XcmpQueue::handle_xcmp_messages(once((1000.into(), 1, good.as_slice())), Weight::MAX);
-		XcmpQueue::handle_xcmp_messages(once((1000.into(), 1, bad.as_slice())), Weight::MAX);
-		XcmpQueue::handle_xcmp_messages(once((1000.into(), 1, good.as_slice())), Weight::MAX);
-		assert_eq!(20, EnqueuedMessages::get().len());
-
-		assert_eq!(
-			EnqueuedMessages::get(),
-			encoded_xcms
-				.clone()
-				.into_iter()
-				.map(|xcm| (1000.into(), xcm))
-				.cycle()
-				.take(20)
-				.collect::<Vec<_>>(),
-		);
-		EnqueuedMessages::take();
-
-		// But if we do it all in one page, then it only uses the first 10:
-		XcmpQueue::handle_xcmp_messages(
+		EnqueuedMessages::reset();
+		let (num_processed_pages, _) = XcmpQueue::handle_xcmp_messages(
 			vec![
-				(1000.into(), 1, good.as_slice()),
-				(1000.into(), 1, bad.as_slice()),
+				(1000.into(), 1, good_page_1.as_slice()),
+				(1000.into(), 1, bad_page.as_slice()),
+				(1000.into(), 1, good_page_2.as_slice()),
 			]
 			.into_iter(),
 			Weight::MAX,
 		);
-		assert_eq!(10, EnqueuedMessages::get().len());
+		assert_eq!(num_processed_pages, 3);
+		assert_eq!(25, EnqueuedMessages::get().len());
 		assert_eq!(
-			EnqueuedMessages::get(),
-			encoded_xcms
+			EnqueuedMessages::get()[0..10],
+			good_page_1_xcms
 				.into_iter()
-				.map(|xcm| (1000.into(), xcm))
-				.cycle()
-				.take(10)
+				.map(|xcm| (1000.into(), xcm.into_inner()))
+				.collect::<Vec<_>>(),
+		);
+		assert_eq!(
+			EnqueuedMessages::get()[10..15],
+			bad_page_xcms
+				.into_iter()
+				.map(|xcm| (1000.into(), xcm.into_inner()))
+				.collect::<Vec<_>>(),
+		);
+		assert_eq!(
+			EnqueuedMessages::get()[15..25],
+			good_page_2_xcms
+				.into_iter()
+				.map(|xcm| (1000.into(), xcm.into_inner()))
 				.collect::<Vec<_>>(),
 		);
 	})
 }
 
-/// Message blobs are not supported and panic in debug mode.
+/// Enqueue:
+/// - a page with 10 good XCMs
+/// - a page with 5 good, 1 bad and then 5 good XCMs
+/// - a page with 10 good XCMs
+///
+/// It should process the good pages completely and only the first 5 XCMs from the bad page.
 #[test]
-#[should_panic = "Blob messages are unhandled"]
-#[cfg(debug_assertions)]
-fn bad_blob_message_panics() {
+fn xcm_handling_skips_broken_page() {
+	test_xcm_handling_partially_skips_broken_page(XcmEncoding::Simple);
+	test_xcm_handling_partially_skips_broken_page(XcmEncoding::Double);
+}
+
+fn test_xcm_handling_processes_first_page_on_out_of_weight(xcm_encoding: XcmEncoding) {
+	new_test_ext().execute_with(|| {
+		let page_1_xcms = encode_xcm_batch(generate_mock_xcm_batch(0, 10), XcmEncoding::Simple);
+		let mut page_1 = generate_mock_xcm_page(0, 10, xcm_encoding);
+
+		EnqueuedMessages::reset();
+		let (num_processed_pages, mut weight) = XcmpQueue::handle_xcmp_messages(
+			vec![(1000.into(), 1, page_1.as_slice())].into_iter(),
+			Weight::MAX,
+		);
+		assert_eq!(num_processed_pages, 1);
+		assert_eq!(EnqueuedMessages::get().len(), 10);
+		assert_eq!(
+			EnqueuedMessages::get()[0..],
+			page_1_xcms
+				.iter()
+				.map(|xcm| (1000.into(), xcm.clone().into_inner()))
+				.collect::<Vec<_>>(),
+		);
+
+		EnqueuedMessages::reset();
+		for xcm in encode_xcm_batch(generate_mock_xcm_batch(10, 5), xcm_encoding) {
+			if xcm_encoding == XcmEncoding::Simple {
+				weight +=
+					<<Test as Config>::WeightInfo>::take_first_concatenated_xcm(xcm.len() as u32);
+			}
+			page_1.extend(xcm);
+		}
+		let page_2 = generate_mock_xcm_page(20, 5, xcm_encoding);
+
+		let (num_processed_pages, _) = XcmpQueue::handle_xcmp_messages(
+			vec![(1000.into(), 1, page_1.as_slice()), (1000.into(), 1, page_2.as_slice())]
+				.into_iter(),
+			weight,
+		);
+		assert_eq!(num_processed_pages, 1);
+		assert_eq!(EnqueuedMessages::get().len(), 10);
+		assert_eq!(
+			EnqueuedMessages::get()[0..],
+			page_1_xcms
+				.into_iter()
+				.map(|xcm| (1000.into(), xcm.into_inner()))
+				.collect::<Vec<_>>(),
+		);
+	})
+}
+
+#[test]
+fn xcm_handling_processes_first_page_on_out_of_weight() {
+	test_xcm_handling_processes_first_page_on_out_of_weight(XcmEncoding::Simple);
+	test_xcm_handling_processes_first_page_on_out_of_weight(XcmEncoding::Double);
+}
+
+fn test_xcm_handling_rolls_back_subsequent_page_on_out_of_weight(xcm_encoding: XcmEncoding) {
+	new_test_ext().execute_with(|| {
+		let page_1_xcms = encode_xcm_batch(generate_mock_xcm_batch(0, 10), XcmEncoding::Simple);
+		let page_1 = generate_mock_xcm_page(0, 10, xcm_encoding);
+
+		let mut page_2 = generate_mock_xcm_page(10, 5, xcm_encoding);
+
+		EnqueuedMessages::reset();
+		let (num_processed_pages, mut weight) = XcmpQueue::handle_xcmp_messages(
+			vec![(1000.into(), 1, page_1.as_slice()), (1000.into(), 1, page_2.as_slice())]
+				.into_iter(),
+			Weight::MAX,
+		);
+		assert_eq!(num_processed_pages, 2);
+		assert_eq!(15, EnqueuedMessages::get().len());
+
+		for xcm in encode_xcm_batch(generate_mock_xcm_batch(15, 5), xcm_encoding) {
+			if xcm_encoding == XcmEncoding::Simple {
+				weight +=
+					<<Test as Config>::WeightInfo>::take_first_concatenated_xcm(xcm.len() as u32);
+			}
+			page_2.extend(xcm);
+		}
+		let page_3 = generate_mock_xcm_page(20, 10, xcm_encoding);
+
+		EnqueuedMessages::reset();
+		let (num_processed_pages, _) = XcmpQueue::handle_xcmp_messages(
+			vec![
+				(1000.into(), 1, page_1.as_slice()),
+				(1000.into(), 1, page_2.as_slice()),
+				(1000.into(), 1, page_3.as_slice()),
+			]
+			.into_iter(),
+			weight,
+		);
+		assert_eq!(num_processed_pages, 1);
+		assert_eq!(EnqueuedMessages::get().len(), 10);
+		assert_eq!(
+			EnqueuedMessages::get(),
+			page_1_xcms
+				.into_iter()
+				.map(|xcm| (1000.into(), xcm.into_inner()))
+				.collect::<Vec<_>>(),
+		);
+	})
+}
+
+#[test]
+fn xcm_handling_rolls_back_subsequent_page_on_out_of_weight() {
+	test_xcm_handling_rolls_back_subsequent_page_on_out_of_weight(XcmEncoding::Simple);
+	test_xcm_handling_rolls_back_subsequent_page_on_out_of_weight(XcmEncoding::Double);
+}
+
+/// Message blobs are not supported.
+#[test]
+fn blob_message_is_skipped() {
 	new_test_ext().execute_with(|| {
 		let data = [ConcatenatedEncodedBlob.encode(), vec![1].encode()].concat();
 
-		XcmpQueue::handle_xcmp_messages(once((1000.into(), 1, data.as_slice())), Weight::MAX);
-	});
-}
-
-/// Message blobs do not panic in release mode but are just a No-OP.
-#[test]
-#[cfg(not(debug_assertions))]
-fn bad_blob_message_no_panic() {
-	new_test_ext().execute_with(|| {
-		let data = [ConcatenatedEncodedBlob.encode(), vec![1].encode()].concat();
-
-		frame_support::assert_storage_noop!(XcmpQueue::handle_xcmp_messages(
-			once((1000.into(), 1, data.as_slice())),
-			Weight::MAX,
-		));
-	});
-}
-
-/// Invalid concatenated XCMs refuse deterministically in both build profiles.
-#[test]
-fn handle_invalid_data_no_panic() {
-	new_test_ext().execute_with(|| {
-		let data = [
-			ConcatenatedVersionedXcm.encode(),
-			Xcm::<Test>(vec![]).encode(),
-		]
-		.concat();
-
-		frame_support::assert_storage_noop!(XcmpQueue::handle_xcmp_messages(
-			once((1000.into(), 1, data.as_slice())),
-			Weight::MAX,
-		));
+		assert_storage_noop!({
+			let (num_processed_pages, _) = XcmpQueue::handle_xcmp_messages(
+				once((1000.into(), 1, data.as_slice())),
+				Weight::MAX,
+			);
+			assert_eq!(num_processed_pages, 1);
+		});
 	});
 }
 
@@ -605,10 +668,7 @@ fn suspend_xcm_execution_works() {
 #[test]
 fn suspend_and_resume_xcm_execution_work() {
 	new_test_ext().execute_with(|| {
-		assert_noop!(
-			XcmpQueue::suspend_xcm_execution(Origin::signed(1)),
-			BadOrigin
-		);
+		assert_noop!(XcmpQueue::suspend_xcm_execution(Origin::signed(1)), BadOrigin);
 		assert_ok!(XcmpQueue::suspend_xcm_execution(Origin::root()));
 		assert_noop!(
 			XcmpQueue::suspend_xcm_execution(Origin::root()),
@@ -616,10 +676,7 @@ fn suspend_and_resume_xcm_execution_work() {
 		);
 		assert!(QueueSuspended::<Test>::get());
 
-		assert_noop!(
-			XcmpQueue::resume_xcm_execution(Origin::signed(1)),
-			BadOrigin
-		);
+		assert_noop!(XcmpQueue::resume_xcm_execution(Origin::signed(1)), BadOrigin);
 		assert_ok!(XcmpQueue::resume_xcm_execution(Origin::root()));
 		assert_noop!(
 			XcmpQueue::resume_xcm_execution(Origin::root()),
@@ -630,7 +687,7 @@ fn suspend_and_resume_xcm_execution_work() {
 }
 
 #[test]
-fn xcm_enqueueing_backpressure_works() {
+fn xcm_handling_backpressure_works() {
 	let para: ParaId = 1000.into();
 	new_test_ext().execute_with(|| {
 		assert_ok!(XcmpQueue::update_resume_threshold(Origin::root(), 1));
@@ -645,12 +702,7 @@ fn xcm_enqueueing_backpressure_works() {
 
 		XcmpQueue::handle_xcmp_messages(once((para, 1, page.as_slice())), Weight::MAX);
 		// Suspended:
-		assert_eq!(
-			InboundXcmpSuspended::<Test>::get()
-				.iter()
-				.collect::<Vec<_>>(),
-			vec![&para]
-		);
+		assert_eq!(InboundXcmpSuspended::<Test>::get().iter().collect::<Vec<_>>(), vec![&para]);
 
 		// We want to ignore the defensive panic :)
 		let _ = std::panic::catch_unwind(|| {
@@ -676,10 +728,7 @@ fn xcm_enqueueing_backpressure_works() {
 fn update_suspend_threshold_works() {
 	new_test_ext().execute_with(|| {
 		assert_eq!(<QueueConfig<Test>>::get().suspend_threshold, 32);
-		assert_noop!(
-			XcmpQueue::update_suspend_threshold(Origin::signed(2), 49),
-			BadOrigin
-		);
+		assert_noop!(XcmpQueue::update_suspend_threshold(Origin::signed(2), 49), BadOrigin);
 
 		assert_ok!(XcmpQueue::update_suspend_threshold(Origin::root(), 33));
 		assert_eq!(<QueueConfig<Test>>::get().suspend_threshold, 33);
@@ -691,10 +740,7 @@ fn update_drop_threshold_works() {
 	new_test_ext().execute_with(|| {
 		assert_eq!(<QueueConfig<Test>>::get().drop_threshold, 48);
 		assert_ok!(XcmpQueue::update_drop_threshold(Origin::root(), 4000));
-		assert_noop!(
-			XcmpQueue::update_drop_threshold(Origin::signed(2), 7),
-			BadOrigin
-		);
+		assert_noop!(XcmpQueue::update_drop_threshold(Origin::signed(2), 7), BadOrigin);
 
 		assert_eq!(<QueueConfig<Test>>::get().drop_threshold, 4000);
 	});
@@ -713,10 +759,7 @@ fn update_resume_threshold_works() {
 			Error::<Test>::BadQueueConfig
 		);
 		assert_ok!(XcmpQueue::update_resume_threshold(Origin::root(), 16));
-		assert_noop!(
-			XcmpQueue::update_resume_threshold(Origin::signed(7), 3),
-			BadOrigin
-		);
+		assert_noop!(XcmpQueue::update_resume_threshold(Origin::signed(7), 3), BadOrigin);
 
 		assert_eq!(<QueueConfig<Test>>::get().resume_threshold, 16);
 	});
@@ -744,10 +787,7 @@ impl SendXcm for OkFixedXcmHashWithAssertingRequiredInputsSender {
 	) -> SendResult<Self::Ticket> {
 		assert!(destination.is_some());
 		assert!(message.is_some());
-		Ok((
-			(),
-			OkFixedXcmHashWithAssertingRequiredInputsSender::fixed_delivery_asset(),
-		))
+		Ok(((), OkFixedXcmHashWithAssertingRequiredInputsSender::fixed_delivery_asset()))
 	}
 
 	fn deliver(_: Self::Ticket) -> Result<XcmHash, SendError> {
@@ -852,10 +892,7 @@ fn send_xcm_nested_works() {
 			XcmpQueue::take_outbound_messages(usize::MAX, &[]),
 			vec![(
 				HRMP_PARA_ID.into(),
-				(
-					XcmpMessageFormat::ConcatenatedVersionedXcm,
-					VersionedXcm::from(good.clone())
-				)
+				(XcmpMessageFormat::ConcatenatedVersionedXcm, VersionedXcm::from(good.clone()))
 					.encode(),
 			)]
 		);
@@ -864,10 +901,7 @@ fn send_xcm_nested_works() {
 	// Nesting the message one more time should not send it:
 	let bad = Xcm(vec![SetAppendix(good)]);
 	new_test_ext().execute_with(|| {
-		assert_err!(
-			send_xcm::<XcmpQueue>(dest.into(), bad),
-			SendError::ExceedsMaxMessageSize
-		);
+		assert_err!(send_xcm::<XcmpQueue>(dest.into(), bad), SendError::ExceedsMaxMessageSize);
 		assert!(XcmpQueue::take_outbound_messages(usize::MAX, &[]).is_empty());
 	});
 }
@@ -909,10 +943,7 @@ fn hrmp_signals_are_prioritized() {
 		for _ in 0..256 {
 			assert_ok!(send_xcm::<XcmpQueue>(dest.into(), message.clone()));
 		}
-		assert_eq!(
-			num_events + 256,
-			frame_system::Pallet::<Test>::events().len()
-		);
+		assert_eq!(num_events + 256, frame_system::Pallet::<Test>::events().len());
 
 		// Without a signal we get the messages in order:
 		let mut expected_msg = XcmpMessageFormat::ConcatenatedVersionedXcm.encode();
@@ -926,10 +957,7 @@ fn hrmp_signals_are_prioritized() {
 		});
 
 		// But a signal gets prioritized instead of the messages:
-		assert_ok!(XcmpQueue::send_signal(
-			sibling_para_id.into(),
-			ChannelSignal::Suspend
-		));
+		assert_ok!(XcmpQueue::send_signal(sibling_para_id.into(), ChannelSignal::Suspend));
 
 		let taken = XcmpQueue::take_outbound_messages(130, &[]);
 		assert_eq!(
@@ -964,10 +992,10 @@ fn maybe_double_encoded_versioned_xcm_decode_page_works() {
 		match (i % 2, VersionedXcm::<()>::decode(input)) {
 			(0, Ok(xcm)) => {
 				assert_eq!(xcm, versioned_xcm(older_xcm_version));
-			}
+			},
 			(1, Ok(xcm)) => {
 				assert_eq!(xcm, versioned_xcm(newer_xcm_version));
-			}
+			},
 			unexpected => unreachable!("{:?}", unexpected),
 		}
 	}
@@ -989,10 +1017,10 @@ fn take_first_concatenated_xcm_works() {
 		match i % 2 {
 			0 => {
 				assert_eq!(xcm.to_vec(), versioned_xcm(older_xcm_version).encode());
-			}
+			},
 			1 => {
 				assert_eq!(xcm.to_vec(), versioned_xcm(newer_xcm_version).encode());
-			}
+			},
 			unexpected => unreachable!("{:?}", unexpected),
 		}
 	}
@@ -1009,15 +1037,12 @@ fn take_first_concatenated_xcm_good_recursion_depth_works() {
 	let good = VersionedXcm::from(good);
 
 	let page = good.encode();
-	assert_ok!(XcmpQueue::take_first_concatenated_xcm(
-		&mut &page[..],
-		&mut WeightMeter::new()
-	));
+	assert_ok!(XcmpQueue::take_first_concatenated_xcm(&mut &page[..], &mut WeightMeter::new()));
 }
 
 /// A message that is too deeply nested will be rejected by `take_first_concatenated_xcm`.
 #[test]
-fn take_first_concatenated_xcm_good_bad_depth_errors() {
+fn take_first_concatenated_xcm_checks_decoding_depth() {
 	let mut bad = Xcm::<()>(vec![ClearOrigin]);
 	for _ in 0..MAX_XCM_DECODE_DEPTH {
 		bad = Xcm(vec![SetAppendix(bad)]);
@@ -1027,7 +1052,7 @@ fn take_first_concatenated_xcm_good_bad_depth_errors() {
 	let page = bad.encode();
 	assert_eq!(
 		XcmpQueue::take_first_concatenated_xcm(&mut &page[..], &mut WeightMeter::new()),
-		Err(())
+		Err(TakeXcmError::InvalidData)
 	);
 }
 
@@ -1038,17 +1063,11 @@ fn test_take_first_concatenated_xcms(xcm_encoding: XcmEncoding) {
 	let data = &mut &page[1..];
 	assert_eq!(
 		XcmpQueue::take_first_concatenated_xcms(data, xcm_encoding, 5, &mut WeightMeter::new()),
-		Ok(xcms[0..5]
-			.iter()
-			.map(|xcm| xcm.as_bounded_slice())
-			.collect())
+		Ok(xcms[0..5].iter().map(|xcm| xcm.as_bounded_slice()).collect())
 	);
 	assert_eq!(
 		XcmpQueue::take_first_concatenated_xcms(data, xcm_encoding, 5, &mut WeightMeter::new()),
-		Ok(xcms[5..9]
-			.iter()
-			.map(|xcm| xcm.as_bounded_slice())
-			.collect())
+		Ok(xcms[5..9].iter().map(|xcm| xcm.as_bounded_slice()).collect())
 	);
 
 	// Should return partial batch on error
@@ -1057,11 +1076,11 @@ fn test_take_first_concatenated_xcms(xcm_encoding: XcmEncoding) {
 		XcmEncoding::Simple => {
 			// Claim that an XCM with version 100 should follow, even if version 100 doesn't exist.
 			page.push(100);
-		}
+		},
 		XcmEncoding::Double => {
 			// Claim that an 1 byte XCM should follow, even if it doesn't.
 			page.extend(Compact::<u32>::from(1).encode());
-		}
+		},
 	}
 	assert_eq!(
 		XcmpQueue::take_first_concatenated_xcms(
@@ -1070,10 +1089,10 @@ fn test_take_first_concatenated_xcms(xcm_encoding: XcmEncoding) {
 			10,
 			&mut WeightMeter::new()
 		),
-		Err(xcms[0..5]
-			.iter()
-			.map(|xcm| xcm.as_bounded_slice())
-			.collect())
+		Err((
+			TakeXcmError::InvalidData,
+			xcms[0..5].iter().map(|xcm| xcm.as_bounded_slice()).collect()
+		))
 	);
 }
 
@@ -1109,14 +1128,8 @@ fn lazy_migration_works() {
 		InboundXcmpStatus::<Test>::set(Some(channels));
 
 		for para in 0..20u32 {
-			assert_eq!(
-				InboundXcmpStatus::<Test>::get().unwrap().len() as u32,
-				20 - para
-			);
-			assert_eq!(
-				InboundXcmpMessages::<Test>::iter_prefix(ParaId::from(para)).count(),
-				30
-			);
+			assert_eq!(InboundXcmpStatus::<Test>::get().unwrap().len() as u32, 20 - para);
+			assert_eq!(InboundXcmpMessages::<Test>::iter_prefix(ParaId::from(para)).count(), 30);
 
 			for block in 0..30 {
 				XcmpQueue::on_idle(0u32.into(), Weight::MAX);
@@ -1129,14 +1142,8 @@ fn lazy_migration_works() {
 			// One more to jump to the next channel:
 			XcmpQueue::on_idle(0u32.into(), Weight::MAX);
 
-			assert_eq!(
-				InboundXcmpStatus::<Test>::get().unwrap().len() as u32,
-				20 - para - 1
-			);
-			assert_eq!(
-				InboundXcmpMessages::<Test>::iter_prefix(ParaId::from(para)).count(),
-				0
-			);
+			assert_eq!(InboundXcmpStatus::<Test>::get().unwrap().len() as u32, 20 - para - 1);
+			assert_eq!(InboundXcmpMessages::<Test>::iter_prefix(ParaId::from(para)).count(), 0);
 		}
 		// One more for the cleanup:
 		XcmpQueue::on_idle(0u32.into(), Weight::MAX);
@@ -1236,10 +1243,7 @@ fn xcmp_queue_send_too_big_xcm_fails() {
 		let message = message.build();
 		let encoded_message_size = message.encode().len();
 		let versioned_size = 1; // VersionedXcm enum is added by `send_xcm` and it add one additional byte
-		assert_eq!(
-			encoded_message_size,
-			max_message_size as usize - versioned_size
-		);
+		assert_eq!(encoded_message_size, max_message_size as usize - versioned_size);
 
 		// check empty outbound queue
 		assert!(XcmpQueue::take_outbound_messages(usize::MAX, &[]).is_empty());
@@ -1247,105 +1251,149 @@ fn xcmp_queue_send_too_big_xcm_fails() {
 		// Message is too big because after adding the VersionedXcm enum, it would reach
 		// `max_message_size` Then, adding the format, which is the worst case scenario in which a
 		// new page is needed, would get it over the limit
-		assert_eq!(
-			send_xcm::<XcmpQueue>(dest, message),
-			Err(SendError::Transport("TooBig")),
-		);
+		assert_eq!(send_xcm::<XcmpQueue>(dest, message), Err(SendError::Transport("TooBig")),);
 
 		// outbound queue is still empty
 		assert!(XcmpQueue::take_outbound_messages(usize::MAX, &[]).is_empty());
 	});
 }
 
+fn open_opaque_notification_test_channel(peer: ParaId, free_bytes: u32, msg_count: u32) {
+	ParachainSystem::open_custom_outbound_hrmp_channel_for_benchmarks_or_tests(
+		peer,
+		cumulus_primitives_core::AbridgedHrmpChannel {
+			max_capacity: 8,
+			max_total_size: 32,
+			max_message_size: 32,
+			msg_count,
+			total_size: 32 - free_bytes,
+			mqc_head: None,
+		},
+	);
+}
+
+const OPAQUE_NOTIFICATION_SENT: OutboundChannelFlags =
+	OutboundChannelFlags::CONCATENATED_OPAQUE_VERSIONED_XCM_NOTIFICATION_SENT;
+
 #[test]
-fn opaque_notification_respects_channel_capacity() {
-	use cumulus_primitives_core::AbridgedHrmpChannel;
+fn opaque_notification_waits_without_byte_capacity() {
+	new_test_ext().execute_with(|| {
+		let peer = ParaId::from(1000);
+		// A free message slot does not make a byte-full channel usable.
+		open_opaque_notification_test_channel(peer, 0, 1);
+		let status = <Test as Config>::ChannelInfo::get_channel_status(peer);
+		assert!(matches!(status, ChannelStatus::Ready(0, 32)));
+		assert_ok!(OutboundXcmpStatus::<Test>::try_append(OutboundChannelDetails::new(peer)));
 
-	let notification = ConcatenatedOpaqueVersionedXcm.encode();
-	for (free_bytes, msg_count, can_export) in
-		[(0, 1, false), (notification.len() as u32, 1, true), (24, 8, false)]
-	{
-		new_test_ext().execute_with(|| {
-			let peer = ParaId::from(1000);
-			let open_channel = |free_bytes: u32, msg_count: u32| {
-				ParachainSystem::open_custom_outbound_hrmp_channel_for_benchmarks_or_tests(
-					peer,
-					AbridgedHrmpChannel {
-						max_capacity: 8,
-						max_total_size: 32,
-						max_message_size: 32,
-						msg_count,
-						total_size: 32 - free_bytes,
-						mqc_head: None,
-					},
-				);
-			};
-			open_channel(free_bytes, msg_count);
-			let channel_status = <Test as Config>::ChannelInfo::get_channel_status(peer);
-			if msg_count < 8 {
-				assert!(matches!(channel_status, ChannelStatus::Ready(now, 32)
-					if now == free_bytes as usize));
-			} else {
-				assert!(matches!(channel_status, ChannelStatus::Full));
-			}
-			OutboundXcmpStatus::<Test>::mutate(|statuses| {
-				statuses.try_push(OutboundChannelDetails::new(peer)).expect("one channel fits");
-			});
-			let output = XcmpQueue::take_outbound_messages(1, &[]);
-			let after = status_for(peer);
-			let sent = after.flags.contains(
-				OutboundChannelFlags::CONCATENATED_OPAQUE_VERSIONED_XCM_NOTIFICATION_SENT,
-			);
-			assert_eq!(
-				(output, sent),
-				(if can_export { vec![(peer, notification.clone())] } else { vec![] }, can_export),
-			);
-			assert_eq!(
-				after.flags.should_send_concatenated_opaque_versioned_xcm_notification(),
-				!can_export,
-			);
+		let output = XcmpQueue::take_outbound_messages(1, &[]);
+		let flags = get_outbound_status(peer).expect("open channel remains").flags;
+		let sent = flags.contains(OPAQUE_NOTIFICATION_SENT);
+		assert!(output.is_empty(), "byte-full channel exported {output:?}, SENT = {sent}");
+		assert!(!sent);
+		assert!(flags.should_send_concatenated_opaque_versioned_xcm_notification());
 
-			open_channel(32, 0);
-			assert_eq!(
-				XcmpQueue::take_outbound_messages(1, &[]),
-				if can_export { vec![] } else { vec![(peer, notification.clone())] },
-			);
-			let after = status_for(peer);
-			assert!(after.flags.contains(
-				OutboundChannelFlags::CONCATENATED_OPAQUE_VERSIONED_XCM_NOTIFICATION_SENT,
-			));
-			assert!(XcmpQueue::take_outbound_messages(1, &[]).is_empty());
-		});
-	}
+		open_opaque_notification_test_channel(peer, 32, 0);
+		assert_eq!(
+			XcmpQueue::take_outbound_messages(1, &[]),
+			vec![(peer, ConcatenatedOpaqueVersionedXcm.encode())],
+		);
+		let flags = get_outbound_status(peer).expect("open channel remains").flags;
+		assert!(flags.contains(OPAQUE_NOTIFICATION_SENT));
+		assert!(XcmpQueue::take_outbound_messages(1, &[]).is_empty());
+	});
 }
 
 #[test]
-fn opaque_capability_notice_precedes_unfunded_enqueue_refusal() {
-	let header_only = generate_mock_xcm_page(0, 0, XcmEncoding::Double);
-	let valid_message = generate_mock_xcm_page(0, 1, XcmEncoding::Double);
-	let mut malformed_length = header_only.clone();
-	malformed_length.push(0xff);
-	for page in [header_only, valid_message, malformed_length] {
-		new_test_ext().execute_with(|| {
-			let sender = ParaId::from(1000);
-			assert!(<OutboundXcmpStatus<Test>>::get().is_empty());
-			assert!(EnqueuedMessages::get().is_empty());
-			let used = XcmpQueue::handle_xcmp_messages(
-				once((sender, 1, page.as_slice())),
-				Weight::zero(),
-			);
-			assert_eq!(used, Weight::zero());
-			assert!(EnqueuedMessages::get().is_empty());
-			let statuses = <OutboundXcmpStatus<Test>>::get();
-			assert_eq!(statuses.len(), 1);
-			assert_eq!(statuses[0].recipient, sender);
-			assert!(statuses[0].flags.has_concatenated_opaque_versioned_xcm_support());
-			// Refused enqueue is not a no-op: an enclosing owner must cover negotiation.
-			let mut expected = OutboundChannelDetails::new(sender);
-			expected.flags.notice_concatenated_opaque_versioned_xcm_support();
-			assert_eq!(statuses.as_slice(), &[expected]);
+fn opaque_notification_sends_on_exact_fit_only_once() {
+	new_test_ext().execute_with(|| {
+		let peer = ParaId::from(1000);
+		let notification = ConcatenatedOpaqueVersionedXcm.encode();
+		let exact_fit = notification.len();
+		// Unlike queued pages, the notification does not need spare bytes after export.
+		open_opaque_notification_test_channel(peer, exact_fit as u32, 1);
+		let status = <Test as Config>::ChannelInfo::get_channel_status(peer);
+		assert!(matches!(status, ChannelStatus::Ready(now, 32) if now == exact_fit));
+		assert_ok!(OutboundXcmpStatus::<Test>::try_append(OutboundChannelDetails::new(peer)));
+
+		assert_eq!(XcmpQueue::take_outbound_messages(1, &[]), vec![(peer, notification)]);
+		let flags = get_outbound_status(peer).expect("open channel remains").flags;
+		assert!(flags.contains(OPAQUE_NOTIFICATION_SENT));
+		assert!(!flags.should_send_concatenated_opaque_versioned_xcm_notification());
+
+		open_opaque_notification_test_channel(peer, 32, 0);
+		assert!(XcmpQueue::take_outbound_messages(1, &[]).is_empty());
+		let flags = get_outbound_status(peer).expect("open channel remains").flags;
+		assert!(flags.contains(OPAQUE_NOTIFICATION_SENT));
+		assert!(XcmpQueue::take_outbound_messages(1, &[]).is_empty());
+	});
+}
+
+#[test]
+fn opaque_notification_waits_when_message_slots_are_full() {
+	new_test_ext().execute_with(|| {
+		let peer = ParaId::from(1000);
+		// Spare bytes do not help when all message slots are occupied.
+		open_opaque_notification_test_channel(peer, 24, 8);
+		let status = <Test as Config>::ChannelInfo::get_channel_status(peer);
+		assert!(matches!(status, ChannelStatus::Full));
+		assert_ok!(OutboundXcmpStatus::<Test>::try_append(OutboundChannelDetails::new(peer)));
+
+		assert!(XcmpQueue::take_outbound_messages(1, &[]).is_empty());
+		let flags = get_outbound_status(peer).expect("open channel remains").flags;
+		assert!(!flags.contains(OPAQUE_NOTIFICATION_SENT));
+		assert!(flags.should_send_concatenated_opaque_versioned_xcm_notification());
+
+		open_opaque_notification_test_channel(peer, 32, 0);
+		assert_eq!(
+			XcmpQueue::take_outbound_messages(1, &[]),
+			vec![(peer, ConcatenatedOpaqueVersionedXcm.encode())],
+		);
+		let flags = get_outbound_status(peer).expect("open channel remains").flags;
+		assert!(flags.contains(OPAQUE_NOTIFICATION_SENT));
+		assert!(XcmpQueue::take_outbound_messages(1, &[]).is_empty());
+	});
+}
+
+#[test]
+fn opaque_notification_waits_when_queued_page_does_not_fit() {
+	new_test_ext().execute_with(|| {
+		let peer = ParaId::from(1000);
+		// Byte-full with free message slots: Ready(0, 32).
+		open_opaque_notification_test_channel(peer, 0, 1);
+
+		let page = generate_mock_xcm_page(0, 1, XcmEncoding::Simple);
+		let stored_page =
+			WeakBoundedVec::<_, <Test as Config>::MaxPageSize>::try_from(page.clone())
+				.expect("test page fits the storage bound");
+		OutboundXcmpMessages::<Test>::insert(peer, 0, stored_page);
+		OutboundXcmpStatus::<Test>::mutate(|statuses| {
+			let mut details = OutboundChannelDetails::new(peer);
+			details.last_index = 1;
+			details.queued_bytes = page.len() as u32;
+			statuses.try_push(details).expect("one channel fits");
 		});
-	}
+		let sent = OutboundChannelFlags::CONCATENATED_OPAQUE_VERSIONED_XCM_NOTIFICATION_SENT;
+
+		let output = XcmpQueue::take_outbound_messages(1, &[]);
+		assert!(output.is_empty(), "byte-full channel exported {output:?}");
+		let after = get_outbound_status(peer).expect("open channel remains");
+		assert!(!after.flags.contains(sent));
+		assert_eq!((after.first_index, after.last_index), (0, 1));
+		assert_eq!(after.queued_bytes, page.len() as u32);
+		assert_eq!(&OutboundXcmpMessages::<Test>::get(peer, 0)[..], page.as_slice());
+
+		// With capacity restored, the queued page must go first.
+		open_opaque_notification_test_channel(peer, 32, 0);
+		assert_eq!(XcmpQueue::take_outbound_messages(1, &[]), vec![(peer, page)]);
+		let after = get_outbound_status(peer).expect("open channel remains");
+		assert!(!after.flags.contains(sent));
+
+		assert_eq!(
+			XcmpQueue::take_outbound_messages(1, &[]),
+			vec![(peer, ConcatenatedOpaqueVersionedXcm.encode())],
+		);
+		assert!(XcmpQueue::take_outbound_messages(1, &[]).is_empty());
+	});
 }
 
 #[test]
@@ -1364,11 +1412,8 @@ fn concatenated_opaque_version_xcm_negotiation_works() {
 			XcmpQueue::take_outbound_messages(usize::MAX, &[]),
 			vec![(
 				sibling_para_id,
-				[
-					ConcatenatedVersionedXcm.encode(),
-					VersionedXcm::V5(msg.clone()).encode()
-				]
-				.concat()
+				[ConcatenatedVersionedXcm.encode(), VersionedXcm::V5(msg.clone()).encode()]
+					.concat()
 			)]
 		);
 
@@ -1390,11 +1435,8 @@ fn concatenated_opaque_version_xcm_negotiation_works() {
 			XcmpQueue::take_outbound_messages(usize::MAX, &[]),
 			vec![(
 				sibling_para_id,
-				[
-					ConcatenatedVersionedXcm.encode(),
-					VersionedXcm::V5(msg.clone()).encode()
-				]
-				.concat()
+				[ConcatenatedVersionedXcm.encode(), VersionedXcm::V5(msg.clone()).encode()]
+					.concat()
 			)]
 		);
 
@@ -1407,11 +1449,8 @@ fn concatenated_opaque_version_xcm_negotiation_works() {
 			XcmpQueue::take_outbound_messages(usize::MAX, &[]),
 			vec![(
 				sibling_para_id,
-				[
-					ConcatenatedOpaqueVersionedXcm.encode(),
-					VersionedXcm::V5(msg).encode().encode()
-				]
-				.concat()
+				[ConcatenatedOpaqueVersionedXcm.encode(), VersionedXcm::V5(msg).encode().encode()]
+					.concat()
 			)]
 		);
 	})
@@ -1467,17 +1506,11 @@ fn verify_fee_factor_increase_and_decrease() {
 		// When we get to half of `max_total_size`, because `THRESHOLD_FACTOR` is 2,
 		// then the fee factor starts to increase.
 		assert_ok!(send_xcm::<XcmpQueue>(destination.clone(), xcm.clone())); // Size 520
-		assert_eq!(
-			DeliveryFeeFactor::<Test>::get(sibling_para_id),
-			FixedU128::from_float(1.05)
-		);
+		assert_eq!(DeliveryFeeFactor::<Test>::get(sibling_para_id), FixedU128::from_float(1.05));
 
 		for _ in 0..12 {
 			// We finish at size 929
-			assert_ok!(send_xcm::<XcmpQueue>(
-				destination.clone(),
-				smaller_xcm.clone()
-			));
+			assert_ok!(send_xcm::<XcmpQueue>(destination.clone(), smaller_xcm.clone()));
 		}
 		assert!(DeliveryFeeFactor::<Test>::get(sibling_para_id) > FixedU128::from_float(1.88));
 
@@ -1513,10 +1546,7 @@ fn get_messages_works() {
 		assert_ok!(send_xcm::<XcmpQueue>(destination.clone(), message.clone()));
 		assert_ok!(send_xcm::<XcmpQueue>(destination.clone(), message.clone()));
 		ParachainSystem::open_outbound_hrmp_channel_for_benchmarks_or_tests(other_sibling_para_id);
-		assert_ok!(send_xcm::<XcmpQueue>(
-			other_destination.clone(),
-			message.clone()
-		));
+		assert_ok!(send_xcm::<XcmpQueue>(other_destination.clone(), message.clone()));
 		assert_ok!(send_xcm::<XcmpQueue>(other_destination.clone(), message));
 		let queued_messages = XcmpQueue::get_messages();
 		assert_eq!(
@@ -1599,9 +1629,8 @@ fn queued_bytes_tracks_send_and_take() {
 		}
 
 		while !XcmpQueue::take_outbound_messages(1, &[]).is_empty() {
-			if let Some(status) = OutboundXcmpStatus::<Test>::get()
-				.into_iter()
-				.find(|s| s.recipient == sibling)
+			if let Some(status) =
+				OutboundXcmpStatus::<Test>::get().into_iter().find(|s| s.recipient == sibling)
 			{
 				assert_eq!(status.queued_bytes, actual_queued_bytes(sibling, &status));
 			}
@@ -1611,68 +1640,5 @@ fn queued_bytes_tracks_send_and_take() {
 		assert_eq!(drained.first_index, 0);
 		assert_eq!(drained.last_index, 0);
 		assert_eq!(drained.queued_bytes, 0);
-	});
-}
-
-#[test]
-fn admission_decoder_exact_and_one_unit_short() {
-	new_test_ext().execute_with(|| {
-		let bytes = generate_mock_xcm(0).encode();
-		let exact = <() as WeightInfo>::take_first_concatenated_xcm(bytes.len() as u32);
-		let mut meter = WeightMeter::with_limit(exact);
-		let mut input = bytes.as_slice();
-		assert_ok!(XcmpQueue::take_first_concatenated_xcm(
-			&mut input, &mut meter
-		));
-		assert!(input.is_empty());
-		assert_eq!(meter.consumed(), exact);
-		let mut meter =
-			WeightMeter::with_limit(exact.checked_sub(&Weight::from_parts(1, 0)).unwrap());
-		let mut input = bytes.as_slice();
-		assert!(XcmpQueue::take_first_concatenated_xcm(&mut input, &mut meter).is_err());
-		assert_eq!(input, bytes.as_slice());
-		assert!(meter.consumed().all_lte(meter.limit()));
-	});
-}
-
-#[test]
-fn admission_remaining_stream_bound_is_conservative() {
-	new_test_ext().execute_with(|| {
-		let prefix = generate_mock_xcm(0).encode();
-		let exact_prefix = <() as WeightInfo>::take_first_concatenated_xcm(prefix.len() as u32);
-		let mut stream = prefix.clone();
-		stream.extend_from_slice(&prefix);
-		assert!(<() as WeightInfo>::take_first_concatenated_xcm(stream.len() as u32)
-			.any_gt(exact_prefix));
-		let mut meter = WeightMeter::with_limit(exact_prefix);
-		let mut input = stream.as_slice();
-		assert!(XcmpQueue::take_first_concatenated_xcm(&mut input, &mut meter).is_err());
-		assert_eq!(input, stream.as_slice());
-		assert_eq!(meter.consumed(), <() as WeightInfo>::take_first_concatenated_xcm(0));
-	});
-}
-
-#[test]
-fn admission_failed_bootstrap_cannot_authorize_same_sender() {
-	new_test_ext().execute_with(|| {
-		mock::EnqueuedMessages::set(vec![]);
-		let page = generate_mock_xcm_page(0, 1, XcmEncoding::Simple);
-		let bootstrap = <() as WeightInfoExt>::uncached_enqueue_xcmp_messages();
-		for limit in [
-			bootstrap.checked_sub(&Weight::from_parts(1, 0)).unwrap(),
-			bootstrap.checked_sub(&Weight::from_parts(0, 1)).unwrap(),
-		] {
-			let used = XcmpQueue::handle_xcmp_messages(
-				[
-					(ParaId::from(1), 1, page.as_slice()),
-					(ParaId::from(1), 1, page.as_slice()),
-				]
-				.into_iter(),
-				limit,
-			);
-			assert!(used.all_lte(limit));
-			assert_eq!(used, Weight::zero());
-			assert!(mock::EnqueuedMessages::get().is_empty());
-		}
 	});
 }

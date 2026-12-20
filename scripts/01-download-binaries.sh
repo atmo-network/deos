@@ -4,15 +4,25 @@ set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/_common.sh"
 
 # Pin the published executable bundle independently of source/worker qualification.
-POLKADOT_SDK_RELEASE="polkadot-stable2609-2"
+POLKADOT_SDK_RELEASE="polkadot-stable2611"
+LEGACY_2609=0
 REPOSITORY="paritytech/polkadot-sdk"
-BASE_URL="https://github.com/$REPOSITORY/releases/download/$POLKADOT_SDK_RELEASE"
 BINARY_NAMES=(
     polkadot
     polkadot-omni-node
     polkadot-prepare-worker
     polkadot-execute-worker
     frame-omni-bencher
+)
+# Published Omni is not a corrected-node selection on either supported platform.
+OMNI_LINUX_SHA256=3dccb6d15953d932f130410912befaa149ae0ac82410ff6a7aa65ba4061c18f4
+OMNI_MACOS_SHA256=5ad9ab1fe8263495b81ccb9290a1a3160d9887f64dd53dbc526865e50e8d0937
+PRIOR_OMNI_SHA256=(
+    # stable2609-2, Linux and macOS
+    2066854bdaf9a2cdfb4a331f9684953e4a8000a1aa96bb684e112f50fbc91c4e
+    abb5b18beb1fdf148c117dcf7564336a3d80b3e83b19b9e6fe16060854ee4d41
+    a30cc63c7794eec8c22d92bbb103c6757b8dcab6c6f550eb480bec0edd5716cb
+    2cd1ddb414bc6bba46be19052ff8f4b95172761ff8b465d8c5a506e9c9b4f0ce
 )
 ASSET_SUFFIX=""
 CHECKSUMS=()
@@ -36,6 +46,9 @@ Options:
   --check-reference-bundle PATH       Verify all bundle inputs without executing them
   --import-reference-bundle PATH --bundle-output NEW_PATH
                     Verify/stage a fresh owned operational root, no downloads/exec
+  --legacy-2609-2   Select historical stock polkadot-stable2609-2 pins;
+                    requires a separate explicit DEOS_BINARY_DIR outside ./bin
+                    (an existing directory or a new leaf with an existing parent)
   --check           Verify the existing selection without downloading
   --only NAME       Select one pinned binary; repeat for a subset (default: all)
   --self-test       Test selection/publication/checksum contracts offline;
@@ -70,10 +83,11 @@ Inputs:
   bundle is absent or checksum-mismatched, plus a supported host platform.
 
 Authority:
-  GitHub release: paritytech/polkadot-sdk polkadot-stable2609-2
-  Workspace source: polkadot-stable2609-2; local corrections remain separate
-  Compatibility: DEOS workspace Polkadot SDK 2609 package line; worker/node
-  qualification is separate from download/checksum verification
+  GitHub release: paritytech/polkadot-sdk polkadot-stable2611
+  DEOS runtime package line: Polkadot SDK 2611; local corrections remain separate
+  Worker/node qualification is separate from download/checksum verification.
+  Legacy reference acceptance stays bound to its original SDK and cannot be
+  selected against the stock 2611 bundle.
   Supported hosts: Linux x86_64 and macOS arm64 (checksum-pinned release assets)
 
 Outputs:
@@ -95,8 +109,10 @@ Side effects:
   oversized cache files fail closed and remain for diagnosis; remove only the
   reported cache file to restart that asset, since resumption cannot repair an
   already-corrupt prefix.
-  Partial selection never writes a full-bundle marker or qualifies unselected
-  files. --check without --only still requires the complete marked bundle.
+  Partial writes refuse incompatible unselected binaries. If a full marker is
+  present, partial operations require the entire marked bundle to agree with it.
+  Partial selection never writes a full marker; full --check requires one.
+  A different release marker requires a separate directory or operator cleanup.
   Names: polkadot, polkadot-omni-node, polkadot-prepare-worker,
   polkadot-execute-worker, frame-omni-bencher. Corrected-node environment
   selection requires a complete bundle; it is rejected in partial mode.
@@ -120,6 +136,9 @@ parse_args() {
             --bundle-output)
                 [[ $# -ge 2 && -n "$2" && -z "$BUNDLE_OUTPUT" ]] || { log_error 'Bundle output requires one path'; exit 2; }
                 BUNDLE_OUTPUT="$2"; shift 2; continue ;;
+            --legacy-2609-2)
+                LEGACY_2609=1
+                ;;
             --check)
                 CHECK_ONLY=1
                 ;;
@@ -180,30 +199,77 @@ complete_selection() {
     (( ${#SELECTED_INDICES[@]} == ${#BINARY_NAMES[@]} ))
 }
 
+physical_bundle_path() {
+    local path="${1%/}" parent leaf
+    if [[ -d "$path" || -d "$1" ]]; then
+        (CDPATH= cd -P -- "$1" && pwd -P)
+    else
+        [[ ! -e "$path" && ! -L "$path" ]] || return 1
+        leaf="${path##*/}"
+        [[ -n "$leaf" ]] || return 1
+        parent="$(CDPATH= cd -P -- "$(dirname -- "$path")" && pwd -P)" || return 1
+        printf '%s/%s\n' "${parent%/}" "$leaf"
+    fi
+}
+
+select_release() {
+    if (( LEGACY_2609 )); then
+        local default_dir
+        if [[ -z "${DEOS_BINARY_DIR:-}" ]] ||
+            ! default_dir="$(physical_bundle_path "$PROJECT_ROOT/bin")" ||
+            ! BIN_DIR="$(physical_bundle_path "$DEOS_BINARY_DIR")" ||
+            [[ "$BIN_DIR" == "$PROJECT_ROOT/bin" || "$BIN_DIR" == "$PROJECT_ROOT/bin/"* ||
+               "$BIN_DIR" == "$default_dir" || "$BIN_DIR" == "${default_dir%/}/"* ]]; then
+            log_error 'Legacy selection requires explicit DEOS_BINARY_DIR outside the default bin directory'
+            return 1
+        fi
+        POLKADOT_SDK_RELEASE=polkadot-stable2609-2
+    fi
+}
+
 resolve_platform() {
+    # GitHub release 459342320: binary digests cross-checked against .sha256 assets.
     case "$(uname -s):$(uname -m)" in
         Linux:x86_64)
             require_commands sha256sum
             CHECKSUM_COMMAND=(sha256sum)
             CHECKSUMS=(
-                7c21c5831eb0c093e3b91e23857cfaecf30ba15b4d14256c13f942a43542c21b
-                2066854bdaf9a2cdfb4a331f9684953e4a8000a1aa96bb684e112f50fbc91c4e
-                b33b8a288b386ff5d1bbd28eb6a3ee70e0ada968e93c369888ee0cf67303e771
-                16ecbd306afa6562d911a8d533e976e194c6d5e3f404321ea83ec4171f7fe5f6
-                2c78e5105272a6e23f1def5dd4003080358df15845530736a65a82415aea7c28
+                5a37c2fd8f5183a1ce450dd972622d1eefe0d2424c86e2cfc42a84f5c7751df8
+                "$OMNI_LINUX_SHA256"
+                66f7e93a9556e2c97c00fa8aedbbba3baa50a9027024d3059b693b03821170d4
+                c13404c56157f68a1c544dfe556e0e92affb597ab664237df41f590d57cd507c
+                0603e5c3910aa8a7e901705cfa111ba367f5ba0464ca3df1bac9cd51ae6b9fae
             )
+            if (( LEGACY_2609 )); then
+                CHECKSUMS=(
+                    7c21c5831eb0c093e3b91e23857cfaecf30ba15b4d14256c13f942a43542c21b
+                    "${PRIOR_OMNI_SHA256[0]}"
+                    b33b8a288b386ff5d1bbd28eb6a3ee70e0ada968e93c369888ee0cf67303e771
+                    16ecbd306afa6562d911a8d533e976e194c6d5e3f404321ea83ec4171f7fe5f6
+                    2c78e5105272a6e23f1def5dd4003080358df15845530736a65a82415aea7c28
+                )
+            fi
             ;;
         Darwin:arm64)
             require_commands shasum
             CHECKSUM_COMMAND=(shasum -a 256)
             ASSET_SUFFIX="-aarch64-apple-darwin"
             CHECKSUMS=(
-                2d556b07a703010ee139732763f6e367865c589928a1c91bb681a0b075c88fba
-                abb5b18beb1fdf148c117dcf7564336a3d80b3e83b19b9e6fe16060854ee4d41
-                29dd86a180e2eea20b4faff9626bf7153b8904caa9651a9658c63041b20c6167
-                76d21993ef47e942f25a1137dd6160f767634247de677d00691686e910ccb683
-                0b37b9835a9580c555489e787f8b4449d710118464d2433396181edb4a88a416
+                f48a2d94224bcfc35b6ba0b2c55af48eaf39fc682c5bc215a731bf1becdd9418
+                "$OMNI_MACOS_SHA256"
+                a7fbff54f980e7f0b6502820e6176809f8762dd50f9d78e0480528a606e75e94
+                4c2edd54dde92ae6bbf02499f44898702c8814939d54bded1ae7f5b7758b50fc
+                f77835a2d0536f896c1a729146ddc0db88889c7db28d79fc1613f217895991c7
             )
+            if (( LEGACY_2609 )); then
+                CHECKSUMS=(
+                    2d556b07a703010ee139732763f6e367865c589928a1c91bb681a0b075c88fba
+                    "${PRIOR_OMNI_SHA256[1]}"
+                    29dd86a180e2eea20b4faff9626bf7153b8904caa9651a9658c63041b20c6167
+                    76d21993ef47e942f25a1137dd6160f767634247de677d00691686e910ccb683
+                    0b37b9835a9580c555489e787f8b4449d710118464d2433396181edb4a88a416
+                )
+            fi
             ;;
         *)
             log_error "Unsupported host: $(uname -s) $(uname -m)"
@@ -214,7 +280,7 @@ resolve_platform() {
 
 check_prerequisites() {
     phase_banner "Step 1: Prerequisites"
-    require_commands curl mktemp chmod cp cut mkdir mv rm uname jq
+    require_commands curl mktemp chmod cmp cp cut mkdir mv rm uname jq
     resolve_platform
     if [[ -n "$OMNI_NODE_PATH" || -n "$OMNI_NODE_SHA256" ]]; then
         [[ -n "$OMNI_NODE_PATH" && "$OMNI_NODE_SHA256" =~ ^[a-f0-9]{64}$ && -x "$OMNI_NODE_PATH" ]] || {
@@ -223,6 +289,12 @@ check_prerequisites() {
         }
         checksum_matches "$OMNI_NODE_PATH" "$OMNI_NODE_SHA256" || { log_error "Supplied Omni checksum mismatch"; exit 1; }
         if [[ "$OMNI_NODE_SHA256" == "$(jq -er .subject.sha256 "$SCRIPT_DIR/inputs/canonical-linux-reference.json")" ]]; then
+            local reference_release
+            reference_release="$(jq -er .source.tag "$SCRIPT_DIR/inputs/canonical-linux-reference.json")" || return 1
+            if [[ "$reference_release" != "$POLKADOT_SDK_RELEASE" ]]; then
+                log_error "Accepted reference Omni is bound to $reference_release, not $POLKADOT_SDK_RELEASE"
+                exit 1
+            fi
             require_commands node
             verify_guarded_node_environment || return 1
             [[ -n "${DEOS_OMNI_NODE_BUILD_DIR:-}" ]] || { log_error 'Reference selection requires DEOS_OMNI_NODE_BUILD_DIR'; exit 1; }
@@ -238,10 +310,11 @@ check_prerequisites() {
 
 # Keep known prior-release Omni artifacts excluded when the current pin advances.
 is_unqualified_omni_checksum() {
-    case "$1" in
-        "${CHECKSUMS[1]}"|a30cc63c7794eec8c22d92bbb103c6757b8dcab6c6f550eb480bec0edd5716cb|2cd1ddb414bc6bba46be19052ff8f4b95172761ff8b465d8c5a506e9c9b4f0ce) return 0 ;;
-        *) return 1 ;;
-    esac
+    local checksum
+    for checksum in "${CHECKSUMS[1]}" "$OMNI_LINUX_SHA256" "$OMNI_MACOS_SHA256" "${PRIOR_OMNI_SHA256[@]}"; do
+        [[ "$1" != "$checksum" ]] || return 0
+    done
+    return 1
 }
 
 checksum_matches() {
@@ -254,7 +327,40 @@ cleanup_binary_staging() {
     [[ -z "$BINARY_STAGING_DIR" ]] || rm -rf -- "$BINARY_STAGING_DIR"
 }
 
+check_bundle_root() {
+    local operation="$1" marker="$BIN_DIR/.polkadot-sdk-release" index path
+    if [[ -e "$marker" || -L "$marker" ]]; then
+        if [[ ! -f "$marker" || -L "$marker" ]] ||
+            ! cmp -s "$marker" <(printf '%s\n' "$POLKADOT_SDK_RELEASE"); then
+            log_error "Pinned bundle marker is inconsistent with $POLKADOT_SDK_RELEASE; use a separate directory"
+            return 1
+        fi
+        if ! complete_selection; then
+            for index in "${!BINARY_NAMES[@]}"; do
+                path="$BIN_DIR/${BINARY_NAMES[$index]}"
+                if [[ ! -x "$path" ]] || ! checksum_matches "$path" "${CHECKSUMS[$index]}"; then
+                    log_error "Full bundle marker disagrees with $path; require a complete bundle"
+                    return 1
+                fi
+            done
+        fi
+    elif [[ "$operation" == verify ]] && complete_selection; then
+        log_error 'Pinned bundle release marker is missing'
+        return 1
+    elif [[ "$operation" == write ]] && ! complete_selection; then
+        for index in "${!BINARY_NAMES[@]}"; do
+            [[ " ${SELECTED_INDICES[*]} " != *" $index "* ]] || continue
+            path="$BIN_DIR/${BINARY_NAMES[$index]}"
+            if [[ -e "$path" || -L "$path" ]] && ! checksum_matches "$path" "${CHECKSUMS[$index]}"; then
+                log_error "Partial write would leave incompatible binary $path; use a clean directory or a complete selection"
+                return 1
+            fi
+        done
+    fi
+}
+
 download_bundle() {
+    check_bundle_root write || return 1
     phase_banner "Step 2: Download and verify bundle"
     local staging_dir
     staging_dir="$(mktemp -d "${TMPDIR:-/tmp}/deos-polkadot-binaries.XXXXXX")"
@@ -263,6 +369,7 @@ download_bundle() {
 
     local index name asset destination expected cached
     local cache_dir="$BIN_DIR/.downloads/$POLKADOT_SDK_RELEASE"
+    local base_url="https://github.com/$REPOSITORY/releases/download/$POLKADOT_SDK_RELEASE"
     mkdir -p "$cache_dir"
     for index in "${SELECTED_INDICES[@]}"; do
         name="${BINARY_NAMES[$index]}"
@@ -277,7 +384,7 @@ download_bundle() {
             if ! checksum_matches "$cached" "$expected"; then
                 log_info "Downloading/resuming $asset from $POLKADOT_SDK_RELEASE"
                 curl --fail --location --silent --show-error --retry 3 --retry-all-errors \
-                    --continue-at - --output "$cached" "$BASE_URL/$asset"
+                    --continue-at - --output "$cached" "$base_url/$asset"
             fi
             if ! checksum_matches "$cached" "$expected"; then
                 log_error "SHA-256 mismatch for cached $asset; retained untrusted bytes: $cached"
@@ -341,16 +448,7 @@ install_omni_selection() {
 
 verify_bundle() {
     phase_banner "Step 3: Verify executables"
-    if complete_selection; then
-        [[ -f "$BIN_DIR/.polkadot-sdk-release" ]] || {
-            log_error "Pinned bundle release marker is missing"
-            exit 1
-        }
-        [[ "$(<"$BIN_DIR/.polkadot-sdk-release")" == "$POLKADOT_SDK_RELEASE" ]] || {
-            log_error "Pinned bundle release marker does not match $POLKADOT_SDK_RELEASE"
-            exit 1
-        }
-    fi
+    check_bundle_root verify || return 1
     local index name
     for index in "${SELECTED_INDICES[@]}"; do
         name="${BINARY_NAMES[$index]}"
@@ -394,7 +492,7 @@ self_test() (
         CHECKSUMS+=("$(sha256sum "$fixture/source/$name" | cut -d ' ' -f 1)")
     done
     local checksum
-    for checksum in "${CHECKSUMS[1]}" a30cc63c7794eec8c22d92bbb103c6757b8dcab6c6f550eb480bec0edd5716cb 2cd1ddb414bc6bba46be19052ff8f4b95172761ff8b465d8c5a506e9c9b4f0ce; do
+    for checksum in "${CHECKSUMS[1]}" "$OMNI_LINUX_SHA256" "$OMNI_MACOS_SHA256" "${PRIOR_OMNI_SHA256[@]}"; do
         if ! is_unqualified_omni_checksum "$checksum"; then
             log_error "Published Omni checksum escaped corrected-node refusal"
             exit 1
@@ -436,6 +534,7 @@ self_test() (
         SELECTED_INDICES=()
         CHECK_ONLY=0
         SELF_TEST=0
+        LEGACY_2609=0
         parse_args "$@"
     }
     expect_refusal() {
@@ -451,6 +550,26 @@ self_test() (
     expect_refusal --only ""
     expect_refusal --only '../frame-omni-bencher'
     expect_refusal --self-test --check
+    expect_refusal --self-test --legacy-2609-2
+    expect_refusal --check-reference-bundle "$fixture" --legacy-2609-2
+    # Model the default directory inside the fixture, never touch the real bin.
+    (
+        PROJECT_ROOT="$fixture/project"
+        mkdir -p "$PROJECT_ROOT/bin"
+        ln -s "$PROJECT_ROOT/bin" "$fixture/default-alias"
+        select_args --legacy-2609-2 --check
+        for DEOS_BINARY_DIR in '' "$PROJECT_ROOT/bin" "$PROJECT_ROOT/bin/../bin" \
+            "$fixture/default-alias/" "$fixture/default-alias/new"; do
+            if select_release >/dev/null 2>&1; then
+                log_error "Legacy selector accepted an absent or aliased default directory: $DEOS_BINARY_DIR"
+                exit 1
+            fi
+        done
+        DEOS_BINARY_DIR="$fixture/legacy"
+        select_release
+        [[ "$POLKADOT_SDK_RELEASE" == polkadot-stable2609-2 && "$BIN_DIR" == "$fixture/legacy" && ! -e "$BIN_DIR" ]]
+    )
+    [[ "$POLKADOT_SDK_RELEASE" == polkadot-stable2611 ]]
     if (OMNI_NODE_PATH="fixture"; select_args --only frame-omni-bencher) >/dev/null 2>&1; then
         log_error "Partial selection accepted corrected-node environment"
         exit 1
@@ -466,6 +585,14 @@ self_test() (
         exit 1
     fi
     select_args --only frame-omni-bencher --only polkadot-prepare-worker
+    # An unmarked foreign binary outside the selection must block all writes.
+    printf 'foreign bundle\n' >"$BIN_DIR/polkadot"
+    if (download_bundle) >/dev/null 2>&1; then
+        log_error 'Partial write accepted an incompatible unselected binary'
+        exit 1
+    fi
+    [[ "$(<"$fixture/calls")" == frame-omni-bencher && "$(<"$BIN_DIR/polkadot")" == 'foreign bundle' ]]
+    rm -- "$BIN_DIR/polkadot"
     bad_asset="polkadot-prepare-worker"
     if (download_bundle) >/dev/null 2>&1; then
         log_error "Checksum corruption was accepted"
@@ -517,17 +644,33 @@ self_test() (
         checksum_matches "$BIN_DIR/${BINARY_NAMES[$index]}" "${CHECKSUMS[$index]}"
     done
     [[ "$(<"$BIN_DIR/.polkadot-sdk-release")" == "$POLKADOT_SDK_RELEASE" ]]
-    printf 'other-release\n' >"$BIN_DIR/.polkadot-sdk-release"
+    printf 'polkadot-stable2609-2\n' >"$BIN_DIR/.polkadot-sdk-release"
+    (
+        select_args --only polkadot
+        if check_bundle_root write >/dev/null 2>&1 || verify_bundle >/dev/null 2>&1; then
+            log_error 'Partial operation accepted a foreign full marker'
+            exit 1
+        fi
+    )
     if (verify_bundle) >/dev/null 2>&1; then
         log_error "A stale release marker qualified the current bundle"
         exit 1
     fi
     printf '%s\n' "$POLKADOT_SDK_RELEASE" >"$BIN_DIR/.polkadot-sdk-release"
     printf 'corrupt\n' >>"$BIN_DIR/frame-omni-bencher"
-    if (select_args --check --only frame-omni-bencher; verify_bundle) >/dev/null 2>&1; then
-        log_error "Partial verification accepted corrupted published bytes"
-        exit 1
-    fi
+    (
+        select_args --only polkadot
+        if check_bundle_root write >/dev/null 2>&1 || verify_bundle >/dev/null 2>&1; then
+            log_error 'Partial operation accepted a full marker over inconsistent unselected bytes'
+            exit 1
+        fi
+        rm -- "$BIN_DIR/.polkadot-sdk-release"
+        select_args --check --only frame-omni-bencher
+        if (verify_bundle) >/dev/null 2>&1; then
+            log_error 'Partial verification accepted corrupted published bytes in an unmarked directory'
+            exit 1
+        fi
+    )
     mkdir "$fixture/notices"
     local notice
     while IFS= read -r notice; do cp "$PROJECT_ROOT/notices/$notice" "$fixture/notices/$notice"; done < <(jq -er '.notices | unique_by(.file)[].file' "$SCRIPT_DIR/inputs/canonical-linux-reference.json")
@@ -559,6 +702,7 @@ main() {
         node "$SCRIPT_DIR/build-corrected-node.mjs" "$BUNDLE_ACTION" "$BUNDLE_INPUT" "$BUNDLE_OUTPUT"
         return
     fi
+    select_release || return 1
     phase_banner "DEOS executable bundle download"
     check_prerequisites
     if [[ "$CHECK_ONLY" == "0" ]]; then

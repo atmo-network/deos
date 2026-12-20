@@ -133,6 +133,12 @@ pub(crate) fn validate_context_inherent_geometry(
   else {
     return Ok(());
   };
+  #[cfg(test)]
+  let inbound_messages_data = {
+    let mut input = inbound_messages_data;
+    crate::configs::unsigned::single_head::prepare(&mut input);
+    input
+  };
   validate_inbound_messages_geometry(&inbound_messages_data)
 }
 
@@ -302,7 +308,20 @@ impl pallet_deos_actors::ActorEligibilityApi<Block, BlockNumber, Balance> for Ru
         }
 
         fn inherent_extrinsics(data: sp_inherents::InherentData) -> Vec<<Block as BlockT>::Extrinsic> {
-            with_actor_prepass_inherent_data(data).create_extrinsics()
+            let extrinsics = with_actor_prepass_inherent_data(data).create_extrinsics();
+            #[cfg(test)]
+            let extrinsics = {
+                let mut authored = extrinsics;
+                for xt in &mut authored {
+                    if let RuntimeCall::ParachainSystem(
+                        cumulus_pallet_parachain_system::Call::set_validation_data { inbound_messages_data, .. }
+                    ) = &mut xt.function {
+                        crate::configs::unsigned::single_head::prepare(inbound_messages_data);
+                    }
+                }
+                authored
+            };
+            extrinsics
         }
 
         fn check_inherents(

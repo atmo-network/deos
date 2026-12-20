@@ -827,6 +827,10 @@ Zone: Presentation widget; consumes repo-local wiki metadata and trusted wiki he
     text-underline-offset: 0.15em;
     word-break: break-word;
   }
+  :global(.wiki-markdown img) {
+    max-width: 100%;
+    height: auto;
+  }
   :global(.wiki-markdown code) {
     background: var(--mono-bg);
     border: 1px solid var(--mono-border);

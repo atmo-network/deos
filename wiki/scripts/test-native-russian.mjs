@@ -238,6 +238,19 @@ test("reports manifest display strings by escaped JSON Pointer", () => {
   );
 });
 
+const selloffExplanation = /После продажи \$\\Delta S\$(?:<!-- formula-png: formula-inline-[a-f0-9]{64}\.png [1-9]\d{0,3}x[1-9]\d{0,3} baseline=\d{1,2}(?:\.\d{1,6})? -->)? нативных токенов:/u;
+
+test("keeps the Russian selloff explanation exact with or without a formula PNG marker", () => {
+  const formula = "После продажи $\\Delta S$";
+  const prose = " нативных токенов:";
+  const marker = "<!-- formula-png: formula-inline-82fba3cf2a58921e88cfb0da1ff89cb346c613777f9513ef4ca2997f188708d7.png 38x33 baseline=21 -->";
+  assert.match(formula + prose, selloffExplanation);
+  assert.match(formula + marker + prose, selloffExplanation);
+  assert.doesNotMatch(formula + "<!-- другое примечание -->" + prose, selloffExplanation);
+  assert.doesNotMatch(formula + marker.replace("inline", "display") + prose, selloffExplanation);
+  assert.doesNotMatch(formula + marker + " токенов:", selloffExplanation);
+});
+
 test("guards reviewed Actors grammar and Russian formula explanations", () => {
   const actorsFiles = [
     "wiki/layers/deos/concepts/end-to-end-flows.ru.md",
@@ -295,7 +308,7 @@ test("guards reviewed Actors grammar and Russian formula explanations", () => {
     formulas.includes("k = R_{\\mathrm{native}} \\times R_{\\mathrm{foreign}}"),
     "the XYK invariant lost its typeset form",
   );
-  assert.match(formulas, /После продажи \$\\Delta S\$ нативных токенов:/u);
+  assert.match(formulas, selloffExplanation);
   assert.ok(
     formulas.includes("\\mathrm{completed\\_mint\\_rate}"),
     "the supply identity lost its typeset form",

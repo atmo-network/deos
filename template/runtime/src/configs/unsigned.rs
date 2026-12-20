@@ -17,12 +17,19 @@ use polkadot_sdk::{
   },
 };
 
+#[cfg(test)]
+pub(crate) mod single_head;
+
 /// Count-only admission; payload/proof bytes and caller overhead retain separate owners.
 pub(crate) fn validate_inbound_messages_geometry(
   inbound_messages_data: &cumulus_pallet_parachain_system::parachain_inherent::InboundMessagesData,
 ) -> Result<(), pallet_deos_actors::BlockResourceError> {
   use pallet_deos_actors::{ContextMessageGeometry, ContextMessageLimits};
 
+  #[cfg(test)]
+  if !single_head::admits(inbound_messages_data) {
+    return Err(pallet_deos_actors::BlockResourceError::ContextGeometryExceeded);
+  }
   let (downward_full, downward_hashed) = inbound_messages_data.downward_messages.messages();
   let (horizontal_full, horizontal_hashed) = inbound_messages_data.horizontal_messages.messages();
   let downward_full = u32::try_from(downward_full.len())
@@ -85,8 +92,13 @@ impl ValidateUnsigned for RuntimeUnsignedValidator {
           ..
         } = call
         {
-          validate_inbound_messages_geometry(inbound_messages_data)
-            .map_err(|_| InvalidTransaction::ExhaustsResources)?;
+          validate_inbound_messages_geometry(inbound_messages_data).map_err(|_| {
+            #[cfg(test)]
+            if single_head::SingleHead::get() {
+              return InvalidTransaction::BadMandatory;
+            }
+            InvalidTransaction::ExhaustsResources
+          })?;
         }
         ParachainSystem::is_inherent(call)
       }

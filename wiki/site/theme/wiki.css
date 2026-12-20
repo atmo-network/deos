@@ -38,6 +38,40 @@
   white-space: nowrap;
 }
 
+/* Keep fitting displays centered, but start oversized equations at the scroll origin. */
+.content .katex-display {
+  overflow-x: auto;
+}
+.content .katex-display > .katex {
+  width: max-content;
+  min-width: 100%;
+}
+
+/* One accessible expression, one decorative visual. Keep MathML in the accessibility tree. */
+.wiki-formula-png > .katex {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.wiki-formula-png > img {
+  max-width: 100%;
+  height: auto;
+}
+
+.wiki-formula-png-display {
+  display: block;
+  text-align: center;
+}
+
+html.navy .wiki-formula-png > img {
+  filter: invert(1);
+}
+
 /* Dark theme: one cool slate palette for page, sidebar, code, tables and search, replacing navy's
    mixed blue page and neutral-brown code. mdBook's own theme switching keeps applying it. */
 html.navy {

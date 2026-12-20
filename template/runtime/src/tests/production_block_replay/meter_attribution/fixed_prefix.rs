@@ -348,7 +348,12 @@ fn capture(
   extensions.register(ProofSizeExt::new(RecordingProofSizeProvider::new(
     recorder.clone(),
   )));
-  let mut ext = Ext::new(&mut overlay, &host, Some(&mut extensions));
+  let mut ext = Ext::new(
+    &mut overlay,
+    &host,
+    Some(&mut extensions),
+    crate::VERSION.state_version(),
+  );
   let run = || {
     set_and_run_with_externalities(&mut ext, || {
       if observe {
@@ -441,7 +446,12 @@ fn replay(authored: &AuthoredBlock, block: Block, proof: &StorageProof) -> bool 
   let mut extensions = Extensions::default();
   extensions.register(ProofSizeExt::new(RecordingProofSizeProvider::new(recorder)));
   let mut overlay = OverlayedChanges::default();
-  let mut ext = Ext::new(&mut overlay, &backend, Some(&mut extensions));
+  let mut ext = Ext::new(
+    &mut overlay,
+    &backend,
+    Some(&mut extensions),
+    crate::VERSION.state_version(),
+  );
   set_and_run_with_externalities(&mut ext, || {
     let (accepted, root) = execute(block, original_root);
     let expected = if accepted {
@@ -471,8 +481,26 @@ fn simple_and_signal_cold_refusals_preserve_complete_import_witness() {
   assert_cold_ingress_complete_import(Some(XcmpMessageFormat::ConcatenatedVersionedXcm), None);
   // Suspend, Resume and malformed tags partition the pre-decode admission branches.
   // The unchanged zero-ProofSize allowance refuses each before signal/status callbacks.
-  for tag in [0, 1, 255] {
+  for tag in [0, 1] {
     assert_cold_ingress_complete_import(Some(XcmpMessageFormat::Signals), Some(tag));
+  }
+  // `polkadot-stable2611` raises a FRAME defensive assertion for an undecodable signal tag
+  // (`cumulus-pallet-xcmp-queue-0.36.0/src/lib.rs::handle_signals_page`), which panics in debug
+  // before the packet is dropped. Capture exactly that assertion instead of the page model.
+  if cfg!(debug_assertions) {
+    let failure = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+      assert_cold_ingress_complete_import(Some(XcmpMessageFormat::Signals), Some(255));
+    }))
+    .expect_err("an undecodable signal tag raises the SDK defensive assertion in debug");
+    let message = failure
+      .downcast_ref::<String>()
+      .map(String::as_str)
+      .or_else(|| failure.downcast_ref::<&str>().copied())
+      .expect("defensive assertion must carry its expected string payload");
+    assert!(message.contains("Defensive failure has been triggered!"));
+    assert!(message.contains("Undecodable channel signal - dropping"));
+  } else {
+    assert_cold_ingress_complete_import(Some(XcmpMessageFormat::Signals), Some(255));
   }
 }
 
@@ -486,30 +514,19 @@ fn outer_format_refusals_preserve_complete_import_witness() {
       "Blob messages are unhandled - dropping",
     ),
   ] {
-    if cfg!(debug_assertions) {
-      // FRAME defensive! deliberately panics in debug, during authoring before import.
-      // This control cannot establish the optimized complete-import/drop semantics.
-      let failure = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        assert_cold_ingress_complete_import(format, None);
-      }))
-      .expect_err("debug outer-format refusal must trigger the SDK defensive assertion");
-      let message = failure
-        .downcast_ref::<String>()
-        .map(String::as_str)
-        .or_else(|| failure.downcast_ref::<&str>().copied())
-        .expect("defensive assertion must carry its expected string payload");
-      assert!(message.contains("Defensive failure has been triggered!"));
-      assert!(message.contains(defensive_message));
-      println!(
-        "OUTER_FORMAT_DEBUG_DEFENSIVE_V1 {}",
-        serde_json::json!({
-          "message": defensive_message, "expectedDebugAssertion": true,
-          "completeImportQualified": false, "physicalTimingsCollected": false,
-        })
-      );
-    } else {
-      assert_cold_ingress_complete_import(format, None);
-    }
+    // `polkadot-stable2611` logs and drops an unknown outer format and an encoded blob page
+    // (`cumulus-pallet-xcmp-queue-0.36.0/src/lib.rs`, the `XcmpMessageFormat` match arms) instead
+    // of raising a FRAME defensive assertion, so the refused page completes the same
+    // import/root/commit path in both profiles with no queue custody.
+    assert_cold_ingress_complete_import(format, None);
+    println!(
+      "OUTER_FORMAT_DEBUG_DEFENSIVE_V1 {}",
+      serde_json::json!({
+        "message": defensive_message, "expectedDebugAssertion": false,
+        "sdkBehavior": "logged_and_dropped", "completeImportQualified": false,
+        "physicalTimingsCollected": false,
+      })
+    );
   }
 }
 

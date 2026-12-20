@@ -33,12 +33,15 @@ and runs the canonical local dry-runs against the parachain RPC.
 Options:
   --prepare         Run scripts 01..04 before spawning the network
   --no-network      Do not start Zombienet; use the configured WS_URI/HTTP_URI as-is
+                    Does not cancel --prepare or the try-runtime Wasm build.
   --keep-network    Leave Zombienet running after completion
   --no-upgrade      Skip `try-runtime ... on-runtime-upgrade live`
   --no-execute      Skip `try-runtime ... execute-block live`
   -h, --help        Show this help message
 
 Environment:
+  For prepared stable2609-2 inputs, omit --prepare and leave PREPARE_NETWORK=0.
+  See scripts/README.md for the separate installation and spawn paths.
   PREPARE_NETWORK=0|1
   START_NETWORK=0|1
   DEOS_OMNI_NODE_PATH=<path> and DEOS_OMNI_NODE_SHA256=<sha> select a qualified Omni
@@ -91,6 +94,11 @@ parse_args() {
 }
 
 prepare_prerequisites() {
+    if [[ -e "$BIN_DIR/.deos-omni-node-acceptance.json" || -L "$BIN_DIR/.deos-omni-node-acceptance.json" ]] ||
+        [[ -f "$BIN_DIR/.polkadot-sdk-release" && "$(<"$BIN_DIR/.polkadot-sdk-release")" == polkadot-stable2609-2 ]]; then
+        log_error "Default preparation cannot use historical inputs in $BIN_DIR; omit --prepare, set PREPARE_NETWORK=0, or prepare in a separate root"
+        return 1
+    fi
     phase_banner "Step 1: Prepare local artifacts"
     export CHAIN_TYPE
     run_script_step "Download node binaries" "01-download-binaries.sh"
@@ -113,10 +121,11 @@ check_prerequisites() {
         require_commands jq
     fi
     if [[ "$START_NETWORK" == "1" ]]; then
-        require_commands polkadot polkadot-omni-node-deos zombienet chain-spec-builder
+        local spec_path="${CHAIN_SPEC_PATH:-${NETWORK_WORK_DIR:-$TEMPLATE_DIR}/chain_spec.json}"
+        require_commands polkadot polkadot-omni-node-deos zombienet
         verify_deos_omni_node "$(command -v polkadot-omni-node-deos)"
-        if [[ ! -f "$TEMPLATE_DIR/chain_spec.json" ]]; then
-            log_error "Missing chain spec: $TEMPLATE_DIR/chain_spec.json"
+        if [[ ! -f "$spec_path" ]]; then
+            log_error "Missing chain spec: $spec_path"
             echo "  Hint: run ./scripts/04-generate-chain-spec.sh or rerun with --prepare"
             exit 1
         fi

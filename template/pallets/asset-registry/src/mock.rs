@@ -66,8 +66,6 @@ impl polkadot_sdk::pallet_balances::Config for Test {
   type ExistentialDeposit = ConstU128<1>;
   type AccountStore = System;
   type WeightInfo = ();
-  type FreezeIdentifier = ();
-  type MaxFreezes = ();
   type RuntimeHoldReason = RuntimeHoldReason;
   type RuntimeFreezeReason = RuntimeFreezeReason;
   type DoneSlashHandler = ();

@@ -3,38 +3,218 @@ import { createHash } from 'node:crypto';
 import { lstatSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-const [root, version, commit, tree] = process.argv.slice(2);
-assert.equal(process.argv.length, 6, 'Usage: framework-contents.mjs ROOT VERSION COMMIT TREE');
-assert.match(version, /^\d+\.\d+\.\d+$/);
-for (const id of [commit, tree]) assert.match(id, /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/);
+const REQUIRED_INPUTS = [
+  { path: 'LICENSE' },
+  { path: 'README.md' },
+  { path: 'CHANGELOG.md' },
+  { path: 'docs/deos/framework-distribution.en.md' },
+  { path: '.node-version' },
+  { path: 'template/Cargo.toml' },
+  { path: 'template/Cargo.lock' },
+  { path: 'template/rust-toolchain.toml' },
+  { path: 'template/vendor/pallet-assets/LICENSE-APACHE' },
+  { path: 'template/vendor/str0m-openssl/LICENSE-MIT.txt' },
+  { path: 'template/vendor/str0m-openssl-0.7.0/LICENSE-MIT.txt' },
+  { path: 'notices/README.md' },
+  { path: 'notices/SHA256SUMS' },
+  { path: 'notices/mit-23f18e03dc49.txt' },
+  { path: 'notices/unicode-68f5b9f5ea36.txt' },
+  { path: 'notices/unicode-f367c1b8e1aa.txt' },
+  { path: 'scripts/_common.sh' },
+  { path: 'scripts/inputs/omni-2611-shared-vendor.patch' },
+  { path: 'scripts/inputs/builder23-candidate.mjs' },
+  { path: 'scripts/inputs/builder23-hickory.patch' },
+  { path: 'scripts/01-download-binaries.sh', mode: '100755' },
+  { path: 'scripts/02-install-tools.sh', mode: '100755' },
+  { path: 'scripts/03-build-runtime.sh', mode: '100755' },
+  { path: 'scripts/04-generate-chain-spec.sh', mode: '100755' },
+  { path: 'scripts/audit-asset-conversion-boundaries.sh', mode: '100755' },
+  { path: 'scripts/build-corrected-node.mjs' },
+  { path: 'scripts/build-corrected-node.sh', mode: '100755' },
+  { path: 'scripts/ci-local.sh', mode: '100755' },
+  { path: 'scripts/export-papi-metadata.sh', mode: '100755' },
+  { path: 'scripts/framework-contents.mjs' },
+  { path: 'scripts/framework-links.mjs' },
+  { path: 'scripts/materialize-builder23-candidate.sh', mode: '100755' },
+  { path: 'scripts/package-framework.sh', mode: '100755' },
+  { path: 'scripts/setup-environment.sh', mode: '100755' },
+  { path: 'scripts/validate-local.sh', mode: '100755' },
+  { path: 'simulators/tmctol/tests.js' },
+];
 
-const files = [];
-function walk(prefix) {
-  for (const name of readdirSync(join(root, prefix)).sort()) {
-    const path = prefix ? `${prefix}/${name}` : name;
-    const stat = lstatSync(join(root, path));
-    assert.ok(!['web-client', 'wiki', 'bin', '.agents', 'template/research', 'template/chain_spec.json',
-      'template/zombienet.toml'].includes(path), `Optional or generated path: ${path}`);
-    assert.ok(!['.git', 'node_modules', '.svelte-kit'].includes(name) &&
-      !(name === 'target' && (prefix === 'template' || readdirSync(join(root, prefix)).includes('Cargo.toml'))),
-    `Build or checkout state: ${path}`);
-    if (stat.isDirectory()) walk(path);
-    else {
-      assert.ok(stat.isFile(), `Not a regular release input: ${path}`);
-      const bytes = readFileSync(join(root, path));
-      files.push({ path, mode: (stat.mode & 0o111) ? '100755' : '100644', size: bytes.length,
-        sha256: createHash('sha256').update(bytes).digest('hex') });
+function verifyRequiredInputs(files) {
+  const byPath = new Map(files.map(file => [file.path, file]));
+  for (const { path, mode } of REQUIRED_INPUTS) {
+    const file = byPath.get(path);
+    assert.ok(file, `Missing release input: ${path}`);
+    assert.ok(file.mode === '100644' || file.mode === '100755',
+      `Invalid recorded mode for ${path}: ${file.mode}`);
+    if (mode) {
+      assert.ok(file.mode === mode,
+        `Release input ${path} must be recorded as ${mode}, found ${file.mode}`);
     }
   }
+  return byPath;
 }
-walk('');
-const paths = new Set(files.map(file => file.path));
-for (const path of ['LICENSE', 'README.md', 'CHANGELOG.md', 'docs/deos/framework-distribution.en.md',
-  '.node-version', 'template/Cargo.toml', 'template/Cargo.lock', 'template/rust-toolchain.toml',
-  'template/vendor/pallet-assets/LICENSE-APACHE',
-  'template/vendor/str0m-openssl/LICENSE-MIT.txt',
-  'notices/README.md', 'notices/SHA256SUMS', 'notices/mit-23f18e03dc49.txt', 'notices/unicode-68f5b9f5ea36.txt',
-  'notices/unicode-f367c1b8e1aa.txt',
-  'scripts/validate-local.sh', 'scripts/export-papi-metadata.sh',
-  'simulators/tmctol/tests.js']) assert.ok(paths.has(path), `Missing release input: ${path}`);
-console.log(JSON.stringify({ schema: 1, version, profile: 'framework-source', source: { commit, tree }, files }, null, 2));
+
+function verifySharedVendorComposition(patchText, paths) {
+  const sharedVendorDirs = new Set(['str0m-openssl-0.7.0']);
+  let inSdkManifest = false;
+  let sawSdkManifest = false;
+  for (const rawLine of patchText.split('\n')) {
+    const line = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine;
+    if (line.startsWith('diff --git ')) {
+      inSdkManifest = line === 'diff --git a/sdk/Cargo.toml b/sdk/Cargo.toml';
+      sawSdkManifest ||= inSdkManifest;
+      continue;
+    }
+    if (!inSdkManifest || !line.startsWith('+') || line.startsWith('+++')) continue;
+    assert.equal((line.match(/\bpath\s*=/g) || []).length, 1,
+      `Malformed shared-vendor manifest addition: ${line}`);
+    const match = /^\+\s*[A-Za-z0-9_-]+\s*=\s*\{[^{}]*\bpath\s*=\s*"([^"]*)"[^{}]*\}\s*$/.exec(line);
+    assert.ok(match, `Malformed shared-vendor manifest addition: ${line}`);
+    const dirMatch = /^\.\.\/vendor\/([A-Za-z0-9][A-Za-z0-9._-]*)$/.exec(match[1]);
+    assert.ok(dirMatch, `Malformed shared-vendor path: ${match[1]}`);
+    const dir = dirMatch[1];
+    assert.ok(!sharedVendorDirs.has(dir), `Duplicate shared-vendor path: ${dir}`);
+    sharedVendorDirs.add(dir);
+  }
+  assert.ok(sawSdkManifest, 'Missing sdk/Cargo.toml hunk in shared-vendor patch');
+  assert.equal(sharedVendorDirs.size, 7, `Expected seven distinct vendor paths, found ${sharedVendorDirs.size}`);
+  for (const dir of sharedVendorDirs) {
+    const path = `template/vendor/${dir}/Cargo.toml`;
+    assert.ok(paths.has(path), `Missing release input: ${path}`);
+  }
+  return sharedVendorDirs;
+}
+
+function selfTest() {
+  const validFiles = REQUIRED_INPUTS.map(({ path, mode }) => ({ path, mode: mode || '100644' }));
+  const required = verifyRequiredInputs(validFiles);
+  assert.ok(required.has('scripts/_common.sh'), 'Valid required inputs lack scripts/_common.sh');
+  assert.equal(required.get('scripts/_common.sh').mode, '100644', 'Sourced common input stays non-executable');
+  verifyRequiredInputs(validFiles.map(file => file.path === 'scripts/_common.sh'
+    ? { ...file, mode: '100755' } : file));
+  const expectRequiredFailure = (name, mutate, message) => {
+    const files = validFiles.map(file => ({ ...file }));
+    mutate(files);
+    let caught;
+    try {
+      verifyRequiredInputs(files);
+    } catch (error) {
+      caught = error;
+    }
+    assert.ok(caught, `${name}: expected failure`);
+    assert.equal(caught.name, 'AssertionError', `${name}: expected assertion failure`);
+    assert.equal(caught.message, message, name);
+  };
+  expectRequiredFailure('missing common input', files => {
+    files.splice(files.findIndex(file => file.path === 'scripts/_common.sh'), 1);
+  }, 'Missing release input: scripts/_common.sh');
+  const dispatchable = REQUIRED_INPUTS.filter(input => input.mode === '100755');
+  assert.ok(dispatchable.length > 0, 'Required inputs lack dispatchable wrappers');
+  for (const { path, mode } of dispatchable) {
+    expectRequiredFailure(`non-executable ${path}`, files => {
+      files.find(file => file.path === path).mode = '100644';
+    }, `Release input ${path} must be recorded as ${mode}, found 100644`);
+  }
+
+  const patch = readFileSync(new URL('./inputs/omni-2611-shared-vendor.patch', import.meta.url), 'utf8');
+  const dirs = ['str0m-openssl-0.7.0', 'webpki-roots', 'crypto-bigint', 'hickory-proto',
+    'lru-0.7.8', 'lru-0.12.3', 'memmap2-0.5.10'];
+  const manifestPaths = new Set(dirs.map(dir => `template/vendor/${dir}/Cargo.toml`));
+  const valid = verifySharedVendorComposition(patch, manifestPaths);
+  assert.deepEqual([...valid].sort(), [...dirs].sort(), 'Valid shared-vendor composition mismatch');
+
+  const expectFailure = (name, text, paths, message) => {
+    let caught;
+    try {
+      verifySharedVendorComposition(text, paths);
+    } catch (error) {
+      caught = error;
+    }
+    assert.ok(caught, `${name}: expected failure`);
+    assert.equal(caught.name, 'AssertionError', `${name}: expected assertion failure`);
+    assert.equal(caught.message, message, name);
+  };
+  const replaceOnce = (text, from, to) => {
+    assert.equal(text.split(from).length, 2, `Self-test patch anchor must be unique: ${from}`);
+    return text.replace(from, to);
+  };
+
+  const missingProvider = new Set(manifestPaths);
+  missingProvider.delete('template/vendor/str0m-openssl-0.7.0/Cargo.toml');
+  expectFailure('missing provider manifest', patch, missingProvider,
+    'Missing release input: template/vendor/str0m-openssl-0.7.0/Cargo.toml');
+
+  const missingOther = new Set(manifestPaths);
+  missingOther.delete('template/vendor/webpki-roots/Cargo.toml');
+  expectFailure('missing other manifest', patch, missingOther,
+    'Missing release input: template/vendor/webpki-roots/Cargo.toml');
+
+  const providerAlias = replaceOnce(patch,
+    '+webpki-roots = { path = "../vendor/webpki-roots" }\n',
+    '+webpki-roots = { path = "../vendor/webpki-roots" }\n' +
+    '+str0m-openssl = { path = "../vendor/str0m-openssl-0.7.0" }\n');
+  expectFailure('duplicate provider alias', providerAlias, manifestPaths,
+    'Duplicate shared-vendor path: str0m-openssl-0.7.0');
+
+  const duplicateAdded = replaceOnce(patch,
+    '+webpki-roots = { path = "../vendor/webpki-roots" }\n',
+    '+webpki-roots = { path = "../vendor/webpki-roots" }\n' +
+    '+webpki-roots-dup = { path = "../vendor/webpki-roots" }\n');
+  expectFailure('duplicate added path', duplicateAdded, manifestPaths,
+    'Duplicate shared-vendor path: webpki-roots');
+
+  const traversal = replaceOnce(patch,
+    '+webpki-roots = { path = "../vendor/webpki-roots" }\n',
+    '+webpki-roots = { path = "../vendor/../webpki-roots" }\n');
+  expectFailure('malformed traversal', traversal, manifestPaths,
+    'Malformed shared-vendor path: ../vendor/../webpki-roots');
+
+  const sdkHunk = patch.indexOf('diff --git a/sdk/Cargo.toml b/sdk/Cargo.toml');
+  assert.ok(sdkHunk > 0, 'Self-test shared-vendor patch lacks sdk/Cargo.toml hunk');
+  expectFailure('missing sdk/Cargo.toml hunk', patch.slice(0, sdkHunk), manifestPaths,
+    'Missing sdk/Cargo.toml hunk in shared-vendor patch');
+
+  console.log('framework contents: shared-vendor composition self-test passed');
+}
+
+function main() {
+  const [root, version, commit, tree] = process.argv.slice(2);
+  assert.equal(process.argv.length, 6, 'Usage: framework-contents.mjs ROOT VERSION COMMIT TREE');
+  assert.match(version, /^\d+\.\d+\.\d+$/);
+  for (const id of [commit, tree]) assert.match(id, /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/);
+
+  const files = [];
+  function walk(prefix) {
+    for (const name of readdirSync(join(root, prefix)).sort()) {
+      const path = prefix ? `${prefix}/${name}` : name;
+      const stat = lstatSync(join(root, path));
+      assert.ok(!['web-client', 'wiki', 'bin', '.agents', 'template/research', 'template/chain_spec.json',
+        'template/zombienet.toml'].includes(path), `Optional or generated path: ${path}`);
+      assert.ok(!['.git', 'node_modules', '.svelte-kit'].includes(name) &&
+        !(name === 'target' && (prefix === 'template' || readdirSync(join(root, prefix)).includes('Cargo.toml'))),
+      `Build or checkout state: ${path}`);
+      if (stat.isDirectory()) walk(path);
+      else {
+        assert.ok(stat.isFile(), `Not a regular release input: ${path}`);
+        const bytes = readFileSync(join(root, path));
+        files.push({ path, mode: (stat.mode & 0o111) ? '100755' : '100644', size: bytes.length,
+          sha256: createHash('sha256').update(bytes).digest('hex') });
+      }
+    }
+  }
+  walk('');
+  const paths = verifyRequiredInputs(files);
+  verifySharedVendorComposition(
+    readFileSync(join(root, 'scripts/inputs/omni-2611-shared-vendor.patch'), 'utf8'), paths);
+  console.log(JSON.stringify({ schema: 1, version, profile: 'framework-source', source: { commit, tree }, files }, null, 2));
+}
+
+if (process.argv[2] === '--self-test') {
+  assert.equal(process.argv.length, 3, 'Usage: framework-contents.mjs --self-test');
+  selfTest();
+} else {
+  main();
+}

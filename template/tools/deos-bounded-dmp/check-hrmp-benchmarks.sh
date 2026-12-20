@@ -2,9 +2,12 @@
 set -euo pipefail
 
 usage() {
-  printf '%s\n' 'Usage: check-hrmp-benchmarks.sh [--whitelist|--discovery-occupancy|--discovery-limit|--deposit|--deposit-limit|--deposit-width|--deposit-timing-canary] BENCHMARK_WASM EXPECTED_SHA256' \
+  printf '%s\n' 'Usage: check-hrmp-benchmarks.sh --legacy-2609-2 [--whitelist|--discovery-occupancy|--discovery-limit|--deposit|--deposit-limit|--deposit-width|--deposit-timing-canary] BENCHMARK_WASM EXPECTED_SHA256' \
+    '       check-hrmp-benchmarks.sh --diagnostic-2611 [same optional mode] BENCHER BENCHMARK_WASM' \
+    '2611 requires the pinned Linux x86_64 frame-omni-bencher and aligned non-fast benchmark guest.' \
+    'Legacy mode requires an explicit DEOS_BINARY_DIR containing the pinned 2609-2 stock executable(s).' \
     'Verify the four extra HRMP cases in the separately built non-fast diagnostic relay Wasm.' \
-    'Use the digest of the non-fast output from check-wasm-build.sh --hrmp-benchmarks.' \
+    'Legacy only: use the digest of the non-fast output from check-wasm-build.sh --hrmp-benchmarks.' \
     'Requires the verified frame-omni-bencher and Node. Builds temporary synthetic genesis from local_testnet.' \
     'Use --whitelist to compare discovery/version pre-reads in the same guest and genesis at each endpoint.' \
     'Use --discovery-occupancy for the original controls plus matched absent, update and append discovery states.' \
@@ -16,18 +19,28 @@ usage() {
     'Runs verification plus separate DB and timing passes. No production weights, node or network.'
 }
 case ${1:-} in -h|--help) usage; exit 0;; esac
+sdk=${1:-}
+[[ $sdk == --legacy-2609-2 || $sdk == --diagnostic-2611 ]] || { usage >&2; exit 2; }
+shift
 mode=endpoints
 case ${1:-} in --whitelist|--discovery-occupancy|--discovery-limit|--deposit|--deposit-limit|--deposit-width|--deposit-timing-canary) mode=${1#--}; shift;; esac
-[[ $# == 2 && -f $1 && $2 =~ ^[0-9a-f]{64}$ ]] || { usage >&2; exit 2; }
+[[ $# == 2 && -f $1 ]] || { usage >&2; exit 2; }
 profile=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 repo=$(cd "$profile/../../.." && pwd)
 source "$profile/_profile.sh"
-[[ $2 != "$profile_wasm_sha" ]] || { echo 'Expected a benchmark build, not the ordinary pinned relay.' >&2; exit 1; }
 work=$(mktemp -d); trap 'rm -rf -- "$work"' EXIT
-cp -- "$1" "$work/guest.wasm"
-printf '%s  %s\n' "$2" "$work/guest.wasm" | sha256sum --check
-"$repo/scripts/01-download-binaries.sh" --check --only frame-omni-bencher >/dev/null
-bencher=${DEOS_BINARY_DIR:-$repo/bin}/frame-omni-bencher
+if [[ $sdk == --diagnostic-2611 ]]; then
+  [[ -f $2 ]] || { usage >&2; exit 2; }
+  copy_2611_diagnostic_inputs "$1" "$2" "$work" hrmp-benchmarks
+  bencher=$bin
+else
+  [[ $2 =~ ^[0-9a-f]{64}$ ]] || { usage >&2; exit 2; }
+  "$repo/scripts/01-download-binaries.sh" --legacy-2609-2 --check --only frame-omni-bencher >/dev/null
+  bencher=$(CDPATH= cd -P -- "$DEOS_BINARY_DIR" && pwd -P)/frame-omni-bencher
+  [[ $2 != "$profile_wasm_sha" ]] || { echo 'Expected a benchmark build, not the ordinary pinned relay.' >&2; exit 1; }
+  cp -- "$1" "$work/guest.wasm"
+  printf '%s  %s\n' "$2" "$work/guest.wasm" | sha256sum --check
+fi
 cd "$work"
 # The stock queue threshold must exceed 33 (32 MiB / 512 KiB = 64).
 printf '%s\n' '{
