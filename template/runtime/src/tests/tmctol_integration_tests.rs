@@ -1472,6 +1472,226 @@ fn bucket_lp_transfer_then_treasury_remove_liquidity_fits_production_budget() {
 // --- BLDR Domain Integration Tests ---
 
 #[test]
+fn tmc_create_curve_authenticates_prior_curve_absence() {
+  use pallet_tmc::TokenCurves;
+  use polkadot_sdk::{
+    sp_core::{Blake2Hasher, H256},
+    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
+  };
+  let mut ext = seeded_test_ext();
+  ext.commit_all().unwrap();
+  let root: H256 = *ext.as_backend().root();
+  let key = TokenCurves::<Runtime>::hashed_key_for(AssetKind::Local(ASSET_B));
+  let recorder = Recorder::<Blake2Hasher>::default();
+  ext.execute_with_recorder(recorder.clone(), || {
+    assert_ok!(TokenMintingCurve::create_curve(
+      RuntimeOrigin::root(),
+      AssetKind::Local(ASSET_B),
+      AssetKind::Local(ASSET_A),
+      primitives::ecosystem::params::PRECISION,
+      0
+    ));
+  });
+  ext.execute_with(|| {
+    assert!(TokenCurves::<Runtime>::contains_key(AssetKind::Local(
+      ASSET_B
+    )));
+  });
+  let proof = recorder.to_storage_proof();
+  let db = proof.to_memory_db::<Blake2Hasher>();
+  let read = read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &key, None, None);
+  assert_eq!(read.unwrap(), None);
+}
+
+#[test]
+#[cfg(not(feature = "runtime-benchmarks"))]
+fn native_tmc_first_mint_authenticates_prior_total_absence_and_recovers_curve() {
+  use codec::Encode;
+  use pallet_tmc::{TokenCurves, TotalNativeMinted};
+  use polkadot_sdk::{
+    sp_core::{Blake2Hasher, H256},
+    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
+  };
+  let mut ext = seeded_test_ext();
+  let amount = 10 * primitives::ecosystem::params::PRECISION;
+  let steps = ContractSteps::<Runtime>::try_from(vec![pallet_deos_actors::StepOf::<Runtime> {
+    precondition: None,
+    task: Task::Transfer {
+      to: ALICE,
+      asset: AssetKind::Native,
+      amount: AmountResolution::Fixed(1),
+    },
+    on_error: StepErrorPolicy::AbortCycle,
+  }])
+  .unwrap();
+  let old_curve = ext.execute_with(|| {
+    let liquidity_actor_id = actor_ids::LIQUIDITY_ACTOR_ACTORS_ID;
+    assert_ok!(activate_dormant_system(liquidity_actor_id, steps));
+    assert_ok!(TokenMintingCurve::create_curve(
+      RuntimeOrigin::root(),
+      AssetKind::Native,
+      AssetKind::Local(ASSET_A),
+      primitives::ecosystem::params::PRECISION,
+      0
+    ));
+    assert!(!TotalNativeMinted::<Runtime>::exists());
+    TokenCurves::<Runtime>::get(AssetKind::Native)
+      .expect("native curve exists")
+      .encode()
+  });
+  ext.commit_all().unwrap();
+  let root: H256 = *ext.as_backend().root();
+  let total_key = TotalNativeMinted::<Runtime>::hashed_key();
+  let curve_key = TokenCurves::<Runtime>::hashed_key_for(AssetKind::Native);
+  let recorder = Recorder::<Blake2Hasher>::default();
+  ext.execute_with_recorder(recorder.clone(), || {
+    assert_ok!(TokenMintingCurve::mint_with_distribution(
+      &ALICE,
+      &ALICE,
+      AssetKind::Native,
+      AssetKind::Local(ASSET_A),
+      amount
+    ));
+  });
+  ext.execute_with(|| {
+    assert_eq!(TotalNativeMinted::<Runtime>::get(), amount);
+  });
+  let proof = recorder.to_storage_proof();
+  let db = proof.to_memory_db::<Blake2Hasher>();
+  let read = |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None);
+  assert_eq!(read(&total_key).unwrap(), None);
+  assert_eq!(read(&curve_key).unwrap(), Some(old_curve));
+}
+
+#[test]
+#[cfg(not(feature = "runtime-benchmarks"))]
+fn native_tmc_mint_update_proves_original_total_and_curve_domain() {
+  use codec::Encode;
+  use pallet_tmc::{TokenCurves, TotalNativeMinted};
+  use polkadot_sdk::{
+    frame_support::traits::StorageInfoTrait,
+    sp_core::{Blake2Hasher, H256},
+    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
+  };
+  let mut ext = seeded_test_ext();
+  let amount = 10 * primitives::ecosystem::params::PRECISION;
+  let steps = ContractSteps::<Runtime>::try_from(vec![pallet_deos_actors::StepOf::<Runtime> {
+    precondition: None,
+    task: Task::Transfer {
+      to: ALICE,
+      asset: AssetKind::Native,
+      amount: AmountResolution::Fixed(1),
+    },
+    on_error: StepErrorPolicy::AbortCycle,
+  }])
+  .unwrap();
+  let (
+    old_total,
+    old_curve,
+    old_alice_native,
+    old_alice_foreign,
+    old_liquidity_native,
+    old_liquidity_foreign,
+  ) = ext.execute_with(|| {
+    use crate::pallet_assets::Account as AssetAccount;
+    let liquidity_actor_id = actor_ids::LIQUIDITY_ACTOR_ACTORS_ID;
+    assert_ok!(activate_dormant_system(liquidity_actor_id, steps));
+    assert_ok!(TokenMintingCurve::create_curve(
+      RuntimeOrigin::root(),
+      AssetKind::Native,
+      AssetKind::Local(ASSET_A),
+      primitives::ecosystem::params::PRECISION,
+      0
+    ));
+    assert_ok!(TokenMintingCurve::mint_with_distribution(
+      &ALICE,
+      &ALICE,
+      AssetKind::Native,
+      AssetKind::Local(ASSET_A),
+      amount
+    ));
+    let total = TotalNativeMinted::<Runtime>::get();
+    assert_eq!(total, amount);
+    let curve = TokenCurves::<Runtime>::get(AssetKind::Native).expect("native curve exists");
+    let liquidity_actor = liquidity_actor_account();
+    (
+      total,
+      curve.encode(),
+      System::account(&ALICE).encode(),
+      AssetAccount::<Runtime>::get(ASSET_A, &ALICE)
+        .expect("ALICE foreign account")
+        .encode(),
+      System::account(&liquidity_actor).encode(),
+      AssetAccount::<Runtime>::get(ASSET_A, &liquidity_actor)
+        .expect("liquidity foreign account")
+        .encode(),
+    )
+  });
+  ext.commit_all().unwrap();
+  let root: H256 = *ext.as_backend().root();
+  let total_key = TotalNativeMinted::<Runtime>::hashed_key();
+  let curve_key = TokenCurves::<Runtime>::hashed_key_for(AssetKind::Native);
+  let alice_native_key = polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(&ALICE);
+  let alice_foreign_key = crate::pallet_assets::Account::<Runtime>::hashed_key_for(ASSET_A, &ALICE);
+  let liquidity_actor = liquidity_actor_account();
+  let liquidity_native_key =
+    polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(&liquidity_actor);
+  let liquidity_foreign_key =
+    crate::pallet_assets::Account::<Runtime>::hashed_key_for(ASSET_A, &liquidity_actor);
+  let info = <crate::AllPalletsWithSystem as StorageInfoTrait>::storage_info();
+  let max_size = |name: &[u8]| {
+    info
+      .iter()
+      .find(|info| info.pallet_name == b"TokenMintingCurve" && info.storage_name == name)
+      .and_then(|info| info.max_size)
+  };
+  assert_eq!(max_size(b"TokenCurves"), Some(79));
+  assert_eq!(max_size(b"TotalNativeMinted"), Some(16));
+  let recorder = Recorder::<Blake2Hasher>::default();
+  ext.execute_with_recorder(recorder.clone(), || {
+    assert_ok!(TokenMintingCurve::mint_with_distribution(
+      &ALICE,
+      &ALICE,
+      AssetKind::Native,
+      AssetKind::Local(ASSET_A),
+      amount
+    ));
+  });
+  ext.execute_with(|| {
+    use crate::pallet_assets::Account as AssetAccount;
+    assert!(TotalNativeMinted::<Runtime>::get() > old_total);
+    let liquidity_actor = liquidity_actor_account();
+    assert_ne!(System::account(&ALICE).encode(), old_alice_native);
+    assert_ne!(
+      AssetAccount::<Runtime>::get(ASSET_A, &ALICE)
+        .expect("ALICE foreign account")
+        .encode(),
+      old_alice_foreign
+    );
+    assert_ne!(
+      System::account(&liquidity_actor).encode(),
+      old_liquidity_native
+    );
+    assert_ne!(
+      AssetAccount::<Runtime>::get(ASSET_A, &liquidity_actor)
+        .expect("liquidity foreign account")
+        .encode(),
+      old_liquidity_foreign
+    );
+  });
+  let proof = recorder.to_storage_proof();
+  let db = proof.to_memory_db::<Blake2Hasher>();
+  let read =
+    |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None).unwrap();
+  assert_eq!(read(&total_key), Some(old_total.encode()));
+  assert_eq!(read(&curve_key), Some(old_curve));
+  assert_eq!(read(&alice_native_key), Some(old_alice_native));
+  assert_eq!(read(&alice_foreign_key), Some(old_alice_foreign));
+  assert_eq!(read(&liquidity_native_key), Some(old_liquidity_native));
+  assert_eq!(read(&liquidity_foreign_key), Some(old_liquidity_foreign));
+}
+
+#[test]
 fn native_tmc_mint_routes_collateral_and_tokens_to_default_liquidity_actor_sink() {
   seeded_test_ext().execute_with(|| {
     let foreign_amount = 10 * primitives::ecosystem::params::PRECISION;

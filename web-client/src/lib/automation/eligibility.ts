@@ -331,8 +331,11 @@ function projectTriggerActivation(value: unknown): ActorTriggerActivation {
 }
 
 function projectCloseReason(value: unknown): ActorCloseReason {
-  const reason = asVariant(value, 'ActorClassification.terminal_reason').type;
-  if (!CLOSE_REASONS.has(reason)) {
+  const { type: reason, value: payload } = asVariant(
+    value,
+    'ActorClassification.terminal_reason',
+  );
+  if (payload !== undefined || !CLOSE_REASONS.has(reason)) {
     throw new Error(`Unsupported runtime close reason ${reason}`);
   }
   return reason as ActorCloseReason;

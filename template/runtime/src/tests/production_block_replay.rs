@@ -1725,6 +1725,94 @@ fn ump_relay_capacity_is_not_a_local_pending_queue_bound() {
   });
 }
 
+#[test]
+#[cfg(not(feature = "runtime-benchmarks"))]
+fn ump_signed_send_is_refused_before_direct_dispatch() {
+  use polkadot_sdk::{
+    cumulus_pallet_parachain_system::PendingUpwardMessages,
+    frame_system::CheckWeight,
+    sp_io::storage,
+    sp_runtime::traits::Dispatchable,
+    staging_xcm::{VersionedLocation, VersionedXcm, latest::prelude::*},
+  };
+  let signer = sr25519::Pair::from_string("//Alice", None).unwrap();
+  let sender = crate::AccountId::from(signer.public());
+  let state = reference_genesis_storage(&[]);
+  let parent = parent_header_for(state.clone(), &[], 0);
+  TestExternalities::new(state).execute_with(|| {
+    let header = Header::new(
+      1,
+      Default::default(),
+      Default::default(),
+      parent.hash(),
+      Digest {
+        logs: vec![DigestItem::PreRuntime(
+          polkadot_sdk::sp_consensus_aura::AURA_ENGINE_ID,
+          1u64.encode(),
+        )],
+      },
+    );
+    Executive::initialize_block(&header);
+    for xt in inherent_data_for(&parent, 1).create_extrinsics() {
+      Executive::apply_extrinsic(xt).unwrap().unwrap();
+    }
+    let call = RuntimeCall::PolkadotXcm(polkadot_sdk::pallet_xcm::Call::send {
+      dest: Box::new(VersionedLocation::from(Location::parent())),
+      message: Box::new(VersionedXcm::from(Xcm::<()>(vec![ClearOrigin]))),
+    });
+    let nonce = System::account_nonce(&sender);
+    let sign =
+      |call| actors_integration_tests::signed_extrinsic_in_current_context(&signer, nonce, call);
+    let claim = RuntimeCall::PolkadotXcm(polkadot_sdk::pallet_xcm::Call::claim_assets {
+      assets: Box::new(polkadot_sdk::staging_xcm::VersionedAssets::from(
+        Assets::from((Location::parent(), 100u128)),
+      )),
+      beneficiary: Box::new(VersionedLocation::from(Location::new(
+        0,
+        [AccountId32 {
+          network: None,
+          id: sender.clone().into(),
+        }],
+      ))),
+    });
+    let before = storage::root(crate::VERSION.state_version());
+    for candidate in [call.clone(), claim] {
+      let xt = sign(candidate);
+      let info = xt.get_dispatch_info();
+      let len = xt.encoded_size();
+      let max = *crate::configs::RuntimeBlockLength::get()
+        .max
+        .get(info.class);
+      assert!(System::block_size() as usize + len <= max as usize);
+      let weights = crate::configs::RuntimeBlockWeights::get();
+      assert!(
+        info.call_weight.ref_time() > weights.get(info.class).max_extrinsic.unwrap().ref_time()
+      );
+      assert_eq!(
+        CheckWeight::<Runtime>::do_validate(&info, len),
+        Err(InvalidTransaction::ExhaustsResources.into())
+      );
+      assert_eq!(
+        apply_shared_candidate(xt),
+        Err(InvalidTransaction::ExhaustsResources.into())
+      );
+      assert_eq!(storage::root(crate::VERSION.state_version()), before);
+    }
+    assert!(PendingUpwardMessages::<Runtime>::get().is_empty());
+    storage::start_transaction();
+    let balance = Balances::free_balance(&sender);
+    assert_ok!(call.dispatch(RuntimeOrigin::signed(sender.clone())));
+    assert_eq!(PendingUpwardMessages::<Runtime>::get().len(), 1);
+    assert!(Balances::free_balance(&sender) < balance);
+    storage::rollback_transaction();
+    assert_eq!(storage::root(crate::VERSION.state_version()), before);
+    let remark = RuntimeCall::System(polkadot_sdk::frame_system::Call::remark { remark: vec![] });
+    Executive::apply_extrinsic(sign(remark)).unwrap().unwrap();
+    assert_eq!(System::account_nonce(&sender), nonce + 1);
+    Executive::finalize_block();
+  });
+}
+
 /// Ordinary Signed Root-debit attempts remain valid fee-paying extrinsics but fail
 /// dispatch. The declared genesis, consensus context and full import are unchanged.
 #[cfg(not(feature = "runtime-benchmarks"))]
@@ -1802,6 +1890,32 @@ fn signed_fee_sink_root_debits_fail_through_complete_native_blocks() {
       assert_complete_block_replays_natively(&authored, &[]);
       TestExternalities::new(authored.post_state.clone()).execute_with(|| {
         let events = System::events();
+        // Result records only: exclude the enclosing Events count and other producers.
+        let mut results = 0u32;
+        for record in &events {
+          use polkadot_sdk::frame_system::{Event as SystemEvent, Phase};
+          let (info, error_bytes) = match &record.event {
+            RuntimeEvent::System(SystemEvent::ExtrinsicSuccess { dispatch_info }) => {
+              (dispatch_info, 0)
+            }
+            RuntimeEvent::System(SystemEvent::ExtrinsicFailed {
+              dispatch_info,
+              dispatch_error: DispatchError::BadOrigin,
+            }) => (dispatch_info, 1),
+            _ => continue,
+          };
+          assert_eq!(record.phase, Phase::ApplyExtrinsic(results));
+          assert!(record.topics.is_empty());
+          let bytes = record.encoded_size();
+          assert_eq!(bytes, 10 + info.weight.encoded_size() + error_bytes);
+          match results {
+            0 => assert_eq!(bytes, 15),
+            1 => assert_eq!(bytes, 16),
+            _ => assert!(bytes <= 21 + error_bytes),
+          }
+          results += 1;
+        }
+        assert_eq!(results as usize, authored.block.extrinsics.len());
         let failures = events.iter().filter_map(|record| {
           match (&record.phase, &record.event) {
             (polkadot_sdk::frame_system::Phase::ApplyExtrinsic(index),
@@ -1816,11 +1930,17 @@ fn signed_fee_sink_root_debits_fail_through_complete_native_blocks() {
           (signed_start, DispatchError::BadOrigin),
           (signed_start + 1, DispatchError::BadOrigin),
         ]);
+        let mut next_receipt = signed_start;
         let fees = events.iter().filter_map(|record| {
           match &record.event {
             RuntimeEvent::TransactionPayment(polkadot_sdk::pallet_transaction_payment::Event::TransactionFeePaid {
               who, actual_fee, tip,
             }) => {
+              assert_eq!(record.phase, polkadot_sdk::frame_system::Phase::ApplyExtrinsic(next_receipt));
+              next_receipt += 1;
+              assert!(record.topics.is_empty());
+              assert_eq!(record.event.encoded_size(), 66);
+              assert_eq!(record.encoded_size(), 72);
               assert_eq!(who, &owner);
               assert_eq!(*tip, 0);
               assert!(*actual_fee > 0);
@@ -1830,6 +1950,35 @@ fn signed_fee_sink_root_debits_fail_through_complete_native_blocks() {
           }
         }).collect::<Vec<_>>();
         assert_eq!(fees.len(), calls.len(), "failed dispatch still pays its actual transaction fee");
+        for (offset, fee) in fees.iter().enumerate() {
+          use polkadot_sdk::pallet_balances::Event as Cash;
+          let phase = polkadot_sdk::frame_system::Phase::ApplyExtrinsic(signed_start + offset as u32);
+          let mut cash = events.iter().filter(|r| r.phase == phase).filter_map(|record| {
+            match &record.event {
+              RuntimeEvent::Balances(event) => {
+                assert!(record.topics.is_empty());
+                assert_eq!(record.encoded_size(), if matches!(event, Cash::Transfer { .. }) { 88 } else { 56 });
+                Some(event)
+              },
+              RuntimeEvent::System(polkadot_sdk::frame_system::Event::NewAccount { .. } |
+                polkadot_sdk::frame_system::Event::KilledAccount { .. }) => panic!("unexpected account lifecycle"),
+              _ => None,
+            }
+          });
+          let Some(Cash::Withdraw { who, amount }) = cash.next() else { panic!("missing fee withdrawal") };
+          assert_eq!(who, &owner);
+          let refund = amount.checked_sub(*fee).unwrap();
+          if offset == 2 {
+            assert_eq!(cash.next(), Some(&Cash::Transfer {
+              from: owner.clone(), to: sink.clone(), amount: crate::EXISTENTIAL_DEPOSIT,
+            }));
+          }
+          if refund > 0 {
+            assert_eq!(cash.next(), Some(&Cash::Deposit { who: owner.clone(), amount: refund }));
+          }
+          assert_eq!(cash.next(), Some(&Cash::Deposit { who: sink.clone(), amount: *fee }));
+          assert_eq!(cash.next(), None);
+        }
         let total_fee = fees.iter().try_fold(0u128, |total, fee| total.checked_add(*fee)).unwrap();
         assert_eq!(System::account_nonce(&owner), nonce + 3);
         assert_eq!(Balances::free_balance(&owner), payer_before - total_fee - crate::EXISTENTIAL_DEPOSIT);
@@ -2378,11 +2527,454 @@ fn parent_dmp_partial_withdrawal_preserves_native_issuance() {
   }
 }
 
+#[test]
+#[cfg(not(feature = "runtime-benchmarks"))]
+fn parent_dmp_incomplete_claim_commits_reduced_trap_through_native_replay() {
+  use cumulus_primitives_parachain_inherent::MessageQueueChain;
+  use polkadot_sdk::{
+    cumulus_primitives_core::{AggregateMessageOrigin, InboundDownwardMessage},
+    frame_support::traits::fungibles::{Inspect, Mutate},
+    pallet_message_queue::Event as QueueEvent,
+    pallet_xcm::Event as XcmEvent,
+    staging_xcm::{VersionedAssets, VersionedXcm, latest::prelude::*},
+  };
+  let relay = Location::parent();
+  let funding = u128::MAX - 199;
+  // Prepare only the class and its issuance. Every trap transition runs through DMP.
+  let (id, mut storage) =
+    TestExternalities::new(reference_genesis_storage(&[])).execute_with(|| {
+      assert_ok!(crate::AssetRegistry::register_foreign_asset(
+        RuntimeOrigin::root(),
+        relay.clone(),
+        primitives::assets::CurrencyMetadata {
+          name: b"Relay Reserve".to_vec(),
+          symbol: b"RLY".to_vec(),
+          decimals: 12
+        },
+        100,
+        true
+      ));
+      let id = crate::AssetRegistry::location_to_asset(relay.clone()).unwrap();
+      assert_eq!(crate::Assets::mint_into(id, &ALICE, funding), Ok(funding));
+      (id, current_top_storage())
+    });
+  let assets = |n: u128| Assets::from((relay.clone(), n));
+  let hash = |n| BlakeTwo256::hash_of(&(relay.clone(), VersionedAssets::from(assets(n))));
+  let absent = crate::AccountId::new([77; 32]);
+  let signer = sr25519::Pair::from_seed(&[0; 32]);
+  let mut parent = parent_header_for(storage.clone(), &[], 0);
+  let mut dmq = MessageQueueChain::default();
+  for number in 1u32..=5 {
+    let mut queued = None;
+    let mut data = inherent_data_for(&parent, number);
+    let mut context = data
+      .get_data::<ParachainInherentData>(&INHERENT_IDENTIFIER)
+      .unwrap()
+      .unwrap();
+    if number <= 3 {
+      let mut program = vec![UnpaidExecution {
+        weight_limit: Unlimited,
+        check_origin: None,
+      }];
+      if number == 1 {
+        program.extend([ReserveAssetDeposited(assets(100)), Trap(0)]);
+      } else {
+        let (amount, who) = if number == 2 {
+          (100, absent.clone())
+        } else {
+          (99, ALICE)
+        };
+        program.extend([
+          ClaimAsset {
+            assets: assets(amount),
+            ticket: Location::here(),
+          },
+          DepositAsset {
+            assets: AllCounted(1).into(),
+            beneficiary: Location::new(
+              0,
+              [AccountId32 {
+                network: None,
+                id: who.into(),
+              }],
+            ),
+          },
+        ]);
+      }
+      let message = InboundDownwardMessage {
+        sent_at: number,
+        msg: VersionedXcm::from(Xcm::<RuntimeCall>(program)).encode(),
+      };
+      queued = Some(message.msg.clone());
+      dmq.extend_downward(&message);
+      context.downward_messages = vec![message];
+    }
+    let (root, proof) = RelayStateSproofBuilder {
+      para_id: crate::PARACHAIN_ID.into(),
+      current_slot: u64::from(number).into(),
+      included_para_head: Some(context.validation_data.parent_head.clone()),
+      dmq_mqc_head: Some(dmq.head()),
+      ..Default::default()
+    }
+    .into_state_root_and_proof();
+    context.validation_data.relay_parent_storage_root = root;
+    context.relay_chain_state = proof;
+    data.replace_data(INHERENT_IDENTIFIER, &context);
+    let authored = author_complete_block_after_with_context(
+      storage,
+      &[],
+      &parent,
+      number,
+      UserDemand::ActorOnly,
+      &signer,
+      0,
+      &BTreeMap::new(),
+      &[],
+      data,
+    );
+    assert_complete_block_replays_natively(&authored, &[]);
+    TestExternalities::new(authored.post_state.clone()).execute_with(|| {
+      use polkadot_sdk::pallet_message_queue::{BookStateFor, Pages, ServiceHead};
+      let origin = AggregateMessageOrigin::Parent;
+      let begin = (number - 1).min(3);
+      let end = number.min(3);
+      let ready = queued.is_some();
+      let count = u32::from(ready);
+      let len = queued.as_ref().map_or(0, Vec::len) as u32;
+      let links = ready.then_some((origin.clone(), origin.clone()));
+      let book = (begin, end, count, links, u64::from(count), u64::from(len));
+      assert!(BookStateFor::<Runtime>::contains_key(&origin));
+      assert_eq!(
+        BookStateFor::<Runtime>::get(&origin).encode(),
+        book.encode()
+      );
+      assert_eq!(
+        ServiceHead::<Runtime>::get(),
+        ready.then_some(origin.clone())
+      );
+      assert_eq!(
+        Pages::<Runtime>::iter_prefix(&origin).count(),
+        count as usize
+      );
+      if let Some(payload) = queued {
+        let mut heap = (len, false).encode();
+        heap.extend(payload);
+        let page = Pages::<Runtime>::get(&origin, begin).unwrap();
+        assert_eq!(page.encode(), (1u32, len, 0u32, 0u32, 0u32, heap).encode());
+      }
+      let processed: Vec<_> = System::events()
+        .into_iter()
+        .filter_map(|record| match record.event {
+          RuntimeEvent::MessageQueue(QueueEvent::Processed {
+            origin, success, ..
+          }) => {
+            assert_eq!(origin, AggregateMessageOrigin::Parent);
+            Some(success)
+          }
+          RuntimeEvent::MessageQueue(QueueEvent::ProcessingFailed { error, .. }) => {
+            panic!("DMP processing failed: {error:?}")
+          }
+          _ => None,
+        })
+        .collect();
+      assert_eq!(
+        processed,
+        match number {
+          2 | 3 => vec![false],
+          4 => vec![true],
+          _ => vec![],
+        }
+      );
+      if number == 3 {
+        assert!(System::events().iter().any(|record| matches!(
+          &record.event,
+          RuntimeEvent::PolkadotXcm(XcmEvent::ProcessXcmError {
+            origin,
+            error: polkadot_sdk::staging_xcm::latest::Error::FailedToTransactAsset(_),
+            ..
+          }) if origin == &relay
+        )));
+        System::assert_has_event(RuntimeEvent::PolkadotXcm(XcmEvent::AssetsClaimed {
+          hash: hash(100),
+          origin: relay.clone(),
+          assets: VersionedAssets::from(assets(100)),
+        }));
+        System::assert_has_event(RuntimeEvent::PolkadotXcm(XcmEvent::AssetsTrapped {
+          hash: hash(99),
+          origin: relay.clone(),
+          assets: VersionedAssets::from(assets(99)),
+        }));
+      }
+      assert_eq!(
+        crate::PolkadotXcm::asset_trap(&hash(100)),
+        u32::from(number == 2)
+      );
+      assert_eq!(
+        crate::PolkadotXcm::asset_trap(&hash(99)),
+        u32::from(number == 3)
+      );
+      assert_eq!(crate::Assets::balance(id, &absent), 0);
+      assert_eq!(
+        crate::Assets::balance(id, &ALICE),
+        funding + if number >= 4 { 99 } else { 0 }
+      );
+      assert_eq!(
+        crate::Assets::total_issuance(id),
+        funding + if number >= 2 { 100 } else { 0 }
+      );
+    });
+    parent = authored.block.header;
+    storage = authored.post_state;
+  }
+}
+
+#[test]
+#[cfg(not(feature = "runtime-benchmarks"))]
+fn signed_reap_page_is_admitted_and_proves_the_original_page() {
+  use crate::MessageQueue;
+  use polkadot_sdk::{
+    cumulus_primitives_core::AggregateMessageOrigin,
+    frame_support::{
+      BoundedSlice, assert_noop,
+      traits::{EnqueueMessage, QueueFootprintQuery},
+    },
+    pallet_message_queue::{BookStateFor, Error, Event as QueueEvent, MaxMessageLenOf, Pages},
+    sp_core::Blake2Hasher,
+    sp_trie::{LayoutV1, read_trie_value},
+  };
+  let origin = AggregateMessageOrigin::Parent;
+  let payload = vec![255u8; 105_467];
+  let item: BoundedSlice<'_, u8, MaxMessageLenOf<Runtime>> = payload.as_slice().try_into().unwrap();
+  let page_key = Pages::<Runtime>::hashed_key_for(&origin, 0);
+  let book_key = BookStateFor::<Runtime>::hashed_key_for(&origin);
+  let mut setup = TestExternalities::new(reference_genesis_storage(&[]));
+  let (page_value, book_value) = setup.execute_with(|| {
+    MessageQueue::enqueue_messages(core::iter::repeat_n(item, 13), origin.clone());
+    MessageQueue::sweep_queue(origin.clone());
+    assert_eq!(MessageQueue::footprint(origin.clone()).pages, 13);
+    let page = Pages::<Runtime>::get(&origin, 0).unwrap().encode();
+    assert_eq!(page.len(), 105_496);
+    assert_eq!(
+      <polkadot_sdk::pallet_message_queue::PageOf<Runtime> as polkadot_sdk::sp_runtime::codec::MaxEncodedLen>::max_encoded_len(),
+      105_496
+    );
+    let book = BookStateFor::<Runtime>::get(&origin).encode();
+    assert_eq!(book.len(), 29);
+    (page, book)
+  });
+  let storage_info = runtime_proof_storage_info();
+  let max_size = |name: &[u8]| {
+    storage_info
+      .iter()
+      .find(|info| info.pallet_name == b"MessageQueue" && info.storage_name == name)
+      .and_then(|info| info.max_size)
+  };
+  assert_eq!(max_size(b"Pages"), Some(105_521));
+  assert_eq!(max_size(b"BookStateFor"), Some(52));
+  assert_eq!(max_size(b"ServiceHead"), Some(5));
+  let pre_state = setup.execute_with(current_top_storage);
+  let parent = parent_header_for(pre_state.clone(), &[], 0);
+  let parent_root = *parent.state_root();
+  let signer = sr25519::Pair::from_string("//Alice", None).unwrap();
+  let owner = crate::AccountId::from(signer.public());
+  let nonce =
+    TestExternalities::new(pre_state.clone()).execute_with(|| System::account_nonce(&owner));
+  let call = RuntimeCall::MessageQueue(polkadot_sdk::pallet_message_queue::Call::reap_page {
+    message_origin: origin.clone(),
+    page_index: 0,
+  });
+  let authored = author_complete_block_after_with_calls(
+    pre_state.clone(),
+    &[],
+    &parent,
+    1,
+    UserDemand::ActorOnly,
+    &signer,
+    nonce,
+    &BTreeMap::new(),
+    &[call],
+  );
+  assert_complete_block_replays_natively(&authored, &[]);
+  TestExternalities::new(authored.post_state.clone()).execute_with(|| {
+    assert_noop!(
+      MessageQueue::reap_page(RuntimeOrigin::signed(ALICE), origin.clone(), 0),
+      Error::<Runtime>::NoPage
+    );
+    assert!(!Pages::<Runtime>::contains_key(&origin, 0));
+    assert_eq!(Pages::<Runtime>::iter_prefix(&origin).count(), 12);
+    assert_eq!(MessageQueue::footprint(origin.clone()).pages, 12);
+    assert!(System::events().iter().any(|record| matches!(
+      &record.event,
+      RuntimeEvent::MessageQueue(QueueEvent::PageReaped { origin: source, index: 0 })
+        if source == &origin
+    )));
+  });
+  let recorder = Recorder::<Blake2Hasher>::default();
+  let mut replay = TestExternalities::new_with_code_and_state(
+    &[],
+    authored.pre_state.clone(),
+    crate::VERSION.state_version(),
+  );
+  replay.register_extension(ProofSizeExt::new(RecordingProofSizeProvider::new(
+    recorder.clone(),
+  )));
+  replay.execute_with_recorder(recorder.clone(), || {
+    Executive::execute_block(authored.block.clone().into());
+  });
+  let proof = recorder.to_storage_proof();
+  let db = proof.to_memory_db::<Blake2Hasher>();
+  assert_eq!(
+    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &parent_root, &page_key, None, None).unwrap(),
+    Some(page_value)
+  );
+  assert_eq!(
+    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &parent_root, &book_key, None, None).unwrap(),
+    Some(book_value)
+  );
+}
+
 // Benchmark builds replace the production MessageQueue processor with a no-op.
 #[test]
 #[cfg(not(feature = "runtime-benchmarks"))]
 fn parent_dmp_subscriptions_retain_ump_backlog_through_full_executive() {
+  check_subscription_history(SubscriptionRoute::Plain);
+}
+
+#[cfg(not(feature = "runtime-benchmarks"))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SubscriptionRoute {
+  Plain,
+  Tagged,
+  ConstrainedTagged,
+  DescendedTagged,
+}
+
+#[test]
+#[cfg(not(feature = "runtime-benchmarks"))]
+fn parent_dmp_subscriptions_tagged_origin_control() {
+  check_subscription_history(SubscriptionRoute::Tagged);
+  check_subscription_history(SubscriptionRoute::DescendedTagged);
+}
+
+#[test]
+#[cfg(not(feature = "runtime-benchmarks"))]
+fn parent_dmp_subscriptions_constrained_relay_fifo() {
+  check_subscription_history(SubscriptionRoute::ConstrainedTagged);
+}
+
+#[cfg(not(feature = "runtime-benchmarks"))]
+fn check_parent_discovery(number: u32, responses: u32, descended: bool) {
+  use codec::DecodeAll;
+  use polkadot_sdk::{
+    frame_support::storage::storage_prefix,
+    pallet_xcm::{Event, QueryStatus},
+    sp_io::storage,
+    staging_xcm::{VersionedLocation, latest::prelude::*},
+  };
+  let parent = VersionedLocation::from(Location::parent());
+  let read = |key: &[u8]| storage::get(&storage_prefix(b"PolkadotXcm", key));
+  let queue = read(b"VersionDiscoveryQueue")
+    .map(|raw| Vec::<(VersionedLocation, u32)>::decode_all(&mut &raw[..]).unwrap())
+    .unwrap_or_default();
+  let counter = read(b"QueryCounter")
+    .map(|raw| u64::decode_all(&mut &raw[..]).unwrap())
+    .unwrap_or_default();
+  let requested = !descended && number >= 3;
+  assert_eq!(counter, u64::from(requested));
+  assert_eq!(
+    queue,
+    if responses == 0 {
+      vec![]
+    } else {
+      vec![(parent.clone(), responses)]
+    }
+  );
+  if requested {
+    assert!(
+      matches!(crate::PolkadotXcm::query(&0), Some(QueryStatus::VersionNotifier { origin, is_active: false }) if origin == parent)
+    );
+  }
+  let requests = System::events()
+    .into_iter()
+    .filter_map(|record| match record.event {
+      RuntimeEvent::PolkadotXcm(Event::VersionNotifyRequested { destination, .. }) => {
+        Some(destination)
+      }
+      _ => None,
+    })
+    .collect::<Vec<_>>();
+  assert_eq!(
+    requests,
+    if requested && number == 3 {
+      vec![Location::parent()]
+    } else {
+      vec![]
+    }
+  );
+}
+
+// Source-derived visits, not measured reads. The fixture has no UMP signal tail.
+#[cfg(not(feature = "runtime-benchmarks"))]
+fn check_ump_fifo_work(
+  number: u32,
+  constrained: bool,
+  old: usize,
+  exported: &[Vec<u8>],
+  pending: &[Vec<u8>],
+  threshold: usize,
+  factor: &mut u128,
+) {
+  let mut bytes = 0;
+  let mut visits = 0;
+  let mut increases = 0;
+  for (i, body) in exported.iter().chain(pending).enumerate() {
+    bytes += body.len();
+    if i >= old {
+      visits += i + 1;
+      if bytes > threshold {
+        assert!(body.len() < 1024);
+        *factor = *factor * 105 / 100;
+        increases += 1;
+      }
+    }
+  }
+  let decrease = pending.iter().map(Vec::len).sum::<usize>() <= threshold;
+  if decrease {
+    *factor = (*factor * 100 / 105).max(1_000_000_000_000_000_000);
+  }
+  let final_visits = exported.len() + usize::from(!pending.is_empty()) + pending.len();
+  // A full relay book delays the quiet suffix by one block without new appends.
+  let expected = match number - u32::from(constrained && number >= 5) {
+    4 if number == 5 => (0, 26, 1155, 0, false),
+    1 => (0, 0, 1, 0, true),
+    2 => (1, 1, 1, 0, true),
+    3 => (171, 19, 599, 7, false),
+    4 => (374, 31, 1155, 17, false),
+    5 => (0, 26, 925, 0, false),
+    6 => (0, 21, 695, 0, false),
+    7 => (0, 16, 465, 0, true),
+    8 => (0, 11, 235, 0, true),
+    9 => (0, 5, 1, 0, true),
+    10 => (0, 0, 1, 0, true),
+    _ => unreachable!(),
+  };
+  assert_eq!(
+    (
+      visits,
+      final_visits,
+      pending.encoded_size(),
+      increases,
+      decrease
+    ),
+    expected
+  );
+}
+
+#[cfg(not(feature = "runtime-benchmarks"))]
+fn check_subscription_history(route: SubscriptionRoute) {
+  use codec::DecodeAll;
   use cumulus_primitives_parachain_inherent::MessageQueueChain;
+  let descended = route == SubscriptionRoute::DescendedTagged;
   use polkadot_sdk::{
     cumulus_pallet_parachain_system as parachain_system,
     cumulus_primitives_core::{AggregateMessageOrigin, InboundDownwardMessage},
@@ -2399,8 +2991,17 @@ fn parent_dmp_subscriptions_retain_ump_backlog_through_full_executive() {
   let mut dmq = MessageQueueChain::default();
   let mut previous_pending: Vec<Vec<u8>> = Vec::new();
   let mut previous_subscriptions = 0;
-  for (index, subscriptions) in [1, burst, burst, 0].into_iter().enumerate() {
-    let number = index as u32 + 1;
+  let mut factor = 1_000_000_000_000_000_000u128;
+  let constrained = route == SubscriptionRoute::ConstrainedTagged;
+  // Synthetic occupancy only: releases are assumptions, not observed relay progress.
+  let mut relay = Vec::<usize>::new();
+  let mut released = 0;
+  for number in 1u32..=10 {
+    let subscriptions = match number {
+      1 => 1,
+      2 | 3 => burst,
+      _ => 0,
+    };
     let mut data = inherent_data_for(&parent, number);
     let mut context = data
       .get_data::<ParachainInherentData>(&INHERENT_IDENTIFIER)
@@ -2418,6 +3019,16 @@ fn parent_dmp_subscriptions_retain_ump_backlog_through_full_executive() {
         });
         instructions.push(UnsubscribeVersion);
       }
+      if descended {
+        let account = AccountId32 {
+          network: None,
+          id: [7; 32],
+        };
+        instructions.insert(0, DescendOrigin([account].into()));
+      }
+      if route != SubscriptionRoute::Plain {
+        instructions.push(SetTopic([number as u8; 32]));
+      }
       let mut program = Xcm::<RuntimeCall>(instructions);
       assert_ok!(
         <Runtime as polkadot_sdk::pallet_xcm::Config>::Weigher::weight(
@@ -2432,11 +3043,25 @@ fn parent_dmp_subscriptions_retain_ump_backlog_through_full_executive() {
       dmq.extend_downward(&message);
       context.downward_messages = vec![message];
     }
+    let capacity = constrained.then(|| {
+      let release = match number {
+        4 => 3,
+        6..=10 => 5,
+        _ => 0,
+      };
+      relay.drain(..release);
+      released += release;
+      (
+        host.max_upward_queue_count - relay.len() as u32,
+        host.max_upward_queue_size - relay.iter().sum::<usize>() as u32,
+      )
+    });
     let proof_builder = RelayStateSproofBuilder {
       para_id: crate::PARACHAIN_ID.into(),
       current_slot: u64::from(number).into(),
       included_para_head: Some(context.validation_data.parent_head.clone()),
       dmq_mqc_head: Some(dmq.head()),
+      relay_dispatch_queue_remaining_capacity: capacity,
       ..Default::default()
     };
     let (root, proof) = proof_builder.into_state_root_and_proof();
@@ -2456,13 +3081,18 @@ fn parent_dmp_subscriptions_retain_ump_backlog_through_full_executive() {
       data,
     );
     assert_complete_block_replays_natively(&authored, &[]);
-    let (pending, exported, sent, started, processed) =
+    let (pending, exported, sent, started, processed, stored_factor) =
       TestExternalities::new(authored.post_state.clone()).execute_with(|| {
         assert_eq!(
           parachain_system::LastDmqMqcHead::<Runtime>::get().head(),
           dmq.head()
         );
         assert!(!<crate::PolkadotXcm as VersionChangeNotifier>::is_subscribed(&Location::parent()));
+        check_parent_discovery(
+          number,
+          if descended { 0 } else { previous_subscriptions },
+          descended,
+        );
         let (mut sent, mut started, mut processed) = (0, 0, 0);
         for record in System::events() {
           match record.event {
@@ -2482,7 +3112,7 @@ fn parent_dmp_subscriptions_retain_ump_backlog_through_full_executive() {
               ..
             }) => {
               assert_eq!(origin, AggregateMessageOrigin::Parent);
-              assert!(success);
+              assert_eq!(success, !descended);
               processed += 1;
             }
             RuntimeEvent::MessageQueue(
@@ -2499,9 +3129,15 @@ fn parent_dmp_subscriptions_retain_ump_backlog_through_full_executive() {
           sent,
           started,
           processed,
+          parachain_system::UpwardDeliveryFeeFactor::<Runtime>::get().into_inner(),
         )
       });
-    assert_eq!(started, previous_subscriptions);
+    if descended {
+      assert_eq!((started, sent), (0, 0));
+      assert!(pending.is_empty() && exported.is_empty());
+    } else {
+      assert_eq!(started, previous_subscriptions);
+    }
     assert_eq!(processed, u32::from(previous_subscriptions != 0));
     assert_eq!(
       previous_pending.len() + sent,
@@ -2521,8 +3157,69 @@ fn parent_dmp_subscriptions_retain_ump_backlog_through_full_executive() {
       previous_pending[..previous_exported]
     );
     assert!(pending.starts_with(&previous_pending[previous_exported..]));
+    // Reconstruct just this block's appends, including responses not yet exported.
+    let mut new_messages = exported
+      .iter()
+      .chain(&pending)
+      .skip(previous_pending.len())
+      .map(|bytes| {
+        let message: Xcm<()> = VersionedXcm::<()>::decode_all(&mut &bytes[..])
+          .unwrap()
+          .try_into()
+          .unwrap();
+        message.0
+      });
+    if !descended && number == 3 {
+      assert!(matches!(
+        new_messages.next().unwrap().as_slice(),
+        [SubscribeVersion { query_id: 0, .. }, SetTopic(_)]
+      ));
+    }
+    for query in 0..started {
+      let expected = u64::from((number - 1) * burst + query);
+      assert!(
+        matches!(new_messages.next().unwrap().as_slice(), [QueryResponse { query_id, response: Response::Version(_), .. }, SetTopic(_)] if *query_id == expected)
+      );
+    }
+    assert!(new_messages.next().is_none());
+    if let Some((slots, bytes)) = capacity {
+      let limit = slots.min(host.max_upward_message_num_per_candidate) as usize;
+      assert_eq!(exported.len(), limit.min(previous_pending.len() + sent));
+      assert!(exported.iter().map(Vec::len).sum::<usize>() <= bytes as usize);
+      relay.extend(exported.iter().map(Vec::len));
+      if number == 5 {
+        assert_eq!(slots, 0);
+        assert!(bytes > 0);
+        assert_eq!(pending, previous_pending);
+      }
+    }
+    if !descended {
+      if number == 4 {
+        assert!(pending.len() > host.max_upward_queue_count as usize);
+        assert!(pending.iter().map(Vec::len).sum::<usize>() > host.max_upward_queue_size as usize);
+      }
+      if number > 4 {
+        assert_eq!(sent, 0);
+        if !constrained {
+          assert_eq!(exported.len(), previous_pending.len().min(5));
+        }
+        if number >= 7 + u32::from(constrained) {
+          assert!(stored_factor < factor && stored_factor > 1_000_000_000_000_000_000);
+        }
+      }
+      check_ump_fifo_work(
+        number,
+        constrained,
+        previous_pending.len(),
+        &exported,
+        &pending,
+        host.max_upward_queue_size as usize / 2,
+        &mut factor,
+      );
+    }
+    assert_eq!(stored_factor, factor);
     println!(
-      "DMP full Executive block={number}: subscriptions={started}, processed={processed}, sent={sent}, exported={}, pending={}, pending_bytes={}",
+      "DMP full Executive route={route:?} block={number}: subscriptions={started}, processed={processed}, sent={sent}, exported={}, pending={}, pending_bytes={}",
       exported.len(),
       pending.len(),
       pending.iter().map(Vec::len).sum::<usize>(),
@@ -2532,10 +3229,10 @@ fn parent_dmp_subscriptions_retain_ump_backlog_through_full_executive() {
     parent = authored.block.header;
     storage = authored.post_state;
   }
-  assert!(previous_pending.len() > host.max_upward_queue_count as usize);
-  assert!(
-    previous_pending.iter().map(Vec::len).sum::<usize>() > host.max_upward_queue_size as usize
-  );
+  assert!(previous_pending.is_empty());
+  if constrained {
+    assert_eq!((released, relay.len()), (28, 8));
+  }
 }
 
 // Benchmark builds replace the production MessageQueue processor with a no-op.
@@ -2815,7 +3512,7 @@ fn parent_dmp_origin_rewrites_cannot_withdraw_fee_sink_anchor() {
 #[test]
 fn xcmp_status_witness_is_shared_only_within_one_recorded_parent() {
   use polkadot_sdk::{
-    cumulus_pallet_xcmp_queue::{ChannelSignal, WeightInfo as XcmpWeights},
+    cumulus_pallet_xcmp_queue::{ChannelSignal, OutboundChannelDetails, WeightInfo as XcmpWeights},
     cumulus_primitives_core::{ParaId, XcmpMessageFormat, XcmpMessageHandler},
     frame_support,
     sp_core::Blake2Hasher,
@@ -2825,13 +3522,33 @@ fn xcmp_status_witness_is_shared_only_within_one_recorded_parent() {
   type W = <Runtime as polkadot_sdk::cumulus_pallet_xcmp_queue::Config>::WeightInfo;
   type Layout = LayoutV1<Blake2Hasher>;
   let key = frame_support::storage::storage_prefix(b"XcmpQueue", b"OutboundXcmpStatus");
+  assert_eq!(OutboundChannelDetails::new(1u32.into()).encode().len(), 18);
+  let status_info = runtime_proof_storage_info()
+    .into_iter()
+    .find(|info| info.pallet_name == b"XcmpQueue" && info.storage_name == b"OutboundXcmpStatus")
+    .expect("OutboundXcmpStatus storage info is declared");
+  assert_eq!(status_info.max_size, Some(2_306));
   let suspend = (XcmpMessageFormat::Signals, ChannelSignal::Suspend).encode();
   let resume = (XcmpMessageFormat::Signals, ChannelSignal::Resume).encode();
   let opaque = XcmpMessageFormat::ConcatenatedOpaqueVersionedXcm.encode();
   for opaque_first in [false, true] {
     let mut ext = TestExternalities::default();
     let mut original = None;
-    for round in 0..2 {
+    for round in 0..=2 {
+      let peer = 1000 + round * 2;
+      let full = round == 2;
+      if full {
+        // Independent prepared parent, not a claim that the first two rounds fill the vector.
+        let entries = (1..=126)
+          .chain([peer + 1, peer])
+          .map(|id: u32| OutboundChannelDetails::new(id.into()))
+          .collect::<Vec<_>>()
+          .encode();
+        assert_eq!(entries.len(), 2_306);
+        ext.execute_with(|| polkadot_sdk::sp_io::storage::set(&key, &entries));
+        ext.commit_all().unwrap();
+        original = Some(entries);
+      }
       let parent = *ext.backend.root();
       let recorder = Recorder::<Blake2Hasher>::default();
       let (first, observed) = ext.execute_with_recorder(recorder.clone(), || {
@@ -2845,13 +3562,24 @@ fn xcmp_status_witness_is_shared_only_within_one_recorded_parent() {
           assert_eq!(used, limit);
           recorder.estimate_encoded_size()
         };
-        let peer = 1000 + round * 2;
         let first = if opaque_first {
           deliver(peer, &opaque, Weight::zero())
         } else {
           deliver(peer, &suspend, W::suspend_channel())
         };
         assert!(first > 0);
+        if full {
+          // Authenticate the original immediately, before later signals or root construction.
+          let proof = recorder.to_storage_proof();
+          let bytes = original.as_deref().unwrap();
+          let copies = proof.iter_nodes().filter(|n| n.as_slice() == bytes).count();
+          assert_eq!(copies, 1);
+          let db = proof.to_memory_db::<Blake2Hasher>();
+          assert_eq!(
+            read_trie_value::<Layout, _>(&db, &parent, &key, None, None).unwrap(),
+            original
+          );
+        }
         if opaque_first {
           assert_eq!(deliver(peer, &suspend, W::suspend_channel()), first);
         }
@@ -2881,11 +3609,19 @@ fn xcmp_status_witness_is_shared_only_within_one_recorded_parent() {
         .collect();
       assert_eq!(protocol.len(), 1);
       assert_eq!(protocol[0].0.as_slice(), key.as_slice());
-      original = protocol[0].1.clone();
-      assert_eq!(
-        original.as_ref().unwrap().len(),
-        1 + 36 * (round as usize + 1)
-      );
+      if full {
+        let updated = protocol[0].1.as_ref().unwrap();
+        assert_eq!(updated.len(), 2_306);
+        assert_ne!(Some(updated), original.as_ref());
+        let proof = recorder.to_storage_proof();
+        assert!(!proof.iter_nodes().any(|n| n == updated));
+      } else {
+        original = protocol[0].1.clone();
+        assert_eq!(
+          original.as_ref().unwrap().len(),
+          1 + 36 * (round as usize + 1)
+        );
+      }
       assert_eq!(
         delta_trie_root::<Layout, _, _, _, _, _>(&mut db, parent, delta, None, None),
         Ok(observed)
@@ -3171,6 +3907,7 @@ fn reference_genesis_storage(wasm: &[u8]) -> Storage {
   )
 }
 
+#[cfg(not(feature = "runtime-benchmarks"))]
 fn genesis_storage_for_para_id(para_id: u32) -> Storage {
   let preset = crate::genesis_config_presets::get_preset(
     &polkadot_sdk::sp_genesis_builder::DEV_RUNTIME_PRESET.into(),
@@ -17585,7 +18322,49 @@ fn current_w7_first_batch_uses_public_admission_and_signed_next_batch() {
     fixture.actor_ids[..batch].iter().copied().collect()
   );
   assert!(snapshot.closed.is_empty());
+  let signed_start = u32::try_from(authored.block.extrinsics.len() - batch).unwrap();
   TestExternalities::new(authored.post_state).execute_with(|| {
+    // Actor-funded readiness waives inclusion, not the signed payment receipt.
+    let payer = crate::AccountId::from(fixture.signers[1].public());
+    let mut receipts = 0;
+    let mut prepaid = None;
+    let mut refunds = 0;
+    for record in System::events() {
+      use polkadot_sdk::pallet_balances::Event as Cash;
+      let phase = polkadot_sdk::frame_system::Phase::ApplyExtrinsic(signed_start + receipts);
+      if record.phase == phase {
+        match &record.event {
+          RuntimeEvent::Balances(Cash::Withdraw { who, amount }) if who == &payer => {
+            assert!(*amount > 0);
+            assert_eq!(prepaid.replace(*amount), None);
+          }
+          RuntimeEvent::Balances(Cash::Deposit { who, amount }) if who == &payer => {
+            assert_eq!(refunds, receipts);
+            refunds += 1;
+            assert_eq!(prepaid.take(), Some(*amount));
+            assert_eq!(record.encoded_size(), 56);
+          }
+          _ => {}
+        }
+      }
+      if let RuntimeEvent::TransactionPayment(
+        polkadot_sdk::pallet_transaction_payment::Event::TransactionFeePaid {
+          who,
+          actual_fee,
+          tip,
+        },
+      ) = &record.event
+      {
+        assert_eq!(who, &payer);
+        assert_eq!((*actual_fee, *tip), (0, 0));
+        assert_eq!(record.encoded_size(), 72);
+        assert_eq!(record.phase, phase);
+        assert_eq!(prepaid, None);
+        receipts += 1;
+        assert_eq!(refunds, receipts);
+      }
+    }
+    assert_eq!(receipts, CURRENT_W7_SETUP_BATCH);
     for (index, id) in fixture.actor_ids.iter().enumerate() {
       let debit = if index < batch {
         quoted_fees[id].1

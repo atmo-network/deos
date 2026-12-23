@@ -74,6 +74,99 @@ fn register_foreign_asset_does_not_auto_create_staking_pool() {
 }
 
 #[test]
+#[cfg(not(feature = "runtime-benchmarks"))]
+fn register_foreign_asset_with_id_authenticates_prior_mapping_absence() {
+  use crate::Runtime;
+  use pallet_asset_registry::{
+    ForeignAssetLocationByAssetId as Reverse, ForeignAssetMapping as Forward,
+  };
+  use polkadot_sdk::{
+    sp_core::{Blake2Hasher, H256},
+    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
+  };
+  let location = sample_location(4002);
+  let asset_id = TYPE_FOREIGN | 44;
+  let mut ext = new_test_ext();
+  ext.commit_all().unwrap();
+  let root: H256 = *ext.as_backend().root();
+  let forward_key = Forward::<Runtime>::hashed_key_for(&location);
+  let reverse_key = Reverse::<Runtime>::hashed_key_for(asset_id);
+  let class_key = pallet_assets::Asset::<Runtime>::hashed_key_for(asset_id);
+  let metadata_key = pallet_assets::Metadata::<Runtime>::hashed_key_for(asset_id);
+  let recorder = Recorder::<Blake2Hasher>::default();
+  ext.execute_with_recorder(recorder.clone(), || {
+    assert_ok!(AssetRegistry::register_foreign_asset_with_id(
+      RuntimeOrigin::root(),
+      location.clone(),
+      asset_id,
+      sample_metadata(),
+      1,
+      true
+    ));
+  });
+  ext.execute_with(|| {
+    assert_eq!(Forward::<Runtime>::get(&location), Some(asset_id));
+    assert_eq!(Reverse::<Runtime>::get(asset_id), Some(location.clone()));
+    assert!(Assets::asset_exists(asset_id));
+    assert!(pallet_assets::Metadata::<Runtime>::contains_key(asset_id));
+  });
+  let proof = recorder.to_storage_proof();
+  let db = proof.to_memory_db::<Blake2Hasher>();
+  let read = |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None);
+  assert_eq!(read(&forward_key).unwrap(), None);
+  assert_eq!(read(&reverse_key).unwrap(), None);
+  assert_eq!(read(&class_key).unwrap(), None);
+  assert_eq!(read(&metadata_key).unwrap(), None);
+}
+
+#[test]
+#[cfg(not(feature = "runtime-benchmarks"))]
+fn register_foreign_asset_auto_id_authenticates_prior_mapping_class_and_metadata_absence() {
+  use crate::Runtime;
+  use pallet_asset_registry::{
+    ForeignAssetLocationByAssetId as Reverse, ForeignAssetMapping as Forward,
+  };
+  use polkadot_sdk::{
+    sp_core::{Blake2Hasher, H256},
+    sp_runtime::traits::Convert,
+    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
+  };
+  let location = sample_location(4003);
+  let asset_id =
+    <Runtime as pallet_asset_registry::Config>::AssetIdGenerator::convert(location.clone());
+  let mut ext = new_test_ext();
+  ext.commit_all().unwrap();
+  let root: H256 = *ext.as_backend().root();
+  let forward_key = Forward::<Runtime>::hashed_key_for(&location);
+  let reverse_key = Reverse::<Runtime>::hashed_key_for(asset_id);
+  let class_key = pallet_assets::Asset::<Runtime>::hashed_key_for(asset_id);
+  let metadata_key = pallet_assets::Metadata::<Runtime>::hashed_key_for(asset_id);
+  let recorder = Recorder::<Blake2Hasher>::default();
+  ext.execute_with_recorder(recorder.clone(), || {
+    assert_ok!(AssetRegistry::register_foreign_asset(
+      RuntimeOrigin::root(),
+      location.clone(),
+      sample_metadata(),
+      1,
+      true
+    ));
+  });
+  ext.execute_with(|| {
+    assert_eq!(Forward::<Runtime>::get(&location), Some(asset_id));
+    assert_eq!(Reverse::<Runtime>::get(asset_id), Some(location.clone()));
+    assert!(Assets::asset_exists(asset_id));
+    assert!(pallet_assets::Metadata::<Runtime>::contains_key(asset_id));
+  });
+  let proof = recorder.to_storage_proof();
+  let db = proof.to_memory_db::<Blake2Hasher>();
+  let read = |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None);
+  assert_eq!(read(&forward_key).unwrap(), None);
+  assert_eq!(read(&reverse_key).unwrap(), None);
+  assert_eq!(read(&class_key).unwrap(), None);
+  assert_eq!(read(&metadata_key).unwrap(), None);
+}
+
+#[test]
 fn register_foreign_asset_with_id_respects_mask_and_collision() {
   new_test_ext().execute_with(|| {
     let location = sample_location(2000);
@@ -137,6 +230,53 @@ fn register_foreign_asset_with_id_rejects_bad_mask() {
 }
 
 #[test]
+#[cfg(not(feature = "runtime-benchmarks"))]
+fn link_existing_asset_authenticates_prior_absence_of_both_mappings() {
+  use crate::Runtime;
+  use pallet_asset_registry::{
+    ForeignAssetLocationByAssetId as Reverse, ForeignAssetMapping as Forward,
+  };
+  use polkadot_sdk::{
+    sp_core::{Blake2Hasher, H256},
+    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
+  };
+  let location = sample_location(4001);
+  let asset_id = TYPE_FOREIGN | 43;
+  let mut ext = new_test_ext();
+  ext.execute_with(|| {
+    assert_ok!(Assets::force_create(
+      RuntimeOrigin::root(),
+      asset_id,
+      ALICE.into(),
+      true,
+      1
+    ));
+  });
+  ext.commit_all().unwrap();
+  let root: H256 = *ext.as_backend().root();
+  let forward_key = Forward::<Runtime>::hashed_key_for(&location);
+  let reverse_key = Reverse::<Runtime>::hashed_key_for(asset_id);
+  let recorder = Recorder::<Blake2Hasher>::default();
+  ext.execute_with_recorder(recorder.clone(), || {
+    assert_ok!(AssetRegistry::link_existing_asset(
+      RuntimeOrigin::root(),
+      location.clone(),
+      asset_id
+    ));
+  });
+  ext.execute_with(|| {
+    assert_eq!(Forward::<Runtime>::get(&location), Some(asset_id));
+    assert_eq!(Reverse::<Runtime>::get(asset_id), Some(location.clone()));
+    assert!(!pallet_assets::Metadata::<Runtime>::contains_key(asset_id));
+  });
+  let proof = recorder.to_storage_proof();
+  let db = proof.to_memory_db::<Blake2Hasher>();
+  let read = |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None);
+  assert_eq!(read(&forward_key).unwrap(), None);
+  assert_eq!(read(&reverse_key).unwrap(), None);
+}
+
+#[test]
 fn link_existing_asset_works() {
   new_test_ext().execute_with(|| {
     let location = sample_location(4000);
@@ -165,11 +305,1301 @@ fn link_existing_asset_works() {
       Some(location.clone())
     );
     assert!(Assets::asset_exists(asset_id));
+    assert!(!pallet_assets::Metadata::<crate::Runtime>::contains_key(
+      asset_id
+    ));
     let res = AssetRegistry::link_existing_asset(RuntimeOrigin::root(), location, asset_id);
     assert_noop!(
       res,
       pallet_asset_registry::Error::<crate::Runtime>::AssetAlreadyRegistered
     );
+  });
+}
+
+#[test]
+#[cfg(not(feature = "runtime-benchmarks"))]
+fn assets_first_metadata_authenticates_prior_metadata_absence() {
+  use crate::Runtime;
+  use crate::System;
+  use codec::Encode;
+  use pallet_assets::Metadata;
+  use polkadot_sdk::{
+    sp_core::{Blake2Hasher, H256},
+    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
+  };
+  let id = TYPE_FOREIGN | 902;
+  let mut ext = new_test_ext();
+  let old_alice_account = ext.execute_with(|| {
+    assert_ok!(Assets::force_create(
+      RuntimeOrigin::root(),
+      id,
+      ALICE.into(),
+      true,
+      1
+    ));
+    assert!(!Metadata::<Runtime>::contains_key(id));
+    System::account(&ALICE).encode()
+  });
+  ext.commit_all().unwrap();
+  let root: H256 = *ext.as_backend().root();
+  let metadata_key = Metadata::<Runtime>::hashed_key_for(id);
+  let alice_account_key = polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(&ALICE);
+  let recorder = Recorder::<Blake2Hasher>::default();
+  ext.execute_with_recorder(recorder.clone(), || {
+    assert_ok!(Assets::set_metadata(
+      RuntimeOrigin::signed(ALICE),
+      id,
+      vec![b'A'; 8],
+      vec![b'B'; 6],
+      12
+    ));
+  });
+  ext.execute_with(|| {
+    assert!(Metadata::<Runtime>::contains_key(id));
+    assert_ne!(System::account(&ALICE).encode(), old_alice_account);
+  });
+  let proof = recorder.to_storage_proof();
+  let db = proof.to_memory_db::<Blake2Hasher>();
+  let read = |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None);
+  assert_eq!(read(&metadata_key).unwrap(), None);
+  assert_eq!(read(&alice_account_key).unwrap(), Some(old_alice_account));
+}
+
+#[test]
+#[cfg(not(feature = "runtime-benchmarks"))]
+fn assets_metadata_update_proves_original_value_and_storage_domain() {
+  use crate::Runtime;
+  use codec::Encode;
+  use pallet_assets::Metadata;
+  use polkadot_sdk::{
+    frame_support::traits::StorageInfoTrait,
+    sp_core::{Blake2Hasher, H256},
+    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
+  };
+  let id = TYPE_FOREIGN | 901;
+  let mut ext = new_test_ext();
+  let (old_metadata, deposit) = ext.execute_with(|| {
+    assert_ok!(Assets::force_create(
+      RuntimeOrigin::root(),
+      id,
+      ALICE.into(),
+      true,
+      1
+    ));
+    assert_ok!(Assets::set_metadata(
+      RuntimeOrigin::signed(ALICE),
+      id,
+      vec![b'A'; 8],
+      vec![b'B'; 6],
+      12
+    ));
+    let metadata = Metadata::<Runtime>::get(id);
+    (metadata.encode(), metadata.deposit)
+  });
+  ext.commit_all().unwrap();
+  let root: H256 = *ext.as_backend().root();
+  let metadata_key = Metadata::<Runtime>::hashed_key_for(id);
+  assert_eq!(metadata_key.len(), 52);
+  let info = <crate::AllPalletsWithSystem as StorageInfoTrait>::storage_info();
+  let metadata_info = info
+    .iter()
+    .find(|info| info.pallet_name == b"Assets" && info.storage_name == b"Metadata")
+    .expect("Assets.Metadata storage info is declared");
+  assert_eq!(metadata_info.max_size, Some(140));
+  let recorder = Recorder::<Blake2Hasher>::default();
+  ext.execute_with_recorder(recorder.clone(), || {
+    assert_ok!(Assets::set_metadata(
+      RuntimeOrigin::signed(ALICE),
+      id,
+      vec![b'C'; 8],
+      vec![b'D'; 6],
+      18
+    ));
+  });
+  ext.execute_with(|| {
+    let metadata = Metadata::<Runtime>::get(id);
+    assert_eq!(metadata.name, vec![b'C'; 8]);
+    assert_eq!(metadata.symbol, vec![b'D'; 6]);
+    assert_eq!(metadata.decimals, 18);
+    assert_eq!(metadata.deposit, deposit);
+  });
+  let proof = recorder.to_storage_proof();
+  let db = proof.to_memory_db::<Blake2Hasher>();
+  assert_eq!(
+    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &metadata_key, None, None).unwrap(),
+    Some(old_metadata)
+  );
+}
+
+#[test]
+#[cfg(not(feature = "runtime-benchmarks"))]
+fn assets_metadata_growth_proves_original_metadata_and_owner_account_domains() {
+  use crate::{Runtime, System};
+  use codec::Encode;
+  use pallet_assets::Metadata;
+  use polkadot_sdk::{
+    sp_core::{Blake2Hasher, H256},
+    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
+  };
+  let id = TYPE_FOREIGN | 905;
+  let mut ext = new_test_ext();
+  let (old_metadata, old_deposit, old_account) = ext.execute_with(|| {
+    assert_ok!(Assets::force_create(
+      RuntimeOrigin::root(),
+      id,
+      ALICE.into(),
+      true,
+      1
+    ));
+    assert_ok!(Assets::set_metadata(
+      RuntimeOrigin::signed(ALICE),
+      id,
+      vec![1],
+      vec![2],
+      12
+    ));
+    let metadata = Metadata::<Runtime>::get(id);
+    (
+      metadata.clone().encode(),
+      metadata.deposit,
+      System::account(&ALICE).encode(),
+    )
+  });
+  ext.commit_all().unwrap();
+  let root: H256 = *ext.as_backend().root();
+  let metadata_key = Metadata::<Runtime>::hashed_key_for(id);
+  let account_key = polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(&ALICE);
+  let recorder = Recorder::<Blake2Hasher>::default();
+  ext.execute_with_recorder(recorder.clone(), || {
+    assert_ok!(Assets::set_metadata(
+      RuntimeOrigin::signed(ALICE),
+      id,
+      vec![b'L'; 16],
+      vec![b'M'; 10],
+      18
+    ));
+  });
+  ext.execute_with(|| {
+    let metadata = Metadata::<Runtime>::get(id);
+    assert!(metadata.deposit > old_deposit);
+    assert_eq!(metadata.decimals, 18);
+    assert_ne!(System::account(&ALICE).encode(), old_account);
+  });
+  let proof = recorder.to_storage_proof();
+  let db = proof.to_memory_db::<Blake2Hasher>();
+  let read = |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None);
+  assert_eq!(read(&metadata_key).unwrap(), Some(old_metadata));
+  assert_eq!(read(&account_key).unwrap(), Some(old_account));
+}
+
+#[test]
+#[cfg(not(feature = "runtime-benchmarks"))]
+fn assets_metadata_shrink_proves_original_metadata_and_owner_account_domains() {
+  use crate::{Runtime, System};
+  use codec::Encode;
+  use pallet_assets::Metadata;
+  use polkadot_sdk::{
+    sp_core::{Blake2Hasher, H256},
+    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
+  };
+  let id = TYPE_FOREIGN | 906;
+  let mut ext = new_test_ext();
+  let (old_metadata, old_deposit, old_account) = ext.execute_with(|| {
+    assert_ok!(Assets::force_create(
+      RuntimeOrigin::root(),
+      id,
+      ALICE.into(),
+      true,
+      1
+    ));
+    assert_ok!(Assets::set_metadata(
+      RuntimeOrigin::signed(ALICE),
+      id,
+      vec![b'L'; 16],
+      vec![b'M'; 10],
+      18
+    ));
+    let metadata = Metadata::<Runtime>::get(id);
+    (
+      metadata.clone().encode(),
+      metadata.deposit,
+      System::account(&ALICE).encode(),
+    )
+  });
+  ext.commit_all().unwrap();
+  let root: H256 = *ext.as_backend().root();
+  let metadata_key = Metadata::<Runtime>::hashed_key_for(id);
+  let account_key = polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(&ALICE);
+  let recorder = Recorder::<Blake2Hasher>::default();
+  ext.execute_with_recorder(recorder.clone(), || {
+    assert_ok!(Assets::set_metadata(
+      RuntimeOrigin::signed(ALICE),
+      id,
+      vec![1],
+      vec![2],
+      12
+    ));
+  });
+  ext.execute_with(|| {
+    let metadata = Metadata::<Runtime>::get(id);
+    assert!(metadata.deposit < old_deposit);
+    assert_eq!(metadata.decimals, 12);
+    assert_ne!(System::account(&ALICE).encode(), old_account);
+  });
+  let proof = recorder.to_storage_proof();
+  let db = proof.to_memory_db::<Blake2Hasher>();
+  let read = |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None);
+  assert_eq!(read(&metadata_key).unwrap(), Some(old_metadata));
+  assert_eq!(read(&account_key).unwrap(), Some(old_account));
+}
+
+#[test]
+#[cfg(not(feature = "runtime-benchmarks"))]
+fn assets_metadata_clear_proves_original_value_and_removal_domain() {
+  use crate::{Runtime, System};
+  use codec::Encode;
+  use pallet_assets::Metadata;
+  use polkadot_sdk::{
+    frame_support::traits::StorageInfoTrait,
+    sp_core::{Blake2Hasher, H256},
+    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
+  };
+  let id = TYPE_FOREIGN | 902;
+  let mut ext = new_test_ext();
+  let (old_metadata, old_account) = ext.execute_with(|| {
+    assert_ok!(Assets::force_create(
+      RuntimeOrigin::root(),
+      id,
+      ALICE.into(),
+      true,
+      1
+    ));
+    assert_ok!(Assets::set_metadata(
+      RuntimeOrigin::signed(ALICE),
+      id,
+      vec![b'E'; 8],
+      vec![b'F'; 6],
+      12
+    ));
+    (
+      Metadata::<Runtime>::get(id).encode(),
+      System::account(&ALICE).encode(),
+    )
+  });
+  ext.commit_all().unwrap();
+  let root: H256 = *ext.as_backend().root();
+  let metadata_key = Metadata::<Runtime>::hashed_key_for(id);
+  let account_key = polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(&ALICE);
+  assert_eq!(metadata_key.len(), 52);
+  let info = <crate::AllPalletsWithSystem as StorageInfoTrait>::storage_info();
+  let metadata_info = info
+    .iter()
+    .find(|info| info.pallet_name == b"Assets" && info.storage_name == b"Metadata")
+    .expect("Assets.Metadata storage info is declared");
+  assert_eq!(metadata_info.max_size, Some(140));
+  let recorder = Recorder::<Blake2Hasher>::default();
+  ext.execute_with_recorder(recorder.clone(), || {
+    assert_ok!(Assets::clear_metadata(RuntimeOrigin::signed(ALICE), id));
+  });
+  ext.execute_with(|| {
+    assert!(!Metadata::<Runtime>::contains_key(id));
+    assert_ne!(System::account(&ALICE).encode(), old_account);
+  });
+  let proof = recorder.to_storage_proof();
+  let db = proof.to_memory_db::<Blake2Hasher>();
+  assert_eq!(
+    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &metadata_key, None, None).unwrap(),
+    Some(old_metadata)
+  );
+  assert_eq!(
+    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &account_key, None, None).unwrap(),
+    Some(old_account)
+  );
+}
+
+#[test]
+#[cfg(not(feature = "runtime-benchmarks"))]
+fn assets_force_clear_metadata_proves_original_value_removal_domain() {
+  use crate::{Runtime, System};
+  use codec::Encode;
+  use pallet_assets::Metadata;
+  use polkadot_sdk::{
+    frame_support::traits::StorageInfoTrait,
+    sp_core::{Blake2Hasher, H256},
+    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
+  };
+  let id = TYPE_FOREIGN | 904;
+  let mut ext = new_test_ext();
+  let (old_metadata, old_account) = ext.execute_with(|| {
+    assert_ok!(Assets::force_create(
+      RuntimeOrigin::root(),
+      id,
+      ALICE.into(),
+      true,
+      1
+    ));
+    assert_ok!(Assets::set_metadata(
+      RuntimeOrigin::signed(ALICE),
+      id,
+      vec![b'G'; 8],
+      vec![b'H'; 6],
+      12
+    ));
+    (
+      Metadata::<Runtime>::get(id).encode(),
+      System::account(&ALICE).encode(),
+    )
+  });
+  ext.commit_all().unwrap();
+  let root: H256 = *ext.as_backend().root();
+  let key = Metadata::<Runtime>::hashed_key_for(id);
+  let account_key = polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(&ALICE);
+  assert_eq!(key.len(), 52);
+  let info = <crate::AllPalletsWithSystem as StorageInfoTrait>::storage_info();
+  let metadata_info = info
+    .iter()
+    .find(|info| info.pallet_name == b"Assets" && info.storage_name == b"Metadata")
+    .expect("Assets.Metadata storage info is declared");
+  assert_eq!(metadata_info.max_size, Some(140));
+  let recorder = Recorder::<Blake2Hasher>::default();
+  ext.execute_with_recorder(recorder.clone(), || {
+    assert_ok!(Assets::force_clear_metadata(RuntimeOrigin::root(), id));
+  });
+  ext.execute_with(|| {
+    assert!(!Metadata::<Runtime>::contains_key(id));
+    assert_ne!(System::account(&ALICE).encode(), old_account);
+  });
+  let proof = recorder.to_storage_proof();
+  let db = proof.to_memory_db::<Blake2Hasher>();
+  assert_eq!(
+    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &key, None, None).unwrap(),
+    Some(old_metadata)
+  );
+  assert_eq!(
+    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &account_key, None, None).unwrap(),
+    Some(old_account)
+  );
+}
+
+#[test]
+#[cfg(not(feature = "runtime-benchmarks"))]
+fn assets_force_metadata_update_proves_original_value_and_deposit_domain() {
+  use crate::Runtime;
+  use codec::Encode;
+  use pallet_assets::Metadata;
+  use polkadot_sdk::{
+    frame_support::traits::StorageInfoTrait,
+    sp_core::{Blake2Hasher, H256},
+    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
+  };
+  let id = TYPE_FOREIGN | 903;
+  let mut ext = new_test_ext();
+  let (old_metadata, deposit) = ext.execute_with(|| {
+    assert_ok!(Assets::force_create(
+      RuntimeOrigin::root(),
+      id,
+      ALICE.into(),
+      true,
+      1
+    ));
+    assert_ok!(Assets::set_metadata(
+      RuntimeOrigin::signed(ALICE),
+      id,
+      vec![b'A'; 8],
+      vec![b'B'; 6],
+      12
+    ));
+    let metadata = Metadata::<Runtime>::get(id);
+    (metadata.encode(), metadata.deposit)
+  });
+  ext.commit_all().unwrap();
+  let root: H256 = *ext.as_backend().root();
+  let key = Metadata::<Runtime>::hashed_key_for(id);
+  assert_eq!(key.len(), 52);
+  let info = <crate::AllPalletsWithSystem as StorageInfoTrait>::storage_info();
+  let metadata_info = info
+    .iter()
+    .find(|info| info.pallet_name == b"Assets" && info.storage_name == b"Metadata")
+    .expect("Assets.Metadata storage info is declared");
+  assert_eq!(metadata_info.max_size, Some(140));
+  let recorder = Recorder::<Blake2Hasher>::default();
+  ext.execute_with_recorder(recorder.clone(), || {
+    assert_ok!(Assets::force_set_metadata(
+      RuntimeOrigin::root(),
+      id,
+      vec![b'E'; 4],
+      vec![b'F'; 3],
+      18,
+      true
+    ));
+  });
+  ext.execute_with(|| {
+    let metadata = Metadata::<Runtime>::get(id);
+    assert_eq!(metadata.name, vec![b'E'; 4]);
+    assert_eq!(metadata.symbol, vec![b'F'; 3]);
+    assert_eq!(metadata.decimals, 18);
+    assert!(metadata.is_frozen);
+    assert_eq!(metadata.deposit, deposit);
+    assert_ne!(metadata.encode(), old_metadata);
+  });
+  let proof = recorder.to_storage_proof();
+  let db = proof.to_memory_db::<Blake2Hasher>();
+  assert_eq!(
+    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &key, None, None).unwrap(),
+    Some(old_metadata)
+  );
+}
+
+#[test]
+#[cfg(not(feature = "runtime-benchmarks"))]
+fn assets_force_first_metadata_authenticates_prior_absence() {
+  use crate::Runtime;
+  use pallet_assets::Metadata;
+  use polkadot_sdk::{
+    sp_core::{Blake2Hasher, H256},
+    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
+  };
+  let id = TYPE_FOREIGN | 907;
+  let mut ext = new_test_ext();
+  ext.execute_with(|| {
+    assert_ok!(Assets::force_create(
+      RuntimeOrigin::root(),
+      id,
+      ALICE.into(),
+      true,
+      1
+    ));
+    assert!(!Metadata::<Runtime>::contains_key(id));
+  });
+  ext.commit_all().unwrap();
+  let root: H256 = *ext.as_backend().root();
+  let key = Metadata::<Runtime>::hashed_key_for(id);
+  let recorder = Recorder::<Blake2Hasher>::default();
+  ext.execute_with_recorder(recorder.clone(), || {
+    assert_ok!(Assets::force_set_metadata(
+      RuntimeOrigin::root(),
+      id,
+      vec![b'R'; 2],
+      vec![b'S'; 1],
+      8,
+      false
+    ));
+  });
+  ext.execute_with(|| {
+    let metadata = Metadata::<Runtime>::get(id);
+    assert_eq!(metadata.deposit, 0);
+    assert_eq!(metadata.name, vec![b'R'; 2]);
+  });
+  let proof = recorder.to_storage_proof();
+  let db = proof.to_memory_db::<Blake2Hasher>();
+  assert_eq!(
+    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &key, None, None).unwrap(),
+    None
+  );
+}
+
+#[test]
+fn registry_metadata_distinguishes_forced_registration_from_deposit_backed_linking() {
+  use crate::{Balances, EXISTENTIAL_DEPOSIT, Runtime, RuntimeEvent, System};
+  use codec::Encode;
+  use pallet_assets::{Asset, Metadata};
+
+  new_test_ext().execute_with(|| {
+    let name = vec![b'N'; 50];
+    let symbol = vec![b'S'; 50];
+    let registered = TYPE_FOREIGN | 123;
+    assert_ok!(AssetRegistry::register_foreign_asset_with_id(
+      RuntimeOrigin::root(),
+      sample_location(4100),
+      registered,
+      CurrencyMetadata {
+        name: name.clone(),
+        symbol: symbol.clone(),
+        decimals: 12
+      },
+      1,
+      true
+    ));
+    let forced = Metadata::<Runtime>::get(registered);
+    assert_eq!(Metadata::<Runtime>::hashed_key_for(registered).len(), 52);
+    assert_eq!((forced.encoded_size(), forced.deposit), (120, 0));
+    let id = TYPE_FOREIGN | 124;
+    let owner = || RuntimeOrigin::signed(ALICE);
+    let reserved = Balances::reserved_balance(&ALICE);
+    assert_ok!(Assets::force_create(
+      RuntimeOrigin::root(),
+      id,
+      ALICE.into(),
+      true,
+      1
+    ));
+    assert_ok!(Assets::set_metadata(owner(), id, name, symbol.clone(), 12));
+    let deposit = 101 * EXISTENTIAL_DEPOSIT;
+    let paid = Metadata::<Runtime>::get(id);
+    assert_eq!((paid.encoded_size(), paid.deposit), (120, deposit));
+    assert_eq!(Balances::reserved_balance(&ALICE), reserved + deposit);
+    let class = Asset::<Runtime>::get(id).unwrap().encode();
+    let account = System::account(ALICE).encode();
+    let location = sample_location(4101);
+    System::reset_events();
+    assert_ok!(AssetRegistry::link_existing_asset(
+      RuntimeOrigin::root(),
+      location.clone(),
+      id
+    ));
+    assert_eq!(System::event_count(), 1);
+    System::assert_last_event(RuntimeEvent::AssetRegistry(
+      pallet_asset_registry::Event::ForeignAssetRegistered {
+        asset_id: id,
+        location,
+        symbol,
+      },
+    ));
+    assert_eq!(Metadata::<Runtime>::get(id).encode(), paid.encode());
+    assert_eq!(Asset::<Runtime>::get(id).unwrap().encode(), class);
+    assert_eq!(System::account(ALICE).encode(), account);
+
+    assert_ok!(Assets::force_set_metadata(
+      RuntimeOrigin::root(),
+      id,
+      vec![],
+      vec![],
+      0,
+      false
+    ));
+    let short = Metadata::<Runtime>::get(id);
+    assert_eq!((short.encoded_size(), short.deposit), (20, deposit));
+    assert_eq!(Balances::reserved_balance(&ALICE), reserved + deposit);
+    assert_ok!(Assets::set_metadata(owner(), id, vec![], vec![], 0));
+    assert_eq!(Metadata::<Runtime>::get(id).deposit, EXISTENTIAL_DEPOSIT);
+    assert_eq!(
+      Balances::reserved_balance(&ALICE),
+      reserved + EXISTENTIAL_DEPOSIT
+    );
+    assert_ok!(Assets::clear_metadata(owner(), id));
+    assert!(!Metadata::<Runtime>::contains_key(id));
+    assert_eq!(Balances::reserved_balance(&ALICE), reserved);
+    assert_eq!(
+      AssetRegistry::asset_to_location(id),
+      Some(sample_location(4101))
+    );
+  });
+}
+
+#[test]
+fn linked_ownership_requires_full_class_and_metadata_repatriation() {
+  use crate::{Balances, EXISTENTIAL_DEPOSIT as ED, Runtime, RuntimeEvent, System};
+  use codec::Encode;
+  use pallet_assets::{Asset, Metadata};
+  use polkadot_sdk::frame_support::{
+    storage::{TransactionOutcome, with_transaction_unchecked},
+    traits::{Get, LockableCurrency, ReservableCurrency, WithdrawReasons, tokens::BalanceStatus},
+  };
+
+  new_test_ext().execute_with(|| {
+    // Root creation chooses the registry account. Its signed origin and lock are prepared controls.
+    let owner = <Runtime as pallet_asset_registry::Config>::AssetOwner::get();
+    let signed = || RuntimeOrigin::signed(owner.clone());
+    let id = TYPE_FOREIGN | 125;
+    let location = sample_location(4102);
+    assert_ok!(Balances::transfer_keep_alive(
+      RuntimeOrigin::signed(ALICE),
+      owner.clone().into(),
+      6 * ED
+    ));
+    assert_eq!(Balances::reserved_balance(&owner), 0);
+    assert_ok!(Assets::create(RuntimeOrigin::root(), id, ALICE.into(), 1));
+    assert_ok!(Assets::set_metadata(signed(), id, vec![1], vec![2], 12));
+    assert_ok!(AssetRegistry::link_existing_asset(
+      RuntimeOrigin::root(),
+      location.clone(),
+      id
+    ));
+    let mut class = Asset::<Runtime>::get(id).unwrap();
+    let metadata = Metadata::<Runtime>::get(id);
+    assert_eq!((class.deposit, metadata.deposit), (ED, 3 * ED));
+    let deposit = class.deposit + metadata.deposit;
+    let initial = Balances::reserved_balance(&ALICE);
+    assert_eq!(Balances::reserved_balance(&owner), deposit);
+    let transfer = || Assets::transfer_ownership(signed(), id, ALICE.into());
+    let lock = *b"owncheck";
+    Balances::set_lock(
+      lock,
+      &owner,
+      Balances::free_balance(&owner) + ED,
+      WithdrawReasons::all(),
+    );
+    System::reset_events();
+    // Prove the underlying currency would move a nonzero strict prefix, not merely reject.
+    with_transaction_unchecked(|| {
+      assert_eq!(
+        Balances::repatriate_reserved(&owner, &ALICE, deposit, BalanceStatus::Reserved),
+        Ok(ED)
+      );
+      assert_eq!(Balances::reserved_balance(&owner), ED);
+      assert_eq!(Balances::reserved_balance(&ALICE), initial + 3 * ED);
+      TransactionOutcome::Rollback(())
+    });
+    assert_noop!(
+      transfer(),
+      pallet_assets::Error::<Runtime>::IncompleteDepositTransfer
+    );
+    assert_eq!(System::event_count(), 0);
+    assert_eq!(Balances::reserved_balance(&owner), deposit);
+    assert_eq!(Balances::reserved_balance(&ALICE), initial);
+    assert_eq!(Asset::<Runtime>::get(id).unwrap().owner, owner);
+    Balances::remove_lock(lock, &owner);
+    System::reset_events();
+    assert_ok!(transfer());
+    assert_eq!(Balances::reserved_balance(&owner), 0);
+    assert_eq!(Balances::reserved_balance(&ALICE), initial + deposit);
+    class.owner = ALICE;
+    assert_eq!(Asset::<Runtime>::get(id).unwrap().encode(), class.encode());
+    assert_eq!(Metadata::<Runtime>::get(id).encode(), metadata.encode());
+    assert_eq!(AssetRegistry::location_to_asset(location.clone()), Some(id));
+    assert_eq!(AssetRegistry::asset_to_location(id), Some(location));
+    let events: Vec<_> = System::events().into_iter().map(|r| r.event).collect();
+    assert_eq!(
+      events,
+      vec![
+        RuntimeEvent::Balances(polkadot_sdk::pallet_balances::Event::ReserveRepatriated {
+          from: owner,
+          to: ALICE,
+          amount: deposit,
+          destination_status: BalanceStatus::Reserved,
+        }),
+        RuntimeEvent::Assets(pallet_assets::Event::OwnerChanged {
+          asset_id: id,
+          owner: ALICE
+        }),
+      ]
+    );
+    assert_ok!(Assets::clear_metadata(RuntimeOrigin::signed(ALICE), id));
+    assert_eq!(Balances::reserved_balance(&ALICE), initial + ED);
+  });
+}
+
+#[test]
+fn destruction_prefix_successors_stay_inside_assets_at_reference_genesis() {
+  use crate::Runtime;
+  use polkadot_sdk::frame_support::{
+    storage::storage_prefix,
+    traits::{StorageInfoTrait, StorageVersion},
+  };
+  use polkadot_sdk::sp_io::{TestExternalities, storage};
+
+  let mut items: Vec<_> = Assets::storage_info()
+    .into_iter()
+    .map(|info| (info.prefix, info.storage_name))
+    .collect();
+  let version = StorageVersion::storage_key::<Assets>().to_vec();
+  items.push((version.clone(), b"Version".to_vec()));
+  items.sort();
+  let names: Vec<_> = items.iter().map(|(_, name)| name.as_slice()).collect();
+  assert_eq!(
+    names,
+    [
+      b"Approvals".as_slice(),
+      b"Version",
+      b"Reserves",
+      b"NextAssetId",
+      b"Metadata",
+      b"Account",
+      b"Asset"
+    ]
+  );
+  let class = storage_prefix(b"Assets", b"Asset");
+  let veto = pallet_assets::Asset::<Runtime>::hashed_key_for(
+    primitives::ecosystem::protocol_tokens::VETO_ASSET_ID,
+  );
+  for preset in crate::genesis_config_presets::preset_names() {
+    let parent = super::production_block_replay::preset_genesis_storage(&[], &preset);
+    assert!(parent.top.contains_key(&version));
+    assert!(parent.top.contains_key(&veto));
+    let first = parent
+      .top
+      .keys()
+      .find(|k| k.starts_with(&class))
+      .unwrap()
+      .clone();
+    assert_eq!(first.len(), 52);
+    let mut ext = TestExternalities::new(parent);
+    ext.execute_with(|| {
+      // Probe beyond every canonical suffix, not an assertion about a particular class hash.
+      for (name, width, successor) in [
+        (b"Approvals".as_slice(), 148, &version),
+        (b"Account".as_slice(), 100, &first),
+      ] {
+        let mut end = storage_prefix(b"Assets", name).to_vec();
+        end.resize(width, 0xff);
+        assert_eq!(storage::next_key(&end).as_ref(), Some(successor));
+      }
+    });
+  }
+}
+
+#[test]
+fn destruction_prefix_falls_back_to_registry_version_after_last_class() {
+  use crate::Runtime;
+  use polkadot_sdk::{
+    frame_support::{
+      storage::storage_prefix,
+      traits::{PalletsInfoAccess, StorageInfoTrait, StorageVersion},
+    },
+    sp_io::{TestExternalities, storage},
+    sp_state_machine::Backend,
+  };
+  let registry = StorageVersion::storage_key::<AssetRegistry>().to_vec();
+  let asset = storage_prefix(b"Assets", b"Asset");
+  let mut end = storage_prefix(b"Assets", b"Account").to_vec();
+  end.resize(100, 0xff);
+  let mut pallets: Vec<_> = crate::AllPalletsWithSystem::infos()
+    .into_iter()
+    .map(|p| storage_prefix(p.name.as_bytes(), b"")[..16].to_vec())
+    .collect();
+  pallets.sort();
+  assert_eq!(
+    pallets
+      .iter()
+      .find(|p| p.as_slice() > &asset[..16])
+      .unwrap(),
+    &registry[..16]
+  );
+  assert!(
+    AssetRegistry::storage_info()
+      .iter()
+      .all(|i| i.prefix > registry)
+  );
+  for preset in crate::genesis_config_presets::preset_names() {
+    let parent = super::production_block_replay::preset_genesis_storage(&[], &preset);
+    let mut ext = TestExternalities::new(parent);
+    let first = ext.backend.next_storage_key(&end).unwrap().unwrap();
+    assert!(first.starts_with(&asset));
+    let id = ext.execute_with(|| {
+      let ids: Vec<_> = pallet_assets::Asset::<Runtime>::iter_keys().collect();
+      for &id in &ids {
+        assert_ok!(Assets::start_destroy(RuntimeOrigin::root(), id));
+        assert_ok!(Assets::destroy_accounts(RuntimeOrigin::signed(ALICE), id));
+        assert_ok!(Assets::destroy_approvals(RuntimeOrigin::signed(ALICE), id));
+        assert_ok!(Assets::finish_destroy(RuntimeOrigin::signed(ALICE), id));
+      }
+      assert_eq!(storage::next_key(&end), Some(registry.clone()));
+      ids[0]
+    });
+    let recreate = || {
+      assert_ok!(Assets::force_create(
+        RuntimeOrigin::root(),
+        id,
+        ALICE.into(),
+        true,
+        1
+      ));
+      assert_eq!(storage::next_key(&end), Some(first.clone()));
+    };
+    ext.execute_with(|| {
+      use polkadot_sdk::frame_support::storage::{TransactionOutcome, with_transaction_unchecked};
+      with_transaction_unchecked(|| {
+        recreate();
+        TransactionOutcome::Rollback(())
+      });
+    });
+    assert_eq!(
+      ext.backend.next_storage_key(&end).unwrap(),
+      Some(first.clone())
+    );
+    ext.commit_all().unwrap();
+    assert_eq!(
+      ext.backend.next_storage_key(&end).unwrap(),
+      Some(registry.clone())
+    );
+    ext.execute_with(recreate);
+    assert_eq!(
+      ext.backend.next_storage_key(&end).unwrap(),
+      Some(registry.clone())
+    );
+    ext.commit_all().unwrap();
+    assert_eq!(ext.backend.next_storage_key(&end).unwrap(), Some(first));
+  }
+}
+
+#[test]
+fn destruction_parent_proof_separates_refund_keys_from_shared_values() {
+  use crate::{AccountId, Balances, EXISTENTIAL_DEPOSIT as ED, Runtime};
+  use polkadot_sdk::{
+    frame_system, pallet_balances,
+    sp_core::Blake2Hasher,
+    sp_state_machine::{Backend, create_proof_check_backend},
+    sp_trie::recorder::Recorder,
+  };
+  use std::collections::BTreeSet;
+
+  let id = TYPE_FOREIGN | 127;
+  let caller = || RuntimeOrigin::signed(ALICE);
+  use polkadot_sdk::frame_support::traits::{NamedReservableCurrency, fungible::MutateHold};
+  let reasons = [
+    crate::RuntimeHoldReason::Actors(pallet_deos_actors::HoldReason::ActorState),
+    crate::RuntimeHoldReason::Preimage(polkadot_sdk::pallet_preimage::HoldReason::Preimage),
+  ];
+  // Vary funding independently of side-table occupancy; keep side values equal across payers.
+  for (count, unequal, entries) in [
+    (1, false, 0),
+    (4, false, 0),
+    (4, true, 0),
+    (4, true, 1),
+    (4, true, 2),
+  ] {
+    let mut ext = new_test_ext();
+    assert_eq!(
+      ext.state_version,
+      polkadot_sdk::sp_core::storage::StateVersion::V1
+    );
+    let owners: Vec<_> = (0..count).map(|i| AccountId::new([90 + i; 32])).collect();
+    let rows: Vec<_> = (0..4)
+      .map(|i| {
+        (
+          owners[i % owners.len()].clone(),
+          AccountId::new([100 + i as u8; 32]),
+        )
+      })
+      .collect();
+    ext.execute_with(|| {
+      assert_ok!(Assets::force_create(
+        RuntimeOrigin::root(),
+        id,
+        ALICE.into(),
+        false,
+        1
+      ));
+      for (i, owner) in owners.iter().enumerate() {
+        let funding = (10 + if unequal { i as u128 } else { 0 }) * ED;
+        assert_ok!(Balances::transfer_keep_alive(
+          caller(),
+          owner.clone().into(),
+          funding
+        ));
+        for (j, reason) in reasons.iter().take(entries).enumerate() {
+          assert_ok!(Balances::hold(reason, owner, ED));
+          assert_ok!(Balances::reserve_named(
+            &(j as u64).to_le_bytes(),
+            owner,
+            ED
+          ));
+        }
+      }
+      for (owner, who) in &rows {
+        assert_ok!(Assets::touch_other(
+          RuntimeOrigin::signed(owner.clone()),
+          id,
+          who.clone().into()
+        ));
+        assert_ok!(Assets::approve_transfer(
+          RuntimeOrigin::signed(owner.clone()),
+          id,
+          who.clone().into(),
+          1
+        ));
+      }
+      assert_ok!(Assets::start_destroy(caller(), id));
+    });
+    ext.commit_all().unwrap();
+    let root = *ext.backend.root();
+    let recorder = Recorder::<Blake2Hasher>::default();
+    ext.execute_with_recorder(recorder.clone(), || {
+      assert_ok!(Assets::destroy_accounts(caller(), id));
+      assert_ok!(Assets::destroy_approvals(caller(), id));
+    });
+    let proof = recorder.to_storage_proof();
+    let sparse = create_proof_check_backend::<Blake2Hasher>(root, proof.clone()).unwrap();
+    let keys = recorder.recorded_keys();
+    let check = |key: Vec<u8>, width: usize| {
+      assert!(keys[&root].contains_key(key.as_slice()));
+      let value = ext.backend.storage(&key).unwrap();
+      assert_eq!(sparse.storage(&key).unwrap(), value);
+      assert_eq!(value.is_none(), width == 0);
+      let bytes = value.unwrap_or_default();
+      assert_eq!(bytes.len(), width);
+      assert_eq!(
+        proof.iter_nodes().filter(|v| **v == bytes).count(),
+        usize::from(width >= 33)
+      );
+      bytes
+    };
+    check(pallet_assets::Asset::<Runtime>::hashed_key_for(id), 190);
+    let mut holdings = BTreeSet::new();
+    for (owner, who) in &rows {
+      holdings.insert(check(
+        pallet_assets::Account::<Runtime>::hashed_key_for(id, who),
+        66,
+      ));
+      check(
+        pallet_assets::Approvals::<Runtime>::hashed_key_for((id, owner, who)),
+        32,
+      );
+    }
+    assert_eq!(holdings.len(), owners.len());
+    let mut accounts = BTreeSet::new();
+    let mut sides = BTreeSet::new();
+    let mut side_keys = Vec::new();
+    for owner in &owners {
+      accounts.insert(check(
+        frame_system::Account::<Runtime>::hashed_key_for(owner),
+        80,
+      ));
+      for (key, width) in [
+        (
+          pallet_balances::Holds::<Runtime>::hashed_key_for(owner),
+          [0, 19, 37][entries],
+        ),
+        (
+          pallet_balances::Reserves::<Runtime>::hashed_key_for(owner),
+          [0, 25, 49][entries],
+        ),
+      ] {
+        let bytes = check(key.clone(), width);
+        if width > 0 {
+          sides.insert(bytes);
+        }
+        side_keys.push(key);
+      }
+    }
+    ext.execute_with(|| {
+      for key in side_keys {
+        let current = polkadot_sdk::sp_io::storage::get(&key).map(|v| v.to_vec());
+        assert_eq!(current, sparse.storage(&key).unwrap());
+      }
+      for owner in &owners {
+        assert_eq!(Balances::reserved_balance(owner), 2 * entries as u128 * ED);
+      }
+    });
+    assert_eq!(accounts.len(), if unequal { owners.len() } else { 1 });
+    assert_eq!(sides.len(), if entries == 0 { 0 } else { 2 });
+  }
+}
+
+#[test]
+fn destruction_finish_separates_metadata_read_from_reserve_root_repair() {
+  use crate::{Balances, EXISTENTIAL_DEPOSIT as ED, Runtime};
+  use pallet_assets::{Asset, Metadata, Reserves};
+  use polkadot_sdk::{
+    sp_core::{Blake2Hasher, storage::StateVersion},
+    sp_io::storage,
+    sp_state_machine::{Backend, create_proof_check_backend},
+    sp_trie::recorder::Recorder,
+  };
+  // Blake2_128Concat suffixes bc… and b9… share a branch below the item prefix.
+  let id = TYPE_FOREIGN | 120;
+  let other = TYPE_FOREIGN | 126;
+  let caller = || RuntimeOrigin::signed(ALICE);
+  let class = Asset::<Runtime>::hashed_key_for(id);
+  let survivor = Asset::<Runtime>::hashed_key_for(other);
+  assert_eq!((class[32], survivor[32]), (0xbc, 0xb9));
+  let metadata = Metadata::<Runtime>::hashed_key_for(id);
+  let reserves = Reserves::<Runtime>::hashed_key_for(id);
+  let sibling = Reserves::<Runtime>::hashed_key_for(other);
+  for (funded, populated) in [(false, true), (true, true), (false, false), (true, false)] {
+    let mut ext = new_test_ext();
+    let before = ext.execute_with(|| {
+      let before = Balances::reserved_balance(ALICE);
+      for asset in [id, other] {
+        assert_ok!(Assets::force_create(
+          RuntimeOrigin::root(),
+          asset,
+          ALICE.into(),
+          false,
+          1
+        ));
+        if asset == other || populated {
+          assert_ok!(Assets::set_reserves(
+            caller(),
+            asset,
+            vec![(); 5].try_into().unwrap()
+          ));
+        }
+      }
+      if funded {
+        assert_ok!(Assets::set_metadata(
+          caller(),
+          id,
+          vec![1; 50],
+          vec![2; 50],
+          12
+        ));
+      }
+      assert_ok!(Assets::start_destroy(caller(), id));
+      assert_eq!(
+        Balances::reserved_balance(ALICE),
+        before + if funded { 101 * ED } else { 0 }
+      );
+      before
+    });
+    ext.commit_all().unwrap();
+    let root = *ext.backend.root();
+    let recorder = Recorder::<Blake2Hasher>::default();
+    ext.execute_with_recorder(recorder.clone(), || {
+      assert_ok!(Assets::finish_destroy(caller(), id));
+    });
+    let dispatch = recorder.to_storage_proof();
+    let sparse = create_proof_check_backend::<Blake2Hasher>(root, dispatch.clone()).unwrap();
+    let original = ext.backend.storage(&survivor).unwrap().unwrap();
+    assert_eq!(original.len(), 190);
+    let hash = ext.backend.storage_hash(&survivor).unwrap().unwrap();
+    assert!(sparse.storage_hash(&survivor).is_err());
+    let keys = recorder.recorded_keys();
+    for key in [&class, &metadata] {
+      assert!(keys[&root].contains_key(key.as_slice()));
+      assert_eq!(
+        sparse.storage(key).unwrap(),
+        ext.backend.storage(key).unwrap()
+      );
+    }
+    assert_eq!(
+      sparse.storage(&metadata).unwrap().map(|v| v.len()),
+      funded.then_some(120)
+    );
+    for key in [&reserves, &sibling] {
+      assert!(!keys[&root].contains_key(key.as_slice()));
+      assert!(sparse.storage(key).is_err());
+    }
+    let mut overlay = ext.overlayed_changes().clone();
+    assert!(overlay.children().next().is_none());
+    let delta: Vec<_> = overlay
+      .changes_mut()
+      .map(|(k, v)| (k.as_slice(), v.value().map(Vec::as_slice)))
+      .collect();
+    assert!(delta.contains(&(class.as_slice(), None)));
+    assert_eq!(delta.contains(&(metadata.as_slice(), None)), funded);
+    assert!(delta.contains(&(reserves.as_slice(), None)));
+    for untouched in [&sibling, &survivor] {
+      assert!(!delta.iter().any(|(key, _)| *key == untouched.as_slice()));
+    }
+    let post = ext.execute_with_recorder(recorder.clone(), || storage::root(StateVersion::V1));
+    let proof = recorder.to_storage_proof();
+    // The branch consumes the first suffix byte. A V1 hashed-value leaf stores
+    // a two-byte header, the remaining 38 nibbles and the 32-byte value hash.
+    let leaf = proof
+      .iter_nodes()
+      .find(|node| {
+        node.len() == 53 && node[2..21] == survivor[33..] && node.ends_with(hash.as_bytes())
+      })
+      .expect("root repair opens the original class leaf");
+    assert!(!dispatch.iter_nodes().any(|node| node == leaf));
+    let augmented =
+      polkadot_sdk::sp_trie::StorageProof::new(dispatch.iter_nodes().chain([leaf]).cloned());
+    let repaired = create_proof_check_backend::<Blake2Hasher>(root, augmented).unwrap();
+    assert_eq!(repaired.storage_hash(&survivor).unwrap(), Some(hash));
+    assert!(repaired.storage(&survivor).is_err());
+    let full = create_proof_check_backend::<Blake2Hasher>(root, proof).unwrap();
+    assert_eq!(
+      full.storage(&reserves).unwrap(),
+      populated.then_some(vec![20])
+    );
+    assert_eq!(full.storage(&sibling).unwrap(), Some(vec![20]));
+    if !populated {
+      // Independent control: omitting this absent clear must give the same root.
+      let without_clear = delta
+        .iter()
+        .copied()
+        .filter(|(k, _)| *k != reserves.as_slice());
+      let (expected, _) = ext.backend.storage_root(without_clear, StateVersion::V1);
+      assert_eq!(post, expected.as_bytes());
+    }
+    // Branch collapse needs the hashed class leaf, not its external value.
+    assert_eq!(full.storage_hash(&survivor).unwrap(), Some(hash));
+    assert!(full.storage(&survivor).is_err());
+    let (replayed, _) = full.storage_root(delta.into_iter(), StateVersion::V1);
+    assert_eq!(post, replayed.as_bytes());
+    ext.commit_all().unwrap();
+    assert_eq!(ext.backend.root(), &replayed);
+    assert_eq!(ext.backend.storage(&reserves).unwrap(), None);
+    assert_eq!(ext.backend.storage(&sibling).unwrap(), Some(vec![20]));
+    assert_eq!(ext.backend.storage(&survivor).unwrap(), Some(original));
+    ext.execute_with(|| assert_eq!(Balances::reserved_balance(ALICE), before));
+  }
+}
+
+#[test]
+fn non_lp_destruction_distinct_refunds_and_direct_limits() {
+  use crate::{AccountId, Balances, EXISTENTIAL_DEPOSIT as ED, Runtime, System};
+  use pallet_assets::{Account, Approvals, Asset};
+  use polkadot_sdk::frame_support::{
+    storage::{TransactionOutcome, with_transaction_unchecked},
+    traits::fungibles::Destroy,
+  };
+
+  new_test_ext().execute_with(|| {
+    let id = TYPE_FOREIGN | 127;
+    let caller = || RuntimeOrigin::signed(ALICE);
+    assert_ok!(Assets::force_create(
+      RuntimeOrigin::root(),
+      id,
+      ALICE.into(),
+      false,
+      1
+    ));
+    let owners: Vec<_> = (0u32..1001)
+      .map(|i| {
+        let mut bytes = [78; 32];
+        bytes[..4].copy_from_slice(&i.to_le_bytes());
+        let who = AccountId::new(bytes);
+        assert_ok!(Balances::transfer_keep_alive(
+          caller(),
+          who.clone().into(),
+          3 * ED
+        ));
+        assert_ok!(Assets::touch(RuntimeOrigin::signed(who.clone()), id));
+        assert_ok!(Assets::approve_transfer(
+          RuntimeOrigin::signed(who.clone()),
+          id,
+          ALICE.into(),
+          1
+        ));
+        who
+      })
+      .collect();
+    assert_ok!(Assets::start_destroy(caller(), id));
+    let check = |accounts, approvals| {
+      let class = Asset::<Runtime>::get(id).unwrap();
+      assert_eq!((class.accounts, class.approvals), (accounts, approvals));
+      let mut counts = (0, 0);
+      for who in &owners {
+        let holding = u32::from(Account::<Runtime>::contains_key(id, who));
+        let approval = u32::from(Approvals::<Runtime>::contains_key((id, who, &ALICE)));
+        counts.0 += holding;
+        counts.1 += approval;
+        let reserved = u128::from(holding + approval) * ED;
+        let account = System::account(who);
+        assert_eq!(account.data.reserved, reserved);
+        assert_eq!(account.data.free, 3 * ED - reserved);
+        assert_eq!(account.consumers, u32::from(reserved != 0));
+      }
+      assert_eq!(counts, (accounts, approvals));
+    };
+    // Same prepared rows; only the trait argument differs. Neither call is an extrinsic.
+    for (limit, removed) in [(0, 1), (1001, 1001)] {
+      with_transaction_unchecked(|| {
+        assert_eq!(
+          <Assets as Destroy<AccountId>>::destroy_accounts(id, limit),
+          Ok(removed)
+        );
+        assert_eq!(
+          <Assets as Destroy<AccountId>>::destroy_approvals(id, limit),
+          Ok(removed)
+        );
+        check(1001 - removed, 1001 - removed);
+        TransactionOutcome::Rollback(())
+      });
+    }
+    check(1001, 1001);
+    for remaining in [1, 0] {
+      assert_ok!(Assets::destroy_accounts(caller(), id));
+      check(remaining, if remaining == 1 { 1001 } else { 1 });
+      assert_ok!(Assets::destroy_approvals(caller(), id));
+      check(remaining, remaining);
+    }
+    assert_ok!(Assets::finish_destroy(caller(), id));
+  });
+}
+
+#[test]
+fn linked_non_lp_destruction_batches_release_backing_but_retain_identity() {
+  use crate::{AccountId, Balances, EXISTENTIAL_DEPOSIT as ED, Runtime};
+  use pallet_assets::{Account, Approvals, Asset, Error, Metadata};
+  use polkadot_sdk::frame_support::traits::Get;
+
+  new_test_ext().execute_with(|| {
+    let id = TYPE_FOREIGN | 126;
+    let location = sample_location(4103);
+    let owner = <Runtime as pallet_asset_registry::Config>::AssetOwner::get();
+    let caller = || RuntimeOrigin::signed(ALICE);
+    let initial = Balances::reserved_balance(&ALICE);
+    assert_ok!(Balances::transfer_keep_alive(
+      caller(),
+      owner.clone().into(),
+      6 * ED
+    ));
+    assert_eq!(Balances::reserved_balance(&owner), 0);
+    assert_ok!(Assets::create(RuntimeOrigin::root(), id, ALICE.into(), 1));
+    assert_ok!(Assets::set_metadata(
+      RuntimeOrigin::signed(owner.clone()),
+      id,
+      vec![1],
+      vec![2],
+      12
+    ));
+    assert_ok!(AssetRegistry::link_existing_asset(
+      RuntimeOrigin::root(),
+      location.clone(),
+      id
+    ));
+    for i in 0u32..1001 {
+      let mut bytes = [77; 32];
+      bytes[..4].copy_from_slice(&i.to_le_bytes());
+      let who = AccountId::new(bytes);
+      assert_ok!(Assets::touch_other(caller(), id, who.clone().into()));
+      assert_ok!(Assets::approve_transfer(caller(), id, who.into(), 1));
+    }
+    let check = |accounts: u32, approvals: u32| {
+      let class = Asset::<Runtime>::get(id).unwrap();
+      assert_eq!((class.accounts, class.approvals), (accounts, approvals));
+      assert_eq!(
+        Account::<Runtime>::iter_prefix(id).count(),
+        accounts as usize
+      );
+      assert_eq!(
+        Approvals::<Runtime>::iter_prefix((id,)).count(),
+        approvals as usize
+      );
+      assert_eq!(
+        Balances::reserved_balance(&ALICE),
+        initial + u128::from(accounts + approvals) * ED
+      );
+      assert_eq!(Balances::reserved_balance(&owner), 4 * ED);
+    };
+    assert_ok!(Assets::start_destroy(RuntimeOrigin::root(), id));
+    check(1001, 1001);
+    assert_ok!(Assets::destroy_accounts(caller(), id));
+    check(1, 1001);
+    assert_ok!(Assets::destroy_approvals(caller(), id));
+    check(1, 1);
+    assert_noop!(
+      Assets::finish_destroy(caller(), id),
+      Error::<Runtime>::InUse
+    );
+    assert_ok!(Assets::destroy_accounts(caller(), id));
+    check(0, 1);
+    assert_noop!(
+      Assets::finish_destroy(caller(), id),
+      Error::<Runtime>::InUse
+    );
+    assert_ok!(Assets::destroy_approvals(caller(), id));
+    check(0, 0);
+    #[cfg(feature = "try-runtime")]
+    {
+      use polkadot_sdk::frame_support::traits::Hooks;
+      assert_ok!(<AssetRegistry as Hooks<crate::BlockNumber>>::try_state(0));
+    }
+    assert_ok!(Assets::finish_destroy(caller(), id));
+    assert_eq!(Balances::reserved_balance(&owner), 0);
+    assert!(!Metadata::<Runtime>::contains_key(id));
+    assert!(!Asset::<Runtime>::contains_key(id));
+    assert_eq!(AssetRegistry::location_to_asset(location.clone()), Some(id));
+    assert_eq!(AssetRegistry::asset_to_location(id), Some(location));
+    assert_noop!(
+      AssetRegistry::register_foreign_asset_with_id(
+        RuntimeOrigin::root(),
+        sample_location(4104),
+        id,
+        sample_metadata(),
+        1,
+        true
+      ),
+      pallet_asset_registry::Error::<Runtime>::AssetIdCollision
+    );
+    #[cfg(feature = "try-runtime")]
+    {
+      use polkadot_sdk::frame_support::traits::Hooks;
+      assert!(<AssetRegistry as Hooks<crate::BlockNumber>>::try_state(0).is_err());
+    }
   });
 }
 
@@ -217,6 +1647,231 @@ fn migrate_location_key_moves_mapping() {
       Some(id)
     );
     assert_eq!(AssetRegistry::asset_to_location(id), Some(new_location));
+  });
+}
+
+fn wide_location(byte: u8) -> Location {
+  let junction = xcm::latest::Junction::AccountId32 {
+    network: Some(xcm::latest::NetworkId::ByFork {
+      block_number: 1,
+      block_hash: [byte; 32],
+    }),
+    id: [byte; 32],
+  };
+  Location::new(1, [junction; 8])
+}
+
+#[test]
+fn migrate_location_key_intermediate_clear_preserves_parent_root_delta() {
+  use crate::Runtime;
+  use codec::{Decode, Encode};
+  use pallet_asset_registry::{
+    ForeignAssetLocationByAssetId as Reverse, ForeignAssetMapping as Forward,
+  };
+  use polkadot_sdk::{sp_core::storage::StateVersion, sp_state_machine::Backend};
+
+  let mut locations = vec![Location::parent(), wide_location(3)];
+  for n in [0, 63, 64, 16383, 16384, (1 << 30) - 1, 1 << 30, u32::MAX] {
+    locations.push(sample_location(n));
+  }
+  let mut encodings = Vec::new();
+  for location in &locations {
+    let key = Forward::<Runtime>::hashed_key_for(location);
+    let bytes = location.encode();
+    assert_eq!(&key[48..], bytes);
+    let mut framed = bytes.clone();
+    framed.extend([0xaa, 0x55]);
+    let mut input = framed.as_slice();
+    assert_eq!(Location::decode(&mut input).unwrap(), *location);
+    assert_eq!(input, [0xaa, 0x55]);
+    encodings.push(bytes);
+  }
+  encodings.sort();
+  assert!(
+    encodings
+      .windows(2)
+      .all(|pair| !pair[1].starts_with(&pair[0]))
+  );
+
+  let start = sample_location(6000);
+  for (middle, end) in [
+    (Location::parent(), wide_location(3)),
+    (wide_location(3), Location::parent()),
+  ] {
+    let mut ext = new_test_ext();
+    let id = ext.execute_with(|| {
+      assert_ok!(AssetRegistry::register_foreign_asset(
+        RuntimeOrigin::root(),
+        start.clone(),
+        sample_metadata(),
+        1,
+        true
+      ));
+      Forward::<Runtime>::get(&start).unwrap()
+    });
+    ext.commit_all().unwrap();
+    let transient = Forward::<Runtime>::hashed_key_for(&middle);
+    assert_eq!(ext.backend.storage(&transient).unwrap(), None);
+    ext.execute_with(|| {
+      for (from, to) in [(&start, &middle), (&middle, &end)] {
+        assert_ok!(AssetRegistry::migrate_location_key(
+          RuntimeOrigin::root(),
+          from.clone(),
+          to.clone()
+        ));
+        assert_eq!(Reverse::<Runtime>::get(id).as_ref(), Some(to));
+      }
+    });
+    let mut overlay = ext.overlayed_changes().clone();
+    assert!(overlay.children().next().is_none());
+    let delta: Vec<_> = overlay
+      .changes_mut()
+      .map(|(k, v)| (k.as_slice(), v.value().map(Vec::as_slice)))
+      .collect();
+    assert!(delta.contains(&(transient.as_slice(), None)));
+    let without_clear = delta
+      .into_iter()
+      .filter(|(k, _)| *k != transient.as_slice());
+    let (expected, _) = ext.backend.storage_root(without_clear, StateVersion::V1);
+    ext.commit_all().unwrap();
+    assert_eq!(ext.backend.root(), &expected);
+    ext.execute_with(|| {
+      assert_eq!(Forward::<Runtime>::get(&start), None);
+      assert_eq!(Forward::<Runtime>::get(&middle), None);
+      assert_eq!(Forward::<Runtime>::get(&end), Some(id));
+      assert_eq!(Reverse::<Runtime>::get(id), Some(end));
+    });
+  }
+}
+
+#[test]
+#[cfg(not(feature = "runtime-benchmarks"))]
+fn mapping_migration_proves_original_forward_entry_and_absent_destination() {
+  use crate::Runtime;
+  use codec::Encode;
+  use pallet_asset_registry::{
+    ForeignAssetLocationByAssetId as Reverse, ForeignAssetMapping as Forward,
+  };
+  use polkadot_sdk::{
+    frame_support::traits::StorageInfoTrait,
+    sp_core::{Blake2Hasher, H256},
+    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
+  };
+  let mut ext = new_test_ext();
+  let old = wide_location(21);
+  let new = wide_location(22);
+  let (id, old_value) = ext.execute_with(|| {
+    assert_ok!(AssetRegistry::register_foreign_asset(
+      RuntimeOrigin::root(),
+      old.clone(),
+      sample_metadata(),
+      1,
+      true
+    ));
+    let id = Forward::<Runtime>::get(&old).expect("registered mapping");
+    (id, id.encode())
+  });
+  ext.commit_all().unwrap();
+  let root: H256 = *ext.as_backend().root();
+  let old_key = Forward::<Runtime>::hashed_key_for(&old);
+  let new_key = Forward::<Runtime>::hashed_key_for(&new);
+  let reverse_key = Reverse::<Runtime>::hashed_key_for(id);
+  assert_eq!(
+    (old_key.len(), new_key.len(), reverse_key.len()),
+    (650, 650, 52)
+  );
+  let info = <crate::AllPalletsWithSystem as StorageInfoTrait>::storage_info();
+  let max_size = |name: &[u8]| {
+    info
+      .iter()
+      .find(|info| info.pallet_name == b"AssetRegistry" && info.storage_name == name)
+      .and_then(|info| info.max_size)
+  };
+  assert_eq!(max_size(b"ForeignAssetMapping"), Some(622));
+  assert_eq!(max_size(b"ForeignAssetLocationByAssetId"), Some(622));
+  let recorder = Recorder::<Blake2Hasher>::default();
+  ext.execute_with_recorder(recorder.clone(), || {
+    assert_ok!(AssetRegistry::migrate_location_key(
+      RuntimeOrigin::root(),
+      old.clone(),
+      new.clone()
+    ));
+  });
+  ext.execute_with(|| {
+    assert_eq!(Forward::<Runtime>::get(&old), None);
+    assert_eq!(Forward::<Runtime>::get(&new), Some(id));
+    assert_eq!(Reverse::<Runtime>::get(id), Some(new));
+  });
+  let proof = recorder.to_storage_proof();
+  let db = proof.to_memory_db::<Blake2Hasher>();
+  let read =
+    |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None).unwrap();
+  assert_eq!(read(&old_key), Some(old_value));
+  assert_eq!(read(&new_key), None);
+  assert!(
+    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &reverse_key, None, None).is_err(),
+    "migrate_location_key overwrote reverse mapping without proof coverage of its prior location"
+  );
+}
+
+#[test]
+fn migrate_location_key_preserves_funded_class_at_maximum_location_width() {
+  use crate::{Runtime, RuntimeEvent, System};
+  use codec::{Encode, MaxEncodedLen};
+  use pallet_asset_registry::{
+    ForeignAssetLocationByAssetId as Reverse, ForeignAssetMapping as Forward,
+  };
+  use polkadot_sdk::frame_support::traits::fungibles::Mutate;
+
+  new_test_ext().execute_with(|| {
+    let old = wide_location(1);
+    let new = wide_location(2);
+    assert_eq!(Location::max_encoded_len(), 602);
+    for location in [&old, &new] {
+      assert_eq!(location.encoded_size(), 602);
+      assert_eq!(Forward::<Runtime>::hashed_key_for(location).len(), 650);
+    }
+    assert_ok!(AssetRegistry::register_foreign_asset(
+      RuntimeOrigin::root(),
+      old.clone(),
+      sample_metadata(),
+      1,
+      true
+    ));
+    let id = Forward::<Runtime>::get(&old).unwrap();
+    assert_eq!(Reverse::<Runtime>::hashed_key_for(id).len(), 52);
+    assert_eq!(Reverse::<Runtime>::get(id), Some(old.clone()));
+    assert_eq!(Assets::mint_into(id, &ALICE, 100), Ok(100));
+    let ledger = || {
+      (
+        pallet_assets::Asset::<Runtime>::get(id).unwrap().encode(),
+        pallet_assets::Account::<Runtime>::get(id, ALICE)
+          .unwrap()
+          .encode(),
+        pallet_assets::Metadata::<Runtime>::get(id).encode(),
+        System::account(ALICE).encode(),
+      )
+    };
+    let before = ledger();
+    System::reset_events();
+    assert_ok!(AssetRegistry::migrate_location_key(
+      RuntimeOrigin::root(),
+      old.clone(),
+      new.clone()
+    ));
+    assert!(!Forward::<Runtime>::contains_key(&old));
+    assert_eq!(Forward::<Runtime>::get(&new), Some(id));
+    assert_eq!(Reverse::<Runtime>::get(id), Some(new.clone()));
+    assert_eq!(ledger(), before);
+    assert_eq!(Assets::balance(id, &ALICE), 100);
+    let event = RuntimeEvent::AssetRegistry(pallet_asset_registry::Event::MigrationApplied {
+      asset_id: id,
+      old_location: old,
+      new_location: new,
+    });
+    assert_eq!(event.encoded_size(), 1210);
+    assert_eq!(System::event_count(), 1);
+    System::assert_last_event(event);
   });
 }
 

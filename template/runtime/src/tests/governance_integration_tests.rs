@@ -50,6 +50,13 @@ const TACTICAL_GOVERNANCE_DOMAIN: u32 = primitives::ecosystem::protocol_tokens::
 
 #[cfg(not(feature = "runtime-benchmarks"))]
 #[test]
+fn governance_selected_confirm_period_zero_makes_confirm_started_insertion_unreachable() {
+  let period: u32 = <<Runtime as pallet_governance::Config>::ProposalConfirmPeriod as polkadot_sdk::frame_support::traits::Get<u32>>::get();
+  assert_eq!(period, 0u32);
+}
+
+#[cfg(not(feature = "runtime-benchmarks"))]
+#[test]
 fn production_custodied_voter_death_preserves_ballot_and_natural_unlock() {
   use crate::configs::governance_config::{
     PayloadAdmissionWitnessDeposit, ProposalEnactmentDelay, ProposalOpeningFee,
@@ -2214,6 +2221,479 @@ fn l2_parameter_change_rejects_router_fee_above_runtime_bound() {
 }
 
 #[test]
+#[cfg(not(feature = "runtime-benchmarks"))]
+fn governance_reject_proposal_proves_original_active_and_absent_finalized_index() {
+  use codec::Encode;
+  use pallet_governance::{
+    ActiveProposalIdsByDomain, ActiveProposals, FinalizedProposalIdsByDomain,
+    ProposalAuthorsByItem, ProposalMaturityReservedAt,
+  };
+  use polkadot_sdk::{
+    sp_core::{Blake2Hasher, H256},
+    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
+  };
+  let mut ext = new_test_ext();
+  let (old_active, old_record, old_author, _old_reservation) = ext.execute_with(|| {
+    assert_ok!(Governance::submit_proposal(
+      RuntimeOrigin::root(),
+      TACTICAL_GOVERNANCE_DOMAIN,
+      101,
+      ALICE,
+      pallet_governance::ProposalCadenceMode::Ordinary,
+      pallet_governance::ProposalPayloadKind::L2SignalToL1,
+      crate::Hash::repeat_byte(17),
+    ));
+    (
+      ActiveProposalIdsByDomain::<Runtime>::get(TACTICAL_GOVERNANCE_DOMAIN).encode(),
+      ActiveProposals::<Runtime>::get(TACTICAL_GOVERNANCE_DOMAIN, 101)
+        .expect("active proposal record")
+        .encode(),
+      ProposalAuthorsByItem::<Runtime>::get(TACTICAL_GOVERNANCE_DOMAIN, 101)
+        .expect("active proposal author")
+        .encode(),
+      ProposalMaturityReservedAt::<Runtime>::get(TACTICAL_GOVERNANCE_DOMAIN, 101)
+        .expect("active maturity reservation")
+        .encode(),
+    )
+  });
+  ext.commit_all().unwrap();
+  let root: H256 = *ext.as_backend().root();
+  let active_key = ActiveProposalIdsByDomain::<Runtime>::hashed_key_for(TACTICAL_GOVERNANCE_DOMAIN);
+  let finalized_key =
+    FinalizedProposalIdsByDomain::<Runtime>::hashed_key_for(TACTICAL_GOVERNANCE_DOMAIN);
+  let active_record_key =
+    ActiveProposals::<Runtime>::hashed_key_for(TACTICAL_GOVERNANCE_DOMAIN, 101);
+  let author_key =
+    ProposalAuthorsByItem::<Runtime>::hashed_key_for(TACTICAL_GOVERNANCE_DOMAIN, 101);
+  let reservation_key =
+    ProposalMaturityReservedAt::<Runtime>::hashed_key_for(TACTICAL_GOVERNANCE_DOMAIN, 101);
+  let finalized_proposal_key = pallet_governance::FinalizedProposals::<Runtime>::hashed_key_for(
+    TACTICAL_GOVERNANCE_DOMAIN,
+    101,
+  );
+  let recorder = Recorder::<Blake2Hasher>::default();
+  ext.execute_with_recorder(recorder.clone(), || {
+    assert_ok!(Governance::reject_proposal(
+      RuntimeOrigin::root(),
+      TACTICAL_GOVERNANCE_DOMAIN,
+      101,
+    ));
+  });
+  ext.execute_with(|| {
+    assert!(
+      !ActiveProposalIdsByDomain::<Runtime>::get(TACTICAL_GOVERNANCE_DOMAIN).contains(&101u32)
+    );
+    assert!(
+      FinalizedProposalIdsByDomain::<Runtime>::get(TACTICAL_GOVERNANCE_DOMAIN).contains(&101u32)
+    );
+    assert!(
+      pallet_governance::FinalizedProposals::<Runtime>::get(TACTICAL_GOVERNANCE_DOMAIN, 101)
+        .is_some()
+    );
+    assert!(!ActiveProposals::<Runtime>::contains_key(
+      TACTICAL_GOVERNANCE_DOMAIN,
+      101
+    ));
+    assert!(!ProposalAuthorsByItem::<Runtime>::contains_key(
+      TACTICAL_GOVERNANCE_DOMAIN,
+      101
+    ));
+    assert!(!ProposalMaturityReservedAt::<Runtime>::contains_key(
+      TACTICAL_GOVERNANCE_DOMAIN,
+      101
+    ));
+  });
+  let proof = recorder.to_storage_proof();
+  let db = proof.to_memory_db::<Blake2Hasher>();
+  let read = |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None);
+  assert_eq!(read(&active_key).unwrap(), Some(old_active));
+  assert_eq!(read(&finalized_key).unwrap(), None);
+  assert_eq!(read(&finalized_proposal_key).unwrap(), None);
+  assert_eq!(read(&active_record_key).unwrap(), Some(old_record));
+  assert_eq!(read(&author_key).unwrap(), Some(old_author));
+  assert!(read(&reservation_key).is_err());
+}
+
+#[test]
+#[cfg(not(feature = "runtime-benchmarks"))]
+fn governance_resolve_from_votes_proves_original_active_and_absent_finalized_index() {
+  use codec::Encode;
+  use pallet_governance::{
+    ActiveProposalIdsByDomain, ActiveProposals, FinalizedProposalIdsByDomain,
+    ProposalAuthorsByItem, ProposalMaturityReservedAt,
+  };
+  use polkadot_sdk::{
+    sp_core::{Blake2Hasher, H256},
+    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
+  };
+  let mut ext = new_test_ext();
+  let (old_active, old_record, old_author, old_reservation) = ext.execute_with(|| {
+    System::set_block_number(1);
+    assert_ok!(Governance::submit_proposal(
+      RuntimeOrigin::root(),
+      TACTICAL_GOVERNANCE_DOMAIN,
+      104,
+      ALICE,
+      pallet_governance::ProposalCadenceMode::Ordinary,
+      pallet_governance::ProposalPayloadKind::L2SignalToL1,
+      crate::Hash::repeat_byte(20),
+    ));
+    let maturity = Governance::proposal_scheduled_maturity_epoch(TACTICAL_GOVERNANCE_DOMAIN, 104)
+      .expect("submitted proposal has maturity epoch");
+    System::set_block_number(maturity.saturating_add(1));
+    (
+      ActiveProposalIdsByDomain::<Runtime>::get(TACTICAL_GOVERNANCE_DOMAIN).encode(),
+      ActiveProposals::<Runtime>::get(TACTICAL_GOVERNANCE_DOMAIN, 104)
+        .expect("active proposal record")
+        .encode(),
+      ProposalAuthorsByItem::<Runtime>::get(TACTICAL_GOVERNANCE_DOMAIN, 104)
+        .expect("active proposal author")
+        .encode(),
+      ProposalMaturityReservedAt::<Runtime>::get(TACTICAL_GOVERNANCE_DOMAIN, 104)
+        .expect("active maturity reservation")
+        .encode(),
+    )
+  });
+  ext.commit_all().unwrap();
+  let root: H256 = *ext.as_backend().root();
+  let active_key = ActiveProposalIdsByDomain::<Runtime>::hashed_key_for(TACTICAL_GOVERNANCE_DOMAIN);
+  let finalized_key =
+    FinalizedProposalIdsByDomain::<Runtime>::hashed_key_for(TACTICAL_GOVERNANCE_DOMAIN);
+  let active_record_key =
+    ActiveProposals::<Runtime>::hashed_key_for(TACTICAL_GOVERNANCE_DOMAIN, 104);
+  let author_key =
+    ProposalAuthorsByItem::<Runtime>::hashed_key_for(TACTICAL_GOVERNANCE_DOMAIN, 104);
+  let reservation_key =
+    ProposalMaturityReservedAt::<Runtime>::hashed_key_for(TACTICAL_GOVERNANCE_DOMAIN, 104);
+  let finalized_proposal_key = pallet_governance::FinalizedProposals::<Runtime>::hashed_key_for(
+    TACTICAL_GOVERNANCE_DOMAIN,
+    104,
+  );
+  let recorder = Recorder::<Blake2Hasher>::default();
+  ext.execute_with_recorder(recorder.clone(), || {
+    assert_ok!(Governance::resolve_proposal_from_votes(
+      RuntimeOrigin::root(),
+      TACTICAL_GOVERNANCE_DOMAIN,
+      104,
+    ));
+  });
+  ext.execute_with(|| {
+    assert!(
+      !ActiveProposalIdsByDomain::<Runtime>::get(TACTICAL_GOVERNANCE_DOMAIN).contains(&104u32)
+    );
+    assert!(
+      FinalizedProposalIdsByDomain::<Runtime>::get(TACTICAL_GOVERNANCE_DOMAIN).contains(&104u32)
+    );
+    assert!(!ActiveProposals::<Runtime>::contains_key(
+      TACTICAL_GOVERNANCE_DOMAIN,
+      104
+    ));
+    assert!(!ProposalAuthorsByItem::<Runtime>::contains_key(
+      TACTICAL_GOVERNANCE_DOMAIN,
+      104
+    ));
+    assert!(!ProposalMaturityReservedAt::<Runtime>::contains_key(
+      TACTICAL_GOVERNANCE_DOMAIN,
+      104
+    ));
+  });
+  let proof = recorder.to_storage_proof();
+  let db = proof.to_memory_db::<Blake2Hasher>();
+  let read = |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None);
+  assert_eq!(read(&active_key).unwrap(), Some(old_active));
+  assert_eq!(read(&finalized_key).unwrap(), None);
+  assert_eq!(read(&finalized_proposal_key).unwrap(), None);
+  assert_eq!(read(&active_record_key).unwrap(), Some(old_record));
+  assert_eq!(read(&author_key).unwrap(), Some(old_author));
+  assert_eq!(read(&reservation_key).unwrap(), Some(old_reservation));
+}
+
+#[test]
+#[cfg(not(feature = "runtime-benchmarks"))]
+fn governance_force_resolve_proposal_proves_original_active_and_absent_finalized_index() {
+  use codec::Encode;
+  use pallet_governance::{
+    ActiveProposalIdsByDomain, ActiveProposals, FinalizedProposalIdsByDomain,
+    ProposalAuthorsByItem, ProposalMaturityReservedAt,
+  };
+  use polkadot_sdk::{
+    sp_core::{Blake2Hasher, H256},
+    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
+  };
+  let mut ext = new_test_ext();
+  let (old_active, old_record, old_author, old_reservation) = ext.execute_with(|| {
+    System::set_block_number(1);
+    assert_ok!(Governance::submit_proposal(
+      RuntimeOrigin::root(),
+      TACTICAL_GOVERNANCE_DOMAIN,
+      103,
+      ALICE,
+      pallet_governance::ProposalCadenceMode::Ordinary,
+      pallet_governance::ProposalPayloadKind::L2SignalToL1,
+      crate::Hash::repeat_byte(19),
+    ));
+    let maturity = Governance::proposal_scheduled_maturity_epoch(TACTICAL_GOVERNANCE_DOMAIN, 103)
+      .expect("submitted proposal has maturity epoch");
+    System::set_block_number(maturity.saturating_add(1));
+    (
+      ActiveProposalIdsByDomain::<Runtime>::get(TACTICAL_GOVERNANCE_DOMAIN).encode(),
+      ActiveProposals::<Runtime>::get(TACTICAL_GOVERNANCE_DOMAIN, 103)
+        .expect("active proposal record")
+        .encode(),
+      ProposalAuthorsByItem::<Runtime>::get(TACTICAL_GOVERNANCE_DOMAIN, 103)
+        .expect("active proposal author")
+        .encode(),
+      ProposalMaturityReservedAt::<Runtime>::get(TACTICAL_GOVERNANCE_DOMAIN, 103)
+        .expect("active maturity reservation")
+        .encode(),
+    )
+  });
+  ext.commit_all().unwrap();
+  let root: H256 = *ext.as_backend().root();
+  let active_key = ActiveProposalIdsByDomain::<Runtime>::hashed_key_for(TACTICAL_GOVERNANCE_DOMAIN);
+  let finalized_key =
+    FinalizedProposalIdsByDomain::<Runtime>::hashed_key_for(TACTICAL_GOVERNANCE_DOMAIN);
+  let active_record_key =
+    ActiveProposals::<Runtime>::hashed_key_for(TACTICAL_GOVERNANCE_DOMAIN, 103);
+  let author_key =
+    ProposalAuthorsByItem::<Runtime>::hashed_key_for(TACTICAL_GOVERNANCE_DOMAIN, 103);
+  let reservation_key =
+    ProposalMaturityReservedAt::<Runtime>::hashed_key_for(TACTICAL_GOVERNANCE_DOMAIN, 103);
+  let finalized_proposal_key = pallet_governance::FinalizedProposals::<Runtime>::hashed_key_for(
+    TACTICAL_GOVERNANCE_DOMAIN,
+    103,
+  );
+  let recorder = Recorder::<Blake2Hasher>::default();
+  ext.execute_with_recorder(recorder.clone(), || {
+    assert_ok!(Governance::force_resolve_proposal_from_votes(
+      RuntimeOrigin::root(),
+      TACTICAL_GOVERNANCE_DOMAIN,
+      103,
+    ));
+  });
+  ext.execute_with(|| {
+    assert!(
+      !ActiveProposalIdsByDomain::<Runtime>::get(TACTICAL_GOVERNANCE_DOMAIN).contains(&103u32)
+    );
+    assert!(
+      FinalizedProposalIdsByDomain::<Runtime>::get(TACTICAL_GOVERNANCE_DOMAIN).contains(&103u32)
+    );
+    assert!(!ActiveProposals::<Runtime>::contains_key(
+      TACTICAL_GOVERNANCE_DOMAIN,
+      103
+    ));
+    assert!(!ProposalAuthorsByItem::<Runtime>::contains_key(
+      TACTICAL_GOVERNANCE_DOMAIN,
+      103
+    ));
+    assert!(!ProposalMaturityReservedAt::<Runtime>::contains_key(
+      TACTICAL_GOVERNANCE_DOMAIN,
+      103
+    ));
+  });
+  let proof = recorder.to_storage_proof();
+  let db = proof.to_memory_db::<Blake2Hasher>();
+  let read = |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None);
+  assert_eq!(read(&active_key).unwrap(), Some(old_active));
+  assert_eq!(read(&finalized_key).unwrap(), None);
+  assert_eq!(read(&finalized_proposal_key).unwrap(), None);
+  assert_eq!(read(&active_record_key).unwrap(), Some(old_record));
+  assert_eq!(read(&author_key).unwrap(), Some(old_author));
+  assert_eq!(read(&reservation_key).unwrap(), Some(old_reservation));
+}
+
+#[test]
+#[cfg(not(feature = "runtime-benchmarks"))]
+fn governance_requeue_proposal_proves_original_maturity_bucket_and_reservation() {
+  use codec::Encode;
+  use pallet_governance::{ProposalMaturityBuckets, ProposalMaturityReservedAt};
+  use polkadot_sdk::{
+    sp_core::{Blake2Hasher, H256},
+    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
+  };
+  let mut ext = new_test_ext();
+  let (natural_epoch, old_bucket, old_reservation) = ext.execute_with(|| {
+    System::set_block_number(1);
+    assert_ok!(Governance::submit_proposal(
+      RuntimeOrigin::root(),
+      TACTICAL_GOVERNANCE_DOMAIN,
+      102,
+      ALICE,
+      pallet_governance::ProposalCadenceMode::Ordinary,
+      pallet_governance::ProposalPayloadKind::L2SignalToL1,
+      crate::Hash::repeat_byte(18),
+    ));
+    let natural_epoch =
+      Governance::proposal_scheduled_maturity_epoch(TACTICAL_GOVERNANCE_DOMAIN, 102)
+        .expect("submitted proposal has maturity epoch");
+    let bucket = ProposalMaturityBuckets::<Runtime>::get(natural_epoch).encode();
+    let reservation = ProposalMaturityReservedAt::<Runtime>::get(TACTICAL_GOVERNANCE_DOMAIN, 102)
+      .expect("submitted proposal has reservation")
+      .encode();
+    System::set_block_number(natural_epoch.saturating_add(5));
+    (natural_epoch, bucket, reservation)
+  });
+  ext.commit_all().unwrap();
+  let root: H256 = *ext.as_backend().root();
+  let old_bucket_key = ProposalMaturityBuckets::<Runtime>::hashed_key_for(natural_epoch);
+  let reservation_key =
+    ProposalMaturityReservedAt::<Runtime>::hashed_key_for(TACTICAL_GOVERNANCE_DOMAIN, 102);
+  let recorder = Recorder::<Blake2Hasher>::default();
+  ext.execute_with_recorder(recorder.clone(), || {
+    assert_ok!(Governance::requeue_proposal_for_auto_finalization(
+      RuntimeOrigin::root(),
+      TACTICAL_GOVERNANCE_DOMAIN,
+      102,
+    ));
+  });
+  let (target_epoch, new_reservation) = ext.execute_with(|| {
+    let target = Governance::proposal_scheduled_maturity_epoch(TACTICAL_GOVERNANCE_DOMAIN, 102)
+      .expect("requeued proposal has maturity epoch");
+    assert_ne!(target, natural_epoch);
+    assert!(
+      !ProposalMaturityBuckets::<Runtime>::get(natural_epoch)
+        .iter()
+        .any(|touch| { touch.domain == TACTICAL_GOVERNANCE_DOMAIN && touch.item_id == 102 })
+    );
+    assert!(
+      ProposalMaturityBuckets::<Runtime>::get(target)
+        .iter()
+        .any(|touch| { touch.domain == TACTICAL_GOVERNANCE_DOMAIN && touch.item_id == 102 })
+    );
+    (
+      target,
+      ProposalMaturityReservedAt::<Runtime>::get(TACTICAL_GOVERNANCE_DOMAIN, 102)
+        .expect("requeued reservation"),
+    )
+  });
+  assert_eq!(new_reservation, target_epoch);
+  let target_bucket_key = ProposalMaturityBuckets::<Runtime>::hashed_key_for(target_epoch);
+  let proof = recorder.to_storage_proof();
+  let db = proof.to_memory_db::<Blake2Hasher>();
+  let read = |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None);
+  assert_eq!(read(&old_bucket_key).unwrap(), Some(old_bucket));
+  assert_eq!(read(&reservation_key).unwrap(), Some(old_reservation));
+  assert_eq!(read(&target_bucket_key).unwrap(), None);
+}
+
+#[test]
+#[cfg(not(feature = "runtime-benchmarks"))]
+fn governance_resolve_proposal_proves_original_active_and_absent_finalized_index() {
+  use codec::Encode;
+  use pallet_governance::{
+    ActiveProposalIdsByDomain, ActiveProposals, FinalizedProposalIdsByDomain, PendingEnactments,
+    ProposalAuthorsByItem, ProposalAuthorshipTotalsByAccount, ProposalMaturityReservedAt,
+    ProposalPendingEnactmentAt,
+  };
+  use polkadot_sdk::{
+    sp_core::{Blake2Hasher, H256},
+    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
+  };
+  let mut ext = new_test_ext();
+  let (old_active, old_record, old_author, old_reservation, old_authorship) =
+    ext.execute_with(|| {
+      assert_ok!(Governance::submit_proposal(
+        RuntimeOrigin::root(),
+        TACTICAL_GOVERNANCE_DOMAIN,
+        101,
+        ALICE,
+        pallet_governance::ProposalCadenceMode::Ordinary,
+        pallet_governance::ProposalPayloadKind::L2SignalToL1,
+        crate::Hash::repeat_byte(17),
+      ));
+      (
+        ActiveProposalIdsByDomain::<Runtime>::get(TACTICAL_GOVERNANCE_DOMAIN).encode(),
+        ActiveProposals::<Runtime>::get(TACTICAL_GOVERNANCE_DOMAIN, 101)
+          .expect("active proposal record")
+          .encode(),
+        ProposalAuthorsByItem::<Runtime>::get(TACTICAL_GOVERNANCE_DOMAIN, 101)
+          .expect("active proposal author")
+          .encode(),
+        ProposalMaturityReservedAt::<Runtime>::get(TACTICAL_GOVERNANCE_DOMAIN, 101)
+          .expect("active maturity reservation")
+          .encode(),
+        ProposalAuthorshipTotalsByAccount::<Runtime>::get(TACTICAL_GOVERNANCE_DOMAIN, &ALICE)
+          .encode(),
+      )
+    });
+  ext.commit_all().unwrap();
+  let root: H256 = *ext.as_backend().root();
+  let active_key = ActiveProposalIdsByDomain::<Runtime>::hashed_key_for(TACTICAL_GOVERNANCE_DOMAIN);
+  let finalized_key =
+    FinalizedProposalIdsByDomain::<Runtime>::hashed_key_for(TACTICAL_GOVERNANCE_DOMAIN);
+  let active_record_key =
+    ActiveProposals::<Runtime>::hashed_key_for(TACTICAL_GOVERNANCE_DOMAIN, 101);
+  let author_key =
+    ProposalAuthorsByItem::<Runtime>::hashed_key_for(TACTICAL_GOVERNANCE_DOMAIN, 101);
+  let reservation_key =
+    ProposalMaturityReservedAt::<Runtime>::hashed_key_for(TACTICAL_GOVERNANCE_DOMAIN, 101);
+  let finalized_proposal_key = pallet_governance::FinalizedProposals::<Runtime>::hashed_key_for(
+    TACTICAL_GOVERNANCE_DOMAIN,
+    101,
+  );
+  let pending_list_key = PendingEnactments::<Runtime>::hashed_key();
+  let pending_item_key =
+    ProposalPendingEnactmentAt::<Runtime>::hashed_key_for(TACTICAL_GOVERNANCE_DOMAIN, 101);
+  let authorship_key = ProposalAuthorshipTotalsByAccount::<Runtime>::hashed_key_for(
+    TACTICAL_GOVERNANCE_DOMAIN,
+    &ALICE,
+  );
+  let recorder = Recorder::<Blake2Hasher>::default();
+  ext.execute_with_recorder(recorder.clone(), || {
+    let winners =
+      polkadot_sdk::frame_support::BoundedVec::try_from(vec![ALICE]).expect("proposal winners fit");
+    assert_ok!(Governance::resolve_proposal(
+      RuntimeOrigin::root(),
+      TACTICAL_GOVERNANCE_DOMAIN,
+      101,
+      winners,
+    ));
+  });
+  ext.execute_with(|| {
+    assert!(
+      !ActiveProposalIdsByDomain::<Runtime>::get(TACTICAL_GOVERNANCE_DOMAIN).contains(&101u32)
+    );
+    assert!(
+      FinalizedProposalIdsByDomain::<Runtime>::get(TACTICAL_GOVERNANCE_DOMAIN).contains(&101u32)
+    );
+    assert!(!ActiveProposals::<Runtime>::contains_key(
+      TACTICAL_GOVERNANCE_DOMAIN,
+      101
+    ));
+    assert!(!ProposalAuthorsByItem::<Runtime>::contains_key(
+      TACTICAL_GOVERNANCE_DOMAIN,
+      101
+    ));
+    assert!(!ProposalMaturityReservedAt::<Runtime>::contains_key(
+      TACTICAL_GOVERNANCE_DOMAIN,
+      101
+    ));
+    assert_eq!(
+      ProposalPendingEnactmentAt::<Runtime>::get(TACTICAL_GOVERNANCE_DOMAIN, 101),
+      Some(ordinary_enactment_epoch(1))
+    );
+    assert_eq!(PendingEnactments::<Runtime>::get().len(), 1);
+    assert_ne!(
+      ProposalAuthorshipTotalsByAccount::<Runtime>::get(TACTICAL_GOVERNANCE_DOMAIN, &ALICE)
+        .encode(),
+      old_authorship
+    );
+  });
+  let proof = recorder.to_storage_proof();
+  let db = proof.to_memory_db::<Blake2Hasher>();
+  let read = |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None);
+  assert_eq!(read(&active_key).unwrap(), Some(old_active));
+  assert_eq!(read(&finalized_key).unwrap(), None);
+  assert_eq!(read(&finalized_proposal_key).unwrap(), None);
+  assert_eq!(read(&active_record_key).unwrap(), Some(old_record));
+  assert_eq!(read(&author_key).unwrap(), Some(old_author));
+  assert_eq!(read(&reservation_key).unwrap(), Some(old_reservation));
+  assert_eq!(read(&authorship_key).unwrap(), Some(old_authorship));
+  assert_eq!(read(&pending_item_key).unwrap(), None);
+  assert_eq!(read(&pending_list_key).unwrap(), None);
+}
+
+#[test]
 fn l2_signal_to_l1_finalizes_with_explicit_advisory_kind() {
   new_test_ext().execute_with(|| {
     let approved_epoch = 1;
@@ -2558,6 +3038,444 @@ fn pending_full_topology_prepares_a_lifted_epoch_for_the_actual_hook() {
       }));
     });
   }
+}
+
+#[test]
+#[cfg(not(feature = "runtime-benchmarks"))]
+fn governance_pending_enactment_service_proves_original_pending_domains() {
+  use codec::Encode;
+  use pallet_governance::{
+    FinalizedProposalOutcomeExpiryBuckets, FinalizedProposals, PendingEnactments,
+    ProposalPendingEnactmentAt,
+  };
+  use polkadot_sdk::{
+    frame_support::{BoundedVec, traits::Hooks},
+    sp_core::{Blake2Hasher, H256},
+    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
+  };
+  let domain = TACTICAL_GOVERNANCE_DOMAIN;
+  let item_id = 101u32;
+  let mut ext = new_test_ext();
+  let (due, old_pending, old_item, old_finalized) = ext.execute_with(|| {
+    assert_ok!(Governance::submit_proposal(
+      RuntimeOrigin::root(),
+      domain,
+      item_id,
+      ALICE,
+      pallet_governance::ProposalCadenceMode::Ordinary,
+      pallet_governance::ProposalPayloadKind::L2SignalToL1,
+      crate::Hash::repeat_byte(17),
+    ));
+    let winners = BoundedVec::try_from(vec![ALICE]).expect("proposal winners fit");
+    assert_ok!(Governance::resolve_proposal(
+      RuntimeOrigin::root(),
+      domain,
+      item_id,
+      winners,
+    ));
+    let due = ProposalPendingEnactmentAt::<Runtime>::get(domain, item_id)
+      .expect("pending enactment due epoch");
+    (
+      due,
+      PendingEnactments::<Runtime>::get().encode(),
+      ProposalPendingEnactmentAt::<Runtime>::get(domain, item_id)
+        .expect("pending item")
+        .encode(),
+      FinalizedProposals::<Runtime>::get(domain, item_id)
+        .expect("pending finalized proposal")
+        .encode(),
+    )
+  });
+  let (old_last_epoch, old_phase) = ext.execute_with(|| {
+    System::set_block_number(due);
+    pallet_governance::LastProcessedEpoch::<Runtime>::put(due - 1);
+    pallet_governance::CurrentEpochServicePhase::<Runtime>::put(
+      pallet_governance::EpochServicePhase::Maturing,
+    );
+    (
+      pallet_governance::LastProcessedEpoch::<Runtime>::get().encode(),
+      pallet_governance::CurrentEpochServicePhase::<Runtime>::get().encode(),
+    )
+  });
+  ext.commit_all().unwrap();
+  let root: H256 = *ext.as_backend().root();
+  let pending_key = PendingEnactments::<Runtime>::hashed_key();
+  let item_key = ProposalPendingEnactmentAt::<Runtime>::hashed_key_for(domain, item_id);
+  let finalized_key = FinalizedProposals::<Runtime>::hashed_key_for(domain, item_id);
+  let last_epoch_key = pallet_governance::LastProcessedEpoch::<Runtime>::hashed_key();
+  let phase_key = pallet_governance::CurrentEpochServicePhase::<Runtime>::hashed_key();
+  let recorder = Recorder::<Blake2Hasher>::default();
+  ext.execute_with_recorder(recorder.clone(), || {
+    Governance::on_initialize(due);
+  });
+  let expiry = ext.execute_with(|| {
+    assert!(ProposalPendingEnactmentAt::<Runtime>::get(domain, item_id).is_none());
+    FinalizedProposalOutcomeExpiryBuckets::<Runtime>::iter()
+      .find_map(|(epoch, bucket)| (!bucket.is_empty()).then_some(epoch))
+      .expect("finalized outcome expiry bucket")
+  });
+  let outcome_bucket_key = FinalizedProposalOutcomeExpiryBuckets::<Runtime>::hashed_key_for(expiry);
+  let proof = recorder.to_storage_proof();
+  let db = proof.to_memory_db::<Blake2Hasher>();
+  let read = |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None);
+  assert_eq!(read(&pending_key).unwrap(), Some(old_pending));
+  assert_eq!(read(&item_key).unwrap(), Some(old_item));
+  assert_eq!(read(&finalized_key).unwrap(), Some(old_finalized));
+  assert_eq!(read(&last_epoch_key).unwrap(), Some(old_last_epoch));
+  assert_eq!(read(&phase_key).unwrap(), Some(old_phase));
+  assert_eq!(read(&outcome_bucket_key).unwrap(), None);
+}
+
+#[test]
+#[cfg(not(feature = "runtime-benchmarks"))]
+fn governance_maturing_service_proves_original_bucket_and_active_domains() {
+  use codec::Encode;
+  use pallet_governance::{ActiveProposalIdsByDomain, ActiveProposals, ProposalMaturityBuckets};
+  use polkadot_sdk::{
+    frame_support::traits::Hooks,
+    sp_core::{Blake2Hasher, H256},
+    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
+  };
+  let domain = TACTICAL_GOVERNANCE_DOMAIN;
+  let item_id = 102u32;
+  let mut ext = new_test_ext();
+  let (maturity, old_bucket, old_active, old_active_ids) = ext.execute_with(|| {
+    assert_ok!(Governance::submit_proposal(
+      RuntimeOrigin::root(),
+      domain,
+      item_id,
+      ALICE,
+      pallet_governance::ProposalCadenceMode::Ordinary,
+      pallet_governance::ProposalPayloadKind::L2SignalToL1,
+      crate::Hash::repeat_byte(18),
+    ));
+    let maturity = Governance::proposal_scheduled_maturity_epoch(domain, item_id)
+      .expect("proposal maturity epoch");
+    System::set_block_number(maturity);
+    pallet_governance::LastProcessedEpoch::<Runtime>::put(maturity - 1);
+    pallet_governance::CurrentEpochServicePhase::<Runtime>::put(
+      pallet_governance::EpochServicePhase::Maturing,
+    );
+    (
+      maturity,
+      ProposalMaturityBuckets::<Runtime>::get(maturity).encode(),
+      ActiveProposals::<Runtime>::get(domain, item_id)
+        .expect("active proposal record")
+        .encode(),
+      ActiveProposalIdsByDomain::<Runtime>::get(domain).encode(),
+    )
+  });
+  let (old_last_epoch, old_phase) = ext.execute_with(|| {
+    (
+      pallet_governance::LastProcessedEpoch::<Runtime>::get().encode(),
+      pallet_governance::CurrentEpochServicePhase::<Runtime>::get().encode(),
+    )
+  });
+  ext.commit_all().unwrap();
+  let root: H256 = *ext.as_backend().root();
+  let bucket_key = ProposalMaturityBuckets::<Runtime>::hashed_key_for(maturity);
+  let active_key = ActiveProposals::<Runtime>::hashed_key_for(domain, item_id);
+  let active_ids_key = ActiveProposalIdsByDomain::<Runtime>::hashed_key_for(domain);
+  let last_epoch_key = pallet_governance::LastProcessedEpoch::<Runtime>::hashed_key();
+  let phase_key = pallet_governance::CurrentEpochServicePhase::<Runtime>::hashed_key();
+  let recorder = Recorder::<Blake2Hasher>::default();
+  ext.execute_with_recorder(recorder.clone(), || {
+    Governance::on_initialize(maturity);
+  });
+  ext.execute_with(|| {
+    assert!(ProposalMaturityBuckets::<Runtime>::get(maturity).is_empty());
+  });
+  let proof = recorder.to_storage_proof();
+  let db = proof.to_memory_db::<Blake2Hasher>();
+  let read = |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None);
+  assert_eq!(read(&bucket_key).unwrap(), Some(old_bucket));
+  assert_eq!(read(&active_key).unwrap(), Some(old_active));
+  assert_eq!(read(&active_ids_key).unwrap(), Some(old_active_ids));
+  assert_eq!(read(&last_epoch_key).unwrap(), Some(old_last_epoch));
+  assert_eq!(read(&phase_key).unwrap(), Some(old_phase));
+}
+
+#[test]
+#[cfg(not(feature = "runtime-benchmarks"))]
+fn governance_finalized_outcome_service_proves_original_bucket_and_index_domains() {
+  use codec::Encode;
+  use pallet_governance::{
+    FinalizedProposalIdsByDomain, FinalizedProposalOutcomeExpiryBuckets, FinalizedProposals,
+    ProposalMetadataByItem, ProposalPendingEnactmentAt, ProposalPrimaryTrackOption,
+    ProposalUrgentAuthorizedAt, ProposalWinningPrimaryOptionByItem,
+  };
+  use polkadot_sdk::{
+    frame_support::{BoundedVec, traits::Hooks},
+    sp_core::{Blake2Hasher, H256},
+    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
+  };
+  let domain = TACTICAL_GOVERNANCE_DOMAIN;
+  let item_id = 103u32;
+  let mut ext = new_test_ext();
+  let (expiry, old_bucket, old_ids) = ext.execute_with(|| {
+    assert_ok!(Governance::submit_proposal(
+      RuntimeOrigin::root(),
+      domain,
+      item_id,
+      ALICE,
+      pallet_governance::ProposalCadenceMode::Ordinary,
+      pallet_governance::ProposalPayloadKind::L2SignalToL1,
+      crate::Hash::repeat_byte(19),
+    ));
+    let winners = BoundedVec::try_from(vec![ALICE]).expect("proposal winners fit");
+    assert_ok!(Governance::resolve_proposal(
+      RuntimeOrigin::root(),
+      domain,
+      item_id,
+      winners,
+    ));
+    let due = ProposalPendingEnactmentAt::<Runtime>::get(domain, item_id)
+      .expect("pending enactment due epoch");
+    System::set_block_number(due);
+    Governance::on_initialize(due);
+    let expiry = FinalizedProposalOutcomeExpiryBuckets::<Runtime>::iter()
+      .find_map(|(epoch, bucket)| (!bucket.is_empty()).then_some(epoch))
+      .expect("finalized outcome expiry bucket");
+    ProposalWinningPrimaryOptionByItem::<Runtime>::insert(
+      domain,
+      item_id,
+      ProposalPrimaryTrackOption::Aye,
+    );
+    ProposalUrgentAuthorizedAt::<Runtime>::insert(domain, item_id, expiry.saturating_sub(1));
+    (
+      expiry,
+      FinalizedProposalOutcomeExpiryBuckets::<Runtime>::get(expiry).encode(),
+      FinalizedProposalIdsByDomain::<Runtime>::get(domain).encode(),
+    )
+  });
+  let (old_last_epoch, old_phase) = ext.execute_with(|| {
+    System::set_block_number(expiry);
+    pallet_governance::LastProcessedEpoch::<Runtime>::put(expiry - 1);
+    pallet_governance::CurrentEpochServicePhase::<Runtime>::put(
+      pallet_governance::EpochServicePhase::FinalizedOutcome,
+    );
+    (
+      pallet_governance::LastProcessedEpoch::<Runtime>::get().encode(),
+      pallet_governance::CurrentEpochServicePhase::<Runtime>::get().encode(),
+    )
+  });
+  ext.commit_all().unwrap();
+  let root: H256 = *ext.as_backend().root();
+  let bucket_key = FinalizedProposalOutcomeExpiryBuckets::<Runtime>::hashed_key_for(expiry);
+  let ids_key = FinalizedProposalIdsByDomain::<Runtime>::hashed_key_for(domain);
+  let last_epoch_key = pallet_governance::LastProcessedEpoch::<Runtime>::hashed_key();
+  let phase_key = pallet_governance::CurrentEpochServicePhase::<Runtime>::hashed_key();
+  let proposal_key = FinalizedProposals::<Runtime>::hashed_key_for(domain, item_id);
+  let metadata_key = ProposalMetadataByItem::<Runtime>::hashed_key_for(domain, item_id);
+  let option_key = ProposalWinningPrimaryOptionByItem::<Runtime>::hashed_key_for(domain, item_id);
+  let urgent_key = ProposalUrgentAuthorizedAt::<Runtime>::hashed_key_for(domain, item_id);
+  let recorder = Recorder::<Blake2Hasher>::default();
+  ext.execute_with_recorder(recorder.clone(), || {
+    Governance::on_initialize(expiry);
+  });
+  ext.execute_with(|| {
+    assert!(FinalizedProposalOutcomeExpiryBuckets::<Runtime>::get(expiry).is_empty());
+    assert!(FinalizedProposals::<Runtime>::get(domain, item_id).is_none());
+    assert!(ProposalMetadataByItem::<Runtime>::get(domain, item_id).is_none());
+    assert!(ProposalWinningPrimaryOptionByItem::<Runtime>::get(domain, item_id).is_none());
+    assert!(ProposalUrgentAuthorizedAt::<Runtime>::get(domain, item_id).is_none());
+    assert!(!FinalizedProposalIdsByDomain::<Runtime>::get(domain).contains(&item_id));
+  });
+  let proof = recorder.to_storage_proof();
+  let db = proof.to_memory_db::<Blake2Hasher>();
+  let read = |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None);
+  assert_eq!(read(&bucket_key).unwrap(), Some(old_bucket));
+  assert_eq!(read(&ids_key).unwrap(), Some(old_ids));
+  assert_eq!(read(&last_epoch_key).unwrap(), Some(old_last_epoch));
+  assert_eq!(read(&phase_key).unwrap(), Some(old_phase));
+  assert!(read(&proposal_key).is_err());
+  assert!(read(&metadata_key).is_err());
+  assert!(read(&option_key).is_err());
+  assert!(read(&urgent_key).is_err());
+}
+
+#[test]
+#[cfg(not(feature = "runtime-benchmarks"))]
+fn governance_reward_expiry_service_proves_original_bucket_and_window_domains() {
+  use codec::Encode;
+  use pallet_governance::{ExpiryBuckets, WinningVoteWindows};
+  use polkadot_sdk::{
+    frame_support::traits::Hooks,
+    sp_core::{Blake2Hasher, H256},
+    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
+  };
+  let domain = 0u32;
+  let mut ext = new_test_ext();
+  let (expiry, old_bucket, old_window, old_last_epoch, old_phase) = ext.execute_with(|| {
+    assert_ok!(Governance::record_winning_vote(
+      RuntimeOrigin::root(),
+      domain,
+      900u32,
+      BOB
+    ));
+    let expiry = ExpiryBuckets::<Runtime>::iter()
+      .find_map(|(epoch, bucket)| (!bucket.is_empty()).then_some(epoch))
+      .expect("expiry bucket");
+    System::set_block_number(expiry);
+    pallet_governance::LastProcessedEpoch::<Runtime>::put(expiry - 1);
+    pallet_governance::CurrentEpochServicePhase::<Runtime>::put(
+      pallet_governance::EpochServicePhase::RewardExpiry,
+    );
+    (
+      expiry,
+      ExpiryBuckets::<Runtime>::get(expiry).encode(),
+      WinningVoteWindows::<Runtime>::get(domain, &BOB)
+        .expect("winning window")
+        .encode(),
+      pallet_governance::LastProcessedEpoch::<Runtime>::get().encode(),
+      pallet_governance::CurrentEpochServicePhase::<Runtime>::get().encode(),
+    )
+  });
+  ext.commit_all().unwrap();
+  let root: H256 = *ext.as_backend().root();
+  let bucket_key = ExpiryBuckets::<Runtime>::hashed_key_for(expiry);
+  let window_key = WinningVoteWindows::<Runtime>::hashed_key_for(domain, &BOB);
+  let last_epoch_key = pallet_governance::LastProcessedEpoch::<Runtime>::hashed_key();
+  let phase_key = pallet_governance::CurrentEpochServicePhase::<Runtime>::hashed_key();
+  let recorder = Recorder::<Blake2Hasher>::default();
+  ext.execute_with_recorder(recorder.clone(), || {
+    Governance::on_initialize(expiry);
+  });
+  ext.execute_with(|| {
+    assert!(!ExpiryBuckets::<Runtime>::contains_key(expiry));
+  });
+  let proof = recorder.to_storage_proof();
+  let db = proof.to_memory_db::<Blake2Hasher>();
+  let read = |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None);
+  assert_eq!(read(&bucket_key).unwrap(), Some(old_bucket));
+  assert_eq!(read(&window_key).unwrap(), Some(old_window));
+  assert_eq!(read(&last_epoch_key).unwrap(), Some(old_last_epoch));
+  assert_eq!(read(&phase_key).unwrap(), Some(old_phase));
+}
+
+#[cfg(feature = "runtime-benchmarks")]
+#[test]
+fn governance_cleanup_hook_proves_original_finalized_domains() {
+  use polkadot_sdk::{
+    sp_core::{Blake2Hasher, H256},
+    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
+  };
+  let mut ext = new_test_ext();
+  let (
+    cleanup_domain,
+    expiry,
+    first,
+    old_bucket,
+    old_last_epoch,
+    old_index,
+    old_pending,
+    old_pending_cursor,
+    pending_touch,
+    old_pending_finalized,
+  ) = ext.execute_with(|| {
+    let (cleanup_domain, expiry) = Governance::prepare_maximum_finalized_cleanup_hook().unwrap();
+    let due = pallet_governance::FinalizedProposalOutcomeExpiryBuckets::<Runtime>::get(expiry);
+    assert_eq!(due.len(), 1_024);
+    let first = due[0].clone();
+    let old_bucket =
+      pallet_governance::FinalizedProposalOutcomeExpiryBuckets::<Runtime>::get(expiry).encode();
+    let old_index =
+      pallet_governance::FinalizedProposalIdsByDomain::<Runtime>::get(cleanup_domain).encode();
+    pallet_governance::LastProcessedEpoch::<Runtime>::put(expiry - 1);
+    let old_last_epoch = pallet_governance::LastProcessedEpoch::<Runtime>::get().encode();
+    let _verify_pending_topology =
+      Governance::prepare_full_pending_enactment_hook(expiry + 1, false, None).unwrap();
+    let old_pending = pallet_governance::PendingEnactments::<Runtime>::get().encode();
+    let old_pending_cursor = pallet_governance::PendingEnactmentCursor::<Runtime>::get().encode();
+    let pending_touch = pallet_governance::PendingEnactments::<Runtime>::get()
+      .last()
+      .expect("pending member")
+      .clone();
+    let old_pending_finalized = pallet_governance::FinalizedProposals::<Runtime>::get(
+      pending_touch.domain,
+      pending_touch.item_id,
+    )
+    .expect("pending finalized proposal")
+    .encode();
+    (
+      cleanup_domain,
+      expiry,
+      first,
+      old_bucket,
+      old_last_epoch,
+      old_index,
+      old_pending,
+      old_pending_cursor,
+      pending_touch,
+      old_pending_finalized,
+    )
+  });
+  ext.commit_all().unwrap();
+  let root: H256 = *ext.as_backend().root();
+  let proposal_key =
+    pallet_governance::FinalizedProposals::<Runtime>::hashed_key_for(first.domain, first.item_id);
+  let metadata_key = pallet_governance::ProposalMetadataByItem::<Runtime>::hashed_key_for(
+    first.domain,
+    first.item_id,
+  );
+  let bucket_key =
+    pallet_governance::FinalizedProposalOutcomeExpiryBuckets::<Runtime>::hashed_key_for(expiry);
+  let last_epoch_key = pallet_governance::LastProcessedEpoch::<Runtime>::hashed_key();
+  let index_key =
+    pallet_governance::FinalizedProposalIdsByDomain::<Runtime>::hashed_key_for(cleanup_domain);
+  let pending_key = pallet_governance::PendingEnactments::<Runtime>::hashed_key();
+  let pending_cursor_key = pallet_governance::PendingEnactmentCursor::<Runtime>::hashed_key();
+  let pending_finalized_key = pallet_governance::FinalizedProposals::<Runtime>::hashed_key_for(
+    pending_touch.domain,
+    pending_touch.item_id,
+  );
+  let phase_key = pallet_governance::CurrentEpochServicePhase::<Runtime>::hashed_key();
+  let recorder = Recorder::<Blake2Hasher>::default();
+  let now = expiry + 1;
+  ext.execute_with_recorder(recorder.clone(), || {
+    let _ = Governance::on_initialize(now);
+  });
+  ext.execute_with(|| {
+    assert!(
+      !pallet_governance::FinalizedProposals::<Runtime>::contains_key(first.domain, first.item_id)
+    );
+    assert!(
+      !pallet_governance::ProposalMetadataByItem::<Runtime>::contains_key(
+        first.domain,
+        first.item_id
+      )
+    );
+    assert!(
+      pallet_governance::FinalizedProposalOutcomeExpiryBuckets::<Runtime>::get(expiry).is_empty()
+    );
+    assert!(
+      pallet_governance::FinalizedProposalIdsByDomain::<Runtime>::get(cleanup_domain).len()
+        < 16_384
+    );
+    assert_ne!(
+      pallet_governance::FinalizedProposals::<Runtime>::get(
+        pending_touch.domain,
+        pending_touch.item_id
+      )
+      .map(|record| record.encode()),
+      Some(old_pending_finalized.clone())
+    );
+  });
+  let proof = recorder.to_storage_proof();
+  let db = proof.to_memory_db::<Blake2Hasher>();
+  let read = |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None);
+  assert!(read(&proposal_key).is_err());
+  assert!(read(&metadata_key).is_err());
+  assert_eq!(read(&bucket_key).unwrap(), Some(old_bucket));
+  assert_eq!(read(&last_epoch_key).unwrap(), Some(old_last_epoch));
+  assert_eq!(read(&index_key).unwrap(), Some(old_index));
+  assert_eq!(read(&pending_key).unwrap(), Some(old_pending));
+  assert_eq!(read(&pending_cursor_key).unwrap(), Some(old_pending_cursor));
+  assert_eq!(
+    read(&pending_finalized_key).unwrap(),
+    Some(old_pending_finalized)
+  );
+  assert_eq!(read(&phase_key).unwrap(), None);
 }
 
 #[cfg(feature = "runtime-benchmarks")]
@@ -7684,6 +8602,1093 @@ fn prepare_funded_protection_voter_proposal(
 }
 
 #[test]
+#[cfg(not(feature = "runtime-benchmarks"))]
+fn governance_first_vote_authenticates_prior_votes_custody_and_lock_absence() {
+  use pallet_governance::{
+    GovernanceLocks, ParticipationTotalsByAccount, ProposalVoteKind, ProposalVotesByItem,
+    VotePowerCustodyByAccount,
+  };
+  use polkadot_sdk::{
+    sp_core::{Blake2Hasher, H256},
+    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
+  };
+  let domain = PROTOCOL_GOVERNANCE_DOMAIN;
+  let item_id = 120u32;
+  let code_hash = crate::Hash::repeat_byte(44);
+  let lock_id: u32 = primitives::ecosystem::protocol_tokens::VETO_ASSET_ID;
+  let mut ext = new_test_ext();
+  let voters = ext.execute_with(|| {
+    let (voters, _) = prepare_funded_protection_voter_proposal(item_id, code_hash);
+    assert!(!ProposalVotesByItem::<Runtime>::contains_key(
+      domain, item_id
+    ));
+    voters
+  });
+  ext.commit_all().unwrap();
+  let root: H256 = *ext.as_backend().root();
+  let key = ProposalVotesByItem::<Runtime>::hashed_key_for(domain, item_id);
+  let custody_key = VotePowerCustodyByAccount::<Runtime>::hashed_key_for(&voters[0], lock_id);
+  let lock_key = GovernanceLocks::<Runtime>::hashed_key_for(&voters[0]);
+  let participation_key =
+    ParticipationTotalsByAccount::<Runtime>::hashed_key_for(domain, &voters[0]);
+  let recorder = Recorder::<Blake2Hasher>::default();
+  ext.execute_with_recorder(recorder.clone(), || {
+    assert_ok!(Governance::cast_vote(
+      RuntimeOrigin::signed(voters[0].clone()),
+      domain,
+      item_id,
+      ProposalVoteKind::Pass,
+    ));
+  });
+  ext.execute_with(|| {
+    let votes =
+      ProposalVotesByItem::<Runtime>::get(domain, item_id).expect("first vote creates votes");
+    assert_eq!(votes.passes.len(), 1);
+    assert!(VotePowerCustodyByAccount::<Runtime>::contains_key(
+      &voters[0], lock_id
+    ));
+    assert!(GovernanceLocks::<Runtime>::contains_key(&voters[0]));
+    assert!(ParticipationTotalsByAccount::<Runtime>::contains_key(
+      domain, &voters[0]
+    ));
+  });
+  let proof = recorder.to_storage_proof();
+  let db = proof.to_memory_db::<Blake2Hasher>();
+  assert_eq!(
+    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &key, None, None).unwrap(),
+    None
+  );
+  assert_eq!(
+    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &custody_key, None, None).unwrap(),
+    None
+  );
+  assert_eq!(
+    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &lock_key, None, None).unwrap(),
+    None
+  );
+  assert_eq!(
+    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &participation_key, None, None)
+      .unwrap(),
+    None
+  );
+}
+
+#[test]
+#[cfg(not(feature = "runtime-benchmarks"))]
+fn governance_first_ordinary_aye_vote_authenticates_prior_vote_custody_lock_and_participation_absence()
+ {
+  use pallet_governance::{
+    GovernanceLocks, ParticipationTotalsByAccount, ProposalCadenceMode, ProposalPayloadKind,
+    ProposalVoteKind, ProposalVotesByItem, VotePowerCustodyByAccount,
+  };
+  use polkadot_sdk::{
+    sp_core::{Blake2Hasher, H256},
+    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
+  };
+  let domain = 0u32;
+  let item_id = 151u32;
+  let mut ext = new_test_ext();
+  let receipt = ext.execute_with(|| {
+    assert_ok!(create_test_asset(0, &ALICE));
+    assert_ok!(Staking::register_staking_asset(RuntimeOrigin::root(), 0));
+    assert_ok!(mint_tokens(0, &ALICE, &BOB, 1100));
+    assert_ok!(Staking::stake(RuntimeOrigin::signed(BOB), 0, 1000));
+    Governance::on_initialize(1);
+    let hash = note_advisory_preimage(ALICE, b"first ordinary aye");
+    prepare_payload_witness(BOB, domain, ProposalPayloadKind::Intent, hash);
+    assert_ok!(Governance::submit_signed_proposal(
+      RuntimeOrigin::signed(BOB),
+      domain,
+      item_id,
+      ProposalCadenceMode::Ordinary,
+      ProposalPayloadKind::Intent,
+      hash,
+    ));
+    let timing = Governance::proposal_timing(domain, item_id).expect("signed proposal has timing");
+    System::set_block_number(timing.effective_primary_open_epoch);
+    assert!(!ProposalVotesByItem::<Runtime>::contains_key(
+      domain, item_id
+    ));
+    assert!(!GovernanceLocks::<Runtime>::contains_key(&BOB));
+    assert!(!ParticipationTotalsByAccount::<Runtime>::contains_key(
+      domain, &BOB
+    ));
+    let receipt = Staking::staked_asset_id(0).expect("receipt asset exists");
+    assert!(!VotePowerCustodyByAccount::<Runtime>::contains_key(
+      &BOB, receipt
+    ));
+    receipt
+  });
+  ext.commit_all().unwrap();
+  let root: H256 = *ext.as_backend().root();
+  let votes_key = ProposalVotesByItem::<Runtime>::hashed_key_for(domain, item_id);
+  let custody_key = VotePowerCustodyByAccount::<Runtime>::hashed_key_for(&BOB, receipt);
+  let lock_key = GovernanceLocks::<Runtime>::hashed_key_for(&BOB);
+  let participation_key = ParticipationTotalsByAccount::<Runtime>::hashed_key_for(domain, &BOB);
+  let recorder = Recorder::<Blake2Hasher>::default();
+  ext.execute_with_recorder(recorder.clone(), || {
+    assert_ok!(Governance::cast_vote(
+      RuntimeOrigin::signed(BOB),
+      domain,
+      item_id,
+      ProposalVoteKind::Aye,
+    ));
+  });
+  ext.execute_with(|| {
+    assert_eq!(
+      ProposalVotesByItem::<Runtime>::get(domain, item_id)
+        .expect("votes exist")
+        .ayes
+        .len(),
+      1
+    );
+    assert!(VotePowerCustodyByAccount::<Runtime>::contains_key(
+      &BOB, receipt
+    ));
+    assert!(GovernanceLocks::<Runtime>::contains_key(&BOB));
+    assert_eq!(
+      ParticipationTotalsByAccount::<Runtime>::get(domain, &BOB).total_participations,
+      1
+    );
+  });
+  let proof = recorder.to_storage_proof();
+  let db = proof.to_memory_db::<Blake2Hasher>();
+  let read = |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None);
+  assert_eq!(read(&votes_key).unwrap(), None);
+  assert_eq!(read(&custody_key).unwrap(), None);
+  assert_eq!(read(&lock_key).unwrap(), None);
+  assert_eq!(read(&participation_key).unwrap(), None);
+}
+
+#[test]
+#[cfg(not(feature = "runtime-benchmarks"))]
+fn governance_force_resolve_winning_vote_inserts_primary_option_with_prior_absence() {
+  use codec::Encode;
+  use pallet_governance::{
+    ActiveProposalIdsByDomain, ParticipationTotalsByAccount, ProposalAuthorsByItem,
+    ProposalCadenceMode, ProposalMaturityReservedAt, ProposalPayloadKind,
+    ProposalPrimaryTrackOption, ProposalVoteKind, ProposalVotesByItem,
+    ProposalWinningPrimaryOptionByItem, WinningVoteResolutionWindows, WinningVoteWindows,
+  };
+  use polkadot_sdk::{
+    sp_core::{Blake2Hasher, H256},
+    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
+  };
+  let domain = 0u32;
+  let item_id = 140u32;
+  let mut ext = new_test_ext();
+  let (old_votes, old_active, old_author, old_reservation, old_participation) =
+    ext.execute_with(|| {
+      assert_ok!(create_test_asset(0, &ALICE));
+      assert_ok!(Staking::register_staking_asset(RuntimeOrigin::root(), 0));
+      assert_ok!(mint_tokens(0, &ALICE, &BOB, 1100));
+      assert_ok!(Staking::stake(RuntimeOrigin::signed(BOB), 0, 1000));
+      Governance::on_initialize(1);
+      let hash = note_advisory_preimage(ALICE, b"winning primary option");
+      prepare_payload_witness(BOB, domain, ProposalPayloadKind::Intent, hash);
+      assert_ok!(Governance::submit_signed_proposal(
+        RuntimeOrigin::signed(BOB),
+        domain,
+        item_id,
+        ProposalCadenceMode::Ordinary,
+        ProposalPayloadKind::Intent,
+        hash,
+      ));
+      let timing =
+        Governance::proposal_timing(domain, item_id).expect("signed proposal has timing");
+      System::set_block_number(timing.effective_primary_open_epoch);
+      assert_ok!(Governance::cast_vote(
+        RuntimeOrigin::signed(BOB),
+        domain,
+        item_id,
+        ProposalVoteKind::Aye,
+      ));
+      assert!(!ProposalWinningPrimaryOptionByItem::<Runtime>::contains_key(domain, item_id));
+      assert!(!WinningVoteResolutionWindows::<Runtime>::contains_key(
+        domain
+      ));
+      assert!(!WinningVoteWindows::<Runtime>::contains_key(domain, &BOB));
+      (
+        ProposalVotesByItem::<Runtime>::get(domain, item_id)
+          .expect("cast Aye ballot exists")
+          .encode(),
+        ActiveProposalIdsByDomain::<Runtime>::get(domain).encode(),
+        ProposalAuthorsByItem::<Runtime>::get(domain, item_id)
+          .expect("proposal author")
+          .encode(),
+        ProposalMaturityReservedAt::<Runtime>::get(domain, item_id)
+          .expect("maturity reservation")
+          .encode(),
+        ParticipationTotalsByAccount::<Runtime>::get(domain, &BOB).encode(),
+      )
+    });
+  ext.commit_all().unwrap();
+  let root: H256 = *ext.as_backend().root();
+  let votes_key = ProposalVotesByItem::<Runtime>::hashed_key_for(domain, item_id);
+  let active_key = ActiveProposalIdsByDomain::<Runtime>::hashed_key_for(domain);
+  let author_key = ProposalAuthorsByItem::<Runtime>::hashed_key_for(domain, item_id);
+  let reservation_key = ProposalMaturityReservedAt::<Runtime>::hashed_key_for(domain, item_id);
+  let winning_option_key =
+    ProposalWinningPrimaryOptionByItem::<Runtime>::hashed_key_for(domain, item_id);
+  let participation_key = ParticipationTotalsByAccount::<Runtime>::hashed_key_for(domain, &BOB);
+  let resolution_window_key = WinningVoteResolutionWindows::<Runtime>::hashed_key_for(domain);
+  let winning_window_key = WinningVoteWindows::<Runtime>::hashed_key_for(domain, &BOB);
+  let recorder = Recorder::<Blake2Hasher>::default();
+  ext.execute_with_recorder(recorder.clone(), || {
+    assert_ok!(Governance::force_resolve_proposal_from_votes(
+      RuntimeOrigin::root(),
+      domain,
+      item_id,
+    ));
+  });
+  ext.execute_with(|| {
+    assert_eq!(
+      ProposalWinningPrimaryOptionByItem::<Runtime>::get(domain, item_id),
+      Some(ProposalPrimaryTrackOption::Aye)
+    );
+    assert!(!ActiveProposalIdsByDomain::<Runtime>::get(domain).contains(&item_id));
+    assert!(!ProposalAuthorsByItem::<Runtime>::contains_key(
+      domain, item_id
+    ));
+    assert!(!ProposalMaturityReservedAt::<Runtime>::contains_key(
+      domain, item_id
+    ));
+    assert!(WinningVoteResolutionWindows::<Runtime>::contains_key(
+      domain
+    ));
+    assert!(WinningVoteWindows::<Runtime>::contains_key(domain, &BOB));
+    let participation = ParticipationTotalsByAccount::<Runtime>::get(domain, &BOB);
+    assert_eq!(participation.total_participations, 1);
+    assert_eq!(participation.winning_participations, 1);
+    assert_ne!(participation.encode(), old_participation);
+  });
+  let proof = recorder.to_storage_proof();
+  let db = proof.to_memory_db::<Blake2Hasher>();
+  let read = |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None);
+  assert_eq!(read(&winning_option_key).unwrap(), None);
+  assert_eq!(read(&votes_key).unwrap(), Some(old_votes));
+  assert_eq!(read(&active_key).unwrap(), Some(old_active));
+  assert_eq!(read(&author_key).unwrap(), Some(old_author));
+  assert_eq!(read(&reservation_key).unwrap(), Some(old_reservation));
+  assert_eq!(read(&participation_key).unwrap(), Some(old_participation));
+  assert_eq!(read(&resolution_window_key).unwrap(), None);
+  assert_eq!(read(&winning_window_key).unwrap(), None);
+}
+
+#[test]
+#[cfg(not(feature = "runtime-benchmarks"))]
+fn governance_reject_blindly_removes_proposal_votes_gap() {
+  use pallet_governance::{ProposalVoteKind, ProposalVotesByItem};
+  use polkadot_sdk::{
+    sp_core::{Blake2Hasher, H256},
+    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
+  };
+  let domain = PROTOCOL_GOVERNANCE_DOMAIN;
+  let item_id = 125u32;
+  let code_hash = crate::Hash::repeat_byte(47);
+  let mut ext = new_test_ext();
+  ext.execute_with(|| {
+    let (voters, _) = prepare_funded_protection_voter_proposal(item_id, code_hash);
+    assert_ok!(Governance::cast_vote(
+      RuntimeOrigin::signed(voters[0].clone()),
+      domain,
+      item_id,
+      ProposalVoteKind::Pass,
+    ));
+    assert!(ProposalVotesByItem::<Runtime>::get(domain, item_id).is_some());
+  });
+  ext.commit_all().unwrap();
+  let root: H256 = *ext.as_backend().root();
+  let key = ProposalVotesByItem::<Runtime>::hashed_key_for(domain, item_id);
+  let recorder = Recorder::<Blake2Hasher>::default();
+  ext.execute_with_recorder(recorder.clone(), || {
+    assert_ok!(Governance::reject_proposal(
+      RuntimeOrigin::root(),
+      domain,
+      item_id,
+    ));
+  });
+  ext.execute_with(|| {
+    assert!(!ProposalVotesByItem::<Runtime>::contains_key(
+      domain, item_id
+    ));
+  });
+  let proof = recorder.to_storage_proof();
+  let db = proof.to_memory_db::<Blake2Hasher>();
+  assert!(read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &key, None, None).is_err());
+}
+
+#[test]
+#[cfg(not(feature = "runtime-benchmarks"))]
+fn governance_cast_vote_proves_original_proposal_votes_domain() {
+  use pallet_governance::{ProposalVoteKind, ProposalVotesByItem};
+  use polkadot_sdk::{
+    frame_support::traits::StorageInfoTrait,
+    sp_core::{Blake2Hasher, H256},
+    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
+  };
+  let domain = PROTOCOL_GOVERNANCE_DOMAIN;
+  let item_id = 117u32;
+  let code_hash = crate::Hash::repeat_byte(41);
+  let mut ext = new_test_ext();
+  let (voters, old_votes) = ext.execute_with(|| {
+    let (voters, _) = prepare_funded_protection_voter_proposal(item_id, code_hash);
+    assert_ok!(Governance::cast_vote(
+      RuntimeOrigin::signed(voters[0].clone()),
+      domain,
+      item_id,
+      ProposalVoteKind::Pass,
+    ));
+    let votes = ProposalVotesByItem::<Runtime>::get(domain, item_id)
+      .expect("proposal votes exist")
+      .encode();
+    (voters, votes)
+  });
+  ext.commit_all().unwrap();
+  let root: H256 = *ext.as_backend().root();
+  let key = ProposalVotesByItem::<Runtime>::hashed_key_for(domain, item_id);
+  let info = <crate::AllPalletsWithSystem as StorageInfoTrait>::storage_info();
+  let votes_info = info
+    .iter()
+    .find(|info| info.pallet_name == b"Governance" && info.storage_name == b"ProposalVotesByItem")
+    .expect("Governance.ProposalVotesByItem storage info is declared");
+  assert_eq!(votes_info.max_size, Some(179_254));
+  let recorder = Recorder::<Blake2Hasher>::default();
+  ext.execute_with_recorder(recorder.clone(), || {
+    assert_ok!(Governance::cast_vote(
+      RuntimeOrigin::signed(voters[1].clone()),
+      domain,
+      item_id,
+      ProposalVoteKind::Pass,
+    ));
+  });
+  ext.execute_with(|| {
+    let votes =
+      ProposalVotesByItem::<Runtime>::get(domain, item_id).expect("updated proposal votes");
+    assert_ne!(votes.encode(), old_votes);
+    assert_eq!(votes.passes.len(), 2);
+  });
+  let proof = recorder.to_storage_proof();
+  let db = proof.to_memory_db::<Blake2Hasher>();
+  assert_eq!(
+    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &key, None, None).unwrap(),
+    Some(old_votes)
+  );
+}
+
+#[test]
+#[cfg(not(feature = "runtime-benchmarks"))]
+fn governance_pass_to_veto_replacement_proves_original_proposal_votes_domain() {
+  use pallet_governance::{
+    GovernanceLocks, ProposalVoteKind, ProposalVotesByItem, VotePowerCustodyByAccount,
+  };
+  use polkadot_sdk::{
+    sp_core::{Blake2Hasher, H256},
+    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
+  };
+  let domain = PROTOCOL_GOVERNANCE_DOMAIN;
+  let item_id = 117u32;
+  let code_hash = crate::Hash::repeat_byte(41);
+  let lock_id: u32 = primitives::ecosystem::protocol_tokens::VETO_ASSET_ID;
+  let mut ext = new_test_ext();
+  let (voters, old_votes, old_custody, old_lock) = ext.execute_with(|| {
+    let (voters, _) = prepare_funded_protection_voter_proposal(item_id, code_hash);
+    assert_ok!(Governance::cast_vote(
+      RuntimeOrigin::signed(voters[0].clone()),
+      domain,
+      item_id,
+      ProposalVoteKind::Pass,
+    ));
+    let votes = ProposalVotesByItem::<Runtime>::get(domain, item_id).expect("proposal votes exist");
+    assert_eq!(votes.passes.len(), 1);
+    assert!(votes.vetoes.is_empty());
+    let custody = VotePowerCustodyByAccount::<Runtime>::get(&voters[0], lock_id)
+      .expect("custody position")
+      .encode();
+    let lock = GovernanceLocks::<Runtime>::get(&voters[0])
+      .expect("governance lock")
+      .encode();
+    (voters, votes.encode(), custody, lock)
+  });
+  ext.commit_all().unwrap();
+  let root: H256 = *ext.as_backend().root();
+  let key = ProposalVotesByItem::<Runtime>::hashed_key_for(domain, item_id);
+  let custody_key = VotePowerCustodyByAccount::<Runtime>::hashed_key_for(&voters[0], lock_id);
+  let lock_key = GovernanceLocks::<Runtime>::hashed_key_for(&voters[0]);
+  let recorder = Recorder::<Blake2Hasher>::default();
+  ext.execute_with_recorder(recorder.clone(), || {
+    assert_ok!(Governance::cast_vote(
+      RuntimeOrigin::signed(voters[0].clone()),
+      domain,
+      item_id,
+      ProposalVoteKind::Veto,
+    ));
+  });
+  ext.execute_with(|| {
+    let votes =
+      ProposalVotesByItem::<Runtime>::get(domain, item_id).expect("replaced proposal votes");
+    assert!(votes.passes.is_empty());
+    assert_eq!(votes.vetoes.len(), 1);
+    assert_ne!(votes.encode(), old_votes);
+  });
+  let proof = recorder.to_storage_proof();
+  let db = proof.to_memory_db::<Blake2Hasher>();
+  let read = |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None);
+  assert_eq!(read(&key).unwrap(), Some(old_votes));
+  assert_eq!(read(&custody_key).unwrap(), Some(old_custody));
+  assert_eq!(read(&lock_key).unwrap(), Some(old_lock));
+}
+
+#[test]
+#[cfg(not(feature = "runtime-benchmarks"))]
+fn governance_veto_to_pass_replacement_proves_original_proposal_votes_domain() {
+  use pallet_governance::{
+    GovernanceLocks, ProposalVoteKind, ProposalVotesByItem, VotePowerCustodyByAccount,
+  };
+  use polkadot_sdk::{
+    sp_core::{Blake2Hasher, H256},
+    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
+  };
+  let domain = PROTOCOL_GOVERNANCE_DOMAIN;
+  let item_id = 118u32;
+  let code_hash = crate::Hash::repeat_byte(42);
+  let lock_id: u32 = primitives::ecosystem::protocol_tokens::VETO_ASSET_ID;
+  let mut ext = new_test_ext();
+  let (voters, old_votes, old_custody, old_lock) = ext.execute_with(|| {
+    let (voters, _) = prepare_funded_protection_voter_proposal(item_id, code_hash);
+    assert_ok!(Governance::cast_vote(
+      RuntimeOrigin::signed(voters[0].clone()),
+      domain,
+      item_id,
+      ProposalVoteKind::Veto,
+    ));
+    let votes = ProposalVotesByItem::<Runtime>::get(domain, item_id).expect("proposal votes exist");
+    assert_eq!(votes.vetoes.len(), 1);
+    assert!(votes.passes.is_empty());
+    let custody = VotePowerCustodyByAccount::<Runtime>::get(&voters[0], lock_id)
+      .expect("custody position")
+      .encode();
+    let lock = GovernanceLocks::<Runtime>::get(&voters[0])
+      .expect("governance lock")
+      .encode();
+    (voters, votes.encode(), custody, lock)
+  });
+  ext.commit_all().unwrap();
+  let root: H256 = *ext.as_backend().root();
+  let key = ProposalVotesByItem::<Runtime>::hashed_key_for(domain, item_id);
+  let custody_key = VotePowerCustodyByAccount::<Runtime>::hashed_key_for(&voters[0], lock_id);
+  let lock_key = GovernanceLocks::<Runtime>::hashed_key_for(&voters[0]);
+  let recorder = Recorder::<Blake2Hasher>::default();
+  ext.execute_with_recorder(recorder.clone(), || {
+    assert_ok!(Governance::cast_vote(
+      RuntimeOrigin::signed(voters[0].clone()),
+      domain,
+      item_id,
+      ProposalVoteKind::Pass,
+    ));
+  });
+  ext.execute_with(|| {
+    let votes =
+      ProposalVotesByItem::<Runtime>::get(domain, item_id).expect("replaced proposal votes");
+    assert!(votes.vetoes.is_empty());
+    assert_eq!(votes.passes.len(), 1);
+    assert_ne!(votes.encode(), old_votes);
+  });
+  let proof = recorder.to_storage_proof();
+  let db = proof.to_memory_db::<Blake2Hasher>();
+  let read = |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None);
+  assert_eq!(read(&key).unwrap(), Some(old_votes));
+  assert_eq!(read(&custody_key).unwrap(), Some(old_custody));
+  assert_eq!(read(&lock_key).unwrap(), Some(old_lock));
+}
+
+#[test]
+#[cfg(not(feature = "runtime-benchmarks"))]
+fn governance_first_submit_authenticates_prior_index_bucket_and_authorship_absence() {
+  use pallet_governance::{
+    ActiveProposalIdsByDomain, ProposalAuthorshipTotalsByAccount, ProposalMaturityBuckets,
+  };
+  use polkadot_sdk::{
+    sp_core::{Blake2Hasher, H256},
+    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
+  };
+  let domain = PROTOCOL_GOVERNANCE_DOMAIN;
+  let item_id = 121u32;
+  let encoded_payload = StrategicRuntimeUpgradePayload {
+    code_hash: crate::Hash::repeat_byte(46),
+  }
+  .encode();
+  let payload_hash = <Runtime as frame_system::Config>::Hashing::hash(&encoded_payload);
+  let mut ext = new_test_ext();
+  ext.execute_with(|| {
+    assert_ok!(Preimage::note_preimage(
+      RuntimeOrigin::signed(ALICE),
+      encoded_payload
+    ));
+  });
+  ext.commit_all().unwrap();
+  let root: H256 = *ext.as_backend().root();
+  let recorder = Recorder::<Blake2Hasher>::default();
+  ext.execute_with_recorder(recorder.clone(), || {
+    submit_root_action_proposal(item_id, payload_hash);
+  });
+  let maturity_epoch = ext.execute_with(|| {
+    assert!(ActiveProposalIdsByDomain::<Runtime>::get(domain).contains(&item_id));
+    assert!(ProposalAuthorshipTotalsByAccount::<Runtime>::contains_key(
+      domain, &ALICE
+    ));
+    Governance::proposal_scheduled_maturity_epoch(domain, item_id)
+      .expect("first proposal has a maturity epoch")
+  });
+  let active_key = ActiveProposalIdsByDomain::<Runtime>::hashed_key_for(domain);
+  let maturity_key = ProposalMaturityBuckets::<Runtime>::hashed_key_for(maturity_epoch);
+  let authorship_key = ProposalAuthorshipTotalsByAccount::<Runtime>::hashed_key_for(domain, &ALICE);
+  let proof = recorder.to_storage_proof();
+  let db = proof.to_memory_db::<Blake2Hasher>();
+  let read = |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None);
+  assert_eq!(read(&active_key).unwrap(), None);
+  assert_eq!(read(&maturity_key).unwrap(), None);
+  assert_eq!(read(&authorship_key).unwrap(), None);
+}
+
+#[test]
+#[cfg(not(feature = "runtime-benchmarks"))]
+fn governance_submit_proposal_proves_original_active_and_maturity_domains() {
+  use pallet_governance::{
+    ActiveProposalIdsByDomain, ProposalAuthorshipTotalsByAccount, ProposalMaturityBuckets,
+    ProposalMetadataByItem,
+  };
+  use polkadot_sdk::{
+    frame_support::traits::StorageInfoTrait,
+    sp_core::{Blake2Hasher, H256},
+    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
+  };
+  let domain = PROTOCOL_GOVERNANCE_DOMAIN;
+  let first_item = 118u32;
+  let second_item = 119u32;
+  let first_hash = crate::Hash::repeat_byte(42);
+  let second_hash = crate::Hash::repeat_byte(43);
+  let mut ext = new_test_ext();
+  let (maturity_epoch, old_active_ids, old_maturity_bucket, old_authorship) =
+    ext.execute_with(|| {
+      let _ = prepare_funded_protection_voter_proposal(first_item, first_hash);
+      let maturity_epoch =
+        Governance::proposal_scheduled_maturity_epoch(domain, first_item).unwrap();
+      (
+        maturity_epoch,
+        ActiveProposalIdsByDomain::<Runtime>::get(domain).encode(),
+        ProposalMaturityBuckets::<Runtime>::get(maturity_epoch).encode(),
+        ProposalAuthorshipTotalsByAccount::<Runtime>::get(domain, &ALICE).encode(),
+      )
+    });
+  ext.commit_all().unwrap();
+  let root: H256 = *ext.as_backend().root();
+  let active_key = ActiveProposalIdsByDomain::<Runtime>::hashed_key_for(domain);
+  let maturity_key = ProposalMaturityBuckets::<Runtime>::hashed_key_for(maturity_epoch);
+  let authorship_key = ProposalAuthorshipTotalsByAccount::<Runtime>::hashed_key_for(domain, &ALICE);
+  let metadata_key = ProposalMetadataByItem::<Runtime>::hashed_key_for(domain, second_item);
+  assert_eq!((active_key.len(), maturity_key.len()), (52, 52));
+  let info = <crate::AllPalletsWithSystem as StorageInfoTrait>::storage_info();
+  for name in [
+    b"ActiveProposalIdsByDomain".as_slice(),
+    b"ProposalMaturityBuckets",
+  ] {
+    assert!(
+      info
+        .iter()
+        .any(|info| { info.pallet_name == b"Governance" && info.storage_name == name })
+    );
+  }
+  let recorder = Recorder::<Blake2Hasher>::default();
+  ext.execute_with_recorder(recorder.clone(), || {
+    let encoded_payload = StrategicRuntimeUpgradePayload {
+      code_hash: second_hash,
+    }
+    .encode();
+    let payload_hash = <Runtime as frame_system::Config>::Hashing::hash(&encoded_payload);
+    assert_ok!(Preimage::note_preimage(
+      RuntimeOrigin::signed(ALICE),
+      encoded_payload
+    ));
+    submit_root_action_proposal(second_item, payload_hash);
+  });
+  ext.execute_with(|| {
+    assert_ne!(
+      ActiveProposalIdsByDomain::<Runtime>::get(domain).encode(),
+      old_active_ids
+    );
+    assert_ne!(
+      ProposalMaturityBuckets::<Runtime>::get(maturity_epoch).encode(),
+      old_maturity_bucket
+    );
+    assert_ne!(
+      ProposalAuthorshipTotalsByAccount::<Runtime>::get(domain, &ALICE).encode(),
+      old_authorship
+    );
+    assert!(ProposalMetadataByItem::<Runtime>::contains_key(
+      domain,
+      second_item
+    ));
+  });
+  let proof = recorder.to_storage_proof();
+  let db = proof.to_memory_db::<Blake2Hasher>();
+  let read =
+    |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None).unwrap();
+  assert_eq!(read(&active_key), Some(old_active_ids));
+  assert_eq!(read(&maturity_key), Some(old_maturity_bucket));
+  assert_eq!(read(&authorship_key), Some(old_authorship));
+  assert!(
+    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &metadata_key, None, None).is_err()
+  );
+}
+
+#[test]
+#[cfg(not(feature = "runtime-benchmarks"))]
+fn governance_first_payload_witness_authenticates_prior_absence() {
+  use pallet_governance::{PayloadAdmissionWitnesses, ProposalPayloadKind};
+  use polkadot_sdk::{
+    sp_core::{Blake2Hasher, H256},
+    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
+  };
+  let domain = 0u32;
+  let mut ext = new_test_ext();
+  let (payload_hash, old_bob_account) = ext.execute_with(|| {
+    let hash = note_advisory_preimage(ALICE, b"first witness");
+    assert!(!PayloadAdmissionWitnesses::<Runtime>::contains_key(
+      hash,
+      (domain, ProposalPayloadKind::Intent),
+    ));
+    (hash, System::account(&BOB).encode())
+  });
+  ext.commit_all().unwrap();
+  let root: H256 = *ext.as_backend().root();
+  let key = PayloadAdmissionWitnesses::<Runtime>::hashed_key_for(
+    payload_hash,
+    (domain, ProposalPayloadKind::Intent),
+  );
+  let bob_account_key = polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(&BOB);
+  let recorder = Recorder::<Blake2Hasher>::default();
+  ext.execute_with_recorder(recorder.clone(), || {
+    prepare_payload_witness(BOB, domain, ProposalPayloadKind::Intent, payload_hash);
+  });
+  ext.execute_with(|| {
+    assert!(PayloadAdmissionWitnesses::<Runtime>::contains_key(
+      payload_hash,
+      (domain, ProposalPayloadKind::Intent),
+    ));
+    assert_ne!(System::account(&BOB).encode(), old_bob_account);
+  });
+  let proof = recorder.to_storage_proof();
+  let db = proof.to_memory_db::<Blake2Hasher>();
+  assert_eq!(
+    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &key, None, None).unwrap(),
+    None
+  );
+  assert_eq!(
+    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &bob_account_key, None, None).unwrap(),
+    Some(old_bob_account)
+  );
+}
+
+#[test]
+#[cfg(not(feature = "runtime-benchmarks"))]
+fn governance_prepare_witness_proves_original_payload_admission_witness_domain() {
+  use pallet_governance::{PayloadAdmissionWitnesses, ProposalPayloadKind};
+  use polkadot_sdk::{
+    frame_support::traits::StorageInfoTrait,
+    sp_core::{Blake2Hasher, H256},
+    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
+  };
+  let domain = 0u32;
+  let mut ext = new_test_ext();
+  let (payload_hash, old_witness, old_alice_account, old_bob_account) = ext.execute_with(|| {
+    let hash = note_advisory_preimage(ALICE, b"witness replacement");
+    prepare_payload_witness(BOB, domain, ProposalPayloadKind::Intent, hash);
+    let witness =
+      Governance::payload_admission_witness(hash, (domain, ProposalPayloadKind::Intent))
+        .expect("payload witness exists")
+        .encode();
+    (
+      hash,
+      witness,
+      System::account(&ALICE).encode(),
+      System::account(&BOB).encode(),
+    )
+  });
+  ext.commit_all().unwrap();
+  let root: H256 = *ext.as_backend().root();
+  let key = PayloadAdmissionWitnesses::<Runtime>::hashed_key_for(
+    payload_hash,
+    (domain, ProposalPayloadKind::Intent),
+  );
+  let alice_account_key = polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(&ALICE);
+  let bob_account_key = polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(&BOB);
+  let info = <crate::AllPalletsWithSystem as StorageInfoTrait>::storage_info();
+  let witness_info = info
+    .iter()
+    .find(|info| {
+      info.pallet_name == b"Governance" && info.storage_name == b"PayloadAdmissionWitnesses"
+    })
+    .expect("Governance.PayloadAdmissionWitnesses storage info is declared");
+  assert_eq!(witness_info.max_size, Some(134));
+  let recorder = Recorder::<Blake2Hasher>::default();
+  ext.execute_with_recorder(recorder.clone(), || {
+    prepare_payload_witness(ALICE, domain, ProposalPayloadKind::Intent, payload_hash);
+  });
+  ext.execute_with(|| {
+    let witness =
+      Governance::payload_admission_witness(payload_hash, (domain, ProposalPayloadKind::Intent))
+        .expect("replacement payload witness exists");
+    assert_eq!(witness.depositor, ALICE);
+    assert_ne!(witness.encode(), old_witness);
+    assert_ne!(System::account(&ALICE).encode(), old_alice_account);
+    assert_ne!(System::account(&BOB).encode(), old_bob_account);
+  });
+  let proof = recorder.to_storage_proof();
+  let db = proof.to_memory_db::<Blake2Hasher>();
+  let read = |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None);
+  assert_eq!(read(&key).unwrap(), Some(old_witness));
+  assert_eq!(read(&alice_account_key).unwrap(), Some(old_alice_account));
+  assert_eq!(read(&bob_account_key).unwrap(), Some(old_bob_account));
+}
+
+#[test]
+#[cfg(not(feature = "runtime-benchmarks"))]
+fn governance_second_proposal_vote_proves_original_custody_position_domain() {
+  use codec::Encode;
+  use pallet_governance::{
+    GovernanceLocks, ParticipationTotalsByAccount, ProposalVoteKind, VotePowerCustodyByAccount,
+  };
+  use polkadot_sdk::{
+    frame_support::traits::StorageInfoTrait,
+    sp_core::{Blake2Hasher, H256},
+    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
+  };
+  let domain = PROTOCOL_GOVERNANCE_DOMAIN;
+  let item_id = 130u32;
+  let second_item = 131u32;
+  let code_hash = crate::Hash::repeat_byte(45);
+  let mut ext = new_test_ext();
+  let (voter, lock_id, old_position, old_lock, old_participation) = ext.execute_with(|| {
+    let (voters, _) = prepare_funded_protection_voter_proposal(item_id, code_hash);
+    let voter = voters[0].clone();
+    assert_ok!(Governance::cast_vote(
+      RuntimeOrigin::signed(voter.clone()),
+      domain,
+      item_id,
+      ProposalVoteKind::Pass,
+    ));
+    let lock_id: u32 = primitives::ecosystem::protocol_tokens::VETO_ASSET_ID;
+    let position = VotePowerCustodyByAccount::<Runtime>::get(&voter, lock_id)
+      .expect("custody position exists")
+      .encode();
+    let old_lock = GovernanceLocks::<Runtime>::get(&voter)
+      .expect("governance lock exists")
+      .encode();
+    let old_participation =
+      ParticipationTotalsByAccount::<Runtime>::get(domain, &voter).encode();
+    assert_ok!(
+      <Assets as polkadot_sdk::frame_support::traits::fungibles::Mutate<crate::AccountId>>::mint_into(
+        lock_id, &voter, 1
+      )
+    );
+    let second_payload = StrategicRuntimeUpgradePayload {
+      code_hash: crate::Hash::repeat_byte(46),
+    }
+    .encode();
+    let second_hash = <Runtime as polkadot_sdk::frame_system::Config>::Hashing::hash(&second_payload);
+    assert_ok!(Preimage::note_preimage(
+      RuntimeOrigin::signed(ALICE),
+      second_payload
+    ));
+    submit_root_action_proposal(second_item, second_hash);
+    (voter, lock_id, position, old_lock, old_participation)
+  });
+  ext.commit_all().unwrap();
+  let root: H256 = *ext.as_backend().root();
+  let key = VotePowerCustodyByAccount::<Runtime>::hashed_key_for(&voter, lock_id);
+  let lock_key = GovernanceLocks::<Runtime>::hashed_key_for(&voter);
+  let participation_key = ParticipationTotalsByAccount::<Runtime>::hashed_key_for(domain, &voter);
+  assert_eq!(key.len(), 100);
+  let info = <crate::AllPalletsWithSystem as StorageInfoTrait>::storage_info();
+  let custody_info = info
+    .iter()
+    .find(|info| {
+      info.pallet_name == b"Governance" && info.storage_name == b"VotePowerCustodyByAccount"
+    })
+    .expect("Governance.VotePowerCustodyByAccount storage info is declared");
+  assert_eq!(custody_info.max_size, Some(88));
+  let recorder = Recorder::<Blake2Hasher>::default();
+  ext.execute_with_recorder(recorder.clone(), || {
+    assert_ok!(Governance::cast_vote(
+      RuntimeOrigin::signed(voter.clone()),
+      domain,
+      second_item,
+      ProposalVoteKind::Pass,
+    ));
+  });
+  ext.execute_with(|| {
+    let position =
+      VotePowerCustodyByAccount::<Runtime>::get(&voter, lock_id).expect("updated custody position");
+    assert_eq!(position.amount, 2);
+    assert_eq!(
+      GovernanceLocks::<Runtime>::get(&voter)
+        .expect("governance lock exists")
+        .encode(),
+      old_lock
+    );
+    let participation = ParticipationTotalsByAccount::<Runtime>::get(domain, &voter);
+    assert_eq!(participation.total_participations, 2);
+    assert_ne!(participation.encode(), old_participation);
+  });
+  let proof = recorder.to_storage_proof();
+  let db = proof.to_memory_db::<Blake2Hasher>();
+  assert_eq!(
+    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &key, None, None).unwrap(),
+    Some(old_position)
+  );
+  assert_eq!(
+    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &lock_key, None, None).unwrap(),
+    Some(old_lock)
+  );
+  assert_eq!(
+    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &participation_key, None, None)
+      .unwrap(),
+    Some(old_participation)
+  );
+}
+
+#[test]
+#[cfg(not(feature = "runtime-benchmarks"))]
+fn governance_unlock_vote_power_proves_original_custody_position_domain() {
+  use crate::configs::governance_config::governance_vote_power_custody_account;
+  use crate::pallet_assets::Account as AssetAccount;
+  use codec::Encode;
+  use pallet_governance::{VotePowerCustodyByAccount, VotePowerCustodyPosition};
+  use polkadot_sdk::{
+    frame_support::traits::StorageInfoTrait,
+    sp_core::{Blake2Hasher, H256},
+    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
+  };
+  let asset = 901_225u32;
+  let amount = 100u128;
+  let custody = governance_vote_power_custody_account();
+  let mut ext = new_test_ext();
+  let (old_position, old_custody_holding) = ext.execute_with(|| {
+    assert_ok!(create_test_asset(asset, &ALICE));
+    assert_ok!(mint_tokens(asset, &ALICE, &custody, amount));
+    VotePowerCustodyByAccount::<Runtime>::insert(
+      &BOB,
+      asset,
+      VotePowerCustodyPosition {
+        amount,
+        lock_until: 0,
+      },
+    );
+    assert!(!AssetAccount::<Runtime>::contains_key(asset, &BOB));
+    (
+      VotePowerCustodyByAccount::<Runtime>::get(&BOB, asset)
+        .expect("custody position")
+        .encode(),
+      AssetAccount::<Runtime>::get(asset, &custody)
+        .expect("custody asset account")
+        .encode(),
+    )
+  });
+  ext.commit_all().unwrap();
+  let root: H256 = *ext.as_backend().root();
+  let key = VotePowerCustodyByAccount::<Runtime>::hashed_key_for(&BOB, asset);
+  let custody_account_key = AssetAccount::<Runtime>::hashed_key_for(asset, &custody);
+  let bob_account_key = AssetAccount::<Runtime>::hashed_key_for(asset, &BOB);
+  assert_eq!(key.len(), 100);
+  let info = <crate::AllPalletsWithSystem as StorageInfoTrait>::storage_info();
+  let custody_info = info
+    .iter()
+    .find(|info| {
+      info.pallet_name == b"Governance" && info.storage_name == b"VotePowerCustodyByAccount"
+    })
+    .expect("Governance.VotePowerCustodyByAccount storage info is declared");
+  assert_eq!(custody_info.max_size, Some(88));
+  let recorder = Recorder::<Blake2Hasher>::default();
+  ext.execute_with_recorder(recorder.clone(), || {
+    assert_ok!(Governance::unlock_vote_power(
+      RuntimeOrigin::signed(BOB),
+      asset,
+    ));
+  });
+  ext.execute_with(|| {
+    assert!(VotePowerCustodyByAccount::<Runtime>::get(&BOB, asset).is_none());
+    assert_eq!(Assets::balance(asset, &BOB), amount);
+    assert_eq!(Assets::balance(asset, &custody), 0);
+  });
+  let proof = recorder.to_storage_proof();
+  let db = proof.to_memory_db::<Blake2Hasher>();
+  assert_eq!(
+    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &key, None, None).unwrap(),
+    Some(old_position)
+  );
+  assert_eq!(
+    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &custody_account_key, None, None)
+      .unwrap(),
+    Some(old_custody_holding)
+  );
+  assert_eq!(
+    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &bob_account_key, None, None).unwrap(),
+    None
+  );
+}
+
+#[test]
+#[cfg(not(feature = "runtime-benchmarks"))]
+fn governance_first_signed_submission_proves_original_witness_and_absent_index_domains() {
+  use pallet_governance::{
+    ActiveProposalIdsByDomain, PayloadAdmissionWitnesses, ProposalAuthorshipTotalsByAccount,
+    ProposalCadenceMode, ProposalMaturityBuckets, ProposalPayloadKind,
+  };
+  use polkadot_sdk::{
+    sp_core::{Blake2Hasher, H256},
+    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
+  };
+  let domain = 0u32;
+  let item_id = 122u32;
+  let mut ext = new_test_ext();
+  let (payload_hash, old_witness) = ext.execute_with(|| {
+    assert_ok!(create_test_asset(0, &ALICE));
+    assert_ok!(Staking::register_staking_asset(RuntimeOrigin::root(), 0));
+    assert_ok!(mint_tokens(0, &ALICE, &BOB, 1100));
+    assert_ok!(Staking::stake(RuntimeOrigin::signed(BOB), 0, 1000));
+    Governance::on_initialize(1);
+    let hash = note_advisory_preimage(ALICE, b"first signed proposal");
+    prepare_payload_witness(BOB, domain, ProposalPayloadKind::Intent, hash);
+    let witness =
+      Governance::payload_admission_witness(hash, (domain, ProposalPayloadKind::Intent))
+        .expect("payload witness exists")
+        .encode();
+    (hash, witness)
+  });
+  ext.commit_all().unwrap();
+  let root: H256 = *ext.as_backend().root();
+  let witness_key = PayloadAdmissionWitnesses::<Runtime>::hashed_key_for(
+    payload_hash,
+    (domain, ProposalPayloadKind::Intent),
+  );
+  let active_key = ActiveProposalIdsByDomain::<Runtime>::hashed_key_for(domain);
+  let authorship_key = ProposalAuthorshipTotalsByAccount::<Runtime>::hashed_key_for(domain, &BOB);
+  let recorder = Recorder::<Blake2Hasher>::default();
+  ext.execute_with_recorder(recorder.clone(), || {
+    assert_ok!(Governance::submit_signed_proposal(
+      RuntimeOrigin::signed(BOB),
+      domain,
+      item_id,
+      ProposalCadenceMode::Ordinary,
+      ProposalPayloadKind::Intent,
+      payload_hash,
+    ));
+  });
+  let maturity_epoch = ext.execute_with(|| {
+    assert!(ActiveProposalIdsByDomain::<Runtime>::contains_key(domain));
+    assert!(ProposalAuthorshipTotalsByAccount::<Runtime>::contains_key(
+      domain, &BOB
+    ));
+    assert!(!PayloadAdmissionWitnesses::<Runtime>::contains_key(
+      payload_hash,
+      (domain, ProposalPayloadKind::Intent),
+    ));
+    Governance::proposal_scheduled_maturity_epoch(domain, item_id)
+      .expect("signed proposal has maturity epoch")
+  });
+  let maturity_key = ProposalMaturityBuckets::<Runtime>::hashed_key_for(maturity_epoch);
+  let proof = recorder.to_storage_proof();
+  let db = proof.to_memory_db::<Blake2Hasher>();
+  let read = |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None);
+  assert_eq!(read(&witness_key).unwrap(), Some(old_witness));
+  assert_eq!(read(&active_key).unwrap(), None);
+  assert_eq!(read(&maturity_key).unwrap(), None);
+  assert_eq!(read(&authorship_key).unwrap(), None);
+}
+
+#[test]
+#[cfg(not(feature = "runtime-benchmarks"))]
+fn governance_signed_submission_proves_original_payload_witness_removal() {
+  use pallet_governance::{PayloadAdmissionWitnesses, ProposalCadenceMode, ProposalPayloadKind};
+  use polkadot_sdk::{
+    frame_support::traits::StorageInfoTrait,
+    sp_core::{Blake2Hasher, H256},
+    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
+  };
+  let domain = 0u32;
+  let item_id = 120u32;
+  let mut ext = new_test_ext();
+  let (payload_hash, old_witness, old_bob_account, old_fee_sink_account) = ext.execute_with(|| {
+    assert_ok!(create_test_asset(0, &ALICE));
+    assert_ok!(Staking::register_staking_asset(RuntimeOrigin::root(), 0));
+    assert_ok!(mint_tokens(0, &ALICE, &BOB, 1100));
+    assert_ok!(Staking::stake(RuntimeOrigin::signed(BOB), 0, 1000));
+    Governance::on_initialize(1);
+    let hash = note_advisory_preimage(ALICE, b"witness removal");
+    prepare_payload_witness(BOB, domain, ProposalPayloadKind::Intent, hash);
+    let witness =
+      Governance::payload_admission_witness(hash, (domain, ProposalPayloadKind::Intent))
+        .expect("payload witness exists")
+        .encode();
+    (
+      hash,
+      witness,
+      System::account(&BOB).encode(),
+      System::account(&actor_fee_sink_account()).encode(),
+    )
+  });
+  ext.commit_all().unwrap();
+  let root: H256 = *ext.as_backend().root();
+  let key = PayloadAdmissionWitnesses::<Runtime>::hashed_key_for(
+    payload_hash,
+    (domain, ProposalPayloadKind::Intent),
+  );
+  let bob_account_key = polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(&BOB);
+  let fee_sink_account_key =
+    polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(&actor_fee_sink_account());
+  let info = <crate::AllPalletsWithSystem as StorageInfoTrait>::storage_info();
+  let witness_info = info
+    .iter()
+    .find(|info| {
+      info.pallet_name == b"Governance" && info.storage_name == b"PayloadAdmissionWitnesses"
+    })
+    .expect("Governance.PayloadAdmissionWitnesses storage info is declared");
+  assert_eq!(witness_info.max_size, Some(134));
+  let recorder = Recorder::<Blake2Hasher>::default();
+  ext.execute_with_recorder(recorder.clone(), || {
+    assert_ok!(Governance::submit_signed_proposal(
+      RuntimeOrigin::signed(BOB),
+      domain,
+      item_id,
+      ProposalCadenceMode::Ordinary,
+      ProposalPayloadKind::Intent,
+      payload_hash,
+    ));
+  });
+  ext.execute_with(|| {
+    assert!(
+      Governance::payload_admission_witness(payload_hash, (domain, ProposalPayloadKind::Intent))
+        .is_none()
+    );
+    assert_ne!(System::account(&BOB).encode(), old_bob_account);
+    assert_ne!(
+      System::account(&actor_fee_sink_account()).encode(),
+      old_fee_sink_account
+    );
+  });
+  let proof = recorder.to_storage_proof();
+  let db = proof.to_memory_db::<Blake2Hasher>();
+  let read = |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None);
+  assert_eq!(read(&key).unwrap(), Some(old_witness));
+  assert_eq!(read(&bob_account_key).unwrap(), Some(old_bob_account));
+  assert_eq!(
+    read(&fee_sink_account_key).unwrap(),
+    Some(old_fee_sink_account)
+  );
+}
+
+#[test]
 fn full_protection_pass_vector_fold_authorizes_runtime_upgrade_immediately() {
   use crate::configs::governance_config::{
     ProposalEnactmentDelay, ProposalUrgentVotingPeriod, governance_vote_power_custody_account,
@@ -7944,7 +9949,167 @@ fn full_protection_pass_vector_fold_authorizes_runtime_upgrade_immediately() {
 }
 
 #[test]
+#[cfg(not(feature = "runtime-benchmarks"))]
+fn governance_urgent_authorization_with_reduced_supply_proves_prior_absent_domains() {
+  use pallet_governance::{
+    ActiveProposals, AuthorizedRuntimeUpgrade, ProposalUrgentAuthorizedAt, ProposalVoteKind,
+  };
+  use polkadot_sdk::{
+    frame_support::storage::storage_prefix,
+    sp_core::{Blake2Hasher, H256},
+    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
+  };
+  let domain = PROTOCOL_GOVERNANCE_DOMAIN;
+  let item_id = 150u32;
+  let code_hash = crate::Hash::repeat_byte(52);
+  let veto_asset = primitives::ecosystem::protocol_tokens::VETO_ASSET_ID;
+  let mut ext = new_test_ext();
+  let first_voter = ext.execute_with(|| {
+    let (voters, max) = prepare_funded_protection_voter_proposal(item_id, code_hash);
+    assert_eq!(max, 256);
+    assert_ok!(Assets::force_asset_status(
+      RuntimeOrigin::root(),
+      veto_asset,
+      ALICE.into(),
+      ALICE.into(),
+      ALICE.into(),
+      ALICE.into(),
+      1,
+      true,
+      false,
+    ));
+    for voter in &voters[1..] {
+      assert_ok!(Assets::burn(
+        RuntimeOrigin::signed(ALICE),
+        veto_asset,
+        voter.clone().into(),
+        1
+      ));
+    }
+    assert_eq!(Assets::total_issuance(veto_asset), 1);
+    assert!(!ProposalUrgentAuthorizedAt::<Runtime>::contains_key(
+      domain, item_id
+    ));
+    voters[0].clone()
+  });
+  ext.commit_all().unwrap();
+  let root: H256 = *ext.as_backend().root();
+  let urgent_key = ProposalUrgentAuthorizedAt::<Runtime>::hashed_key_for(domain, item_id);
+  let authorized_key = storage_prefix(b"System", b"AuthorizedUpgrade");
+  let recorder = Recorder::<Blake2Hasher>::default();
+  ext.execute_with_recorder(recorder.clone(), || {
+    assert_ok!(Governance::cast_vote(
+      RuntimeOrigin::signed(first_voter.clone()),
+      domain,
+      item_id,
+      ProposalVoteKind::Pass,
+    ));
+  });
+  ext.execute_with(|| {
+    assert_eq!(
+      Governance::authorized_runtime_upgrade(),
+      Some(AuthorizedRuntimeUpgrade {
+        code_hash,
+        check_version: true,
+      })
+    );
+    assert!(!ProposalUrgentAuthorizedAt::<Runtime>::contains_key(
+      domain, item_id
+    ));
+    assert!(!ActiveProposals::<Runtime>::contains_key(domain, item_id));
+  });
+  let proof = recorder.to_storage_proof();
+  let db = proof.to_memory_db::<Blake2Hasher>();
+  let read = |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None);
+  assert_eq!(read(&urgent_key).unwrap(), None);
+  assert_eq!(read(&authorized_key).unwrap(), None);
+}
+
+#[test]
 fn full_terminal_bucket_refuses_256th_protection_pass_then_recovers_next_epoch() {
+  check_terminal_pass_recovery(256, 1, false);
+}
+
+#[test]
+fn wide_terminal_bucket_refuses_256th_protection_pass_then_recovers_next_epoch() {
+  check_terminal_pass_recovery(PROTECTION_CAP, WIDE_SCALE, false);
+}
+
+#[test]
+fn full_urgent_and_expiry_buckets_roll_back_last_protection_pass_then_recover() {
+  check_terminal_pass_recovery(PROTECTION_CAP, WIDE_SCALE, true);
+}
+
+// Use the largest multiple of the cap fitting u128. Integral normalized shares
+// isolate calendar and terminal behavior from floor loss.
+const PROTECTION_CAP: u128 = (u64::MAX / 7) as u128;
+const WIDE_SCALE: u128 = u128::MAX / PROTECTION_CAP;
+
+struct FundedPassHistory {
+  voters: Vec<crate::AccountId>,
+  max: u32,
+  units: u128,
+  voter_power: u128,
+  last_power: u128,
+  supply: u128,
+}
+
+fn prepare_pass_history(
+  item_id: u32,
+  code_hash: crate::Hash,
+  normalized_supply: u128,
+  scale: u128,
+) -> FundedPassHistory {
+  let veto_asset = primitives::ecosystem::protocol_tokens::VETO_ASSET_ID;
+  let count =
+    u128::from(<Runtime as pallet_governance::Config>::MaxWinningVoteAccountsPerCall::get());
+  let units = normalized_supply / count;
+  let voter_power = units * scale;
+  let (voters, max) =
+    prepare_funded_protection_voter_proposal_with_power(item_id, code_hash, voter_power);
+  let extra = (normalized_supply % count) * scale;
+  let last_power = voter_power + extra;
+  if extra > 0 {
+    assert_ok!(<Assets as FungiblesMutate<_>>::mint_into(
+      veto_asset,
+      voters.last().unwrap(),
+      extra,
+    ));
+  }
+  let supply = normalized_supply * scale;
+  assert_eq!(Assets::total_issuance(veto_asset), supply);
+  FundedPassHistory {
+    voters,
+    max,
+    units,
+    voter_power,
+    last_power,
+    supply,
+  }
+}
+
+fn fill_urgent_destination(urgent: u32) {
+  use crate::configs::governance_config::MaxMaturingProposalsPerEpoch;
+  use pallet_governance::{MaturingProposalTouch, ProposalMaturityBuckets};
+
+  let domain = PROTOCOL_GOVERNANCE_DOMAIN;
+  // Prepared saturation only: direct occupancy of the full urgent maturity bucket isolates
+  // the refusal path; it is not claimed to be reachable public scheduling history.
+  let mut peers = Governance::proposal_maturity_bucket(urgent);
+  assert!(peers.is_empty());
+  for offset in 0..MaxMaturingProposalsPerEpoch::get() {
+    peers
+      .try_push(MaturingProposalTouch {
+        domain,
+        item_id: 900 + offset,
+      })
+      .unwrap();
+  }
+  ProposalMaturityBuckets::<Runtime>::insert(urgent, &peers);
+  assert_eq!(Governance::proposal_maturity_bucket(urgent), peers);
+}
+
+fn check_terminal_pass_recovery(normalized_supply: u128, scale: u128, full_urgent: bool) {
   use crate::configs::governance_config::{
     ProposalEnactmentDelay, ProposalUrgentVotingPeriod, governance_vote_power_custody_account,
   };
@@ -7961,7 +10126,14 @@ fn full_terminal_bucket_refuses_256th_protection_pass_then_recovers_next_epoch()
     let item_id = 117;
     let veto_asset = primitives::ecosystem::protocol_tokens::VETO_ASSET_ID;
     let code_hash = crate::Hash::repeat_byte(24);
-    let (voters, max) = prepare_funded_protection_voter_proposal(item_id, code_hash);
+    let FundedPassHistory {
+      voters,
+      max,
+      units,
+      voter_power,
+      last_power,
+      supply,
+    } = prepare_pass_history(item_id, code_hash, normalized_supply, scale);
     let capacity =
       <Runtime as pallet_governance::Config>::MaxFinalizedProposalOutcomesPerEpoch::get();
     let retention =
@@ -7981,11 +10153,15 @@ fn full_terminal_bucket_refuses_256th_protection_pass_then_recovers_next_epoch()
       Governance::proposal_maturity_bucket(ordinary).as_slice(),
       &[MaturingProposalTouch { domain, item_id }]
     );
-    assert!(Governance::proposal_maturity_bucket(urgent).is_empty());
+    if full_urgent {
+      fill_urgent_destination(urgent);
+    } else {
+      assert!(Governance::proposal_maturity_bucket(urgent).is_empty());
+    }
 
-    // Reachable dispatch history: the 255-voter prefix uses real funded custody and ballots.
+    // After synthetic issuance setup: the 255-voter prefix uses real funded custody and ballots.
     for voter in &voters[..voters.len() - 1] {
-      assert_eq!(Assets::balance(veto_asset, voter), 1);
+      assert_eq!(Assets::balance(veto_asset, voter), voter_power);
       assert_ok!(Governance::cast_vote(
         RuntimeOrigin::signed(voter.clone()),
         domain,
@@ -8007,7 +10183,7 @@ fn full_terminal_bucket_refuses_256th_protection_pass_then_recovers_next_epoch()
       pending
         .passes
         .iter()
-        .all(|ballot| ballot.raw_power == U256::from(1u128))
+        .all(|ballot| ballot.raw_power == U256::from(units))
     );
     assert!(
       pending.ayes.is_empty()
@@ -8035,14 +10211,14 @@ fn full_terminal_bucket_refuses_256th_protection_pass_then_recovers_next_epoch()
     let custody_account = governance_vote_power_custody_account();
     assert_eq!(
       Assets::balance(veto_asset, &custody_account),
-      u128::from(max - 1)
+      voter_power * u128::from(max - 1)
     );
     for voter in &voters[..voters.len() - 1] {
       assert_eq!(Assets::balance(veto_asset, voter), 0);
       assert_eq!(
         Governance::vote_power_custody(voter, veto_asset),
         Some(VotePowerCustodyPosition {
-          amount: 1,
+          amount: voter_power,
           lock_until: expected_lock_until,
         })
       );
@@ -8054,7 +10230,7 @@ fn full_terminal_bucket_refuses_256th_protection_pass_then_recovers_next_epoch()
       );
     }
     let last_voter = &voters[voters.len() - 1];
-    assert_eq!(Assets::balance(veto_asset, last_voter), 1);
+    assert_eq!(Assets::balance(veto_asset, last_voter), last_power);
     assert_eq!(Governance::vote_power_custody(last_voter, veto_asset), None);
     assert_eq!(Governance::governance_lock(last_voter), None);
     assert_eq!(
@@ -8165,7 +10341,7 @@ fn full_terminal_bucket_refuses_256th_protection_pass_then_recovers_next_epoch()
       Assets::balance(veto_asset, &custody_account),
       custody_before
     );
-    assert_eq!(Assets::total_issuance(veto_asset), u128::from(max));
+    assert_eq!(Assets::total_issuance(veto_asset), supply);
     assert_eq!(Governance::vote_power_custody(last_voter, veto_asset), None);
     assert_eq!(Governance::governance_lock(last_voter), None);
     assert_eq!(
@@ -8233,6 +10409,13 @@ fn full_terminal_bucket_refuses_256th_protection_pass_then_recovers_next_epoch()
     assert!(
       FinalizedProposalOutcomeExpiryBuckets::<Runtime>::get(next_epoch + retention).is_empty()
     );
+    assert_eq!(
+      ProposalMaturityBuckets::<Runtime>::get(urgent),
+      urgent_bucket_before
+    );
+    let recovery_urgent = next_epoch + ProposalUrgentVotingPeriod::get();
+    assert!(ProposalMaturityBuckets::<Runtime>::get(recovery_urgent).is_empty());
+    let event_start = System::events().len();
 
     assert_ok!(Governance::cast_vote(
       RuntimeOrigin::signed(last_voter.clone()),
@@ -8280,7 +10463,7 @@ fn full_terminal_bucket_refuses_256th_protection_pass_then_recovers_next_epoch()
     assert_eq!(
       Governance::vote_power_custody(last_voter, veto_asset),
       Some(VotePowerCustodyPosition {
-        amount: 1,
+        amount: last_power,
         lock_until: expected_lock_until,
       })
     );
@@ -8290,23 +10473,27 @@ fn full_terminal_bucket_refuses_256th_protection_pass_then_recovers_next_epoch()
         lock_until: expected_lock_until,
       })
     );
-    assert_eq!(
-      Assets::balance(veto_asset, &custody_account),
-      u128::from(max)
-    );
-    assert_eq!(Assets::total_issuance(veto_asset), u128::from(max));
+    assert_eq!(Assets::balance(veto_asset, &custody_account), supply);
+    assert_eq!(Assets::total_issuance(veto_asset), supply);
     for voter in &voters {
       assert_eq!(Assets::balance(veto_asset, voter), 0);
       assert_eq!(
         Governance::vote_power_custody(voter, veto_asset),
         Some(VotePowerCustodyPosition {
-          amount: 1,
+          amount: if voter == last_voter {
+            last_power
+          } else {
+            voter_power
+          },
           lock_until: expected_lock_until,
         })
       );
     }
     assert!(ProposalMaturityBuckets::<Runtime>::get(ordinary).is_empty());
-    let recovery_urgent = next_epoch + ProposalUrgentVotingPeriod::get();
+    assert_eq!(
+      ProposalMaturityBuckets::<Runtime>::get(urgent),
+      urgent_bucket_before
+    );
     assert_eq!(
       ProposalMaturityBuckets::<Runtime>::get(recovery_urgent).as_slice(),
       &[MaturingProposalTouch { domain, item_id }]
@@ -8319,10 +10506,24 @@ fn full_terminal_bucket_refuses_256th_protection_pass_then_recovers_next_epoch()
       FinalizedProposalOutcomeExpiryBuckets::<Runtime>::get(next_epoch + retention).as_slice(),
       &[FinalizedProposalTouch { domain, item_id }]
     );
-    let recovery_events = System::events();
-    assert!(recovery_events.iter().any(|record| {
-      record.event
-        == RuntimeEvent::Governance(pallet_governance::Event::ProposalVoteCast {
+    // Only committed retry events are observable; the failed dispatch left none.
+    let events = System::events();
+    let recovery_events = events[event_start..]
+      .iter()
+      .filter_map(|record| match &record.event {
+        RuntimeEvent::Governance(
+          event @ (pallet_governance::Event::ProposalVoteCast { .. }
+          | pallet_governance::Event::ProposalUrgentAuthorized { .. }
+          | pallet_governance::Event::ProposalUrgentAccelerationRefused { .. }
+          | pallet_governance::Event::ProposalRuntimeUpgradeAuthorized { .. }),
+        ) => Some(event.clone()),
+        _ => None,
+      })
+      .collect::<Vec<_>>();
+    assert_eq!(
+      recovery_events,
+      vec![
+        pallet_governance::Event::ProposalVoteCast {
           domain,
           item_id,
           account: last_voter.clone(),
@@ -8333,45 +10534,50 @@ fn full_terminal_bucket_refuses_256th_protection_pass_then_recovers_next_epoch()
           nay_count: 0,
           veto_count: 0,
           pass_count: max,
-        })
-    }));
-    assert!(recovery_events.iter().any(|record| {
-      record.event
-        == RuntimeEvent::Governance(pallet_governance::Event::ProposalUrgentAuthorized {
+        },
+        pallet_governance::Event::ProposalUrgentAuthorized {
           domain,
           item_id,
           authorization_epoch: next_epoch,
-          pass_weight: U256::from(u128::from(max)),
-          total_protection_supply: U256::from(u128::from(max)),
-        })
-    }));
-    assert!(!recovery_events.iter().any(|record| matches!(
-      record.event,
-      RuntimeEvent::Governance(pallet_governance::Event::ProposalUrgentAccelerationRefused { .. })
-    )));
-    assert!(recovery_events.iter().any(|record| {
-      record.event
-        == RuntimeEvent::Governance(pallet_governance::Event::ProposalRuntimeUpgradeAuthorized {
+          pass_weight: U256::from(normalized_supply),
+          total_protection_supply: U256::from(normalized_supply),
+        },
+        pallet_governance::Event::ProposalRuntimeUpgradeAuthorized {
           domain,
           item_id,
           approved_epoch: next_epoch,
           executed_epoch: next_epoch,
           code_hash,
-        })
-    }));
+        },
+      ]
+    );
   });
 }
 
 #[test]
 fn full_funded_protection_pass_refuses_full_urgent_bucket_and_enacts_immediately() {
+  check_full_urgent_destination(512, 1, 0);
+}
+
+#[test]
+fn wide_funded_protection_pass_refuses_full_urgent_bucket_and_enacts_immediately() {
+  check_full_urgent_destination(PROTECTION_CAP, WIDE_SCALE, 0);
+}
+
+// Diagnostic of the current rounding discrepancy, not the intended unanimity rule.
+#[test]
+fn max_supply_protection_pass_loses_unanimity_before_urgent_bucket_refusal() {
+  assert_eq!(u128::MAX % PROTECTION_CAP, 3);
+  check_full_urgent_destination(PROTECTION_CAP, WIDE_SCALE, 3);
+}
+
+fn check_full_urgent_destination(normalized_supply: u128, scale: u128, remainder: u128) {
   use crate::configs::governance_config::{
-    MaxMaturingProposalsPerEpoch, ProposalEnactmentDelay, ProposalUrgentVotingPeriod,
-    governance_vote_power_custody_account,
+    ProposalEnactmentDelay, ProposalUrgentVotingPeriod, governance_vote_power_custody_account,
   };
   use pallet_governance::{
     GovernanceLock, MaturingProposalTouch, ProposalEnactmentOutcome, ProposalExecutionDetail,
-    ProposalExecutionSuccessDetail, ProposalMaturityBuckets, ProposalVoteKind, U256,
-    VotePowerCustodyPosition,
+    ProposalExecutionSuccessDetail, ProposalVoteKind, U256, VotePowerCustodyPosition,
   };
 
   new_test_ext().execute_with(|| {
@@ -8379,12 +10585,30 @@ fn full_funded_protection_pass_refuses_full_urgent_bucket_and_enacts_immediately
     let item_id = 118;
     let veto_asset = primitives::ecosystem::protocol_tokens::VETO_ASSET_ID;
     let code_hash = crate::Hash::repeat_byte(25);
-    // Small real funded power per voter, not a synthetic wide-value witness.
-    let voter_power = 2u128;
-    let (voters, max) =
-      prepare_funded_protection_voter_proposal_with_power(item_id, code_hash, voter_power);
+    let FundedPassHistory {
+      voters,
+      max,
+      units,
+      voter_power,
+      last_power,
+      supply,
+    } = prepare_pass_history(item_id, code_hash, normalized_supply, scale);
     assert_eq!(max, 256);
-    let total_supply = U256::from(voter_power * u128::from(max));
+    // Top up only the last voter before voting. With denominator C*scale+3,
+    // each unchanged prefix share floors one unit lower; the last retains its units.
+    if remainder != 0 {
+      assert_ok!(<Assets as FungiblesMutate<_>>::mint_into(
+        veto_asset,
+        voters.last().unwrap(),
+        remainder,
+      ));
+      assert_eq!(supply + remainder, u128::MAX);
+    }
+    let last_units = last_power / scale;
+    let last_power = last_power + remainder;
+    let supply = supply + remainder;
+    let units = units - u128::from(remainder != 0);
+    let total_supply = U256::from(normalized_supply);
 
     let now = System::block_number();
     assert_eq!(now, 1);
@@ -8400,20 +10624,8 @@ fn full_funded_protection_pass_refuses_full_urgent_bucket_and_enacts_immediately
       &[MaturingProposalTouch { domain, item_id }]
     );
 
-    // Prepared saturation only: direct occupancy of the full urgent maturity bucket isolates
-    // the refusal path; it is not claimed to be reachable public scheduling history.
-    let mut peers = Governance::proposal_maturity_bucket(urgent);
-    assert!(peers.is_empty());
-    for offset in 0..MaxMaturingProposalsPerEpoch::get() {
-      peers
-        .try_push(MaturingProposalTouch {
-          domain,
-          item_id: 900 + offset,
-        })
-        .unwrap();
-    }
-    ProposalMaturityBuckets::<Runtime>::insert(urgent, &peers);
-    assert_eq!(Governance::proposal_maturity_bucket(urgent), peers);
+    fill_urgent_destination(urgent);
+    let peers = Governance::proposal_maturity_bucket(urgent);
 
     for voter in &voters[..voters.len() - 1] {
       assert_eq!(Assets::balance(veto_asset, voter), voter_power);
@@ -8439,7 +10651,7 @@ fn full_funded_protection_pass_refuses_full_urgent_bucket_and_enacts_immediately
       pending
         .passes
         .iter()
-        .all(|ballot| ballot.raw_power == U256::from(voter_power))
+        .all(|ballot| ballot.raw_power == U256::from(units))
     );
     let pending_raw = pending
       .passes
@@ -8448,7 +10660,7 @@ fn full_funded_protection_pass_refuses_full_urgent_bucket_and_enacts_immediately
         total.checked_add(ballot.raw_power)
       })
       .unwrap();
-    assert_eq!(pending_raw, U256::from(voter_power * u128::from(max - 1)));
+    assert_eq!(pending_raw, U256::from(units * u128::from(max - 1)));
     assert!(
       pending.ayes.is_empty()
         && pending.nays.is_empty()
@@ -8487,10 +10699,7 @@ fn full_funded_protection_pass_refuses_full_urgent_bucket_and_enacts_immediately
       Assets::balance(veto_asset, &custody_account),
       voter_power * u128::from(max - 1)
     );
-    assert_eq!(
-      Assets::total_issuance(veto_asset),
-      voter_power * u128::from(max)
-    );
+    assert_eq!(Assets::total_issuance(veto_asset), supply);
     for voter in &voters[..voters.len() - 1] {
       assert_eq!(Assets::balance(veto_asset, voter), 0);
       assert_eq!(
@@ -8508,7 +10717,7 @@ fn full_funded_protection_pass_refuses_full_urgent_bucket_and_enacts_immediately
       );
     }
     let last_voter = &voters[voters.len() - 1];
-    assert_eq!(Assets::balance(veto_asset, last_voter), voter_power);
+    assert_eq!(Assets::balance(veto_asset, last_voter), last_power);
     assert_eq!(Governance::vote_power_custody(last_voter, veto_asset), None);
     assert_eq!(Governance::governance_lock(last_voter), None);
     let prefix_events = System::events();
@@ -8558,6 +10767,43 @@ fn full_funded_protection_pass_refuses_full_urgent_bucket_and_enacts_immediately
       ProposalVoteKind::Pass,
     ));
 
+    if remainder != 0 {
+      let votes = Governance::proposal_votes(domain, item_id).unwrap();
+      assert_eq!(votes.passes.len(), max as usize);
+      let last = votes.passes.last().unwrap();
+      assert_eq!(&last.account, last_voter);
+      assert_eq!(last.raw_power, U256::from(last_units));
+      assert_eq!(
+        pending_raw + last.raw_power,
+        total_supply - U256::from(max - 1)
+      );
+      assert_eq!(Assets::balance(veto_asset, &custody_account), supply);
+      assert_eq!(Assets::total_issuance(veto_asset), supply);
+      assert_eq!(Governance::proposal_maturity_bucket(urgent), peers);
+      assert_eq!(
+        Governance::proposal_scheduled_maturity_epoch(domain, item_id),
+        Some(ordinary)
+      );
+      assert_eq!(
+        Governance::proposal_urgent_authorized_at(domain, item_id),
+        None
+      );
+      assert_eq!(Governance::authorized_runtime_upgrade(), None);
+      assert_eq!(
+        Governance::finalized_proposal_outcome(domain, item_id),
+        None
+      );
+      assert!(!System::events().iter().any(|record| matches!(
+        record.event,
+        RuntimeEvent::Governance(
+          pallet_governance::Event::ProposalUrgentAuthorized { .. }
+            | pallet_governance::Event::ProposalUrgentAccelerationRefused { .. }
+            | pallet_governance::Event::ProposalRuntimeUpgradeAuthorized { .. }
+        )
+      )));
+      return;
+    }
+
     assert_eq!(
       Governance::finalized_proposal_outcome(domain, item_id),
       Some(approved_outcome(
@@ -8601,20 +10847,18 @@ fn full_funded_protection_pass_refuses_full_urgent_bucket_and_enacts_immediately
     );
     assert_eq!(Governance::proposal_maturity_bucket(urgent), peers);
 
-    assert_eq!(
-      Assets::balance(veto_asset, &custody_account),
-      voter_power * u128::from(max)
-    );
-    assert_eq!(
-      Assets::total_issuance(veto_asset),
-      voter_power * u128::from(max)
-    );
+    assert_eq!(Assets::balance(veto_asset, &custody_account), supply);
+    assert_eq!(Assets::total_issuance(veto_asset), supply);
     for voter in &voters {
       assert_eq!(Assets::balance(veto_asset, voter), 0);
       assert_eq!(
         Governance::vote_power_custody(voter, veto_asset),
         Some(VotePowerCustodyPosition {
-          amount: voter_power,
+          amount: if voter == last_voter {
+            last_power
+          } else {
+            voter_power
+          },
           lock_until: expected_lock_until,
         })
       );
@@ -9130,6 +11374,69 @@ fn protection_normalization_cap_boundary_separates_floor_loss_from_zero_ballot()
       }) if *event_domain == domain && *event_item_id == item_id && account == &BOB
     )));
   });
+}
+
+// At supply 2C, 100 and 101 both normalize to 50. A second proposal can bring
+// aggregate custody to 101 without changing the first proposal's frozen ballot.
+#[test]
+fn protection_normalization_cap_boundary_custody_cannot_recover_frozen_backing() {
+  use pallet_governance::ProposalVoteKind;
+
+  let supply = 2 * u128::from(u64::MAX / 7);
+  let history = |early: bool| {
+    new_test_ext().execute_with(|| {
+      let asset = primitives::ecosystem::protocol_tokens::VETO_ASSET_ID;
+      let domain = PROTOCOL_GOVERNANCE_DOMAIN;
+      prepare_veto_holder_runtime_upgrade_proposal(135);
+      submit_root_action_proposal(136, crate::Hash::repeat_byte(27));
+      assert_ok!(<Assets as FungiblesMutate<_>>::mint_into(
+        asset,
+        &BOB,
+        supply - 101,
+      ));
+      assert_ok!(<Assets as FungiblesMutate<_>>::mint_into(
+        asset, &CHARLIE, 1
+      ));
+      let transfer = || {
+        assert_ok!(<Assets as FungiblesMutate<_>>::transfer(
+          asset,
+          &CHARLIE,
+          &ALICE,
+          1,
+          Preservation::Expendable,
+        ));
+      };
+      if early {
+        transfer();
+      }
+      let pass = |item| {
+        assert_ok!(Governance::cast_vote(
+          RuntimeOrigin::signed(ALICE),
+          domain,
+          item,
+          ProposalVoteKind::Pass,
+        ));
+      };
+      pass(135);
+      let frozen = Governance::vote_power_custody(ALICE, asset).unwrap().amount;
+      if !early {
+        transfer();
+      }
+      pass(136);
+      let position = Governance::vote_power_custody(ALICE, asset).unwrap();
+      assert_eq!(position.amount, 101);
+      assert_eq!(Assets::balance(asset, &ALICE), 0);
+      assert_eq!(
+        <Assets as FungiblesInspect<_>>::total_issuance(asset),
+        supply
+      );
+      assert_eq!(frozen + Assets::balance(asset, &BOB) == supply, early);
+      let ballot = Governance::proposal_votes(domain, 135).unwrap().passes[0].clone();
+      assert_eq!(ballot.raw_power, 50u64.into());
+      (ballot, position)
+    })
+  };
+  assert_eq!(history(true), history(false));
 }
 
 // Synthetic issuance growth between signed Pass ballots exposes the gap between stored

@@ -5,7 +5,7 @@ usage() {
   printf '%s\n' 'Usage: bash check-source.sh [--native-close|--native-rollback|--native-inclusion|--native-releases|--native-sender-link] CARGO_REGISTRY_ARCHIVES' \
     'Verify the closed relay delta on a temporary 2611 formation tree, then remove it.' \
     'Default: source only, with Bash, git, tar and sha256sum. No Cargo.' \
-    '--native-close: also require the historical research commit, jq, Rust 1.94.1 with' \
+    '--native-close: also require GNU sed, jq, Rust 1.94.1 with' \
     'Clippy and cached dependencies for the locked offline close/drain fixture.' \
     '--native-rollback: same requirements; add two full-queue close/retry tests without tracing.' \
     '--native-inclusion: same requirements; add six signed availability and UMP routing tests.' \
@@ -67,8 +67,7 @@ if [[ -z $native ]]; then
 fi
 
 # Use the historical fixture verbatim, not its 2609 manifest, locks or receipts.
-fixture=34b15a45842350241ef43baf69656f49ee514307:template/tools/deos-bounded-dmp/hrmp_close_drain_guard_audit.rs
-git -C "$here" --no-lazy-fetch cat-file blob "$fixture" > formation_checks.rs
+cp "$here/hrmp_close_drain_guard_audit.rs" formation_checks.rs
 printf '%s  formation_checks.rs\n' fec4a2db737315808aa4b5938d5aa4393ddc60ad1ee8894d1c94e953ff5305a2 | sha256sum --check
 sed -i '/^\[\[test\]\]$/i [dev-dependencies]\nsp-genesis-builder = "=0.26.0"\nserde_json = "=1.0.150"' Cargo.toml
 printf '%s  Cargo.toml\n' 8e0641e44b180163ef70cee1d595a8c9d0b5b09bb7f55d89c50b0398edfbe3a2 | sha256sum --check

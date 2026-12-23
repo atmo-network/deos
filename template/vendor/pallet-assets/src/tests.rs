@@ -2824,6 +2824,55 @@ fn transfer_all_checks_zero_and_self_before_noop() {
 }
 
 /// Recheck destination state after the source-death hooks, and roll back a real late refusal.
+#[test]
+fn fungibles_transfer_fails_when_the_credit_is_rejected() {
+	use frame_support::{storage::with_storage_layer, traits::tokens::Preservation::Expendable};
+
+	for public_call in [false, true] {
+		build_and_execute(|| {
+			assert_ok!(Assets::force_create(RuntimeOrigin::root(), 0, 1, true, 10));
+			assert_ok!(Assets::mint(RuntimeOrigin::signed(1), 0, 1, 100));
+			assert_ok!(Assets::mint(RuntimeOrigin::signed(1), 0, 2, 10));
+			BlockOnDeath::set(Some(2));
+			assert_noop!(
+				if public_call {
+					Assets::transfer_all(RuntimeOrigin::signed(1), 0, 2, false)
+				} else {
+					with_storage_layer(|| <Assets as fungibles::Mutate<_>>::transfer(
+						0, &1, &2, 95, Expendable,
+					)).map(|_| ())
+				},
+				TokenError::Blocked
+			);
+			assert_eq!(hooks(), vec![Hook::Died(0, 1), Hook::Died(0, 1)]);
+			assert_eq!(Assets::balance(0, 1), 100);
+			assert_eq!(Assets::balance(0, 2), 10);
+		});
+	}
+}
+
+#[test]
+fn public_zero_issuance_requires_authority_without_creating_an_account() {
+	build_and_execute(|| {
+		assert_ok!(Assets::force_create(RuntimeOrigin::root(), 0, 1, true, 1));
+		assert_noop!(Assets::mint(RuntimeOrigin::signed(2), 0, 1, 0), Error::<Test>::NoPermission);
+		assert_noop!(Assets::mint(RuntimeOrigin::signed(1), 1, 2, 0), Error::<Test>::Unknown);
+		assert_noop!(Assets::burn(RuntimeOrigin::signed(2), 0, 1, 0), Error::<Test>::NoPermission);
+		assert_noop!(Assets::burn(RuntimeOrigin::signed(1), 0, 2, 0), Error::<Test>::NoAccount);
+		assert_noop!(Assets::burn(RuntimeOrigin::signed(1), 1, 2, 0), Error::<Test>::Unknown);
+		assert_ok!(Assets::mint(RuntimeOrigin::signed(1), 0, 2, 0));
+		System::assert_last_event(RuntimeEvent::Assets(Event::Issued { asset_id: 0, owner: 2, amount: 0 }));
+		assert_eq!(Assets::maybe_balance(0, 2), None);
+		assert_ok!(Assets::mint(RuntimeOrigin::signed(1), 0, 1, 10));
+		assert_ok!(Assets::freeze_asset(RuntimeOrigin::signed(1), 0));
+		assert_noop!(Assets::mint(RuntimeOrigin::signed(1), 0, 2, 0), Error::<Test>::AssetNotLive);
+		assert_ok!(Assets::burn(RuntimeOrigin::signed(1), 0, 1, 0));
+		System::assert_last_event(RuntimeEvent::Assets(Event::Burned { asset_id: 0, owner: 1, balance: 0 }));
+		assert_eq!(Assets::balance(0, 1), 10);
+		assert_eq!(Assets::total_supply(0), 10);
+	});
+}
+
 /// A delegate approved for `N` must never move more than `N`.
 ///
 /// `do_transfer_approved` moves whatever the debit resolves to, which exceeds the requested

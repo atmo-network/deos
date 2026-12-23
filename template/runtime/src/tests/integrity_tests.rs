@@ -556,6 +556,26 @@ fn runtime_typed_storage_key_widths_cover_empty_actor_prefix_proofs() {
       .into_iter()
       .chain([crate::configs::staking_config::BENCHMARK_NATIVE_SECURITY_MODE_KEY.to_vec()])
       .collect::<BTreeSet<_>>();
+    // A complete key of a fixed-width map cannot end above another typed key.
+    // Class iteration prefixes are cursors, not the keys passed to remove.
+    for (pallet, item, bytes) in [
+      ("Assets", "Asset", 52),
+      ("Assets", "Account", 100),
+      ("Assets", "Approvals", 148),
+      ("Assets", "Metadata", 52),
+      ("Assets", "Reserves", 52),
+      ("System", "Account", 80),
+      ("Balances", "Holds", 80),
+      ("Balances", "Reserves", 80),
+    ] {
+      let owner = format!("{pallet}::{item}");
+      assert!(fixed_key_owners.contains(&owner), "{owner}");
+      assert_eq!(owners[&owner], bytes, "{owner}");
+      let stem = polkadot_sdk::frame_support::storage::storage_prefix(pallet.as_bytes(), item.as_bytes());
+      assert_eq!(typed_prefixes.get(stem.as_slice()), Some(&bytes));
+      assert!(!service_keys.contains(stem.as_slice()));
+      assert!(namespace_stems.iter().all(|other| other == &stem || !other.starts_with(&stem)));
+    }
     let watches = <<crate::Runtime as pallet_deos_actors::Config>::MaxParkedBalanceWatches
       as polkadot_sdk::frame_support::traits::Get<u32>>::get() as usize;
     assert_eq!(watches, 1);

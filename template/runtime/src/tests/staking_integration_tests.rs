@@ -60,6 +60,2325 @@ fn advance_to_block(target: crate::BlockNumber) {
 }
 
 #[test]
+#[cfg(not(feature = "runtime-benchmarks"))]
+fn native_governance_asset_withdraw_proves_original_pending_unlock_domain() {
+  use codec::Encode;
+  use pallet_staking::PendingNativeGovernanceAssetUnlocks;
+  use polkadot_sdk::{
+    frame_support::traits::StorageInfoTrait,
+    sp_core::{Blake2Hasher, H256},
+    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
+  };
+  let mut ext = new_test_ext();
+  let old_pending = ext.execute_with(|| {
+    assert_ok!(create_test_asset(0, &ALICE));
+    assert_ok!(mint_tokens(0, &ALICE, &BOB, 100));
+    assert_ok!(Staking::lock_native_asset_for_governance(
+      RuntimeOrigin::signed(BOB),
+      0,
+      20,
+    ));
+    assert_ok!(Staking::request_unlock_native_asset_for_governance(
+      RuntimeOrigin::signed(BOB),
+      0,
+      5,
+    ));
+    let pending = PendingNativeGovernanceAssetUnlocks::<crate::Runtime>::get(&BOB, 0)
+      .expect("pending governance asset unlock");
+    System::set_block_number(pending.unlock_block);
+    pending.encode()
+  });
+  ext.commit_all().unwrap();
+  let root: H256 = *ext.as_backend().root();
+  let pending_key = PendingNativeGovernanceAssetUnlocks::<crate::Runtime>::hashed_key_for(&BOB, 0);
+  assert_eq!(pending_key.len(), 100);
+  let info = <crate::AllPalletsWithSystem as StorageInfoTrait>::storage_info();
+  let pending_info = info
+    .iter()
+    .find(|info| {
+      info.pallet_name == b"Staking" && info.storage_name == b"PendingNativeGovernanceAssetUnlocks"
+    })
+    .expect("Staking.PendingNativeGovernanceAssetUnlocks storage info is declared");
+  assert_eq!(pending_info.max_size, Some(92));
+  let bob_asset_before = ext.execute_with(|| <Assets as Inspect<_>>::balance(0, &BOB));
+  let recorder = Recorder::<Blake2Hasher>::default();
+  ext.execute_with_recorder(recorder.clone(), || {
+    assert_ok!(Staking::withdraw_unlocked_native_asset_for_governance(
+      RuntimeOrigin::signed(BOB),
+      0,
+    ));
+  });
+  ext.execute_with(|| {
+    assert!(PendingNativeGovernanceAssetUnlocks::<crate::Runtime>::get(&BOB, 0).is_none());
+    assert_eq!(
+      <Assets as Inspect<_>>::balance(0, &BOB),
+      bob_asset_before + 5
+    );
+  });
+  let proof = recorder.to_storage_proof();
+  let db = proof.to_memory_db::<Blake2Hasher>();
+  assert_eq!(
+    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &pending_key, None, None).unwrap(),
+    Some(old_pending)
+  );
+}
+
+#[test]
+#[cfg(not(feature = "runtime-benchmarks"))]
+fn native_governance_asset_unlock_request_proves_original_lock_and_total_domains() {
+  use codec::Encode;
+  use pallet_staking::{
+    NativeGovernanceAssetLocked, PendingNativeGovernanceAssetUnlocks,
+    TotalNativeGovernanceAssetLocked,
+  };
+  use polkadot_sdk::{
+    frame_support::traits::StorageInfoTrait,
+    sp_core::{Blake2Hasher, H256},
+    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
+  };
+  let mut ext = new_test_ext();
+  let (old_lock, old_total) = ext.execute_with(|| {
+    assert_ok!(create_test_asset(0, &ALICE));
+    assert_ok!(mint_tokens(0, &ALICE, &BOB, 100));
+    assert_ok!(Staking::lock_native_asset_for_governance(
+      RuntimeOrigin::signed(BOB),
+      0,
+      20,
+    ));
+    (
+      NativeGovernanceAssetLocked::<crate::Runtime>::get(&BOB, 0).encode(),
+      TotalNativeGovernanceAssetLocked::<crate::Runtime>::get(0).encode(),
+    )
+  });
+  ext.commit_all().unwrap();
+  let root: H256 = *ext.as_backend().root();
+  let lock_key = NativeGovernanceAssetLocked::<crate::Runtime>::hashed_key_for(&BOB, 0);
+  let total_key = TotalNativeGovernanceAssetLocked::<crate::Runtime>::hashed_key_for(0);
+  assert_eq!((lock_key.len(), total_key.len()), (100, 52));
+  let info = <crate::AllPalletsWithSystem as StorageInfoTrait>::storage_info();
+  let max_size = |name: &[u8]| {
+    info
+      .iter()
+      .find(|info| info.pallet_name == b"Staking" && info.storage_name == name)
+      .and_then(|info| info.max_size)
+  };
+  assert_eq!(max_size(b"NativeGovernanceAssetLocked"), Some(84));
+  assert_eq!(max_size(b"TotalNativeGovernanceAssetLocked"), Some(36));
+  let recorder = Recorder::<Blake2Hasher>::default();
+  ext.execute_with_recorder(recorder.clone(), || {
+    assert_ok!(Staking::request_unlock_native_asset_for_governance(
+      RuntimeOrigin::signed(BOB),
+      0,
+      5,
+    ));
+  });
+  ext.execute_with(|| {
+    assert_eq!(
+      NativeGovernanceAssetLocked::<crate::Runtime>::get(&BOB, 0),
+      15
+    );
+    assert_eq!(
+      TotalNativeGovernanceAssetLocked::<crate::Runtime>::get(0),
+      15
+    );
+    assert_eq!(
+      PendingNativeGovernanceAssetUnlocks::<crate::Runtime>::get(&BOB, 0)
+        .expect("pending governance asset unlock")
+        .amount,
+      5
+    );
+  });
+  let proof = recorder.to_storage_proof();
+  let db = proof.to_memory_db::<Blake2Hasher>();
+  let read =
+    |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None).unwrap();
+  assert_eq!(read(&lock_key), Some(old_lock));
+  assert_eq!(read(&total_key), Some(old_total));
+}
+
+#[test]
+#[cfg(not(feature = "runtime-benchmarks"))]
+fn native_governance_asset_second_unlock_request_proves_original_pending_domain() {
+  use codec::Encode;
+  use pallet_staking::{
+    NativeGovernanceAssetLocked, PendingNativeGovernanceAssetUnlocks,
+    TotalNativeGovernanceAssetLocked,
+  };
+  use polkadot_sdk::{
+    sp_core::{Blake2Hasher, H256},
+    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
+  };
+  let mut ext = new_test_ext();
+  let (old_lock, old_pending, old_total) = ext.execute_with(|| {
+    assert_ok!(create_test_asset(0, &ALICE));
+    assert_ok!(mint_tokens(0, &ALICE, &BOB, 100));
+    assert_ok!(Staking::lock_native_asset_for_governance(
+      RuntimeOrigin::signed(BOB),
+      0,
+      20,
+    ));
+    assert_ok!(Staking::request_unlock_native_asset_for_governance(
+      RuntimeOrigin::signed(BOB),
+      0,
+      5,
+    ));
+    (
+      NativeGovernanceAssetLocked::<crate::Runtime>::get(&BOB, 0).encode(),
+      PendingNativeGovernanceAssetUnlocks::<crate::Runtime>::get(&BOB, 0)
+        .expect("pending governance asset unlock")
+        .encode(),
+      TotalNativeGovernanceAssetLocked::<crate::Runtime>::get(0).encode(),
+    )
+  });
+  ext.commit_all().unwrap();
+  let root: H256 = *ext.as_backend().root();
+  let lock_key = NativeGovernanceAssetLocked::<crate::Runtime>::hashed_key_for(&BOB, 0);
+  let pending_key = PendingNativeGovernanceAssetUnlocks::<crate::Runtime>::hashed_key_for(&BOB, 0);
+  let total_key = TotalNativeGovernanceAssetLocked::<crate::Runtime>::hashed_key_for(0);
+  let recorder = Recorder::<Blake2Hasher>::default();
+  ext.execute_with_recorder(recorder.clone(), || {
+    assert_ok!(Staking::request_unlock_native_asset_for_governance(
+      RuntimeOrigin::signed(BOB),
+      0,
+      2,
+    ));
+  });
+  ext.execute_with(|| {
+    assert_eq!(
+      NativeGovernanceAssetLocked::<crate::Runtime>::get(&BOB, 0),
+      13
+    );
+    assert_eq!(
+      PendingNativeGovernanceAssetUnlocks::<crate::Runtime>::get(&BOB, 0)
+        .expect("pending unlock")
+        .amount,
+      7
+    );
+    assert_eq!(
+      TotalNativeGovernanceAssetLocked::<crate::Runtime>::get(0),
+      13
+    );
+  });
+  let proof = recorder.to_storage_proof();
+  let db = proof.to_memory_db::<Blake2Hasher>();
+  let read =
+    |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None).unwrap();
+  assert_eq!(read(&lock_key), Some(old_lock));
+  assert_eq!(read(&pending_key), Some(old_pending));
+  assert_eq!(read(&total_key), Some(old_total));
+}
+
+#[test]
+#[cfg(not(feature = "runtime-benchmarks"))]
+fn native_governance_asset_full_unlock_proves_original_lock_and_total_domains() {
+  use codec::Encode;
+  use pallet_staking::{
+    NativeGovernanceAssetLocked, PendingNativeGovernanceAssetUnlocks,
+    TotalNativeGovernanceAssetLocked,
+  };
+  use polkadot_sdk::{
+    frame_support::traits::StorageInfoTrait,
+    sp_core::{Blake2Hasher, H256},
+    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
+  };
+  let mut ext = new_test_ext();
+  let (old_lock, old_total) = ext.execute_with(|| {
+    assert_ok!(create_test_asset(0, &ALICE));
+    assert_ok!(mint_tokens(0, &ALICE, &BOB, 100));
+    assert_ok!(Staking::lock_native_asset_for_governance(
+      RuntimeOrigin::signed(BOB),
+      0,
+      20,
+    ));
+    (
+      NativeGovernanceAssetLocked::<crate::Runtime>::get(&BOB, 0).encode(),
+      TotalNativeGovernanceAssetLocked::<crate::Runtime>::get(0).encode(),
+    )
+  });
+  ext.commit_all().unwrap();
+  let root: H256 = *ext.as_backend().root();
+  let lock_key = NativeGovernanceAssetLocked::<crate::Runtime>::hashed_key_for(&BOB, 0);
+  let total_key = TotalNativeGovernanceAssetLocked::<crate::Runtime>::hashed_key_for(0);
+  assert_eq!((lock_key.len(), total_key.len()), (100, 52));
+  let info = <crate::AllPalletsWithSystem as StorageInfoTrait>::storage_info();
+  let max_size = |name: &[u8]| {
+    info
+      .iter()
+      .find(|info| info.pallet_name == b"Staking" && info.storage_name == name)
+      .and_then(|info| info.max_size)
+  };
+  assert_eq!(max_size(b"NativeGovernanceAssetLocked"), Some(84));
+  assert_eq!(max_size(b"TotalNativeGovernanceAssetLocked"), Some(36));
+  let recorder = Recorder::<Blake2Hasher>::default();
+  ext.execute_with_recorder(recorder.clone(), || {
+    assert_ok!(Staking::request_unlock_native_asset_for_governance(
+      RuntimeOrigin::signed(BOB),
+      0,
+      20,
+    ));
+  });
+  ext.execute_with(|| {
+    assert!(!NativeGovernanceAssetLocked::<crate::Runtime>::contains_key(&BOB, 0));
+    assert_eq!(
+      NativeGovernanceAssetLocked::<crate::Runtime>::get(&BOB, 0),
+      0
+    );
+    assert!(!TotalNativeGovernanceAssetLocked::<crate::Runtime>::contains_key(0));
+    assert_eq!(
+      PendingNativeGovernanceAssetUnlocks::<crate::Runtime>::get(&BOB, 0)
+        .expect("pending governance asset unlock")
+        .amount,
+      20
+    );
+  });
+  let proof = recorder.to_storage_proof();
+  let db = proof.to_memory_db::<Blake2Hasher>();
+  let read =
+    |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None).unwrap();
+  assert_eq!(read(&lock_key), Some(old_lock));
+  assert_eq!(read(&total_key), Some(old_total));
+}
+
+#[test]
+#[cfg(not(feature = "runtime-benchmarks"))]
+fn native_governance_asset_initial_lock_authenticates_prior_absence() {
+  use pallet_staking::{NativeGovernanceAssetLocked, TotalNativeGovernanceAssetLocked};
+  use polkadot_sdk::{
+    sp_core::{Blake2Hasher, H256},
+    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
+  };
+  let mut ext = new_test_ext();
+  ext.execute_with(|| {
+    assert_ok!(create_test_asset(0, &ALICE));
+    assert_ok!(mint_tokens(0, &ALICE, &BOB, 100));
+  });
+  ext.commit_all().unwrap();
+  let root: H256 = *ext.as_backend().root();
+  let lock_key = NativeGovernanceAssetLocked::<crate::Runtime>::hashed_key_for(&BOB, 0);
+  let total_key = TotalNativeGovernanceAssetLocked::<crate::Runtime>::hashed_key_for(0);
+  let recorder = Recorder::<Blake2Hasher>::default();
+  ext.execute_with_recorder(recorder.clone(), || {
+    assert_ok!(Staking::lock_native_asset_for_governance(
+      RuntimeOrigin::signed(BOB),
+      0,
+      20,
+    ));
+  });
+  ext.execute_with(|| {
+    assert_eq!(
+      NativeGovernanceAssetLocked::<crate::Runtime>::get(&BOB, 0),
+      20
+    );
+    assert_eq!(
+      TotalNativeGovernanceAssetLocked::<crate::Runtime>::get(0),
+      20
+    );
+  });
+  let proof = recorder.to_storage_proof();
+  let db = proof.to_memory_db::<Blake2Hasher>();
+  let read = |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None);
+  assert_eq!(read(&lock_key).unwrap(), None);
+  assert_eq!(read(&total_key).unwrap(), None);
+}
+
+#[test]
+#[cfg(not(feature = "runtime-benchmarks"))]
+fn native_governance_asset_lock_topup_proves_original_lock_and_total_domains() {
+  use codec::Encode;
+  use pallet_staking::{NativeGovernanceAssetLocked, TotalNativeGovernanceAssetLocked};
+  use polkadot_sdk::{
+    frame_support::traits::StorageInfoTrait,
+    sp_core::{Blake2Hasher, H256},
+    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
+  };
+  let mut ext = new_test_ext();
+  let (old_lock, old_total) = ext.execute_with(|| {
+    assert_ok!(create_test_asset(0, &ALICE));
+    assert_ok!(mint_tokens(0, &ALICE, &BOB, 100));
+    assert_ok!(Staking::lock_native_asset_for_governance(
+      RuntimeOrigin::signed(BOB),
+      0,
+      20,
+    ));
+    (
+      NativeGovernanceAssetLocked::<crate::Runtime>::get(&BOB, 0).encode(),
+      TotalNativeGovernanceAssetLocked::<crate::Runtime>::get(0).encode(),
+    )
+  });
+  ext.commit_all().unwrap();
+  let root: H256 = *ext.as_backend().root();
+  let lock_key = NativeGovernanceAssetLocked::<crate::Runtime>::hashed_key_for(&BOB, 0);
+  let total_key = TotalNativeGovernanceAssetLocked::<crate::Runtime>::hashed_key_for(0);
+  assert_eq!((lock_key.len(), total_key.len()), (100, 52));
+  let info = <crate::AllPalletsWithSystem as StorageInfoTrait>::storage_info();
+  let max_size = |name: &[u8]| {
+    info
+      .iter()
+      .find(|info| info.pallet_name == b"Staking" && info.storage_name == name)
+      .and_then(|info| info.max_size)
+  };
+  assert_eq!(max_size(b"NativeGovernanceAssetLocked"), Some(84));
+  assert_eq!(max_size(b"TotalNativeGovernanceAssetLocked"), Some(36));
+  let recorder = Recorder::<Blake2Hasher>::default();
+  ext.execute_with_recorder(recorder.clone(), || {
+    assert_ok!(Staking::lock_native_asset_for_governance(
+      RuntimeOrigin::signed(BOB),
+      0,
+      10,
+    ));
+  });
+  ext.execute_with(|| {
+    assert_eq!(
+      NativeGovernanceAssetLocked::<crate::Runtime>::get(&BOB, 0),
+      30
+    );
+    assert_eq!(
+      TotalNativeGovernanceAssetLocked::<crate::Runtime>::get(0),
+      30
+    );
+  });
+  let proof = recorder.to_storage_proof();
+  let db = proof.to_memory_db::<Blake2Hasher>();
+  let read =
+    |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None).unwrap();
+  assert_eq!(read(&lock_key), Some(old_lock));
+  assert_eq!(read(&total_key), Some(old_total));
+}
+
+#[test]
+#[cfg(not(feature = "runtime-benchmarks"))]
+fn native_governance_lp_second_unlock_request_proves_original_pending_domain() {
+  use codec::Encode;
+  use pallet_staking::{
+    AccountNativeLpLocked, NativeGovernanceLpLocks, PendingNativeGovernanceLpUnlocks,
+    TotalNativeLpLocked,
+  };
+  use polkadot_sdk::{
+    sp_core::{Blake2Hasher, H256},
+    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
+  };
+  let mut ext = new_test_ext();
+  let (old_lock, old_pending, old_account, old_total) = ext.execute_with(|| {
+    assert_ok!(create_test_asset(0, &ALICE));
+    assert_ok!(Staking::register_staking_asset(RuntimeOrigin::root(), 0));
+    setup_native_staking_lp_nomination(BOB, ALICE, 20);
+    let pool = Staking::native_staking_liquidity_pool().expect("native staking pool");
+    assert_ok!(Staking::lock_native_lp_for_governance(
+      RuntimeOrigin::signed(BOB),
+      pool.lp_asset_id,
+      10,
+    ));
+    assert_ok!(Staking::request_unlock_native_lp_for_governance(
+      RuntimeOrigin::signed(BOB),
+      5,
+    ));
+    (
+      NativeGovernanceLpLocks::<crate::Runtime>::get(&BOB)
+        .expect("governance lock")
+        .encode(),
+      PendingNativeGovernanceLpUnlocks::<crate::Runtime>::get(&BOB)
+        .expect("pending governance unlock")
+        .encode(),
+      AccountNativeLpLocked::<crate::Runtime>::get(&BOB).encode(),
+      TotalNativeLpLocked::<crate::Runtime>::get().encode(),
+    )
+  });
+  ext.commit_all().unwrap();
+  let root: H256 = *ext.as_backend().root();
+  let lock_key = NativeGovernanceLpLocks::<crate::Runtime>::hashed_key_for(&BOB);
+  let pending_key = PendingNativeGovernanceLpUnlocks::<crate::Runtime>::hashed_key_for(&BOB);
+  let account_key = AccountNativeLpLocked::<crate::Runtime>::hashed_key_for(&BOB);
+  let total_key = TotalNativeLpLocked::<crate::Runtime>::hashed_key();
+  let recorder = Recorder::<Blake2Hasher>::default();
+  ext.execute_with_recorder(recorder.clone(), || {
+    assert_ok!(Staking::request_unlock_native_lp_for_governance(
+      RuntimeOrigin::signed(BOB),
+      2,
+    ));
+  });
+  ext.execute_with(|| {
+    assert_eq!(
+      NativeGovernanceLpLocks::<crate::Runtime>::get(&BOB)
+        .expect("governance lock")
+        .amount,
+      3
+    );
+    assert_eq!(
+      PendingNativeGovernanceLpUnlocks::<crate::Runtime>::get(&BOB)
+        .expect("pending unlock")
+        .amount,
+      7
+    );
+    assert_eq!(AccountNativeLpLocked::<crate::Runtime>::get(&BOB), 23);
+    assert_eq!(TotalNativeLpLocked::<crate::Runtime>::get(), 23);
+  });
+  let proof = recorder.to_storage_proof();
+  let db = proof.to_memory_db::<Blake2Hasher>();
+  let read =
+    |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None).unwrap();
+  assert_eq!(read(&lock_key), Some(old_lock));
+  assert_eq!(read(&pending_key), Some(old_pending));
+  assert_eq!(read(&account_key), Some(old_account));
+  assert_eq!(read(&total_key), Some(old_total));
+}
+
+#[test]
+#[cfg(not(feature = "runtime-benchmarks"))]
+fn native_governance_lp_withdraw_proves_original_pending_unlock_domain() {
+  use codec::Encode;
+  use pallet_staking::PendingNativeGovernanceLpUnlocks;
+  use polkadot_sdk::{
+    frame_support::traits::StorageInfoTrait,
+    sp_core::{Blake2Hasher, H256},
+    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
+  };
+  let mut ext = new_test_ext();
+  let (lp_asset_id, old_pending) = ext.execute_with(|| {
+    assert_ok!(create_test_asset(0, &ALICE));
+    assert_ok!(Staking::register_staking_asset(RuntimeOrigin::root(), 0));
+    setup_native_staking_lp_nomination(BOB, ALICE, 20);
+    let pool = Staking::native_staking_liquidity_pool().expect("native staking pool");
+    assert_ok!(Staking::lock_native_lp_for_governance(
+      RuntimeOrigin::signed(BOB),
+      pool.lp_asset_id,
+      10,
+    ));
+    assert_ok!(Staking::request_unlock_native_lp_for_governance(
+      RuntimeOrigin::signed(BOB),
+      5,
+    ));
+    let pending = PendingNativeGovernanceLpUnlocks::<crate::Runtime>::get(&BOB)
+      .expect("pending governance unlock");
+    System::set_block_number(pending.unlock_block);
+    (pool.lp_asset_id, pending.encode())
+  });
+  ext.commit_all().unwrap();
+  let root: H256 = *ext.as_backend().root();
+  let pending_key = PendingNativeGovernanceLpUnlocks::<crate::Runtime>::hashed_key_for(&BOB);
+  assert_eq!(pending_key.len(), 80);
+  let info = <crate::AllPalletsWithSystem as StorageInfoTrait>::storage_info();
+  let pending_info = info
+    .iter()
+    .find(|info| {
+      info.pallet_name == b"Staking" && info.storage_name == b"PendingNativeGovernanceLpUnlocks"
+    })
+    .expect("Staking.PendingNativeGovernanceLpUnlocks storage info is declared");
+  assert_eq!(pending_info.max_size, Some(72));
+  let bob_lp_before = ext.execute_with(|| <Assets as Inspect<_>>::balance(lp_asset_id, &BOB));
+  let recorder = Recorder::<Blake2Hasher>::default();
+  ext.execute_with_recorder(recorder.clone(), || {
+    assert_ok!(Staking::withdraw_unlocked_native_lp_for_governance(
+      RuntimeOrigin::signed(BOB),
+    ));
+  });
+  ext.execute_with(|| {
+    assert!(PendingNativeGovernanceLpUnlocks::<crate::Runtime>::get(&BOB).is_none());
+    assert_eq!(
+      <Assets as Inspect<_>>::balance(lp_asset_id, &BOB),
+      bob_lp_before + 5
+    );
+  });
+  let proof = recorder.to_storage_proof();
+  let db = proof.to_memory_db::<Blake2Hasher>();
+  assert_eq!(
+    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &pending_key, None, None).unwrap(),
+    Some(old_pending)
+  );
+}
+
+#[test]
+#[cfg(not(feature = "runtime-benchmarks"))]
+fn native_governance_lp_unlock_request_proves_original_lock_and_total_domains() {
+  use codec::Encode;
+  use pallet_staking::{
+    AccountNativeLpLocked, NativeGovernanceLpLocks, PendingNativeGovernanceLpUnlocks,
+    TotalNativeLpLocked,
+  };
+  use polkadot_sdk::{
+    frame_support::traits::StorageInfoTrait,
+    sp_core::{Blake2Hasher, H256},
+    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
+  };
+  let mut ext = new_test_ext();
+  let (old_lock, old_total, old_account) = ext.execute_with(|| {
+    assert_ok!(create_test_asset(0, &ALICE));
+    assert_ok!(Staking::register_staking_asset(RuntimeOrigin::root(), 0));
+    setup_native_staking_lp_nomination(BOB, ALICE, 20);
+    let pool = Staking::native_staking_liquidity_pool().expect("native staking pool");
+    assert_ok!(Staking::lock_native_lp_for_governance(
+      RuntimeOrigin::signed(BOB),
+      pool.lp_asset_id,
+      10,
+    ));
+    (
+      NativeGovernanceLpLocks::<crate::Runtime>::get(&BOB)
+        .expect("governance lock")
+        .encode(),
+      TotalNativeLpLocked::<crate::Runtime>::get().encode(),
+      AccountNativeLpLocked::<crate::Runtime>::get(&BOB).encode(),
+    )
+  });
+  ext.commit_all().unwrap();
+  let root: H256 = *ext.as_backend().root();
+  let lock_key = NativeGovernanceLpLocks::<crate::Runtime>::hashed_key_for(&BOB);
+  let total_key = TotalNativeLpLocked::<crate::Runtime>::hashed_key();
+  let account_key = AccountNativeLpLocked::<crate::Runtime>::hashed_key_for(&BOB);
+  assert_eq!(
+    (lock_key.len(), total_key.len(), account_key.len()),
+    (80, 32, 80)
+  );
+  let info = <crate::AllPalletsWithSystem as StorageInfoTrait>::storage_info();
+  let max_size = |name: &[u8]| {
+    info
+      .iter()
+      .find(|info| info.pallet_name == b"Staking" && info.storage_name == name)
+      .and_then(|info| info.max_size)
+  };
+  assert_eq!(max_size(b"NativeGovernanceLpLocks"), Some(68));
+  assert_eq!(max_size(b"TotalNativeLpLocked"), Some(16));
+  let recorder = Recorder::<Blake2Hasher>::default();
+  ext.execute_with_recorder(recorder.clone(), || {
+    assert_ok!(Staking::request_unlock_native_lp_for_governance(
+      RuntimeOrigin::signed(BOB),
+      5,
+    ));
+  });
+  ext.execute_with(|| {
+    assert_eq!(
+      NativeGovernanceLpLocks::<crate::Runtime>::get(&BOB)
+        .expect("remaining governance lock")
+        .amount,
+      5
+    );
+    assert_eq!(TotalNativeLpLocked::<crate::Runtime>::get(), 25);
+    assert_eq!(AccountNativeLpLocked::<crate::Runtime>::get(&BOB), 25);
+    assert_eq!(
+      PendingNativeGovernanceLpUnlocks::<crate::Runtime>::get(&BOB)
+        .expect("pending governance unlock")
+        .amount,
+      5
+    );
+  });
+  let proof = recorder.to_storage_proof();
+  let db = proof.to_memory_db::<Blake2Hasher>();
+  let read =
+    |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None).unwrap();
+  assert_eq!(read(&lock_key), Some(old_lock));
+  assert_eq!(read(&total_key), Some(old_total));
+  assert_eq!(read(&account_key), Some(old_account));
+}
+
+#[test]
+#[cfg(not(feature = "runtime-benchmarks"))]
+fn native_governance_lp_full_unlock_proves_original_lock_and_total_domains() {
+  use codec::Encode;
+  use pallet_staking::{
+    AccountNativeLpLocked, NativeGovernanceLpLocks, PendingNativeGovernanceLpUnlocks,
+    TotalNativeLpLocked,
+  };
+  use polkadot_sdk::{
+    frame_support::traits::StorageInfoTrait,
+    sp_core::{Blake2Hasher, H256},
+    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
+  };
+  let mut ext = new_test_ext();
+  let (old_lock, old_total, old_account) = ext.execute_with(|| {
+    assert_ok!(create_test_asset(0, &ALICE));
+    assert_ok!(Staking::register_staking_asset(RuntimeOrigin::root(), 0));
+    setup_native_staking_lp_nomination(BOB, ALICE, 20);
+    let pool = Staking::native_staking_liquidity_pool().expect("native staking pool");
+    assert_ok!(Staking::lock_native_lp_for_governance(
+      RuntimeOrigin::signed(BOB),
+      pool.lp_asset_id,
+      10,
+    ));
+    (
+      NativeGovernanceLpLocks::<crate::Runtime>::get(&BOB)
+        .expect("governance lock")
+        .encode(),
+      TotalNativeLpLocked::<crate::Runtime>::get().encode(),
+      AccountNativeLpLocked::<crate::Runtime>::get(&BOB).encode(),
+    )
+  });
+  ext.commit_all().unwrap();
+  let root: H256 = *ext.as_backend().root();
+  let lock_key = NativeGovernanceLpLocks::<crate::Runtime>::hashed_key_for(&BOB);
+  let total_key = TotalNativeLpLocked::<crate::Runtime>::hashed_key();
+  let account_key = AccountNativeLpLocked::<crate::Runtime>::hashed_key_for(&BOB);
+  assert_eq!(
+    (lock_key.len(), total_key.len(), account_key.len()),
+    (80, 32, 80)
+  );
+  let info = <crate::AllPalletsWithSystem as StorageInfoTrait>::storage_info();
+  let max_size = |name: &[u8]| {
+    info
+      .iter()
+      .find(|info| info.pallet_name == b"Staking" && info.storage_name == name)
+      .and_then(|info| info.max_size)
+  };
+  assert_eq!(max_size(b"NativeGovernanceLpLocks"), Some(68));
+  assert_eq!(max_size(b"TotalNativeLpLocked"), Some(16));
+  let recorder = Recorder::<Blake2Hasher>::default();
+  ext.execute_with_recorder(recorder.clone(), || {
+    assert_ok!(Staking::request_unlock_native_lp_for_governance(
+      RuntimeOrigin::signed(BOB),
+      10,
+    ));
+  });
+  ext.execute_with(|| {
+    assert!(NativeGovernanceLpLocks::<crate::Runtime>::get(&BOB).is_none());
+    assert_eq!(TotalNativeLpLocked::<crate::Runtime>::get(), 20);
+    assert_eq!(AccountNativeLpLocked::<crate::Runtime>::get(&BOB), 20);
+    assert_eq!(
+      PendingNativeGovernanceLpUnlocks::<crate::Runtime>::get(&BOB)
+        .expect("pending governance unlock")
+        .amount,
+      10
+    );
+  });
+  let proof = recorder.to_storage_proof();
+  let db = proof.to_memory_db::<Blake2Hasher>();
+  let read =
+    |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None).unwrap();
+  assert_eq!(read(&lock_key), Some(old_lock));
+  assert_eq!(read(&total_key), Some(old_total));
+  assert_eq!(read(&account_key), Some(old_account));
+}
+
+#[test]
+#[cfg(not(feature = "runtime-benchmarks"))]
+fn native_governance_lp_initial_lock_authenticates_prior_lock_absence() {
+  use codec::Encode;
+  use pallet_staking::{AccountNativeLpLocked, NativeGovernanceLpLocks, TotalNativeLpLocked};
+  use polkadot_sdk::{
+    sp_core::{Blake2Hasher, H256},
+    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
+  };
+  let mut ext = new_test_ext();
+  let (lp_asset_id, old_total, old_account) = ext.execute_with(|| {
+    assert_ok!(create_test_asset(0, &ALICE));
+    assert_ok!(Staking::register_staking_asset(RuntimeOrigin::root(), 0));
+    setup_native_staking_lp_nomination(BOB, ALICE, 20);
+    let pool = Staking::native_staking_liquidity_pool().expect("native staking pool");
+    (
+      pool.lp_asset_id,
+      TotalNativeLpLocked::<crate::Runtime>::get().encode(),
+      AccountNativeLpLocked::<crate::Runtime>::get(&BOB).encode(),
+    )
+  });
+  ext.commit_all().unwrap();
+  let root: H256 = *ext.as_backend().root();
+  let lock_key = NativeGovernanceLpLocks::<crate::Runtime>::hashed_key_for(&BOB);
+  let total_key = TotalNativeLpLocked::<crate::Runtime>::hashed_key();
+  let account_key = AccountNativeLpLocked::<crate::Runtime>::hashed_key_for(&BOB);
+  let recorder = Recorder::<Blake2Hasher>::default();
+  ext.execute_with_recorder(recorder.clone(), || {
+    assert_ok!(Staking::lock_native_lp_for_governance(
+      RuntimeOrigin::signed(BOB),
+      lp_asset_id,
+      10,
+    ));
+  });
+  ext.execute_with(|| {
+    assert_eq!(
+      NativeGovernanceLpLocks::<crate::Runtime>::get(&BOB)
+        .unwrap()
+        .amount,
+      10
+    );
+    assert_eq!(TotalNativeLpLocked::<crate::Runtime>::get(), 30);
+    assert_eq!(AccountNativeLpLocked::<crate::Runtime>::get(&BOB), 30);
+  });
+  let proof = recorder.to_storage_proof();
+  let db = proof.to_memory_db::<Blake2Hasher>();
+  let read = |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None);
+  assert_eq!(read(&lock_key).unwrap(), None);
+  assert_eq!(read(&total_key).unwrap(), Some(old_total));
+  assert_eq!(read(&account_key).unwrap(), Some(old_account));
+}
+
+#[test]
+#[cfg(not(feature = "runtime-benchmarks"))]
+fn native_governance_lp_lock_topup_proves_original_lock_and_total_domains() {
+  use codec::Encode;
+  use pallet_staking::{NativeGovernanceLpLocks, TotalNativeLpLocked};
+  use polkadot_sdk::{
+    frame_support::traits::StorageInfoTrait,
+    sp_core::{Blake2Hasher, H256},
+    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
+  };
+  let mut ext = new_test_ext();
+  let (lp_asset_id, old_lock, old_total) = ext.execute_with(|| {
+    assert_ok!(create_test_asset(0, &ALICE));
+    assert_ok!(Staking::register_staking_asset(RuntimeOrigin::root(), 0));
+    setup_native_staking_lp_nomination(BOB, ALICE, 20);
+    let pool = Staking::native_staking_liquidity_pool().expect("native staking pool");
+    assert_ok!(Staking::lock_native_lp_for_governance(
+      RuntimeOrigin::signed(BOB),
+      pool.lp_asset_id,
+      10,
+    ));
+    let lock = NativeGovernanceLpLocks::<crate::Runtime>::get(&BOB)
+      .expect("governance lock")
+      .encode();
+    let total = TotalNativeLpLocked::<crate::Runtime>::get().encode();
+    (pool.lp_asset_id, lock, total)
+  });
+  ext.commit_all().unwrap();
+  let root: H256 = *ext.as_backend().root();
+  let lock_key = NativeGovernanceLpLocks::<crate::Runtime>::hashed_key_for(&BOB);
+  let total_key = TotalNativeLpLocked::<crate::Runtime>::hashed_key();
+  assert_eq!((lock_key.len(), total_key.len()), (80, 32));
+  let info = <crate::AllPalletsWithSystem as StorageInfoTrait>::storage_info();
+  let max_size = |name: &[u8]| {
+    info
+      .iter()
+      .find(|info| info.pallet_name == b"Staking" && info.storage_name == name)
+      .and_then(|info| info.max_size)
+  };
+  assert_eq!(max_size(b"NativeGovernanceLpLocks"), Some(68));
+  assert_eq!(max_size(b"TotalNativeLpLocked"), Some(16));
+  let recorder = Recorder::<Blake2Hasher>::default();
+  ext.execute_with_recorder(recorder.clone(), || {
+    assert_ok!(Staking::lock_native_lp_for_governance(
+      RuntimeOrigin::signed(BOB),
+      lp_asset_id,
+      5,
+    ));
+  });
+  ext.execute_with(|| {
+    assert_eq!(
+      NativeGovernanceLpLocks::<crate::Runtime>::get(&BOB)
+        .expect("governance lock")
+        .amount,
+      15
+    );
+    assert_eq!(TotalNativeLpLocked::<crate::Runtime>::get(), 35);
+  });
+  let proof = recorder.to_storage_proof();
+  let db = proof.to_memory_db::<Blake2Hasher>();
+  let read =
+    |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None).unwrap();
+  assert_eq!(read(&lock_key), Some(old_lock));
+  assert_eq!(read(&total_key), Some(old_total));
+}
+
+#[test]
+#[cfg(not(feature = "runtime-benchmarks"))]
+fn native_collator_lp_withdraw_proves_original_pending_unlock_domain() {
+  use codec::Encode;
+  use pallet_staking::{NativeLpLocks, PendingNativeLpUnlocks};
+  use polkadot_sdk::{
+    frame_support::traits::StorageInfoTrait,
+    sp_core::{Blake2Hasher, H256},
+    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
+  };
+  let mut ext = new_test_ext();
+  let (lp_asset_id, unlock_block, old_pending) = ext.execute_with(|| {
+    assert_ok!(create_test_asset(0, &ALICE));
+    assert_ok!(Staking::register_staking_asset(RuntimeOrigin::root(), 0));
+    setup_native_staking_lp_nomination(BOB, ALICE, 20);
+    assert_ok!(Staking::request_unlock_native_lp(
+      RuntimeOrigin::signed(BOB),
+      ALICE,
+      5,
+    ));
+    let pending =
+      PendingNativeLpUnlocks::<crate::Runtime>::get(&BOB, &ALICE).expect("pending unlock");
+    System::set_block_number(pending.unlock_block);
+    (
+      NativeLpLocks::<crate::Runtime>::get(&BOB, &ALICE)
+        .expect("remaining lock")
+        .lp_asset_id,
+      pending.unlock_block,
+      pending.encode(),
+    )
+  });
+  ext.commit_all().unwrap();
+  let root: H256 = *ext.as_backend().root();
+  let pending_key = PendingNativeLpUnlocks::<crate::Runtime>::hashed_key_for(&BOB, &ALICE);
+  assert_eq!(pending_key.len(), 128);
+  assert!(unlock_block >= crate::configs::staking_config::NativeLpUnlockDelay::get());
+  let info = <crate::AllPalletsWithSystem as StorageInfoTrait>::storage_info();
+  let pending_info = info
+    .iter()
+    .find(|info| info.pallet_name == b"Staking" && info.storage_name == b"PendingNativeLpUnlocks")
+    .expect("Staking.PendingNativeLpUnlocks storage info is declared");
+  assert_eq!(pending_info.max_size, Some(120));
+  let bob_lp_before = ext.execute_with(|| <Assets as Inspect<_>>::balance(lp_asset_id, &BOB));
+  let recorder = Recorder::<Blake2Hasher>::default();
+  ext.execute_with_recorder(recorder.clone(), || {
+    assert_ok!(Staking::withdraw_unlocked_native_lp(
+      RuntimeOrigin::signed(BOB),
+      ALICE,
+    ));
+  });
+  ext.execute_with(|| {
+    assert!(PendingNativeLpUnlocks::<crate::Runtime>::get(&BOB, &ALICE).is_none());
+    assert_eq!(
+      <Assets as Inspect<_>>::balance(lp_asset_id, &BOB),
+      bob_lp_before + 5
+    );
+  });
+  let proof = recorder.to_storage_proof();
+  let db = proof.to_memory_db::<Blake2Hasher>();
+  assert_eq!(
+    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &pending_key, None, None).unwrap(),
+    Some(old_pending)
+  );
+}
+
+#[test]
+#[cfg(not(feature = "runtime-benchmarks"))]
+fn native_security_reward_expire_proves_original_pot_and_liability_domains() {
+  use codec::Encode;
+  use pallet_staking::{
+    NativeSecurityRewardClaims, NativeSecurityRewardLiability, NativeSecurityRewardPot,
+    NativeSecurityRewardPotStatus, NativeSecurityRewardPots,
+  };
+  use polkadot_sdk::{
+    frame_support::traits::Currency,
+    sp_core::{Blake2Hasher, H256},
+    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
+  };
+  let reward = 1_000u128;
+  let horizon = crate::configs::staking_config::SecurityRewardClaimHorizon::get();
+  let mut ext = new_test_ext();
+  let (old_pot, old_liability, old_reward_account) = ext.execute_with(|| {
+    polkadot_sdk::pallet_session::CurrentIndex::<crate::Runtime>::put(horizon.saturating_add(1));
+    NativeSecurityRewardPots::<crate::Runtime>::insert(
+      0,
+      NativeSecurityRewardPot {
+        total_reward_weight: 1,
+        credited: reward,
+        claimed: 0,
+        status: NativeSecurityRewardPotStatus::Finalized,
+      },
+    );
+    NativeSecurityRewardLiability::<crate::Runtime>::put(reward);
+    NativeSecurityRewardClaims::<crate::Runtime>::insert(0, &BOB, ());
+    let reward_account = Staking::native_security_reward_account();
+    let _ = crate::Balances::deposit_creating(&reward_account, reward + crate::EXISTENTIAL_DEPOSIT);
+    (
+      NativeSecurityRewardPots::<crate::Runtime>::get(0)
+        .expect("finalized pot")
+        .encode(),
+      NativeSecurityRewardLiability::<crate::Runtime>::get().encode(),
+      crate::System::account(&reward_account).encode(),
+    )
+  });
+  ext.commit_all().unwrap();
+  let root: H256 = *ext.as_backend().root();
+  let pot_key = NativeSecurityRewardPots::<crate::Runtime>::hashed_key_for(0);
+  let liability_key = NativeSecurityRewardLiability::<crate::Runtime>::hashed_key();
+  let claim_key = NativeSecurityRewardClaims::<crate::Runtime>::hashed_key_for(0, &BOB);
+  let reward_account = Staking::native_security_reward_account();
+  let reward_account_key =
+    polkadot_sdk::frame_system::Account::<crate::Runtime>::hashed_key_for(&reward_account);
+  assert_eq!(
+    (pot_key.len(), liability_key.len(), claim_key.len()),
+    (52, 32, 100)
+  );
+  let recorder = Recorder::<Blake2Hasher>::default();
+  ext.execute_with_recorder(recorder.clone(), || {
+    assert_ok!(Staking::expire_native_security_reward(
+      RuntimeOrigin::signed(BOB),
+      0,
+    ));
+  });
+  ext.execute_with(|| {
+    assert!(NativeSecurityRewardPots::<crate::Runtime>::get(0).is_none());
+    assert_eq!(NativeSecurityRewardLiability::<crate::Runtime>::get(), 0);
+    assert!(NativeSecurityRewardClaims::<crate::Runtime>::get(0, &BOB).is_none());
+    let reward_account = Staking::native_security_reward_account();
+    assert_eq!(
+      crate::Balances::free_balance(&reward_account),
+      crate::EXISTENTIAL_DEPOSIT
+    );
+    assert_ne!(
+      crate::System::account(&reward_account).encode(),
+      old_reward_account
+    );
+  });
+  let proof = recorder.to_storage_proof();
+  let db = proof.to_memory_db::<Blake2Hasher>();
+  let read =
+    |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None).unwrap();
+  assert_eq!(read(&pot_key), Some(old_pot));
+  assert_eq!(read(&liability_key), Some(old_liability));
+  assert_eq!(read(&claim_key), Some(Vec::new()));
+  assert_eq!(read(&reward_account_key), Some(old_reward_account));
+}
+
+#[test]
+#[cfg(not(feature = "runtime-benchmarks"))]
+fn native_security_reward_batch_claim_proves_original_two_pots_and_liability() {
+  use codec::Encode;
+  use pallet_staking::{
+    NativeSecurityAccountSnapshot, NativeSecurityEpochSnapshot, NativeSecurityRewardClaims,
+    NativeSecurityRewardLiability, NativeSecurityRewardPot, NativeSecurityRewardPotStatus,
+    NativeSecurityRewardPots,
+  };
+  use polkadot_sdk::{
+    frame_support::{BoundedVec, traits::Currency},
+    sp_core::{Blake2Hasher, H256},
+    sp_runtime::FixedU128,
+    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
+  };
+  let reward = 1_000u128;
+  let mut ext = new_test_ext();
+  let (old_pot0, old_pot1, old_liability, old_bob_account, old_reward_account) =
+    ext.execute_with(|| {
+      polkadot_sdk::pallet_session::CurrentIndex::<crate::Runtime>::put(1);
+      let participant = NativeSecurityAccountSnapshot {
+        account: BOB,
+        conservative_native_value: 1,
+        governance_coefficient: FixedU128::from_u32(1),
+        reward_weight: 1,
+      };
+      for epoch in 0..2u32 {
+        let snapshot = NativeSecurityEpochSnapshot {
+          epoch,
+          participants: BoundedVec::try_from(alloc::vec![participant.clone()])
+            .expect("single participant fits"),
+          eligible_operators: Default::default(),
+          total_reward_weight: 1,
+        };
+        pallet_staking::NativeSecurityEpochSnapshots::<crate::Runtime>::insert(epoch, snapshot);
+        NativeSecurityRewardPots::<crate::Runtime>::insert(
+          epoch,
+          NativeSecurityRewardPot {
+            total_reward_weight: 1,
+            credited: reward,
+            claimed: 0,
+            status: NativeSecurityRewardPotStatus::Finalized,
+          },
+        );
+      }
+      NativeSecurityRewardLiability::<crate::Runtime>::put(2 * reward);
+      let reward_account = Staking::native_security_reward_account();
+      let _ =
+        crate::Balances::deposit_creating(&reward_account, 2 * reward + crate::EXISTENTIAL_DEPOSIT);
+      (
+        NativeSecurityRewardPots::<crate::Runtime>::get(0)
+          .expect("pot0")
+          .encode(),
+        NativeSecurityRewardPots::<crate::Runtime>::get(1)
+          .expect("pot1")
+          .encode(),
+        NativeSecurityRewardLiability::<crate::Runtime>::get().encode(),
+        crate::System::account(&BOB).encode(),
+        crate::System::account(&reward_account).encode(),
+      )
+    });
+  ext.commit_all().unwrap();
+  let root: H256 = *ext.as_backend().root();
+  let pot0_key = NativeSecurityRewardPots::<crate::Runtime>::hashed_key_for(0);
+  let pot1_key = NativeSecurityRewardPots::<crate::Runtime>::hashed_key_for(1);
+  let liability_key = NativeSecurityRewardLiability::<crate::Runtime>::hashed_key();
+  let claim0_key = NativeSecurityRewardClaims::<crate::Runtime>::hashed_key_for(0, &BOB);
+  let claim1_key = NativeSecurityRewardClaims::<crate::Runtime>::hashed_key_for(1, &BOB);
+  let bob_account_key = polkadot_sdk::frame_system::Account::<crate::Runtime>::hashed_key_for(&BOB);
+  let reward_account = Staking::native_security_reward_account();
+  let reward_account_key =
+    polkadot_sdk::frame_system::Account::<crate::Runtime>::hashed_key_for(&reward_account);
+  let bob_before = ext.execute_with(|| crate::Balances::free_balance(&BOB));
+  let recorder = Recorder::<Blake2Hasher>::default();
+  ext.execute_with_recorder(recorder.clone(), || {
+    let epochs = BoundedVec::try_from(vec![0u32, 1u32]).expect("batch fits");
+    assert_ok!(Staking::claim_native_security_reward_batch(
+      RuntimeOrigin::signed(BOB),
+      epochs,
+    ));
+  });
+  ext.execute_with(|| {
+    for epoch in 0..2u32 {
+      assert_eq!(
+        NativeSecurityRewardPots::<crate::Runtime>::get(epoch)
+          .expect("pot")
+          .claimed,
+        reward
+      );
+      assert!(NativeSecurityRewardClaims::<crate::Runtime>::get(epoch, &BOB).is_some());
+    }
+    assert_eq!(NativeSecurityRewardLiability::<crate::Runtime>::get(), 0);
+    assert_eq!(crate::Balances::free_balance(&BOB), bob_before + 2 * reward);
+    assert_ne!(crate::System::account(&BOB).encode(), old_bob_account);
+    assert_ne!(
+      crate::System::account(&reward_account).encode(),
+      old_reward_account
+    );
+  });
+  let proof = recorder.to_storage_proof();
+  let db = proof.to_memory_db::<Blake2Hasher>();
+  let read = |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None);
+  assert_eq!(read(&pot0_key).unwrap(), Some(old_pot0));
+  assert_eq!(read(&pot1_key).unwrap(), Some(old_pot1));
+  assert_eq!(read(&liability_key).unwrap(), Some(old_liability));
+  assert_eq!(read(&claim0_key).unwrap(), None);
+  assert_eq!(read(&claim1_key).unwrap(), None);
+  assert_eq!(read(&bob_account_key).unwrap(), Some(old_bob_account));
+  assert_eq!(read(&reward_account_key).unwrap(), Some(old_reward_account));
+}
+
+#[test]
+#[cfg(not(feature = "runtime-benchmarks"))]
+fn staking_first_native_security_boundary_diagnostic_blindly_inserts() {
+  use crate::Runtime;
+  use pallet_staking::{LastNativeSecurityBoundaryDiagnostic, NativeSecurityBoundaryOutcome};
+  use polkadot_sdk::{
+    sp_core::{Blake2Hasher, H256},
+    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
+  };
+  let mut ext = seeded_test_ext();
+  ext.execute_with(|| {
+    assert!(LastNativeSecurityBoundaryDiagnostic::<Runtime>::get().is_none());
+  });
+  ext.commit_all().unwrap();
+  let root: H256 = *ext.as_backend().root();
+  let key = LastNativeSecurityBoundaryDiagnostic::<Runtime>::hashed_key();
+  let recorder = Recorder::<Blake2Hasher>::default();
+  ext.execute_with_recorder(recorder.clone(), || {
+    Staking::note_native_security_boundary(7, NativeSecurityBoundaryOutcome::SnapshotOpened);
+  });
+  ext.execute_with(|| {
+    let diagnostic =
+      LastNativeSecurityBoundaryDiagnostic::<Runtime>::get().expect("first boundary diagnostic");
+    assert_eq!(diagnostic.planned_epoch, 7);
+    assert_eq!(
+      diagnostic.outcome,
+      NativeSecurityBoundaryOutcome::SnapshotOpened
+    );
+  });
+  let proof = recorder.to_storage_proof();
+  let db = proof.to_memory_db::<Blake2Hasher>();
+  assert!(
+    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &key, None, None).is_err(),
+    "first note_native_security_boundary blind-put lacked prior absence proof"
+  );
+}
+
+#[test]
+#[cfg(not(feature = "runtime-benchmarks"))]
+fn staking_native_security_boundary_diagnostic_blindly_overwrites() {
+  use crate::Runtime;
+  use codec::Encode;
+  use pallet_staking::{LastNativeSecurityBoundaryDiagnostic, NativeSecurityBoundaryOutcome};
+  use polkadot_sdk::{
+    sp_core::{Blake2Hasher, H256},
+    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
+  };
+  let mut ext = seeded_test_ext();
+  ext.execute_with(|| {
+    Staking::note_native_security_boundary(7, NativeSecurityBoundaryOutcome::SnapshotOpened);
+  });
+  ext.commit_all().unwrap();
+  let root: H256 = *ext.as_backend().root();
+  let key = LastNativeSecurityBoundaryDiagnostic::<Runtime>::hashed_key();
+  let old_diagnostic = ext.execute_with(|| {
+    LastNativeSecurityBoundaryDiagnostic::<Runtime>::get()
+      .expect("first diagnostic")
+      .encode()
+  });
+  let recorder = Recorder::<Blake2Hasher>::default();
+  ext.execute_with_recorder(recorder.clone(), || {
+    Staking::note_native_security_boundary(8, NativeSecurityBoundaryOutcome::SnapshotOpenFailed);
+  });
+  ext.execute_with(|| {
+    let diagnostic =
+      LastNativeSecurityBoundaryDiagnostic::<Runtime>::get().expect("replacement diagnostic");
+    assert_eq!(diagnostic.planned_epoch, 8);
+    assert_eq!(
+      diagnostic.outcome,
+      NativeSecurityBoundaryOutcome::SnapshotOpenFailed
+    );
+    assert_ne!(diagnostic.encode(), old_diagnostic);
+  });
+  let proof = recorder.to_storage_proof();
+  let db = proof.to_memory_db::<Blake2Hasher>();
+  assert!(
+    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &key, None, None).is_err(),
+    "note_native_security_boundary blind-puts without reading the prior diagnostic"
+  );
+}
+
+#[test]
+#[cfg(not(feature = "runtime-benchmarks"))]
+fn native_security_reward_claim_proves_original_pot_and_liability_domains() {
+  use codec::Encode;
+  use pallet_staking::{
+    NativeSecurityAccountSnapshot, NativeSecurityEpochSnapshot, NativeSecurityRewardClaims,
+    NativeSecurityRewardLiability, NativeSecurityRewardPot, NativeSecurityRewardPotStatus,
+    NativeSecurityRewardPots,
+  };
+  use polkadot_sdk::{
+    frame_support::traits::{Currency, StorageInfoTrait},
+    sp_core::{Blake2Hasher, H256},
+    sp_runtime::FixedU128,
+    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
+  };
+  let reward = 1_000u128;
+  let mut ext = new_test_ext();
+  let (old_pot, old_liability, old_bob_account, old_reward_account) = ext.execute_with(|| {
+    let participant = NativeSecurityAccountSnapshot {
+      account: BOB,
+      conservative_native_value: 1,
+      governance_coefficient: FixedU128::from_u32(1),
+      reward_weight: 1,
+    };
+    let snapshot = NativeSecurityEpochSnapshot {
+      epoch: 0,
+      participants: polkadot_sdk::frame_support::BoundedVec::try_from(alloc::vec![participant])
+        .expect("single participant fits"),
+      eligible_operators: Default::default(),
+      total_reward_weight: 1,
+    };
+    pallet_staking::NativeSecurityEpochSnapshots::<crate::Runtime>::insert(0, snapshot);
+    NativeSecurityRewardPots::<crate::Runtime>::insert(
+      0,
+      NativeSecurityRewardPot {
+        total_reward_weight: 1,
+        credited: reward,
+        claimed: 0,
+        status: NativeSecurityRewardPotStatus::Finalized,
+      },
+    );
+    NativeSecurityRewardLiability::<crate::Runtime>::put(reward);
+    let reward_account = Staking::native_security_reward_account();
+    let _ = crate::Balances::deposit_creating(&reward_account, reward + crate::EXISTENTIAL_DEPOSIT);
+    (
+      NativeSecurityRewardPots::<crate::Runtime>::get(0)
+        .expect("finalized pot")
+        .encode(),
+      NativeSecurityRewardLiability::<crate::Runtime>::get().encode(),
+      crate::System::account(&BOB).encode(),
+      crate::System::account(&reward_account).encode(),
+    )
+  });
+  ext.commit_all().unwrap();
+  let root: H256 = *ext.as_backend().root();
+  let pot_key = NativeSecurityRewardPots::<crate::Runtime>::hashed_key_for(0);
+  let liability_key = NativeSecurityRewardLiability::<crate::Runtime>::hashed_key();
+  let claim_key = NativeSecurityRewardClaims::<crate::Runtime>::hashed_key_for(0, &BOB);
+  let bob_account_key = polkadot_sdk::frame_system::Account::<crate::Runtime>::hashed_key_for(&BOB);
+  let reward_account = Staking::native_security_reward_account();
+  let reward_account_key =
+    polkadot_sdk::frame_system::Account::<crate::Runtime>::hashed_key_for(&reward_account);
+  assert_eq!((pot_key.len(), liability_key.len()), (52, 32));
+  let info = <crate::AllPalletsWithSystem as StorageInfoTrait>::storage_info();
+  let max_size = |name: &[u8]| {
+    info
+      .iter()
+      .find(|info| info.pallet_name == b"Staking" && info.storage_name == name)
+      .and_then(|info| info.max_size)
+  };
+  assert_eq!(max_size(b"NativeSecurityRewardPots"), Some(69));
+  assert_eq!(max_size(b"NativeSecurityRewardLiability"), Some(16));
+  let bob_before = ext.execute_with(|| crate::Balances::free_balance(&BOB));
+  let recorder = Recorder::<Blake2Hasher>::default();
+  ext.execute_with_recorder(recorder.clone(), || {
+    assert_ok!(Staking::claim_native_security_reward(
+      RuntimeOrigin::signed(BOB),
+      0,
+    ));
+  });
+  ext.execute_with(|| {
+    let pot = NativeSecurityRewardPots::<crate::Runtime>::get(0).expect("pot");
+    assert_eq!(pot.claimed, reward);
+    assert_eq!(NativeSecurityRewardLiability::<crate::Runtime>::get(), 0);
+    assert!(Staking::native_security_reward_claimed(0, BOB).is_some());
+    assert_eq!(crate::Balances::free_balance(&BOB), bob_before + reward);
+    assert_ne!(crate::System::account(&BOB).encode(), old_bob_account);
+    assert_ne!(
+      crate::System::account(&reward_account).encode(),
+      old_reward_account
+    );
+  });
+  let proof = recorder.to_storage_proof();
+  let db = proof.to_memory_db::<Blake2Hasher>();
+  let read =
+    |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None).unwrap();
+  assert_eq!(read(&pot_key), Some(old_pot));
+  assert_eq!(read(&liability_key), Some(old_liability));
+  assert_eq!(read(&claim_key), None);
+  assert_eq!(read(&bob_account_key), Some(old_bob_account));
+  assert_eq!(read(&reward_account_key), Some(old_reward_account));
+}
+
+#[test]
+#[cfg(not(feature = "runtime-benchmarks"))]
+fn native_collator_lp_second_unlock_request_proves_original_pending_domain() {
+  use codec::Encode;
+  use pallet_staking::{
+    AccountNativeLpLocked, NativeLpLocks, OperatorNativeLpLocked, PendingNativeLpUnlocks,
+    TotalNativeLpLocked,
+  };
+  use polkadot_sdk::{
+    sp_core::{Blake2Hasher, H256},
+    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
+  };
+  let mut ext = new_test_ext();
+  let (old_lock, old_pending, old_total, old_operator, old_account) = ext.execute_with(|| {
+    assert_ok!(create_test_asset(0, &ALICE));
+    assert_ok!(Staking::register_staking_asset(RuntimeOrigin::root(), 0));
+    setup_native_staking_lp_nomination(BOB, ALICE, 20);
+    assert_ok!(Staking::request_unlock_native_lp(
+      RuntimeOrigin::signed(BOB),
+      ALICE,
+      5,
+    ));
+    (
+      NativeLpLocks::<crate::Runtime>::get(&BOB, &ALICE)
+        .expect("remaining collator lock")
+        .encode(),
+      PendingNativeLpUnlocks::<crate::Runtime>::get(&BOB, &ALICE)
+        .expect("pending unlock")
+        .encode(),
+      TotalNativeLpLocked::<crate::Runtime>::get().encode(),
+      OperatorNativeLpLocked::<crate::Runtime>::get(&ALICE).encode(),
+      AccountNativeLpLocked::<crate::Runtime>::get(&BOB).encode(),
+    )
+  });
+  ext.commit_all().unwrap();
+  let root: H256 = *ext.as_backend().root();
+  let lock_key = NativeLpLocks::<crate::Runtime>::hashed_key_for(&BOB, &ALICE);
+  let pending_key = PendingNativeLpUnlocks::<crate::Runtime>::hashed_key_for(&BOB, &ALICE);
+  let total_key = TotalNativeLpLocked::<crate::Runtime>::hashed_key();
+  let operator_key = OperatorNativeLpLocked::<crate::Runtime>::hashed_key_for(&ALICE);
+  let account_key = AccountNativeLpLocked::<crate::Runtime>::hashed_key_for(&BOB);
+  let recorder = Recorder::<Blake2Hasher>::default();
+  ext.execute_with_recorder(recorder.clone(), || {
+    assert_ok!(Staking::request_unlock_native_lp(
+      RuntimeOrigin::signed(BOB),
+      ALICE,
+      2,
+    ));
+  });
+  ext.execute_with(|| {
+    assert_eq!(
+      NativeLpLocks::<crate::Runtime>::get(&BOB, &ALICE)
+        .expect("remaining lock")
+        .amount,
+      13
+    );
+    assert_eq!(
+      PendingNativeLpUnlocks::<crate::Runtime>::get(&BOB, &ALICE)
+        .expect("pending unlock")
+        .amount,
+      7
+    );
+    assert_eq!(TotalNativeLpLocked::<crate::Runtime>::get(), 13);
+    assert_eq!(OperatorNativeLpLocked::<crate::Runtime>::get(&ALICE), 13);
+    assert_eq!(AccountNativeLpLocked::<crate::Runtime>::get(&BOB), 13);
+  });
+  let proof = recorder.to_storage_proof();
+  let db = proof.to_memory_db::<Blake2Hasher>();
+  let read =
+    |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None).unwrap();
+  assert_eq!(read(&lock_key), Some(old_lock));
+  assert_eq!(read(&pending_key), Some(old_pending));
+  assert_eq!(read(&total_key), Some(old_total));
+  assert_eq!(read(&operator_key), Some(old_operator));
+  assert_eq!(read(&account_key), Some(old_account));
+}
+
+#[test]
+#[cfg(not(feature = "runtime-benchmarks"))]
+fn native_collator_lp_full_unlock_proves_original_lock_and_nomination_indexes() {
+  use codec::Encode;
+  use pallet_staking::{
+    AccountNativeLpLocked, NativeLpLocks, NativeNominationOperators, NativeSecurityParticipants,
+    OperatorNativeLpLocked, PendingNativeLpUnlocks, TotalNativeLpLocked,
+  };
+  use polkadot_sdk::{
+    frame_support::traits::StorageInfoTrait,
+    sp_core::{Blake2Hasher, H256},
+    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
+  };
+  let mut ext = new_test_ext();
+  let (old_lock, old_operators, old_participants, old_operator, old_account, old_total) = ext
+    .execute_with(|| {
+      assert_ok!(create_test_asset(0, &ALICE));
+      assert_ok!(Staking::register_staking_asset(RuntimeOrigin::root(), 0));
+      setup_native_staking_lp_nomination(BOB, ALICE, 20);
+      (
+        NativeLpLocks::<crate::Runtime>::get(&BOB, &ALICE)
+          .expect("prior collator lock")
+          .encode(),
+        NativeNominationOperators::<crate::Runtime>::get(&BOB).encode(),
+        NativeSecurityParticipants::<crate::Runtime>::get().encode(),
+        OperatorNativeLpLocked::<crate::Runtime>::get(&ALICE).encode(),
+        AccountNativeLpLocked::<crate::Runtime>::get(&BOB).encode(),
+        TotalNativeLpLocked::<crate::Runtime>::get().encode(),
+      )
+    });
+  ext.commit_all().unwrap();
+  let root: H256 = *ext.as_backend().root();
+  let lock_key = NativeLpLocks::<crate::Runtime>::hashed_key_for(&BOB, &ALICE);
+  let operators_key = NativeNominationOperators::<crate::Runtime>::hashed_key_for(&BOB);
+  let participants_key = NativeSecurityParticipants::<crate::Runtime>::hashed_key();
+  let operator_key = OperatorNativeLpLocked::<crate::Runtime>::hashed_key_for(&ALICE);
+  let account_key = AccountNativeLpLocked::<crate::Runtime>::hashed_key_for(&BOB);
+  let total_key = TotalNativeLpLocked::<crate::Runtime>::hashed_key();
+  assert_eq!(
+    (
+      lock_key.len(),
+      operators_key.len(),
+      participants_key.len(),
+      operator_key.len(),
+      account_key.len(),
+      total_key.len()
+    ),
+    (128, 80, 32, 80, 80, 32)
+  );
+  let info = <crate::AllPalletsWithSystem as StorageInfoTrait>::storage_info();
+  let max_size = |name: &[u8]| {
+    info
+      .iter()
+      .find(|info| info.pallet_name == b"Staking" && info.storage_name == name)
+      .and_then(|info| info.max_size)
+  };
+  assert_eq!(max_size(b"NativeNominationOperators"), Some(561));
+  assert_eq!(max_size(b"NativeSecurityParticipants"), Some(3202));
+  let recorder = Recorder::<Blake2Hasher>::default();
+  ext.execute_with_recorder(recorder.clone(), || {
+    assert_ok!(Staking::request_unlock_native_lp(
+      RuntimeOrigin::signed(BOB),
+      ALICE,
+      20,
+    ));
+  });
+  ext.execute_with(|| {
+    assert!(NativeLpLocks::<crate::Runtime>::get(&BOB, &ALICE).is_none());
+    assert!(NativeNominationOperators::<crate::Runtime>::get(&BOB).is_empty());
+    assert!(!NativeNominationOperators::<crate::Runtime>::contains_key(
+      &BOB
+    ));
+    assert!(NativeSecurityParticipants::<crate::Runtime>::get().is_empty());
+    assert!(!OperatorNativeLpLocked::<crate::Runtime>::contains_key(
+      &ALICE
+    ));
+    assert!(!AccountNativeLpLocked::<crate::Runtime>::contains_key(&BOB));
+    assert_eq!(TotalNativeLpLocked::<crate::Runtime>::get(), 0);
+    assert_eq!(
+      PendingNativeLpUnlocks::<crate::Runtime>::get(&BOB, &ALICE)
+        .expect("pending unlock")
+        .amount,
+      20
+    );
+  });
+  let proof = recorder.to_storage_proof();
+  let db = proof.to_memory_db::<Blake2Hasher>();
+  let read =
+    |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None).unwrap();
+  assert_eq!(read(&lock_key), Some(old_lock));
+  assert_eq!(read(&operators_key), Some(old_operators));
+  assert_eq!(read(&participants_key), Some(old_participants));
+  assert_eq!(read(&operator_key), Some(old_operator));
+  assert_eq!(read(&account_key), Some(old_account));
+  assert_eq!(read(&total_key), Some(old_total));
+}
+
+#[test]
+#[cfg(not(feature = "runtime-benchmarks"))]
+fn native_collator_lp_unlock_request_proves_original_lock_and_total_domains() {
+  use codec::Encode;
+  use pallet_staking::{
+    AccountNativeLpLocked, NativeLpLocks, OperatorNativeLpLocked, PendingNativeLpUnlocks,
+    TotalNativeLpLocked,
+  };
+  use polkadot_sdk::{
+    frame_support::traits::StorageInfoTrait,
+    sp_core::{Blake2Hasher, H256},
+    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
+  };
+  let mut ext = new_test_ext();
+  let (old_lock, old_total, old_operator, old_account) = ext.execute_with(|| {
+    assert_ok!(create_test_asset(0, &ALICE));
+    assert_ok!(Staking::register_staking_asset(RuntimeOrigin::root(), 0));
+    setup_native_staking_lp_nomination(BOB, ALICE, 20);
+    (
+      NativeLpLocks::<crate::Runtime>::get(&BOB, &ALICE)
+        .expect("prior collator lock")
+        .encode(),
+      TotalNativeLpLocked::<crate::Runtime>::get().encode(),
+      OperatorNativeLpLocked::<crate::Runtime>::get(&ALICE).encode(),
+      AccountNativeLpLocked::<crate::Runtime>::get(&BOB).encode(),
+    )
+  });
+  ext.commit_all().unwrap();
+  let root: H256 = *ext.as_backend().root();
+  let lock_key = NativeLpLocks::<crate::Runtime>::hashed_key_for(&BOB, &ALICE);
+  let total_key = TotalNativeLpLocked::<crate::Runtime>::hashed_key();
+  let pending_key = PendingNativeLpUnlocks::<crate::Runtime>::hashed_key_for(&BOB, &ALICE);
+  let operator_key = OperatorNativeLpLocked::<crate::Runtime>::hashed_key_for(&ALICE);
+  let account_key = AccountNativeLpLocked::<crate::Runtime>::hashed_key_for(&BOB);
+  assert_eq!(
+    (
+      lock_key.len(),
+      total_key.len(),
+      pending_key.len(),
+      operator_key.len(),
+      account_key.len()
+    ),
+    (128, 32, 128, 80, 80)
+  );
+  let info = <crate::AllPalletsWithSystem as StorageInfoTrait>::storage_info();
+  let max_size = |name: &[u8]| {
+    info
+      .iter()
+      .find(|info| info.pallet_name == b"Staking" && info.storage_name == name)
+      .and_then(|info| info.max_size)
+  };
+  assert_eq!(max_size(b"NativeLpLocks"), Some(116));
+  assert_eq!(max_size(b"TotalNativeLpLocked"), Some(16));
+  let recorder = Recorder::<Blake2Hasher>::default();
+  ext.execute_with_recorder(recorder.clone(), || {
+    assert_ok!(Staking::request_unlock_native_lp(
+      RuntimeOrigin::signed(BOB),
+      ALICE,
+      5,
+    ));
+  });
+  ext.execute_with(|| {
+    assert_eq!(
+      NativeLpLocks::<crate::Runtime>::get(&BOB, &ALICE)
+        .expect("remaining collator lock")
+        .amount,
+      15
+    );
+    assert_eq!(TotalNativeLpLocked::<crate::Runtime>::get(), 15);
+    assert_eq!(OperatorNativeLpLocked::<crate::Runtime>::get(&ALICE), 15);
+    assert_eq!(AccountNativeLpLocked::<crate::Runtime>::get(&BOB), 15);
+    assert_eq!(
+      PendingNativeLpUnlocks::<crate::Runtime>::get(&BOB, &ALICE)
+        .expect("pending unlock")
+        .amount,
+      5
+    );
+  });
+  let proof = recorder.to_storage_proof();
+  let db = proof.to_memory_db::<Blake2Hasher>();
+  let read =
+    |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None).unwrap();
+  assert_eq!(read(&lock_key), Some(old_lock));
+  assert_eq!(read(&total_key), Some(old_total));
+  assert_eq!(read(&operator_key), Some(old_operator));
+  assert_eq!(read(&account_key), Some(old_account));
+}
+
+#[cfg(feature = "runtime-benchmarks")]
+#[test]
+fn native_collator_lp_redelegation_to_existing_operator_adds_to_lock() {
+  use codec::Encode;
+  use pallet_staking::{
+    AccountNativeLpLocked, NativeLpLocks, NativeNominationOperators, NativeSecurityModeProvider,
+    OperatorNativeLpLocked, TotalNativeLpLocked,
+  };
+  use polkadot_sdk::{
+    frame_support::BoundedVec,
+    sp_core::{Blake2Hasher, H256},
+    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
+  };
+  let mut ext = new_test_ext();
+  let (old_source, old_target, old_source_operator, old_target_operator) =
+    ext.execute_with(|| {
+      assert_ok!(create_test_asset(0, &ALICE));
+      assert_ok!(Staking::register_staking_asset(RuntimeOrigin::root(), 0));
+      setup_native_staking_lp_nomination(BOB, ALICE, 20);
+      crate::configs::staking_config::RuntimeNativeSecurityModeProvider::benchmark_prepare_lp_backed_selection();
+      polkadot_sdk::pallet_collator_selection::Invulnerables::<crate::Runtime>::put(
+        BoundedVec::try_from(alloc::vec![ALICE, CHARLIE]).expect("invulnerables fit"),
+      );
+      let pool = Staking::native_staking_liquidity_pool().expect("native staking pool");
+      NativeLpLocks::<crate::Runtime>::insert(
+        &BOB,
+        &CHARLIE,
+        pallet_staking::NativeLpLock {
+          lp_asset_id: pool.lp_asset_id,
+          amount: 7,
+        },
+      );
+      NativeNominationOperators::<crate::Runtime>::mutate(&BOB, |operators| {
+        operators.try_push(CHARLIE).expect("operator fits");
+      });
+      OperatorNativeLpLocked::<crate::Runtime>::mutate(&CHARLIE, |total| *total += 7);
+      AccountNativeLpLocked::<crate::Runtime>::mutate(&BOB, |total| *total += 7);
+      TotalNativeLpLocked::<crate::Runtime>::mutate(|total| *total += 7);
+      (
+        NativeLpLocks::<crate::Runtime>::get(&BOB, &ALICE)
+          .expect("source lock")
+          .encode(),
+        NativeLpLocks::<crate::Runtime>::get(&BOB, &CHARLIE)
+          .expect("target lock")
+          .encode(),
+        OperatorNativeLpLocked::<crate::Runtime>::get(&ALICE).encode(),
+        OperatorNativeLpLocked::<crate::Runtime>::get(&CHARLIE).encode(),
+      )
+    });
+  ext.commit_all().unwrap();
+  let root: H256 = *ext.as_backend().root();
+  let source_key = NativeLpLocks::<crate::Runtime>::hashed_key_for(&BOB, &ALICE);
+  let target_key = NativeLpLocks::<crate::Runtime>::hashed_key_for(&BOB, &CHARLIE);
+  let source_operator_key = OperatorNativeLpLocked::<crate::Runtime>::hashed_key_for(&ALICE);
+  let target_operator_key = OperatorNativeLpLocked::<crate::Runtime>::hashed_key_for(&CHARLIE);
+  let recorder = Recorder::<Blake2Hasher>::default();
+  ext.execute_with_recorder(recorder.clone(), || {
+    assert_ok!(Staking::redelegate_native_lp(
+      RuntimeOrigin::signed(BOB),
+      ALICE,
+      CHARLIE,
+      5,
+    ));
+  });
+  ext.execute_with(|| {
+    assert_eq!(
+      NativeLpLocks::<crate::Runtime>::get(&BOB, &ALICE)
+        .expect("source lock")
+        .amount,
+      15
+    );
+    assert_eq!(
+      NativeLpLocks::<crate::Runtime>::get(&BOB, &CHARLIE)
+        .expect("target lock")
+        .amount,
+      12
+    );
+    assert_eq!(
+      NativeNominationOperators::<crate::Runtime>::get(&BOB).as_slice(),
+      &[ALICE, CHARLIE]
+    );
+    assert_eq!(OperatorNativeLpLocked::<crate::Runtime>::get(&ALICE), 15);
+    assert_eq!(OperatorNativeLpLocked::<crate::Runtime>::get(&CHARLIE), 12);
+    assert_eq!(TotalNativeLpLocked::<crate::Runtime>::get(), 27);
+    assert_eq!(AccountNativeLpLocked::<crate::Runtime>::get(&BOB), 27);
+  });
+  let proof = recorder.to_storage_proof();
+  let db = proof.to_memory_db::<Blake2Hasher>();
+  let read = |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None);
+  assert_eq!(read(&source_key).unwrap(), Some(old_source));
+  assert_eq!(read(&target_key).unwrap(), Some(old_target));
+  assert_eq!(
+    read(&source_operator_key).unwrap(),
+    Some(old_source_operator)
+  );
+  assert_eq!(
+    read(&target_operator_key).unwrap(),
+    Some(old_target_operator)
+  );
+}
+
+#[cfg(feature = "runtime-benchmarks")]
+#[test]
+fn native_collator_lp_full_redelegation_replaces_operator_index() {
+  use codec::Encode;
+  use pallet_staking::{
+    NativeLpLocks, NativeNominationOperators, NativeSecurityModeProvider, OperatorNativeLpLocked,
+  };
+  use polkadot_sdk::{
+    frame_support::BoundedVec,
+    sp_core::{Blake2Hasher, H256},
+    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
+  };
+  let mut ext = new_test_ext();
+  let (old_lock, old_operators, old_from_operator) = ext.execute_with(|| {
+    assert_ok!(create_test_asset(0, &ALICE));
+    assert_ok!(Staking::register_staking_asset(RuntimeOrigin::root(), 0));
+    setup_native_staking_lp_nomination(BOB, ALICE, 20);
+    crate::configs::staking_config::RuntimeNativeSecurityModeProvider::benchmark_prepare_lp_backed_selection();
+    polkadot_sdk::pallet_collator_selection::Invulnerables::<crate::Runtime>::put(
+      BoundedVec::try_from(alloc::vec![ALICE, CHARLIE]).expect("invulnerables fit"),
+    );
+    (
+      NativeLpLocks::<crate::Runtime>::get(&BOB, &ALICE)
+        .expect("collator lock")
+        .encode(),
+      NativeNominationOperators::<crate::Runtime>::get(&BOB).encode(),
+      OperatorNativeLpLocked::<crate::Runtime>::get(&ALICE).encode(),
+    )
+  });
+  ext.commit_all().unwrap();
+  let root: H256 = *ext.as_backend().root();
+  let lock_key = NativeLpLocks::<crate::Runtime>::hashed_key_for(&BOB, &ALICE);
+  let operators_key = NativeNominationOperators::<crate::Runtime>::hashed_key_for(&BOB);
+  let from_operator_key = OperatorNativeLpLocked::<crate::Runtime>::hashed_key_for(&ALICE);
+  let recorder = Recorder::<Blake2Hasher>::default();
+  ext.execute_with_recorder(recorder.clone(), || {
+    assert_ok!(Staking::redelegate_native_lp(
+      RuntimeOrigin::signed(BOB),
+      ALICE,
+      CHARLIE,
+      20,
+    ));
+  });
+  ext.execute_with(|| {
+    assert!(NativeLpLocks::<crate::Runtime>::get(&BOB, &ALICE).is_none());
+    assert_eq!(
+      NativeLpLocks::<crate::Runtime>::get(&BOB, &CHARLIE)
+        .expect("target lock")
+        .amount,
+      20
+    );
+    assert_eq!(
+      NativeNominationOperators::<crate::Runtime>::get(&BOB).as_slice(),
+      &[CHARLIE]
+    );
+    assert_eq!(OperatorNativeLpLocked::<crate::Runtime>::get(&ALICE), 0);
+    assert_eq!(OperatorNativeLpLocked::<crate::Runtime>::get(&CHARLIE), 20);
+  });
+  let proof = recorder.to_storage_proof();
+  let db = proof.to_memory_db::<Blake2Hasher>();
+  let read = |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None);
+  assert_eq!(read(&lock_key).unwrap(), Some(old_lock));
+  assert_eq!(read(&operators_key).unwrap(), Some(old_operators));
+  assert_eq!(read(&from_operator_key).unwrap(), Some(old_from_operator));
+}
+
+#[cfg(feature = "runtime-benchmarks")]
+#[test]
+fn native_collator_lp_redelegation_proves_original_lock_and_operator_domains() {
+  use codec::Encode;
+  use pallet_staking::{
+    NativeLpLocks, NativeNominationOperators, NativeSecurityModeProvider, OperatorNativeLpLocked,
+  };
+  use polkadot_sdk::{
+    frame_support::BoundedVec,
+    sp_core::{Blake2Hasher, H256},
+    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
+  };
+  let mut ext = new_test_ext();
+  let (lp_asset_id, old_lock, old_operators, old_from_operator) = ext.execute_with(|| {
+    assert_ok!(create_test_asset(0, &ALICE));
+    assert_ok!(Staking::register_staking_asset(RuntimeOrigin::root(), 0));
+    setup_native_staking_lp_nomination(BOB, ALICE, 20);
+    crate::configs::staking_config::RuntimeNativeSecurityModeProvider::benchmark_prepare_lp_backed_selection();
+    polkadot_sdk::pallet_collator_selection::Invulnerables::<crate::Runtime>::put(
+      BoundedVec::try_from(alloc::vec![ALICE, CHARLIE]).expect("invulnerables fit"),
+    );
+    let pool = Staking::native_staking_liquidity_pool().expect("native staking pool");
+    (
+      pool.lp_asset_id,
+      NativeLpLocks::<crate::Runtime>::get(&BOB, &ALICE)
+        .expect("collator lock")
+        .encode(),
+      NativeNominationOperators::<crate::Runtime>::get(&BOB).encode(),
+      OperatorNativeLpLocked::<crate::Runtime>::get(&ALICE).encode(),
+    )
+  });
+  ext.commit_all().unwrap();
+  let root: H256 = *ext.as_backend().root();
+  let lock_key = NativeLpLocks::<crate::Runtime>::hashed_key_for(&BOB, &ALICE);
+  let operators_key = NativeNominationOperators::<crate::Runtime>::hashed_key_for(&BOB);
+  let from_operator_key = OperatorNativeLpLocked::<crate::Runtime>::hashed_key_for(&ALICE);
+  let recorder = Recorder::<Blake2Hasher>::default();
+  ext.execute_with_recorder(recorder.clone(), || {
+    assert_ok!(Staking::redelegate_native_lp(
+      RuntimeOrigin::signed(BOB),
+      ALICE,
+      CHARLIE,
+      5,
+    ));
+  });
+  ext.execute_with(|| {
+    assert_eq!(
+      NativeLpLocks::<crate::Runtime>::get(&BOB, &ALICE)
+        .expect("source lock")
+        .amount,
+      15
+    );
+    assert_eq!(
+      NativeLpLocks::<crate::Runtime>::get(&BOB, &CHARLIE)
+        .expect("target lock")
+        .amount,
+      5
+    );
+    assert_eq!(
+      NativeNominationOperators::<crate::Runtime>::get(&BOB).as_slice(),
+      &[ALICE, CHARLIE]
+    );
+    assert_eq!(OperatorNativeLpLocked::<crate::Runtime>::get(&ALICE), 15);
+    assert_eq!(OperatorNativeLpLocked::<crate::Runtime>::get(&CHARLIE), 5);
+    let _ = lp_asset_id;
+  });
+  let proof = recorder.to_storage_proof();
+  let db = proof.to_memory_db::<Blake2Hasher>();
+  let read = |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None);
+  assert_eq!(read(&lock_key).unwrap(), Some(old_lock));
+  assert_eq!(read(&operators_key).unwrap(), Some(old_operators));
+  assert_eq!(read(&from_operator_key).unwrap(), Some(old_from_operator));
+}
+
+#[cfg(feature = "runtime-benchmarks")]
+#[test]
+fn native_collator_lp_initial_lock_authenticates_prior_absence() {
+  use pallet_staking::{
+    AccountNativeLpLocked, NativeLpLocks, NativeNominationOperators, NativeSecurityModeProvider,
+    NativeSecurityParticipants, OperatorNativeLpLocked, TotalNativeLpLocked,
+  };
+  use polkadot_sdk::{
+    frame_support::BoundedVec,
+    sp_core::{Blake2Hasher, H256},
+    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
+  };
+  let mut ext = new_test_ext();
+  let lp_asset_id = ext.execute_with(|| {
+    assert_ok!(create_test_asset(0, &ALICE));
+    assert_ok!(Staking::register_staking_asset(RuntimeOrigin::root(), 0));
+    setup_native_staking_lp_nomination(BOB, ALICE, 20);
+    crate::configs::staking_config::RuntimeNativeSecurityModeProvider::benchmark_prepare_lp_backed_selection();
+    polkadot_sdk::pallet_collator_selection::Invulnerables::<crate::Runtime>::put(
+      BoundedVec::try_from(alloc::vec![ALICE]).expect("invulnerable fits"),
+    );
+    let pool = Staking::native_staking_liquidity_pool().expect("native staking pool");
+    NativeLpLocks::<crate::Runtime>::remove(&BOB, &ALICE);
+    NativeNominationOperators::<crate::Runtime>::remove(&BOB);
+    NativeSecurityParticipants::<crate::Runtime>::kill();
+    OperatorNativeLpLocked::<crate::Runtime>::remove(&ALICE);
+    AccountNativeLpLocked::<crate::Runtime>::remove(&BOB);
+    TotalNativeLpLocked::<crate::Runtime>::kill();
+    pool.lp_asset_id
+  });
+  ext.commit_all().unwrap();
+  let root: H256 = *ext.as_backend().root();
+  let lock_key = NativeLpLocks::<crate::Runtime>::hashed_key_for(&BOB, &ALICE);
+  let operators_key = NativeNominationOperators::<crate::Runtime>::hashed_key_for(&BOB);
+  let participants_key = NativeSecurityParticipants::<crate::Runtime>::hashed_key();
+  let operator_key = OperatorNativeLpLocked::<crate::Runtime>::hashed_key_for(&ALICE);
+  let account_key = AccountNativeLpLocked::<crate::Runtime>::hashed_key_for(&BOB);
+  let total_key = TotalNativeLpLocked::<crate::Runtime>::hashed_key();
+  let recorder = Recorder::<Blake2Hasher>::default();
+  ext.execute_with_recorder(recorder.clone(), || {
+    assert_ok!(Staking::lock_native_lp_for_collator(
+      RuntimeOrigin::signed(BOB),
+      lp_asset_id,
+      10,
+      ALICE,
+    ));
+  });
+  ext.execute_with(|| {
+    assert_eq!(
+      NativeLpLocks::<crate::Runtime>::get(&BOB, &ALICE)
+        .expect("collator lock")
+        .amount,
+      10
+    );
+    assert_eq!(
+      NativeNominationOperators::<crate::Runtime>::get(&BOB).as_slice(),
+      &[ALICE]
+    );
+    assert!(NativeSecurityParticipants::<crate::Runtime>::get().contains(&BOB));
+    assert_eq!(OperatorNativeLpLocked::<crate::Runtime>::get(&ALICE), 10);
+    assert_eq!(AccountNativeLpLocked::<crate::Runtime>::get(&BOB), 10);
+    assert_eq!(TotalNativeLpLocked::<crate::Runtime>::get(), 10);
+  });
+  let proof = recorder.to_storage_proof();
+  let db = proof.to_memory_db::<Blake2Hasher>();
+  let read = |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None);
+  for key in [
+    lock_key.to_vec(),
+    operators_key.to_vec(),
+    participants_key.to_vec(),
+    operator_key.to_vec(),
+    account_key.to_vec(),
+    total_key.to_vec(),
+  ] {
+    assert_eq!(read(&key).unwrap(), None);
+  }
+}
+
+#[cfg(feature = "runtime-benchmarks")]
+#[test]
+fn native_collator_lp_lock_topup_proves_original_lock_and_total_domains() {
+  use codec::Encode;
+  use pallet_staking::{
+    AccountNativeLpLocked, NativeLpLocks, NativeSecurityModeProvider, OperatorNativeLpLocked,
+    TotalNativeLpLocked,
+  };
+  use polkadot_sdk::{
+    frame_support::{BoundedVec, traits::StorageInfoTrait},
+    sp_core::{Blake2Hasher, H256},
+    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
+  };
+  let mut ext = new_test_ext();
+  let (lp_asset_id, old_lock, old_total, old_operator, old_account) = ext.execute_with(|| {
+    assert_ok!(create_test_asset(0, &ALICE));
+    assert_ok!(Staking::register_staking_asset(RuntimeOrigin::root(), 0));
+    setup_native_staking_lp_nomination(BOB, ALICE, 20);
+    crate::configs::staking_config::RuntimeNativeSecurityModeProvider::benchmark_prepare_lp_backed_selection();
+    polkadot_sdk::pallet_collator_selection::Invulnerables::<crate::Runtime>::put(
+      BoundedVec::try_from(alloc::vec![ALICE]).expect("single invulnerable fits"),
+    );
+    let pool = Staking::native_staking_liquidity_pool().expect("native staking pool");
+    let lock = NativeLpLocks::<crate::Runtime>::get(&BOB, &ALICE)
+      .expect("prior collator lock")
+      .encode();
+    let total = TotalNativeLpLocked::<crate::Runtime>::get().encode();
+    let operator = OperatorNativeLpLocked::<crate::Runtime>::get(&ALICE).encode();
+    let account = AccountNativeLpLocked::<crate::Runtime>::get(&BOB).encode();
+    (pool.lp_asset_id, lock, total, operator, account)
+  });
+  ext.commit_all().unwrap();
+  let root: H256 = *ext.as_backend().root();
+  let lock_key = NativeLpLocks::<crate::Runtime>::hashed_key_for(&BOB, &ALICE);
+  let total_key = TotalNativeLpLocked::<crate::Runtime>::hashed_key();
+  let operator_key = OperatorNativeLpLocked::<crate::Runtime>::hashed_key_for(&ALICE);
+  let account_key = AccountNativeLpLocked::<crate::Runtime>::hashed_key_for(&BOB);
+  assert_eq!(
+    (
+      lock_key.len(),
+      total_key.len(),
+      operator_key.len(),
+      account_key.len()
+    ),
+    (128, 32, 80, 80)
+  );
+  let info = <crate::AllPalletsWithSystem as StorageInfoTrait>::storage_info();
+  let max_size = |name: &[u8]| {
+    info
+      .iter()
+      .find(|info| info.pallet_name == b"Staking" && info.storage_name == name)
+      .and_then(|info| info.max_size)
+  };
+  assert_eq!(max_size(b"NativeLpLocks"), Some(116));
+  assert_eq!(max_size(b"TotalNativeLpLocked"), Some(16));
+  let recorder = Recorder::<Blake2Hasher>::default();
+  ext.execute_with_recorder(recorder.clone(), || {
+    assert_ok!(Staking::lock_native_lp_for_collator(
+      RuntimeOrigin::signed(BOB),
+      lp_asset_id,
+      5,
+      ALICE,
+    ));
+  });
+  ext.execute_with(|| {
+    assert_eq!(
+      NativeLpLocks::<crate::Runtime>::get(&BOB, &ALICE)
+        .expect("collator lock")
+        .amount,
+      25
+    );
+    assert_eq!(TotalNativeLpLocked::<crate::Runtime>::get(), 25);
+    assert_eq!(OperatorNativeLpLocked::<crate::Runtime>::get(&ALICE), 25);
+    assert_eq!(AccountNativeLpLocked::<crate::Runtime>::get(&BOB), 25);
+  });
+  let proof = recorder.to_storage_proof();
+  let db = proof.to_memory_db::<Blake2Hasher>();
+  let read =
+    |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None).unwrap();
+  assert_eq!(read(&lock_key), Some(old_lock));
+  assert_eq!(read(&total_key), Some(old_total));
+  assert_eq!(read(&operator_key), Some(old_operator));
+  assert_eq!(read(&account_key), Some(old_account));
+}
+
+#[cfg(feature = "runtime-benchmarks")]
+#[test]
+fn native_security_first_epoch_open_authenticates_prior_snapshot_and_pot_absence() {
+  use pallet_staking::{
+    NativeSecurityEpochSnapshots, NativeSecurityModeProvider, NativeSecurityRewardPotStatus,
+    NativeSecurityRewardPots,
+  };
+  use polkadot_sdk::{
+    sp_core::{Blake2Hasher, H256},
+    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
+  };
+  let mut ext = new_test_ext();
+  ext.execute_with(|| {
+    crate::configs::staking_config::RuntimeNativeSecurityModeProvider::benchmark_prepare_lp_backed_selection();
+    assert!(!NativeSecurityEpochSnapshots::<crate::Runtime>::contains_key(0));
+    assert!(!NativeSecurityRewardPots::<crate::Runtime>::contains_key(0));
+  });
+  ext.commit_all().unwrap();
+  let root: H256 = *ext.as_backend().root();
+  let snapshot_key = NativeSecurityEpochSnapshots::<crate::Runtime>::hashed_key_for(0);
+  let pot_key = NativeSecurityRewardPots::<crate::Runtime>::hashed_key_for(0);
+  let recorder = Recorder::<Blake2Hasher>::default();
+  ext.execute_with_recorder(recorder.clone(), || {
+    assert_ok!(Staking::open_native_security_epoch(0, &[]));
+  });
+  ext.execute_with(|| {
+    assert!(NativeSecurityEpochSnapshots::<crate::Runtime>::contains_key(0));
+    assert_eq!(
+      NativeSecurityRewardPots::<crate::Runtime>::get(0)
+        .expect("planned pot")
+        .status,
+      NativeSecurityRewardPotStatus::Planned
+    );
+  });
+  let proof = recorder.to_storage_proof();
+  let db = proof.to_memory_db::<Blake2Hasher>();
+  let read = |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None);
+  assert_eq!(read(&snapshot_key).unwrap(), None);
+  assert_eq!(read(&pot_key).unwrap(), None);
+}
+
+#[cfg(feature = "runtime-benchmarks")]
+#[test]
+fn native_security_epoch_activation_proves_original_pot_and_absent_active_snapshot() {
+  use codec::Encode;
+  use pallet_staking::{
+    ActiveNativeSecurityEpochSnapshot, NativeSecurityModeProvider, NativeSecurityRewardPotStatus,
+    NativeSecurityRewardPots,
+  };
+  use polkadot_sdk::{
+    sp_core::{Blake2Hasher, H256},
+    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
+  };
+  let mut ext = new_test_ext();
+  let old_pot = ext.execute_with(|| {
+    crate::configs::staking_config::RuntimeNativeSecurityModeProvider::benchmark_prepare_lp_backed_selection();
+    assert_ok!(Staking::open_native_security_epoch(0, &[]));
+    assert!(ActiveNativeSecurityEpochSnapshot::<crate::Runtime>::get().is_none());
+    NativeSecurityRewardPots::<crate::Runtime>::get(0)
+      .expect("planned pot")
+      .encode()
+  });
+  ext.commit_all().unwrap();
+  let root: H256 = *ext.as_backend().root();
+  let pot_key = NativeSecurityRewardPots::<crate::Runtime>::hashed_key_for(0);
+  let active_key = ActiveNativeSecurityEpochSnapshot::<crate::Runtime>::hashed_key();
+  let recorder = Recorder::<Blake2Hasher>::default();
+  ext.execute_with_recorder(recorder.clone(), || {
+    assert_ok!(Staking::activate_native_security_epoch(0));
+  });
+  ext.execute_with(|| {
+    assert_eq!(
+      NativeSecurityRewardPots::<crate::Runtime>::get(0)
+        .expect("open pot")
+        .status,
+      NativeSecurityRewardPotStatus::Open
+    );
+    assert_eq!(
+      ActiveNativeSecurityEpochSnapshot::<crate::Runtime>::get()
+        .expect("active snapshot")
+        .epoch,
+      0
+    );
+    assert_ne!(
+      NativeSecurityRewardPots::<crate::Runtime>::get(0)
+        .expect("open pot")
+        .encode(),
+      old_pot
+    );
+  });
+  let proof = recorder.to_storage_proof();
+  let db = proof.to_memory_db::<Blake2Hasher>();
+  let read = |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None);
+  assert_eq!(read(&pot_key).unwrap(), Some(old_pot));
+  assert_eq!(read(&active_key).unwrap(), None);
+}
+
+#[cfg(feature = "runtime-benchmarks")]
+#[test]
+fn native_security_cancel_planned_epoch_removes_pot_and_snapshot_with_snapshot_gap() {
+  use codec::Encode;
+  use pallet_staking::{
+    NativeSecurityEpochSnapshots, NativeSecurityModeProvider, NativeSecurityRewardPots,
+  };
+  use polkadot_sdk::{
+    sp_core::{Blake2Hasher, H256},
+    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
+  };
+  let mut ext = new_test_ext();
+  let old_pot = ext.execute_with(|| {
+    crate::configs::staking_config::RuntimeNativeSecurityModeProvider::benchmark_prepare_lp_backed_selection();
+    assert_ok!(Staking::open_native_security_epoch(0, &[]));
+    assert!(NativeSecurityEpochSnapshots::<crate::Runtime>::contains_key(0));
+    NativeSecurityRewardPots::<crate::Runtime>::get(0)
+      .expect("planned pot")
+      .encode()
+  });
+  ext.commit_all().unwrap();
+  let root: H256 = *ext.as_backend().root();
+  let pot_key = NativeSecurityRewardPots::<crate::Runtime>::hashed_key_for(0);
+  let snapshot_key = NativeSecurityEpochSnapshots::<crate::Runtime>::hashed_key_for(0);
+  let recorder = Recorder::<Blake2Hasher>::default();
+  ext.execute_with_recorder(recorder.clone(), || {
+    assert_ok!(Staking::cancel_native_security_epoch_plan(0));
+  });
+  ext.execute_with(|| {
+    assert!(!NativeSecurityRewardPots::<crate::Runtime>::contains_key(0));
+    assert!(!NativeSecurityEpochSnapshots::<crate::Runtime>::contains_key(0));
+  });
+  let proof = recorder.to_storage_proof();
+  let db = proof.to_memory_db::<Blake2Hasher>();
+  let read = |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None);
+  assert_eq!(read(&pot_key).unwrap(), Some(old_pot));
+  assert!(
+    read(&snapshot_key).is_err(),
+    "snapshot remove lacked prior-value proof coverage"
+  );
+}
+
+#[cfg(feature = "runtime-benchmarks")]
+#[test]
+fn native_security_trusted_contract_obligations_finalize_pot_and_recover_active_snapshot() {
+  use codec::Encode;
+  use pallet_staking::{
+    ActiveNativeSecurityEpochSnapshot, NativeSecurityModeProvider, NativeSecurityRewardPotStatus,
+    NativeSecurityRewardPots,
+  };
+  use polkadot_sdk::{
+    sp_core::{Blake2Hasher, H256},
+    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
+  };
+  let mut ext = new_test_ext();
+  let (old_pot, old_active) = ext.execute_with(|| {
+    crate::configs::staking_config::RuntimeNativeSecurityModeProvider::benchmark_prepare_lp_backed_selection();
+    assert_ok!(Staking::open_native_security_epoch(0, &[]));
+    assert_ok!(Staking::activate_native_security_epoch(0));
+    let active = ActiveNativeSecurityEpochSnapshot::<crate::Runtime>::get()
+      .expect("active snapshot");
+    polkadot_sdk::sp_io::storage::clear(
+      crate::configs::staking_config::BENCHMARK_NATIVE_SECURITY_MODE_KEY,
+    );
+    (
+      NativeSecurityRewardPots::<crate::Runtime>::get(0)
+        .expect("active pot")
+        .encode(),
+      active.encode(),
+    )
+  });
+  ext.commit_all().unwrap();
+  let root: H256 = *ext.as_backend().root();
+  let pot_key = NativeSecurityRewardPots::<crate::Runtime>::hashed_key_for(0);
+  let active_key = ActiveNativeSecurityEpochSnapshot::<crate::Runtime>::hashed_key();
+  let recorder = Recorder::<Blake2Hasher>::default();
+  ext.execute_with_recorder(recorder.clone(), || {
+    assert_ok!(Staking::contract_native_security_obligations_for_trusted_mode());
+  });
+  ext.execute_with(|| {
+    assert_eq!(
+      NativeSecurityRewardPots::<crate::Runtime>::get(0)
+        .expect("finalized pot")
+        .status,
+      NativeSecurityRewardPotStatus::Finalized
+    );
+    assert!(ActiveNativeSecurityEpochSnapshot::<crate::Runtime>::get().is_none());
+  });
+  let proof = recorder.to_storage_proof();
+  let db = proof.to_memory_db::<Blake2Hasher>();
+  let read = |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None);
+  assert_eq!(read(&pot_key).unwrap(), Some(old_pot));
+  assert_eq!(read(&active_key).unwrap(), Some(old_active));
+}
+
+#[cfg(feature = "runtime-benchmarks")]
+#[test]
+fn native_security_first_reward_funding_recovers_planned_pot_and_liability_absence() {
+  use codec::Encode;
+  use pallet_staking::{
+    NativeSecurityModeProvider, NativeSecurityRewardLiability, NativeSecurityRewardPots,
+  };
+  use polkadot_sdk::{
+    frame_support::traits::Currency,
+    pallet_collator_selection::CandidateInfo,
+    pallet_session::SessionManager,
+    sp_core::{Blake2Hasher, H256},
+    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
+  };
+  let mut ext = new_test_ext();
+  let (old_pot, old_source_account, old_reward_account, source, reward_account) =
+    ext.execute_with(|| {
+    assert_ok!(create_test_asset(0, &ALICE));
+    assert_ok!(Staking::register_staking_asset(RuntimeOrigin::root(), 0));
+    setup_native_staking_lp_nomination(BOB, ALICE, 20);
+    crate::configs::staking_config::RuntimeNativeSecurityModeProvider::benchmark_prepare_lp_backed_selection();
+    assert_ok!(Governance::record_winning_vote(
+      RuntimeOrigin::root(),
+      0,
+      900,
+      BOB,
+    ));
+    polkadot_sdk::pallet_collator_selection::CandidateList::<crate::Runtime>::put(
+      polkadot_sdk::frame_support::BoundedVec::try_from(alloc::vec![CandidateInfo {
+        who: ALICE,
+        deposit: 1,
+      }])
+      .expect("candidate fits"),
+    );
+    polkadot_sdk::pallet_collator_selection::DesiredCandidates::<crate::Runtime>::put(1);
+    assert!(<crate::configs::DelegationWeightedCollatorSessionManager as SessionManager<
+      crate::AccountId,
+    >>::new_session(0)
+    .is_some());
+    <crate::configs::DelegationWeightedCollatorSessionManager as SessionManager<
+      crate::AccountId,
+    >>::start_session(0);
+    let source = crate::configs::staking_config::SecurityRewardFundingSource::get();
+    let _ = crate::Balances::deposit_creating(&source, 2_000);
+    let reward_account = Staking::native_security_reward_account();
+    let old_reward_account = if crate::System::account_exists(&reward_account) {
+      Some(crate::System::account(&reward_account).encode())
+    } else {
+      None
+    };
+    assert!(NativeSecurityRewardPots::<crate::Runtime>::contains_key(0));
+    assert!(!NativeSecurityRewardLiability::<crate::Runtime>::exists());
+    (
+      NativeSecurityRewardPots::<crate::Runtime>::get(0)
+        .expect("planned pot exists")
+        .encode(),
+      crate::System::account(&source).encode(),
+      old_reward_account,
+      source,
+      reward_account,
+    )
+  });
+  ext.commit_all().unwrap();
+  let root: H256 = *ext.as_backend().root();
+  let pot_key = NativeSecurityRewardPots::<crate::Runtime>::hashed_key_for(0);
+  let liability_key = NativeSecurityRewardLiability::<crate::Runtime>::hashed_key();
+  let source_key = polkadot_sdk::frame_system::Account::<crate::Runtime>::hashed_key_for(&source);
+  let reward_account_key =
+    polkadot_sdk::frame_system::Account::<crate::Runtime>::hashed_key_for(&reward_account);
+  let recorder = Recorder::<Blake2Hasher>::default();
+  ext.execute_with_recorder(recorder.clone(), || {
+    assert_ok!(Staking::fund_native_security_reward(
+      RuntimeOrigin::root(),
+      1_000,
+    ));
+  });
+  ext.execute_with(|| {
+    assert_eq!(
+      NativeSecurityRewardPots::<crate::Runtime>::get(0)
+        .expect("funded pot")
+        .credited,
+      1_000
+    );
+    assert_eq!(
+      NativeSecurityRewardLiability::<crate::Runtime>::get(),
+      1_000
+    );
+  });
+  let proof = recorder.to_storage_proof();
+  let db = proof.to_memory_db::<Blake2Hasher>();
+  let read = |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None);
+  assert_eq!(read(&pot_key).unwrap(), Some(old_pot));
+  assert_eq!(read(&liability_key).unwrap(), None);
+  assert_eq!(read(&source_key).unwrap(), Some(old_source_account));
+  assert_eq!(read(&reward_account_key).unwrap(), old_reward_account);
+}
+
+#[cfg(feature = "runtime-benchmarks")]
+#[test]
+fn native_security_reward_funding_proves_original_pot_and_liability_domains() {
+  use codec::Encode;
+  use pallet_staking::{
+    NativeSecurityModeProvider, NativeSecurityRewardLiability, NativeSecurityRewardPots,
+  };
+  use polkadot_sdk::{
+    frame_support::traits::{Currency, StorageInfoTrait},
+    pallet_collator_selection::CandidateInfo,
+    pallet_session::SessionManager,
+    sp_core::{Blake2Hasher, H256},
+    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
+  };
+  let mut ext = new_test_ext();
+  let (key_pot, old_pot, key_liability, old_liability, old_source_account, old_reward_account) =
+    ext.execute_with(|| {
+    assert_ok!(create_test_asset(0, &ALICE));
+    assert_ok!(Staking::register_staking_asset(RuntimeOrigin::root(), 0));
+    setup_native_staking_lp_nomination(BOB, ALICE, 20);
+    crate::configs::staking_config::RuntimeNativeSecurityModeProvider::benchmark_prepare_lp_backed_selection();
+    assert_ok!(Governance::record_winning_vote(
+      RuntimeOrigin::root(),
+      0,
+      900,
+      BOB,
+    ));
+    polkadot_sdk::pallet_collator_selection::CandidateList::<crate::Runtime>::put(
+      polkadot_sdk::frame_support::BoundedVec::try_from(alloc::vec![CandidateInfo {
+        who: ALICE,
+        deposit: 1,
+      }])
+      .expect("candidate fits"),
+    );
+    polkadot_sdk::pallet_collator_selection::DesiredCandidates::<crate::Runtime>::put(1);
+    assert!(<crate::configs::DelegationWeightedCollatorSessionManager as SessionManager<
+      crate::AccountId,
+    >>::new_session(0)
+    .is_some());
+    <crate::configs::DelegationWeightedCollatorSessionManager as SessionManager<
+      crate::AccountId,
+    >>::start_session(0);
+    let source = crate::configs::staking_config::SecurityRewardFundingSource::get();
+    let _ = crate::Balances::deposit_creating(&source, 2_000);
+    assert_ok!(Staking::fund_native_security_reward(
+      RuntimeOrigin::root(),
+      1_000,
+    ));
+    let pot = NativeSecurityRewardPots::<crate::Runtime>::get(0)
+      .expect("open pot")
+      .encode();
+    let liability = NativeSecurityRewardLiability::<crate::Runtime>::get().encode();
+    let reward_account = Staking::native_security_reward_account();
+    (
+      NativeSecurityRewardPots::<crate::Runtime>::hashed_key_for(0),
+      pot,
+      NativeSecurityRewardLiability::<crate::Runtime>::hashed_key(),
+      liability,
+      crate::System::account(&source).encode(),
+      crate::System::account(&reward_account).encode(),
+    )
+  });
+  ext.commit_all().unwrap();
+  let root: H256 = *ext.as_backend().root();
+  assert_eq!((key_pot.len(), key_liability.len()), (52, 32));
+  let info = <crate::AllPalletsWithSystem as StorageInfoTrait>::storage_info();
+  let max_size = |name: &[u8]| {
+    info
+      .iter()
+      .find(|info| info.pallet_name == b"Staking" && info.storage_name == name)
+      .and_then(|info| info.max_size)
+  };
+  assert_eq!(max_size(b"NativeSecurityRewardPots"), Some(69));
+  assert_eq!(max_size(b"NativeSecurityRewardLiability"), Some(16));
+  let source_key = polkadot_sdk::frame_system::Account::<crate::Runtime>::hashed_key_for(
+    &crate::configs::staking_config::SecurityRewardFundingSource::get(),
+  );
+  let reward_account = Staking::native_security_reward_account();
+  let reward_account_key =
+    polkadot_sdk::frame_system::Account::<crate::Runtime>::hashed_key_for(&reward_account);
+  let recorder = Recorder::<Blake2Hasher>::default();
+  ext.execute_with_recorder(recorder.clone(), || {
+    assert_ok!(Staking::fund_native_security_reward(
+      RuntimeOrigin::root(),
+      500,
+    ));
+  });
+  ext.execute_with(|| {
+    assert_eq!(
+      NativeSecurityRewardPots::<crate::Runtime>::get(0)
+        .expect("open pot")
+        .credited,
+      1_500
+    );
+    assert_eq!(
+      NativeSecurityRewardLiability::<crate::Runtime>::get(),
+      1_500
+    );
+    assert_ne!(
+      crate::System::account(&crate::configs::staking_config::SecurityRewardFundingSource::get())
+        .encode(),
+      old_source_account
+    );
+    assert_ne!(
+      crate::System::account(&reward_account).encode(),
+      old_reward_account
+    );
+  });
+  let proof = recorder.to_storage_proof();
+  let db = proof.to_memory_db::<Blake2Hasher>();
+  let read =
+    |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None).unwrap();
+  assert_eq!(read(&key_pot), Some(old_pot));
+  assert_eq!(read(&key_liability), Some(old_liability));
+  assert_eq!(read(&source_key), Some(old_source_account));
+  assert_eq!(read(&reward_account_key), Some(old_reward_account));
+}
+
+#[test]
 fn native_staking_custody_accounts_preserve_tagged_hash_identities() {
   let pallet_id = PalletId(*primitives::ecosystem::pallet_ids::STAKING_PALLET_ID);
   let lock_account = crate::AccountId::new(polkadot_sdk::sp_io::hashing::blake2_256(
@@ -196,6 +2515,111 @@ fn lp_backed_security_path_composes_sessions_funding_claim_and_atomic_expiry() {
     assert!(Staking::native_security_epoch_snapshot(1).is_none());
     assert!(Staking::native_security_reward_pot(1).is_none());
   });
+}
+
+#[cfg(feature = "runtime-benchmarks")]
+#[test]
+fn native_security_compound_proves_original_pot_liability_and_claim_absence() {
+  use crate::configs::staking_config::RuntimeNativeSecurityModeProvider;
+  use crate::pallet_assets::Asset;
+  use codec::Encode;
+  use pallet_staking::{
+    NativeSecurityAccountSnapshot, NativeSecurityEpochSnapshot, NativeSecurityEpochSnapshots,
+    NativeSecurityModeProvider, NativeSecurityRewardClaims, NativeSecurityRewardLiability,
+    NativeSecurityRewardPot, NativeSecurityRewardPotStatus, NativeSecurityRewardPots,
+  };
+  use polkadot_sdk::{
+    frame_support::{BoundedVec, traits::Currency},
+    sp_core::{Blake2Hasher, H256},
+    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
+  };
+  let epoch = 0u32;
+  let reward = 1_000u128;
+  let mut ext = new_test_ext();
+  let (old_pot, old_liability, old_reward_account) = ext.execute_with(|| {
+    assert_ok!(create_test_asset(0, &ALICE));
+    assert_ok!(Staking::register_staking_asset(RuntimeOrigin::root(), 0));
+    setup_native_staking_lp_nomination(BOB, ALICE, 10);
+    polkadot_sdk::pallet_collator_selection::Invulnerables::<crate::Runtime>::put(
+      BoundedVec::try_from(alloc::vec![ALICE]).expect("single invulnerable fits"),
+    );
+    polkadot_sdk::pallet_session::CurrentIndex::<crate::Runtime>::put(1);
+    let participant = NativeSecurityAccountSnapshot {
+      account: BOB,
+      conservative_native_value: 1,
+      governance_coefficient: FixedU128::from_u32(1),
+      reward_weight: 1,
+    };
+    let snapshot = NativeSecurityEpochSnapshot {
+      epoch,
+      participants: BoundedVec::try_from(alloc::vec![participant])
+        .expect("single participant fits"),
+      eligible_operators: Default::default(),
+      total_reward_weight: 1,
+    };
+    NativeSecurityEpochSnapshots::<crate::Runtime>::insert(epoch, snapshot);
+    NativeSecurityRewardPots::<crate::Runtime>::insert(
+      epoch,
+      NativeSecurityRewardPot {
+        total_reward_weight: 1,
+        credited: reward,
+        claimed: 0,
+        status: NativeSecurityRewardPotStatus::Finalized,
+      },
+    );
+    NativeSecurityRewardLiability::<crate::Runtime>::put(reward);
+    let reward_account = Staking::native_security_reward_account();
+    let _ = crate::Balances::deposit_creating(&reward_account, reward + crate::EXISTENTIAL_DEPOSIT);
+    RuntimeNativeSecurityModeProvider::benchmark_prepare_lp_backed_selection();
+    (
+      NativeSecurityRewardPots::<crate::Runtime>::get(epoch)
+        .expect("pot exists")
+        .encode(),
+      NativeSecurityRewardLiability::<crate::Runtime>::get().encode(),
+      crate::System::account(&reward_account).encode(),
+    )
+  });
+  ext.commit_all().unwrap();
+  let root: H256 = *ext.as_backend().root();
+  let pot_key = NativeSecurityRewardPots::<crate::Runtime>::hashed_key_for(epoch);
+  let liability_key = NativeSecurityRewardLiability::<crate::Runtime>::hashed_key();
+  let claim_key = NativeSecurityRewardClaims::<crate::Runtime>::hashed_key_for(epoch, &BOB);
+  let reward_account = Staking::native_security_reward_account();
+  let reward_account_key =
+    polkadot_sdk::frame_system::Account::<crate::Runtime>::hashed_key_for(&reward_account);
+  let recorder = Recorder::<Blake2Hasher>::default();
+  ext.execute_with_recorder(recorder.clone(), || {
+    assert_ok!(Staking::claim_and_compound_native_security_reward(
+      RuntimeOrigin::signed(BOB),
+      epoch,
+      ALICE,
+      1
+    ));
+  });
+  ext.execute_with(|| {
+    assert_eq!(
+      NativeSecurityRewardPots::<crate::Runtime>::get(epoch)
+        .expect("finalized pot remains retained")
+        .claimed,
+      reward
+    );
+    assert_eq!(NativeSecurityRewardLiability::<crate::Runtime>::get(), 0);
+    assert!(NativeSecurityRewardClaims::<crate::Runtime>::contains_key(
+      epoch, &BOB
+    ));
+    assert!(Asset::<crate::Runtime>::get(0).is_some());
+    assert_ne!(
+      crate::System::account(&reward_account).encode(),
+      old_reward_account
+    );
+  });
+  let proof = recorder.to_storage_proof();
+  let db = proof.to_memory_db::<Blake2Hasher>();
+  let read = |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None);
+  assert_eq!(read(&pot_key).unwrap(), Some(old_pot));
+  assert_eq!(read(&liability_key).unwrap(), Some(old_liability));
+  assert_eq!(read(&claim_key).unwrap(), None);
+  assert_eq!(read(&reward_account_key).unwrap(), Some(old_reward_account));
 }
 
 #[cfg(feature = "runtime-benchmarks")]
@@ -2087,6 +4511,128 @@ fn external_inflow_sync_preserves_share_vault_yield_without_claim_state() {
       1_000
     );
   });
+}
+
+#[test]
+#[cfg(not(feature = "runtime-benchmarks"))]
+fn register_staking_asset_authenticates_prior_absence_of_pool_record() {
+  use crate::pallet_assets::{Asset as AssetClass, Metadata};
+  use pallet_staking::{LiveStakedAssetBaseAssets, Pools};
+  use polkadot_sdk::{
+    sp_core::{Blake2Hasher, H256},
+    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
+  };
+  let mut ext = seeded_test_ext();
+  ext.commit_all().unwrap();
+  let root: H256 = *ext.as_backend().root();
+  let key = Pools::<crate::Runtime>::hashed_key_for(ASSET_A);
+  let staked_id = Staking::staked_asset_id(ASSET_A).expect("staked asset id");
+  let live_key = LiveStakedAssetBaseAssets::<crate::Runtime>::hashed_key_for(staked_id);
+  let class_key = AssetClass::<crate::Runtime>::hashed_key_for(staked_id);
+  let metadata_key = Metadata::<crate::Runtime>::hashed_key_for(staked_id);
+  let recorder = Recorder::<Blake2Hasher>::default();
+  ext.execute_with_recorder(recorder.clone(), || {
+    assert_ok!(Staking::register_staking_asset(
+      RuntimeOrigin::root(),
+      ASSET_A
+    ));
+  });
+  ext.execute_with(|| {
+    assert!(Pools::<crate::Runtime>::contains_key(ASSET_A));
+    assert_eq!(Staking::pool(ASSET_A).unwrap().accounted_balance, 0);
+    assert_eq!(
+      LiveStakedAssetBaseAssets::<crate::Runtime>::get(staked_id),
+      Some(ASSET_A)
+    );
+    assert!(AssetClass::<crate::Runtime>::contains_key(staked_id));
+    assert!(Metadata::<crate::Runtime>::contains_key(staked_id));
+  });
+  let proof = recorder.to_storage_proof();
+  let db = proof.to_memory_db::<Blake2Hasher>();
+  let read = |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None);
+  assert_eq!(read(&key).unwrap(), None);
+  assert_eq!(read(&live_key).unwrap(), None);
+  assert_eq!(read(&class_key).unwrap(), None);
+  assert_eq!(read(&metadata_key).unwrap(), None);
+}
+
+#[test]
+fn recover_unowned_pool_proves_original_pool_and_destination_asset_accounts() {
+  use crate::pallet_assets::Account as AssetAccount;
+  use codec::Encode;
+  use pallet_staking::Pools;
+  use polkadot_sdk::{
+    sp_core::{Blake2Hasher, H256},
+    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
+  };
+  let mut ext = seeded_test_ext();
+  let (pool_account, old_pool, old_pool_account, old_dest_account, dest_before) =
+    ext.execute_with(|| {
+      assert_ok!(mint_tokens(ASSET_A, &ALICE, &CHARLIE, 1_000));
+      let pool_account = Staking::pool_account_for(ASSET_A);
+      assert_ok!(Assets::transfer(
+        RuntimeOrigin::signed(CHARLIE),
+        ASSET_A,
+        pool_account.clone().into(),
+        500,
+      ));
+      assert_ok!(Staking::register_staking_asset(
+        RuntimeOrigin::root(),
+        ASSET_A
+      ));
+      assert_eq!(
+        Pools::<crate::Runtime>::get(ASSET_A)
+          .expect("registered pool")
+          .accounted_balance,
+        500
+      );
+      let old_pool = Pools::<crate::Runtime>::get(ASSET_A)
+        .expect("registered pool")
+        .encode();
+      let old_pool_account = AssetAccount::<crate::Runtime>::get(ASSET_A, &pool_account)
+        .expect("pool asset account")
+        .encode();
+      let old_dest_account = AssetAccount::<crate::Runtime>::get(ASSET_A, &DAVE)
+        .expect("destination asset account")
+        .encode();
+      let dest_before = <Assets as Inspect<_>>::balance(ASSET_A, &DAVE);
+      (
+        pool_account,
+        old_pool,
+        old_pool_account,
+        old_dest_account,
+        dest_before,
+      )
+    });
+  ext.commit_all().unwrap();
+  let root: H256 = *ext.as_backend().root();
+  let pool_key = Pools::<crate::Runtime>::hashed_key_for(ASSET_A);
+  let pool_account_key = AssetAccount::<crate::Runtime>::hashed_key_for(ASSET_A, &pool_account);
+  let dest_key = AssetAccount::<crate::Runtime>::hashed_key_for(ASSET_A, &DAVE);
+  let recorder = Recorder::<Blake2Hasher>::default();
+  ext.execute_with_recorder(recorder.clone(), || {
+    assert_ok!(Staking::recover_unowned_pool(
+      RuntimeOrigin::root(),
+      ASSET_A,
+      DAVE
+    ));
+  });
+  ext.execute_with(|| {
+    assert_eq!(Assets::balance(ASSET_A, &pool_account), 0);
+    assert_eq!(Assets::balance(ASSET_A, &DAVE), dest_before + 500);
+    assert_eq!(
+      Pools::<crate::Runtime>::get(ASSET_A)
+        .expect("pool remains")
+        .accounted_balance,
+      0
+    );
+  });
+  let proof = recorder.to_storage_proof();
+  let db = proof.to_memory_db::<Blake2Hasher>();
+  let read = |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None);
+  assert_eq!(read(&pool_key).unwrap(), Some(old_pool));
+  assert_eq!(read(&pool_account_key).unwrap(), Some(old_pool_account));
+  assert_eq!(read(&dest_key).unwrap(), Some(old_dest_account));
 }
 
 #[test]

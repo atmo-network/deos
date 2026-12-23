@@ -409,17 +409,73 @@ struct StepPosition {
   completes_cycle: bool,
 }
 
+// A finite Manual wave advances from authored length and prior matched successes only.
+// A completed member keeps the end cursor so an extra action cannot restart its cycle.
+struct ManualWave {
+  workload: Workload,
+  length: u32,
+  cursors: BTreeMap<ActorId, u32>,
+}
+
+impl ManualWave {
+  fn new(workload: Workload, length: u32, ids: &[ActorId]) -> Self {
+    assert!(length > 0);
+    let cursors = ids.iter().map(|id| (*id, 0)).collect::<BTreeMap<_, _>>();
+    assert_eq!(cursors.len(), ids.len());
+    Self {
+      workload,
+      length,
+      cursors,
+    }
+  }
+}
+
+enum ExpectedSteps<'a> {
+  Uniform(StepPosition),
+  Manual(&'a mut ManualWave),
+}
+
+impl From<StepPosition> for ExpectedSteps<'_> {
+  fn from(step: StepPosition) -> Self {
+    Self::Uniform(step)
+  }
+}
+
+impl ExpectedSteps<'_> {
+  fn position(&self, id: &ActorId) -> StepPosition {
+    match self {
+      Self::Uniform(step) => *step,
+      Self::Manual(wave) => {
+        let index = wave.cursors[id];
+        assert!(
+          index < wave.length,
+          "completed Manual Actor cannot act again"
+        );
+        StepPosition {
+          workload: wave.workload,
+          index,
+          completes_cycle: index + 1 == wave.length,
+        }
+      }
+    }
+  }
+}
+
 /// Exact per-block money and relative FIFO oracle; all reads are outside execution/proof recording.
-fn inspect_block(
+fn inspect_block<'a>(
   wasm: &[u8],
   authored: &AuthoredBlock,
   members: &BTreeMap<ActorId, Member>,
   fifo: &mut VecDeque<ActorId>,
   next: (Weight, Weight),
   terminal: bool,
-  step: StepPosition,
+  steps: impl Into<ExpectedSteps<'a>>,
 ) -> serde_json::Value {
-  let workload = step.workload;
+  let mut steps = steps.into();
+  let workload = match &steps {
+    ExpectedSteps::Uniform(step) => step.workload,
+    ExpectedSteps::Manual(wave) => wave.workload,
+  };
   let (foreign_before, fee_quotes) = TestExternalities::new_with_code_and_state(
     wasm,
     authored.pre_state.clone(),
@@ -509,6 +565,8 @@ fn inspect_block(
         Event::TransferExecuted { actor_id, amount, asset, to, step_index, .. } => {
           runtime_steps += 1;
           if members.contains_key(actor_id) {
+            let step = steps.position(actor_id);
+            assert_eq!(step.workload, Workload::Transfer);
             assert_eq!(fifo.pop_front(), Some(*actor_id), "relative FIFO, including partial rounds");
             assert_eq!((*asset, *amount, to, *step_index), (primitives::AssetKind::Native, crate::EXISTENTIAL_DEPOSIT, &super::super::common::BOB, step.index));
             assert!(transfers.insert(*actor_id, *amount).is_none(), "Q1");
@@ -518,7 +576,8 @@ fn inspect_block(
         Event::SwapExecuted { actor_id, asset_in, asset_out, amount_in, amount_out, step_index, .. } => {
           runtime_steps += 1;
           if members.contains_key(actor_id) {
-            assert_eq!(workload, Workload::RouterFourPredicates);
+            let step = steps.position(actor_id);
+            assert_eq!(step.workload, Workload::RouterFourPredicates);
             assert_eq!(fifo.pop_front(), Some(*actor_id));
             assert_eq!((*asset_in, *asset_out, *amount_out, *step_index),
               (primitives::AssetKind::Foreign(FOREIGN), primitives::AssetKind::Native, crate::EXISTENTIAL_DEPOSIT, step.index));
@@ -529,7 +588,10 @@ fn inspect_block(
         }
         Event::StepSkipped { actor_id, .. } | Event::StepFailed { actor_id, .. } => {
           runtime_steps += 1;
-          if members.contains_key(actor_id) { assert_eq!(fifo.pop_front(), Some(*actor_id)); }
+          if members.contains_key(actor_id) {
+            assert!(matches!(steps, ExpectedSteps::Uniform(_)), "Manual wave requires successful Steps");
+            assert_eq!(fifo.pop_front(), Some(*actor_id));
+          }
         }
         Event::CycleStopped { .. } => runtime_steps += 1,
         _ => {}
@@ -573,8 +635,19 @@ fn inspect_block(
         assert_eq!(amount, quote.actor_state_hold.total);
         let sum = owner_holds.entry(member.owner.clone()).or_default();
         *sum = sum.checked_add(amount).unwrap();
-        if transfers.contains_key(id) || swaps.contains_key(id) { assert_eq!(counts[id][1..], [u32::from(step.index == 0), 1]); }
+        if transfers.contains_key(id) || swaps.contains_key(id) { assert_eq!(counts[id][1..], [u32::from(steps.position(id).index == 0), 1]); }
       } else { assert_eq!(Actors::actor_state_hold(*id), None); }
+      if let ExpectedSteps::Manual(wave) = &mut steps {
+        let cursor = wave.cursors.get_mut(id).unwrap();
+        let acted = transfers.contains_key(id) || swaps.contains_key(id);
+        let opening = acted && *cursor == 0 && identity.actor_class.actor_type() == ActorType::User;
+        assert_eq!(counts.get(id).copied().unwrap_or_default(), [0, u32::from(opening), u32::from(acted)]);
+        *cursor += u32::from(acted);
+        let run = Actors::actor_run_state(*id);
+        let running = *cursor > 0 && *cursor < wave.length;
+        assert_eq!(run.map(|r| r.cursor), running.then_some(*cursor));
+        assert_eq!(identity.cycle_nonce, u64::from(*cursor == wave.length));
+      }
       for i in 0..3 { total_fees[i] = total_fees[i].checked_add(charged[i]).unwrap(); }
       let process = Actors::actor_processes(*id).expect("persistent process");
       assert_eq!(process.generation, member.generation);

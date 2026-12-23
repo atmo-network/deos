@@ -11,6 +11,35 @@ This directory owns the pinned Builder19 producer inputs and its fail-closed acc
 
 The archived `accepted.json` remains bound to the previous caller. Moving the Node pin out of the browser workspace and updating its value changed the checked caller closure and required verifier runtime; an independently reviewed construction basis, producer receipt and artifact decision for the new closure are needed before Script 04 can execute it. The old receipt must refuse; neither its version nor identical ELF bytes supply the missing caller approval.
 
+## Builder23 candidate caller boundary
+
+Keep exact vendor and tool paths for the first independent review. Moving a stage requires a fresh basis: equal normalized Cargo metadata does not establish identical provider bytes, tool inputs or build behavior. Reconsider portability only when a second deployment root is required and relocation tests preserve rejection of changed provider files, tool paths and caller inputs. This decision does not change the installed Builder19 verifier or authorize a build.
+
+For the [source-only candidate](../builder23-candidate.mjs), Script 04's `create` arguments match the published 23.0.0 `src/lib.rs` declarations (`ChainSpecBuilder`, `CreateCmd` and `NamedPresetCmd`): Script 04 pairs `-t development` with `named-preset development` and `-t local` with `named-preset local_testnet`, and `-p 2000` is paired with `-c`. The default output is `./chain_spec.json`. With `--raw-storage`, the `(_, true)` arm calls `as_json(true)` regardless of `--verify`; this is one raw materialization, not a second independent genesis check. This comparison is static, not evidence that the CLI has run.
+
+The current caller snapshot is `b012168bd941376b05d4f8dd60692bb4066b110b3cbc58445608ed3f01117345` using the following ordered GNU checksum stream from the project root. This is a review locator, not the verifier's `callerClosure` map or a construction digest. Recompute the map and bind the actual final inputs after any candidate pin or caller change.
+
+```bash
+sha256sum scripts/02-install-tools.sh scripts/04-generate-chain-spec.sh scripts/_common.sh \
+  scripts/inputs/chain-spec-builder/provenance.mjs scripts/inputs/chain-spec-builder/source.json .node-version | sha256sum
+```
+
+## Builder23 source comparison
+
+The materialized candidate (manifest SHA-256 `aff24707f406e1cc78b9aaf98bdbc11878e8a76d246a1835aba8916fcb2cf8c9`, lock `ce966ed3a894681bf152e90dcc2294b03d35ebbb910fe2f94c125780a5ef73db`) and SDK commit `ab6dc25243abd566abec27f3024e80b104759edc` match byte-for-byte in Builder `src/`, `bin/`, `tests/` and `build.rs`. The cached registry `sc-chain-spec 55.0.0` matches the tag in `src/` and `res/`. This is not manifest or graph equality.
+
+At each root use Rust 1.94.1 and `cargo tree --locked --offline -p staging-chain-spec-builder -e normal,build --target x86_64-unknown-linux-gnu --prefix none --format '{p}|{f}'`. Compare distinct name/version pairs separately from feature rows; omit source paths and duplicate markers only for this comparison. Both select Builder 23.0.0 without optional root features, `sc-chain-spec 55.0.0` with `clap`, and `sc-executor 0.52.0` with `default,std`.
+
+| Default CLI graph | Candidate | SDK tag |
+| --- | --- | --- |
+| Distinct name/version pairs | 621 | 620 |
+| Wasmtime / Cranelift codegen | 36.0.24 / 0.123.24 | 36.0.19 / 0.123.19 |
+| Hickory resolver | 0.26.4 | 0.26.3 |
+| sp-tracing | 19.0.0 | 16.0.0 |
+| hyper-util 0.1.17 server-graceful | Off | On |
+
+The table highlights differences for independent review, not a complete dependency inventory. Review the actual path providers, source identities and feature edges rather than transferring a tag verdict. These checks do not compile or invoke Builder.
+
 ## Source-only acquisition
 
 From any working directory, invoke the repository's `scripts/02-install-tools.sh --only chain-spec-builder --builder-source-only` with loader-injection variables unset. This downloads the checksum-pinned original archive, verifies its full extraction, retains `original-Cargo.toml` and `original-Cargo.lock`, then applies only the declared manifest path bindings and separate maintenance lock.

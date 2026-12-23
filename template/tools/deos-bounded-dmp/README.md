@@ -79,6 +79,15 @@ Run the script from this directory with Rust 1.94.1 and a separate populated off
 
 The stage uses [`wasm-producer-2611.toml`](wasm-producer-2611.toml) for the unpublished root package `deos-relay-wasm-producer`, with default-feature `rococo-runtime = "=41.0.0"` and the patched parachains path dependency. It derives the producer lock with `cargo +1.94.1 update --offline --workspace`, runs full locked offline metadata (selecting `rococo-runtime/runtime-benchmarks` only in the benchmark variant), and rechecks the producer lock SHA-256 `1bffbf350ab791974bc9a23aaeb2620ada6f22bb471d67200729570ee9ad6709`. The native fixture lock is not interchangeable. Metadata success means Cargo resolved that feature-selected graph offline against the verified lock; it is not an independent byte audit of the manifest or every cached dependency. The explicit archive, patch and staged-file checks cover their named inputs. Neither variant compiles or tests anything, needs a Wasm target, or verifies a guest artifact.
 
+For a separate native type check after staging, run from the repository root with the isolated offline Cargo home, Rust 1.94.1, `CARGO_NET_OFFLINE=true`, `RUST_MIN_STACK=16777216`, and an external target directory. Set `ORDINARY` and `HRMP` to the respective absolute stage directories.
+
+```bash
+SKIP_WASM_BUILD=1 ./scripts/ci-local.sh --only check --package rococo-runtime --manifest-path "$ORDINARY/Cargo.toml" --default-features
+SKIP_WASM_BUILD=1 ./scripts/ci-local.sh --only check --package deos-relay-wasm-producer --manifest-path "$HRMP/Cargo.toml" --features rococo-runtime/runtime-benchmarks
+```
+
+Both checks passed with the same producer lock. Cargo fingerprints for the staged Rococo source included `runtime-benchmarks` only in the HRMP variant. Neither check builds or requalifies the guest binaries described below.
+
 ### Diagnostic ordinary 2611 Wasm build
 
 These earlier scratch builds ran separately from staging, with the formation-only overlay and the same producer lock. The scratch manifest matches the checked-in producer manifest (SHA-256 `ab78392e285b6047976481be62879aeec2b57900f2557f7e6ccb61a08968aec6`).

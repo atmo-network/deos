@@ -47,8 +47,8 @@ use xcm_executor::{
 };
 
 parameter_types! {
-  // FixedWeightBounds cannot price DepositAsset by the number of held assets. Keep the holding
-  // register single-asset until an instruction-specific weigher replaces this launch contract.
+  // The executor permits twice this count on checked ingress. FixedWeightBounds uses
+  // a one-asset deposit weight, not a per-asset charge within DepositAsset.
   pub const MaxAssetsIntoHolding: u32 = 1;
   pub const MaxInstructions: u32 = 100;
   pub const NativeLocation: Location = Location::here();
@@ -668,39 +668,688 @@ mod tests {
 
   #[cfg(not(feature = "runtime-benchmarks"))]
   #[test]
+  fn xcm_authorized_alias_insertion_is_refused_by_disabled_consideration() {
+    use crate::tests::common::{ALICE, seeded_test_ext};
+    let mut ext = seeded_test_ext();
+    ext.execute_with(|| {
+      let aliaser = Box::new(xcm::VersionedLocation::V5(xcm::v5::Location::new(
+        1,
+        [xcm::v5::Junction::Parachain(1000)],
+      )));
+      assert_noop!(
+        PolkadotXcm::add_authorized_alias(RuntimeOrigin::signed(ALICE), aliaser, Some(100)),
+        DispatchError::Other("Disabled")
+      );
+    });
+  }
+
+  #[cfg(not(feature = "runtime-benchmarks"))]
+  #[test]
+  fn xcm_asset_locker_unit_refuses_lock_preparation_before_storage_writes() {
+    use polkadot_sdk::staging_xcm_executor::traits::{AssetLock, LockError};
+    let asset = Asset {
+      id: AssetId(Location::parent()),
+      fun: Fungible(1),
+    };
+    let result =
+      <<super::XcmConfig as xcm_executor::Config>::AssetLocker as AssetLock>::prepare_lock(
+        Location::parent(),
+        asset,
+        Location::here(),
+      );
+    assert!(matches!(result, Err(LockError::NotApplicable)));
+  }
+
+  #[cfg(not(feature = "runtime-benchmarks"))]
+  #[test]
+  fn polkadot_xcm_first_safe_version_and_suspension_authenticate_prior_absence() {
+    use crate::tests::common::seeded_test_ext;
+    use polkadot_sdk::{
+      frame_support::{assert_ok, storage::storage_prefix},
+      sp_core::{Blake2Hasher, H256},
+      sp_io::storage,
+      sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
+    };
+    let mut ext = seeded_test_ext();
+    let safe_key = storage_prefix(b"PolkadotXcm", b"SafeXcmVersion");
+    let suspension_key = storage_prefix(b"PolkadotXcm", b"XcmExecutionSuspended");
+    ext.execute_with(|| {
+      assert_eq!(storage::get(&safe_key), None);
+      assert_eq!(storage::get(&suspension_key), None);
+    });
+    ext.commit_all().unwrap();
+    let root: H256 = *ext.as_backend().root();
+    let recorder = Recorder::<Blake2Hasher>::default();
+    ext.execute_with_recorder(recorder.clone(), || {
+      assert_ok!(PolkadotXcm::force_default_xcm_version(
+        RuntimeOrigin::root(),
+        Some(4)
+      ));
+      assert_ok!(PolkadotXcm::force_suspension(RuntimeOrigin::root(), true));
+    });
+    ext.execute_with(|| {
+      assert!(storage::get(&safe_key).is_some());
+      assert_eq!(
+        storage::get(&suspension_key).map(|b| b.to_vec()),
+        Some(vec![1u8])
+      );
+    });
+    let proof = recorder.to_storage_proof();
+    let db = proof.to_memory_db::<Blake2Hasher>();
+    let read =
+      |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None);
+    assert_eq!(read(&safe_key).unwrap(), None);
+    assert_eq!(read(&suspension_key).unwrap(), None);
+  }
+
+  #[cfg(not(feature = "runtime-benchmarks"))]
+  #[test]
+  fn force_subscribe_version_notify_proves_original_absence_of_notifier_query_and_counter_domains()
+  {
+    use cumulus_test_relay_sproof_builder::RelayStateSproofBuilder;
+    use polkadot_sdk::{
+      cumulus_pallet_parachain_system::HostConfiguration,
+      frame_support::assert_ok,
+      sp_core::{Blake2Hasher, H256},
+      sp_io::hashing::{blake2_128, twox_64, twox_128},
+      sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
+    };
+    let mut ext = crate::tests::common::seeded_test_ext();
+    ext.execute_with(|| {
+      HostConfiguration::<Runtime>::put(RelayStateSproofBuilder::default().host_config);
+      assert_ok!(PolkadotXcm::force_xcm_version(
+        RuntimeOrigin::root(),
+        Box::new(Location::parent()),
+        4,
+      ));
+    });
+    ext.commit_all().unwrap();
+    let root: H256 = *ext.as_backend().root();
+    let prefix = |storage: &[u8]| {
+      let mut key = twox_128(b"PolkadotXcm").to_vec();
+      key.extend_from_slice(&twox_128(storage));
+      key
+    };
+    let version = 5u32.encode();
+    let versioned_dest = xcm::VersionedLocation::V5(xcm::v5::Location::parent());
+    let encoded_dest = versioned_dest.encode();
+    let mut notifier_key = prefix(b"VersionNotifiers");
+    notifier_key.extend_from_slice(&twox_64(&version));
+    notifier_key.extend_from_slice(&version);
+    notifier_key.extend_from_slice(&blake2_128(&encoded_dest));
+    notifier_key.extend_from_slice(&encoded_dest);
+    let query_id = 0u64;
+    let encoded_id = query_id.encode();
+    let mut query_key = prefix(b"Queries");
+    query_key.extend_from_slice(&blake2_128(&encoded_id));
+    query_key.extend_from_slice(&encoded_id);
+    let counter_key = prefix(b"QueryCounter");
+    let recorder = Recorder::<Blake2Hasher>::default();
+    ext.execute_with_recorder(recorder.clone(), || {
+      assert_ok!(PolkadotXcm::force_subscribe_version_notify(
+        RuntimeOrigin::root(),
+        Box::new(versioned_dest.clone()),
+      ));
+    });
+    ext.execute_with(|| {
+      assert_eq!(
+        polkadot_sdk::cumulus_pallet_parachain_system::PendingUpwardMessages::<Runtime>::get()
+          .len(),
+        1
+      );
+      assert!(crate::System::events().iter().any(|record| matches!(
+        &record.event,
+        crate::RuntimeEvent::PolkadotXcm(
+          polkadot_sdk::pallet_xcm::Event::VersionNotifyRequested { .. }
+        )
+      )));
+    });
+    let proof = recorder.to_storage_proof();
+    let db = proof.to_memory_db::<Blake2Hasher>();
+    let read =
+      |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None);
+    assert_eq!(read(&notifier_key).unwrap(), None);
+    assert_eq!(read(&query_key).unwrap(), None);
+    assert_eq!(read(&counter_key).unwrap(), None);
+  }
+
+  #[cfg(not(feature = "runtime-benchmarks"))]
+  #[test]
+  fn force_unsubscribe_version_notify_proves_original_notifier_and_blind_query_removal() {
+    use cumulus_test_relay_sproof_builder::RelayStateSproofBuilder;
+    use polkadot_sdk::{
+      cumulus_pallet_parachain_system::HostConfiguration,
+      frame_support::assert_ok,
+      sp_core::{Blake2Hasher, H256},
+      sp_io::hashing::{blake2_128, twox_64, twox_128},
+      sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
+    };
+    let mut ext = crate::tests::common::seeded_test_ext();
+    ext.execute_with(|| {
+      HostConfiguration::<Runtime>::put(RelayStateSproofBuilder::default().host_config);
+      assert_ok!(PolkadotXcm::force_xcm_version(
+        RuntimeOrigin::root(),
+        Box::new(Location::parent()),
+        4,
+      ));
+    });
+    let versioned_dest = xcm::VersionedLocation::V5(xcm::v5::Location::parent());
+    ext.execute_with(|| {
+      assert_ok!(PolkadotXcm::force_subscribe_version_notify(
+        RuntimeOrigin::root(),
+        Box::new(versioned_dest.clone()),
+      ));
+    });
+    ext.commit_all().unwrap();
+    let root: H256 = *ext.as_backend().root();
+    let prefix = |storage: &[u8]| {
+      let mut key = twox_128(b"PolkadotXcm").to_vec();
+      key.extend_from_slice(&twox_128(storage));
+      key
+    };
+    let version = 5u32.encode();
+    let encoded_dest = versioned_dest.encode();
+    let mut notifier_key = prefix(b"VersionNotifiers");
+    notifier_key.extend_from_slice(&twox_64(&version));
+    notifier_key.extend_from_slice(&version);
+    notifier_key.extend_from_slice(&blake2_128(&encoded_dest));
+    notifier_key.extend_from_slice(&encoded_dest);
+    let encoded_id = 0u64.encode();
+    let mut query_key = prefix(b"Queries");
+    query_key.extend_from_slice(&blake2_128(&encoded_id));
+    query_key.extend_from_slice(&encoded_id);
+    let recorder = Recorder::<Blake2Hasher>::default();
+    ext.execute_with_recorder(recorder.clone(), || {
+      assert_ok!(PolkadotXcm::force_unsubscribe_version_notify(
+        RuntimeOrigin::root(),
+        Box::new(versioned_dest.clone()),
+      ));
+    });
+    ext.execute_with(|| {
+      assert_eq!(
+        polkadot_sdk::cumulus_pallet_parachain_system::PendingUpwardMessages::<Runtime>::get()
+          .len(),
+        2
+      );
+      assert!(crate::System::events().iter().any(|record| matches!(
+        &record.event,
+        crate::RuntimeEvent::PolkadotXcm(
+          polkadot_sdk::pallet_xcm::Event::VersionNotifyUnrequested { .. }
+        )
+      )));
+    });
+    let proof = recorder.to_storage_proof();
+    let db = proof.to_memory_db::<Blake2Hasher>();
+    let read =
+      |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None);
+    assert_eq!(
+      read(&notifier_key).unwrap(),
+      Some(0u64.encode()),
+      "VersionNotifiers take reads the prior query id"
+    );
+    assert!(
+      read(&query_key).is_err(),
+      "Queries remove is blind and does not read the prior query record"
+    );
+  }
+
+  #[cfg(not(feature = "runtime-benchmarks"))]
+  #[test]
+  fn version_notify_targets_start_authenticates_prior_absence_and_stop_blindly_removes() {
+    use cumulus_test_relay_sproof_builder::RelayStateSproofBuilder;
+    use polkadot_sdk::{
+      cumulus_pallet_parachain_system::HostConfiguration,
+      frame_support::assert_ok,
+      sp_core::{Blake2Hasher, H256},
+      sp_io::hashing::{blake2_128, twox_64, twox_128},
+      sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
+      staging_xcm_executor::traits::VersionChangeNotifier,
+    };
+    let mut ext = crate::tests::common::seeded_test_ext();
+    ext.execute_with(|| {
+      HostConfiguration::<Runtime>::put(RelayStateSproofBuilder::default().host_config);
+      assert_ok!(PolkadotXcm::force_xcm_version(
+        RuntimeOrigin::root(),
+        Box::new(Location::parent()),
+        4,
+      ));
+    });
+    ext.commit_all().unwrap();
+    let prefix = |storage: &[u8]| {
+      let mut key = twox_128(b"PolkadotXcm").to_vec();
+      key.extend_from_slice(&twox_128(storage));
+      key
+    };
+    let version = 5u32.encode();
+    let encoded_dest = xcm::VersionedLocation::V5(xcm::v5::Location::parent()).encode();
+    let mut target_key = prefix(b"VersionNotifyTargets");
+    target_key.extend_from_slice(&twox_64(&version));
+    target_key.extend_from_slice(&version);
+    target_key.extend_from_slice(&blake2_128(&encoded_dest));
+    target_key.extend_from_slice(&encoded_dest);
+    let context = xcm::latest::XcmContext {
+      origin: None,
+      message_id: [0u8; 32],
+      topic: None,
+    };
+    let root: H256 = *ext.as_backend().root();
+    let recorder = Recorder::<Blake2Hasher>::default();
+    ext.execute_with_recorder(recorder.clone(), || {
+      let result = <PolkadotXcm as VersionChangeNotifier>::start(
+        &Location::parent(),
+        7,
+        Weight::from_parts(1_000, 0),
+        &context,
+      );
+      assert!(result.is_ok(), "{result:?}");
+    });
+    ext.execute_with(|| {
+      assert_eq!(
+        polkadot_sdk::cumulus_pallet_parachain_system::PendingUpwardMessages::<Runtime>::get()
+          .len(),
+        1
+      );
+      assert!(crate::System::events().iter().any(|record| matches!(
+        &record.event,
+        crate::RuntimeEvent::PolkadotXcm(
+          polkadot_sdk::pallet_xcm::Event::VersionNotifyStarted { .. }
+        )
+      )));
+    });
+    let proof = recorder.to_storage_proof();
+    let db = proof.to_memory_db::<Blake2Hasher>();
+    assert_eq!(
+      read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &target_key, None, None).unwrap(),
+      None
+    );
+    ext.commit_all().unwrap();
+    let after_start_root: H256 = *ext.as_backend().root();
+    let stop_recorder = Recorder::<Blake2Hasher>::default();
+    ext.execute_with_recorder(stop_recorder.clone(), || {
+      let result = <PolkadotXcm as VersionChangeNotifier>::stop(&Location::parent(), &context);
+      assert!(result.is_ok(), "{result:?}");
+    });
+    let stop_proof = stop_recorder.to_storage_proof();
+    let stop_db = stop_proof.to_memory_db::<Blake2Hasher>();
+    assert!(
+      read_trie_value::<LayoutV1<Blake2Hasher>, _>(
+        &stop_db,
+        &after_start_root,
+        &target_key,
+        None,
+        None,
+      )
+      .is_err(),
+      "stop blind-removes VersionNotifyTargets without reading the prior value"
+    );
+  }
+
+  #[cfg(not(feature = "runtime-benchmarks"))]
+  #[test]
+  fn force_xcm_version_authenticates_prior_absence_and_blindly_overwrites_supported_version() {
+    use polkadot_sdk::{
+      frame_support::assert_ok,
+      sp_core::{Blake2Hasher, H256},
+      sp_io::hashing::{blake2_128, twox_64, twox_128},
+      sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
+    };
+    let mut ext = crate::tests::common::seeded_test_ext();
+    ext.commit_all().unwrap();
+    let first_root: H256 = *ext.as_backend().root();
+    let prefix = |storage: &[u8]| {
+      let mut key = twox_128(b"PolkadotXcm").to_vec();
+      key.extend_from_slice(&twox_128(storage));
+      key
+    };
+    let version = 5u32.encode();
+    let encoded_dest = xcm::VersionedLocation::V5(xcm::v5::Location::parent()).encode();
+    let mut key = prefix(b"SupportedVersion");
+    key.extend_from_slice(&twox_64(&version));
+    key.extend_from_slice(&version);
+    key.extend_from_slice(&blake2_128(&encoded_dest));
+    key.extend_from_slice(&encoded_dest);
+    let first_recorder = Recorder::<Blake2Hasher>::default();
+    ext.execute_with_recorder(first_recorder.clone(), || {
+      assert_ok!(PolkadotXcm::force_xcm_version(
+        RuntimeOrigin::root(),
+        Box::new(Location::parent()),
+        4,
+      ));
+    });
+    let first_proof = first_recorder.to_storage_proof();
+    let first_db = first_proof.to_memory_db::<Blake2Hasher>();
+    let first_read =
+      read_trie_value::<LayoutV1<Blake2Hasher>, _>(&first_db, &first_root, &key, None, None);
+    assert_eq!(first_read.unwrap(), None);
+    ext.commit_all().unwrap();
+    let second_root: H256 = *ext.as_backend().root();
+    let second_recorder = Recorder::<Blake2Hasher>::default();
+    ext.execute_with_recorder(second_recorder.clone(), || {
+      assert_ok!(PolkadotXcm::force_xcm_version(
+        RuntimeOrigin::root(),
+        Box::new(Location::parent()),
+        3,
+      ));
+    });
+    let second_proof = second_recorder.to_storage_proof();
+    let second_db = second_proof.to_memory_db::<Blake2Hasher>();
+    assert!(
+      read_trie_value::<LayoutV1<Blake2Hasher>, _>(&second_db, &second_root, &key, None, None,)
+        .is_err(),
+      "SupportedVersion overwrite does not read the prior value"
+    );
+  }
+
+  #[cfg(not(feature = "runtime-benchmarks"))]
+  #[test]
+  fn version_notifier_response_proves_original_query_status_and_blind_supported_overwrite() {
+    use cumulus_test_relay_sproof_builder::RelayStateSproofBuilder;
+    use polkadot_sdk::{
+      cumulus_pallet_parachain_system::HostConfiguration,
+      frame_support::{assert_ok, storage::unhashed},
+      sp_core::{Blake2Hasher, H256},
+      sp_io::hashing::{blake2_128, twox_64, twox_128},
+      sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
+      staging_xcm_executor::traits::OnResponse,
+    };
+    let mut ext = crate::tests::common::seeded_test_ext();
+    let versioned_dest = xcm::VersionedLocation::V5(xcm::v5::Location::parent());
+    ext.execute_with(|| {
+      HostConfiguration::<Runtime>::put(RelayStateSproofBuilder::default().host_config);
+      assert_ok!(PolkadotXcm::force_xcm_version(
+        RuntimeOrigin::root(),
+        Box::new(Location::parent()),
+        4,
+      ));
+      assert_ok!(PolkadotXcm::force_subscribe_version_notify(
+        RuntimeOrigin::root(),
+        Box::new(versioned_dest.clone()),
+      ));
+    });
+    ext.commit_all().unwrap();
+    let root: H256 = *ext.as_backend().root();
+    let prefix = |storage: &[u8]| {
+      let mut key = twox_128(b"PolkadotXcm").to_vec();
+      key.extend_from_slice(&twox_128(storage));
+      key
+    };
+    let version = 5u32.encode();
+    let encoded_id = 0u64.encode();
+    let mut query_key = prefix(b"Queries");
+    query_key.extend_from_slice(&blake2_128(&encoded_id));
+    query_key.extend_from_slice(&encoded_id);
+    let encoded_dest = versioned_dest.encode();
+    let mut supported_key = prefix(b"SupportedVersion");
+    supported_key.extend_from_slice(&twox_64(&version));
+    supported_key.extend_from_slice(&version);
+    supported_key.extend_from_slice(&blake2_128(&encoded_dest));
+    supported_key.extend_from_slice(&encoded_dest);
+    let old_query = ext.execute_with(|| {
+      assert!(unhashed::get_raw(&supported_key).is_some());
+      unhashed::get_raw(&query_key).expect("query status stored")
+    });
+    let context = xcm::latest::XcmContext {
+      origin: None,
+      message_id: [0u8; 32],
+      topic: None,
+    };
+    let recorder = Recorder::<Blake2Hasher>::default();
+    ext.execute_with_recorder(recorder.clone(), || {
+      let weight = <PolkadotXcm as OnResponse>::on_response(
+        &Location::parent(),
+        0,
+        None,
+        xcm::latest::Response::Version(5),
+        Weight::zero(),
+        &context,
+      );
+      assert_eq!(weight, Weight::zero());
+    });
+    ext.execute_with(|| {
+      assert_ne!(
+        unhashed::get_raw(&query_key).expect("updated query status"),
+        old_query
+      );
+      assert!(crate::System::events().iter().any(|record| matches!(
+        &record.event,
+        crate::RuntimeEvent::PolkadotXcm(
+          polkadot_sdk::pallet_xcm::Event::SupportedVersionChanged { version: 5, .. }
+        )
+      )));
+    });
+    let proof = recorder.to_storage_proof();
+    let db = proof.to_memory_db::<Blake2Hasher>();
+    let read =
+      |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None);
+    assert_eq!(read(&query_key).unwrap(), Some(old_query));
+    assert!(
+      read(&supported_key).is_err(),
+      "Version response SupportedVersion insert is blind to the prior value"
+    );
+  }
+
+  #[cfg(not(feature = "runtime-benchmarks"))]
+  #[test]
+  fn safe_fallback_version_request_proves_original_discovery_queue_and_absent_supported_version() {
+    use cumulus_test_relay_sproof_builder::RelayStateSproofBuilder;
+    use polkadot_sdk::{
+      cumulus_pallet_parachain_system::HostConfiguration,
+      frame_support::assert_ok,
+      sp_core::{Blake2Hasher, H256},
+      sp_io::hashing::{blake2_128, twox_64, twox_128},
+      sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
+    };
+    let mut ext = crate::tests::common::seeded_test_ext();
+    let versioned_dest = xcm::VersionedLocation::V5(xcm::v5::Location::parent());
+    ext.execute_with(|| {
+      HostConfiguration::<Runtime>::put(RelayStateSproofBuilder::default().host_config);
+      assert_ok!(PolkadotXcm::force_default_xcm_version(
+        RuntimeOrigin::root(),
+        Some(4),
+      ));
+    });
+    ext.commit_all().unwrap();
+    let root: H256 = *ext.as_backend().root();
+    let prefix = |storage: &[u8]| {
+      let mut key = twox_128(b"PolkadotXcm").to_vec();
+      key.extend_from_slice(&twox_128(storage));
+      key
+    };
+    let version = 5u32.encode();
+    let encoded_dest = versioned_dest.encode();
+    let mut supported_key = prefix(b"SupportedVersion");
+    supported_key.extend_from_slice(&twox_64(&version));
+    supported_key.extend_from_slice(&version);
+    supported_key.extend_from_slice(&blake2_128(&encoded_dest));
+    supported_key.extend_from_slice(&encoded_dest);
+    let discovery_key = prefix(b"VersionDiscoveryQueue");
+    let recorder = Recorder::<Blake2Hasher>::default();
+    ext.execute_with_recorder(recorder.clone(), || {
+      assert_ok!(PolkadotXcm::force_subscribe_version_notify(
+        RuntimeOrigin::root(),
+        Box::new(versioned_dest.clone()),
+      ));
+    });
+    ext.execute_with(|| {
+      assert_eq!(
+        polkadot_sdk::cumulus_pallet_parachain_system::PendingUpwardMessages::<Runtime>::get()
+          .len(),
+        1
+      );
+    });
+    let proof = recorder.to_storage_proof();
+    let db = proof.to_memory_db::<Blake2Hasher>();
+    let read =
+      |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None);
+    assert_eq!(read(&discovery_key).unwrap(), None);
+    assert_eq!(read(&supported_key).unwrap(), None);
+  }
+
+  #[cfg(not(feature = "runtime-benchmarks"))]
+  #[test]
+  fn polkadot_xcm_on_initialize_drains_discovery_queue_proves_original_queue_domain() {
+    use cumulus_test_relay_sproof_builder::RelayStateSproofBuilder;
+    use polkadot_sdk::{
+      cumulus_pallet_parachain_system::HostConfiguration,
+      frame_support::{assert_ok, storage::unhashed, traits::Hooks},
+      sp_core::{Blake2Hasher, H256},
+      sp_io::hashing::twox_128,
+      sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
+    };
+    let mut ext = crate::tests::common::seeded_test_ext();
+    let versioned_dest = xcm::VersionedLocation::V5(xcm::v5::Location::parent());
+    ext.execute_with(|| {
+      HostConfiguration::<Runtime>::put(RelayStateSproofBuilder::default().host_config);
+      assert_ok!(PolkadotXcm::force_default_xcm_version(
+        RuntimeOrigin::root(),
+        Some(4),
+      ));
+      assert_ok!(PolkadotXcm::force_subscribe_version_notify(
+        RuntimeOrigin::root(),
+        Box::new(versioned_dest),
+      ));
+    });
+    ext.commit_all().unwrap();
+    let root: H256 = *ext.as_backend().root();
+    let discovery_key = {
+      let mut key = twox_128(b"PolkadotXcm").to_vec();
+      key.extend_from_slice(&twox_128(b"VersionDiscoveryQueue"));
+      key
+    };
+    let old_queue =
+      ext.execute_with(|| unhashed::get_raw(&discovery_key).expect("queue entry stored"));
+    let recorder = Recorder::<Blake2Hasher>::default();
+    ext.execute_with_recorder(recorder.clone(), || {
+      let _ = <PolkadotXcm as Hooks<u32>>::on_initialize(2);
+    });
+    ext.execute_with(|| {
+      assert_eq!(unhashed::get_raw(&discovery_key), Some(vec![0]));
+    });
+    let proof = recorder.to_storage_proof();
+    let db = proof.to_memory_db::<Blake2Hasher>();
+    assert_eq!(
+      read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &discovery_key, None, None).unwrap(),
+      Some(old_queue)
+    );
+  }
+
+  #[cfg(not(feature = "runtime-benchmarks"))]
+  #[test]
+  fn polkadot_xcm_on_initialize_successful_discovery_drain_proves_original_queue_domain() {
+    use codec::{Compact, Encode};
+    use cumulus_test_relay_sproof_builder::RelayStateSproofBuilder;
+    use polkadot_sdk::{
+      cumulus_pallet_parachain_system::HostConfiguration,
+      frame_support::{assert_ok, storage::unhashed, traits::Hooks},
+      sp_core::{Blake2Hasher, H256},
+      sp_io::hashing::{blake2_128, twox_64, twox_128},
+      sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
+    };
+    let versioned_dest = xcm::VersionedLocation::V5(xcm::v5::Location::parent());
+    let mut queue_raw = Compact(1u32).encode();
+    queue_raw.extend_from_slice(&(versioned_dest.clone(), 1u32).encode());
+    let mut ext = crate::tests::common::seeded_test_ext();
+    ext.execute_with(|| {
+      HostConfiguration::<Runtime>::put(RelayStateSproofBuilder::default().host_config);
+      assert_ok!(PolkadotXcm::force_xcm_version(
+        RuntimeOrigin::root(),
+        Box::new(Location::parent()),
+        4,
+      ));
+    });
+    ext.commit_all().unwrap();
+    let prefix = |storage: &[u8]| {
+      let mut key = twox_128(b"PolkadotXcm").to_vec();
+      key.extend_from_slice(&twox_128(storage));
+      key
+    };
+    let discovery_key = prefix(b"VersionDiscoveryQueue");
+    let version = 5u32.encode();
+    let encoded_dest = versioned_dest.encode();
+    let mut notifier_key = prefix(b"VersionNotifiers");
+    notifier_key.extend_from_slice(&twox_64(&version));
+    notifier_key.extend_from_slice(&version);
+    notifier_key.extend_from_slice(&blake2_128(&encoded_dest));
+    notifier_key.extend_from_slice(&encoded_dest);
+    let encoded_id = 0u64.encode();
+    let mut query_key = prefix(b"Queries");
+    query_key.extend_from_slice(&blake2_128(&encoded_id));
+    query_key.extend_from_slice(&encoded_id);
+    let counter_key = prefix(b"QueryCounter");
+    ext.execute_with(|| unhashed::put_raw(&discovery_key, &queue_raw));
+    ext.commit_all().unwrap();
+    let queue_root: H256 = *ext.as_backend().root();
+    let recorder = Recorder::<Blake2Hasher>::default();
+    ext.execute_with_recorder(recorder.clone(), || {
+      let _ = <PolkadotXcm as Hooks<u32>>::on_initialize(2);
+    });
+    ext.execute_with(|| {
+      assert_eq!(unhashed::get_raw(&discovery_key), Some(vec![0]));
+      assert_eq!(
+        polkadot_sdk::cumulus_pallet_parachain_system::PendingUpwardMessages::<Runtime>::get()
+          .len(),
+        1
+      );
+    });
+    let proof = recorder.to_storage_proof();
+    let db = proof.to_memory_db::<Blake2Hasher>();
+    let read =
+      |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &queue_root, key, None, None);
+    assert_eq!(read(&discovery_key).unwrap(), Some(queue_raw));
+    assert_eq!(read(&notifier_key).unwrap(), None);
+    assert_eq!(read(&query_key).unwrap(), None);
+    assert_eq!(read(&counter_key).unwrap(), None);
+  }
+
+  #[cfg(not(feature = "runtime-benchmarks"))]
+  #[test]
   fn parent_native_trap_claim_preserves_custody_and_issuance() {
+    check_parent_native_claim(false);
+  }
+
+  #[cfg(not(feature = "runtime-benchmarks"))]
+  #[test]
+  fn parent_native_trap_claim_with_exact_issue_headroom() {
+    check_parent_native_claim(true);
+  }
+
+  #[cfg(not(feature = "runtime-benchmarks"))]
+  fn process_parent(mut message: Xcm<RuntimeCall>, nonce: u8, complete: bool) {
     use polkadot_sdk::{
       cumulus_primitives_core::AggregateMessageOrigin,
-      frame_support::{assert_ok, traits::ProcessMessage, weights::WeightMeter},
+      frame_support::{traits::ProcessMessage, weights::WeightMeter},
       staging_xcm_executor::traits::WeightBounds,
     };
 
-    fn process(mut message: Xcm<RuntimeCall>, nonce: u8, complete: bool) {
-      let cap = crate::configs::MessageQueueServiceWeight::get();
-      let required = <XcmConfig as xcm_executor::Config>::Weigher::weight(&mut message, cap)
-        .expect("real FixedWeightBounds must fit the unchanged MQ service cap");
-      assert!(required.all_lte(cap));
-      message.0[0] = UnpaidExecution {
-        weight_limit: Limited(required),
-        check_origin: Some(Location::parent()),
-      };
-      assert_eq!(
-        <XcmConfig as xcm_executor::Config>::Weigher::weight(&mut message, cap),
-        Ok(required)
-      );
-      let encoded = VersionedXcm::<RuntimeCall>::from(message).encode();
-      let mut meter = WeightMeter::with_limit(cap);
-      let mut id = [nonce; 32];
-      assert_eq!(
-        <<Runtime as pallet_message_queue::Config>::MessageProcessor as ProcessMessage>::process_message(
-          &encoded,
-          AggregateMessageOrigin::Parent,
-          &mut meter,
-          &mut id,
-        ),
-        Ok(complete)
-      );
-    }
+    let cap = crate::configs::MessageQueueServiceWeight::get();
+    let required = <XcmConfig as xcm_executor::Config>::Weigher::weight(&mut message, cap)
+      .expect("real FixedWeightBounds must fit the unchanged MQ service cap");
+    assert!(required.all_lte(cap));
+    message.0[0] = UnpaidExecution {
+      weight_limit: Limited(required),
+      check_origin: Some(Location::parent()),
+    };
+    assert_eq!(
+      <XcmConfig as xcm_executor::Config>::Weigher::weight(&mut message, cap),
+      Ok(required)
+    );
+    let encoded = VersionedXcm::<RuntimeCall>::from(message).encode();
+    let mut meter = WeightMeter::with_limit(cap);
+    let mut id = [nonce; 32];
+    assert_eq!(
+      <<Runtime as pallet_message_queue::Config>::MessageProcessor as ProcessMessage>::process_message(
+        &encoded,
+        AggregateMessageOrigin::Parent,
+        &mut meter,
+        &mut id,
+      ),
+      Ok(complete)
+    );
+  }
+
+  #[cfg(not(feature = "runtime-benchmarks"))]
+  fn check_parent_native_claim(prepare_exact_headroom: bool) {
+    use polkadot_sdk::frame_support::assert_ok;
 
     crate::tests::common::new_test_ext().execute_with(|| {
       let parent = Location::parent();
@@ -723,6 +1372,15 @@ mod tests {
         2 * q,
       ));
       assert_eq!(Balances::free_balance(&sovereign), 2 * q);
+      if prepare_exact_headroom {
+        // Fund a separate account through the ledger; do not overwrite issuance or trap state.
+        let extra = Balance::MAX - q - Balances::total_issuance();
+        assert_eq!(
+          <Balances as fungible::Mutate<AccountId>>::mint_into(&crate::tests::common::BOB, extra),
+          Ok(extra)
+        );
+        assert_eq!(Balance::MAX - Balances::total_issuance(), q);
+      }
       let issuance = Balances::total_issuance();
       let assets: xcm::latest::Assets = (Here, q).into();
       let versioned_assets = xcm::VersionedAssets::from(assets.clone());
@@ -734,7 +1392,7 @@ mod tests {
         check_origin: Some(parent.clone()),
       };
       assert_eq!(PolkadotXcm::asset_trap(&trap_hash), 0);
-      process(
+      process_parent(
         Xcm(vec![unpaid(), WithdrawAsset(assets.clone()), Trap(0)]),
         1,
         false,
@@ -763,7 +1421,7 @@ mod tests {
           },
         ])
       };
-      process(claim(Location::new(0, [GeneralIndex(u128::MAX)])), 2, false);
+      process_parent(claim(Location::new(0, [GeneralIndex(u128::MAX)])), 2, false);
       assert_eq!(PolkadotXcm::asset_trap(&trap_hash), 1);
       assert_eq!(Balances::free_balance(&sovereign), q);
       assert_eq!(Balances::free_balance(&beneficiary), 0);
@@ -773,7 +1431,64 @@ mod tests {
         RuntimeEvent::PolkadotXcm(pallet_xcm::Event::AssetsClaimed { .. })
       )));
 
-      process(claim(Location::here()), 3, true);
+      // Claim succeeds, but a sub-ED deposit into an absent account fails. The
+      // instruction rollback must restore both halves before post-process traps.
+      let mut partial = claim(Location::here());
+      partial.0[2] = DepositAsset {
+        assets: Definite((Here, q / 2).into()),
+        beneficiary: beneficiary_location.clone(),
+      };
+      crate::System::reset_events();
+      process_parent(partial, 3, false);
+      assert_eq!(PolkadotXcm::asset_trap(&trap_hash), 1);
+      assert!(!crate::System::account_exists(&beneficiary));
+      assert_eq!(Balances::free_balance(&sovereign), q);
+      assert_eq!(Balances::total_issuance(), issuance);
+      let events: Vec<_> = crate::System::events()
+        .into_iter()
+        .map(|r| r.event)
+        .collect();
+      assert_eq!(
+        events,
+        vec![
+          RuntimeEvent::Balances(polkadot_sdk::pallet_balances::Event::Issued { amount: q }),
+          RuntimeEvent::Balances(polkadot_sdk::pallet_balances::Event::BurnedDebt { amount: q }),
+          RuntimeEvent::PolkadotXcm(pallet_xcm::Event::AssetsClaimed {
+            hash: trap_hash,
+            origin: parent.clone(),
+            assets: versioned_assets.clone(),
+          }),
+          RuntimeEvent::PolkadotXcm(pallet_xcm::Event::ProcessXcmError {
+            origin: parent.clone(),
+            error: XcmError::FailedToTransactAsset(""),
+            message_id: [3; 32],
+          }),
+          RuntimeEvent::PolkadotXcm(pallet_xcm::Event::AssetsTrapped {
+            hash: trap_hash,
+            origin: parent.clone(),
+            assets: versioned_assets.clone(),
+          }),
+        ]
+      );
+      crate::System::reset_events();
+      process_parent(claim(Location::here()), 4, true);
+      let supply_events: Vec<_> = crate::System::events()
+        .into_iter()
+        .filter_map(|record| match record.event {
+          RuntimeEvent::Balances(
+            event @ (polkadot_sdk::pallet_balances::Event::Issued { .. }
+            | polkadot_sdk::pallet_balances::Event::BurnedDebt { .. }),
+          ) => Some(event),
+          _ => None,
+        })
+        .collect();
+      assert_eq!(
+        supply_events,
+        vec![
+          polkadot_sdk::pallet_balances::Event::Issued { amount: q },
+          polkadot_sdk::pallet_balances::Event::BurnedDebt { amount: q },
+        ]
+      );
       assert_eq!(PolkadotXcm::asset_trap(&trap_hash), 0);
       assert!(crate::System::events().iter().any(|record| matches!(
         &record.event,
@@ -795,7 +1510,7 @@ mod tests {
           )
         })
         .count();
-      process(claim(Location::here()), 4, false);
+      process_parent(claim(Location::here()), 5, false);
       assert_eq!(PolkadotXcm::asset_trap(&trap_hash), 0);
       assert_eq!(Balances::free_balance(&sovereign), q);
       assert_eq!(Balances::free_balance(&beneficiary), q);
@@ -947,24 +1662,1345 @@ mod tests {
     });
   }
 
+  fn register_relay_asset() -> u32 {
+    register_relay_asset_with_minimum(1)
+  }
+
+  fn register_relay_asset_with_minimum(minimum: Balance) -> u32 {
+    let relay_location = Location::parent();
+    crate::AssetRegistry::register_foreign_asset(
+      RuntimeOrigin::root(),
+      relay_location.clone(),
+      primitives::assets::CurrencyMetadata {
+        name: b"Relay Reserve".to_vec(),
+        symbol: b"RLY".to_vec(),
+        decimals: 12,
+      },
+      minimum,
+      true,
+    )
+    .expect("relay reserve asset registration must succeed");
+    crate::AssetRegistry::location_to_asset(relay_location)
+      .expect("registered relay reserve must resolve")
+  }
+
+  #[test]
+  fn mixed_ledger_refusals_return_reusable_credits_until_accounts_exist() {
+    use crate::{System, tests::common::ALICE};
+    use polkadot_sdk::frame_support::{assert_ok, traits::fungibles::Mutate};
+    crate::tests::common::new_test_ext().execute_with(|| {
+      let id = register_relay_asset_with_minimum(101);
+      let ed = crate::EXISTENTIAL_DEPOSIT;
+      let recipient = AccountId::new([76; 32]);
+      let destination = Location::new(
+        0,
+        [AccountId32 {
+          network: None,
+          id: recipient.clone().into(),
+        }],
+      );
+      let context = XcmContext {
+        origin: Some(Location::parent()),
+        message_id: [1; 32],
+        topic: None,
+      };
+      let native: Asset = (Here, ed - 1).into();
+      let foreign: Asset = (Location::parent(), 100u128).into();
+      let mut holding = ActorAwareAssetTransactor::mint_asset(&native, &context).unwrap();
+      holding.subsume_assets(ActorAwareAssetTransactor::mint_asset(&foreign, &context).unwrap());
+      let issuance = Balances::total_issuance();
+      let supply = || {
+        crate::pallet_assets::Asset::<Runtime>::get(id)
+          .unwrap()
+          .supply
+      };
+      assert_eq!(supply(), 100);
+      assert!(!System::account_exists(&recipient));
+      let root = || polkadot_sdk::sp_io::storage::root(crate::VERSION.state_version());
+      let before = root();
+      // Retry the same credits directly, independent of the executor's early exit.
+      for _ in 0..2 {
+        let mut failed = AssetsInHolding::new();
+        for single in holding.into_per_asset_holdings() {
+          let (returned, error) = ActorAwareAssetTransactor::deposit_asset_with_surplus(
+            single,
+            &destination,
+            Some(&context),
+          )
+          .unwrap_err();
+          assert_eq!(error, XcmError::FailedToTransactAsset(""));
+          assert_eq!(root(), before);
+          failed.subsume_assets(returned);
+        }
+        assert_eq!(
+          failed.assets_iter().collect::<Vec<_>>(),
+          vec![native.clone(), foreign.clone()]
+        );
+        holding = failed;
+      }
+      assert_ok!(Balances::transfer_keep_alive(
+        RuntimeOrigin::signed(ALICE),
+        recipient.clone().into(),
+        ed
+      ));
+      assert_eq!(Assets::mint_into(id, &recipient, 101), Ok(101));
+      for single in holding.into_per_asset_holdings() {
+        assert_ok!(ActorAwareAssetTransactor::deposit_asset_with_surplus(
+          single,
+          &destination,
+          Some(&context)
+        ));
+      }
+      assert_eq!(Balances::free_balance(&recipient), 2 * ed - 1);
+      assert_eq!(Assets::balance(id, &recipient), 201);
+      assert_eq!(Balances::total_issuance(), issuance);
+      assert_eq!(supply(), 201);
+      let account = System::account(&recipient);
+      assert_eq!((account.providers, account.sufficients), (1, 1));
+    });
+  }
+
+  #[cfg(not(feature = "runtime-benchmarks"))]
+  #[test]
+  fn parent_foreign_trap_claim_restores_real_credit_once() {
+    check_foreign_claim(None);
+  }
+
+  #[cfg(not(feature = "runtime-benchmarks"))]
+  #[test]
+  fn parent_foreign_trap_claim_depends_on_mapping_at_claim_time() {
+    for restore_before_claim in [true, false] {
+      check_foreign_claim(Some(restore_before_claim));
+    }
+  }
+
+  #[cfg(not(feature = "runtime-benchmarks"))]
+  #[test]
+  fn parent_mixed_claim_consumes_both_assets_even_when_only_native_is_restored() {
+    use polkadot_sdk::frame_support::assert_ok;
+    for migrate in [false, true] {
+      crate::tests::common::new_test_ext().execute_with(|| {
+        let parent = Location::parent();
+        let sovereign = LocationToAccountId::convert_location(&parent).unwrap();
+        let recipient = AccountId::new([77; 32]);
+        let beneficiary = Location::new(
+          0,
+          [AccountId32 {
+            network: None,
+            id: recipient.clone().into(),
+          }],
+        );
+        let id = register_relay_asset();
+        let q = crate::EXISTENTIAL_DEPOSIT;
+        assert_ok!(Balances::transfer_keep_alive(
+          RuntimeOrigin::signed(crate::tests::common::ALICE),
+          sovereign.clone().into(),
+          2 * q
+        ));
+        let issuance = Balances::total_issuance();
+        let native: Asset = (Here, q).into();
+        let foreign: Asset = (parent.clone(), 100u128).into();
+        let both: xcm::latest::Assets = vec![native.clone(), foreign.clone()].into();
+        let versioned = xcm::VersionedAssets::from(both.clone());
+        let hash = polkadot_sdk::sp_core::H256::from(polkadot_sdk::sp_io::hashing::blake2_256(
+          &(parent.clone(), versioned.clone()).encode(),
+        ));
+        let unpaid = || UnpaidExecution {
+          weight_limit: Limited(crate::configs::MessageQueueServiceWeight::get()),
+          check_origin: Some(parent.clone()),
+        };
+        let invalid = Location::new(0, [GeneralIndex(7)]);
+        assert!(LocationToAccountId::convert_location(&invalid).is_none());
+        // Both credits reach the Base fallback. Destination conversion refuses before
+        // either credit can be consumed; retry sees the same invalid destination.
+        crate::System::reset_events();
+        process_parent(
+          Xcm(vec![
+            unpaid(),
+            WithdrawAsset(native.into()),
+            ReserveAssetDeposited(foreign.into()),
+            DepositAsset {
+              assets: AllCounted(2).into(),
+              beneficiary: invalid,
+            },
+          ]),
+          1,
+          false,
+        );
+        crate::System::assert_has_event(RuntimeEvent::PolkadotXcm(
+          pallet_xcm::Event::ProcessXcmError {
+            origin: parent.clone(),
+            error: XcmError::FailedToTransactAsset(""),
+            message_id: [1; 32],
+          },
+        ));
+        crate::System::assert_has_event(RuntimeEvent::PolkadotXcm(
+          pallet_xcm::Event::AssetsTrapped {
+            origin: parent.clone(),
+            hash,
+            assets: versioned.clone(),
+          },
+        ));
+        assert_eq!(PolkadotXcm::asset_trap(&hash), 1);
+        assert_eq!(Balances::free_balance(&sovereign), q);
+        assert_eq!(Balances::free_balance(&recipient), 0);
+        assert_eq!(Assets::balance(id, &recipient), 0);
+        let moved = Location::new(1, [Parachain(7001)]);
+        if migrate {
+          assert_ok!(crate::AssetRegistry::migrate_location_key(
+            RuntimeOrigin::root(),
+            parent.clone(),
+            moved.clone()
+          ));
+        }
+        for (nonce, complete) in [(2, true), (3, false)] {
+          crate::System::reset_events();
+          process_parent(
+            Xcm(vec![
+              unpaid(),
+              ClaimAsset {
+                assets: both.clone(),
+                ticket: Location::here(),
+              },
+              DepositAsset {
+                assets: AllCounted(2).into(),
+                beneficiary: beneficiary.clone(),
+              },
+            ]),
+            nonce,
+            complete,
+          );
+          let claimed = crate::System::events().iter().any(|r| matches!(
+            &r.event,
+            RuntimeEvent::PolkadotXcm(pallet_xcm::Event::AssetsClaimed { hash: h, origin, assets })
+              if *h == hash && origin == &parent && assets == &versioned
+          ));
+          assert_eq!(claimed, complete);
+          assert_eq!(PolkadotXcm::asset_trap(&hash), 0);
+          assert_eq!(Balances::free_balance(&recipient), q);
+          assert_eq!(Balances::total_issuance(), issuance);
+          assert_eq!(
+            Assets::balance(id, &recipient),
+            if migrate { 0 } else { 100 }
+          );
+          assert_eq!(
+            crate::pallet_assets::Asset::<Runtime>::get(id)
+              .unwrap()
+              .supply,
+            100
+          );
+          if migrate && complete {
+            assert_ok!(crate::AssetRegistry::migrate_location_key(
+              RuntimeOrigin::root(),
+              moved.clone(),
+              parent.clone()
+            ));
+          }
+        }
+      });
+    }
+  }
+
+  #[cfg(not(feature = "runtime-benchmarks"))]
+  #[test]
+  fn parent_mixed_deposit_rolls_back_native_on_foreign_actor_refusal() {
+    check_mixed_refusal(true);
+  }
+
+  #[cfg(not(feature = "runtime-benchmarks"))]
+  #[test]
+  fn parent_mixed_deposit_rejects_both_before_retry() {
+    check_mixed_refusal(false);
+  }
+
+  #[cfg(not(feature = "runtime-benchmarks"))]
+  fn check_mixed_refusal(foreign_only: bool) {
+    use crate::{
+      Actors,
+      tests::{actors_integration_tests::mixed_xcm_recipient, common::ALICE},
+    };
+    use pallet_deos_actors::{ServiceHeader, ServiceNodes};
+    use polkadot_sdk::frame_support::assert_ok;
+    crate::tests::common::seeded_test_ext().execute_with(|| {
+      let id = register_relay_asset();
+      let (actor, recipient, _) = mixed_xcm_recipient(
+        foreign_only.then_some(id),
+        pallet_deos_actors::ActorType::System,
+      );
+      let beneficiary = Location::new(
+        0,
+        [AccountId32 {
+          network: None,
+          id: recipient.clone().into(),
+        }],
+      );
+      let parent = Location::parent();
+      let sovereign = LocationToAccountId::convert_location(&parent).unwrap();
+      let q = crate::EXISTENTIAL_DEPOSIT;
+      assert_ok!(Balances::transfer_keep_alive(
+        RuntimeOrigin::signed(ALICE),
+        sovereign.clone().into(),
+        2 * q
+      ));
+      let initial = Balances::free_balance(&recipient);
+      let issuance = Balances::total_issuance();
+      let native: Asset = (Here, q).into();
+      let foreign: Asset = (parent.clone(), 100u128).into();
+      let both: xcm::latest::Assets = vec![native.clone(), foreign.clone()].into();
+      let versioned = xcm::VersionedAssets::from(both.clone());
+      let hash = polkadot_sdk::sp_core::H256::from(polkadot_sdk::sp_io::hashing::blake2_256(
+        &(parent.clone(), versioned).encode(),
+      ));
+      let unpaid = || UnpaidExecution {
+        weight_limit: Limited(crate::configs::MessageQueueServiceWeight::get()),
+        check_origin: Some(parent.clone()),
+      };
+      let deposit = || DepositAsset {
+        assets: AllCounted(2).into(),
+        beneficiary: beneficiary.clone(),
+      };
+      let header = ServiceHeader::<Runtime>::get();
+      assert!(!Actors::pending_signal(actor));
+      assert!(!ServiceNodes::<Runtime>::contains_key(actor));
+      // Inject late placement refusal for the foreign leg alone or both legs.
+      ServiceHeader::<Runtime>::mutate(|h| h.count = u32::MAX);
+      if !foreign_only {
+        // Independent adapter control, not a trace of executor calls. Keep the two
+        // real credits alive across refusals, then discard the whole preparation.
+        use polkadot_sdk::frame_support::storage::{
+          TransactionOutcome, with_transaction_unchecked,
+        };
+        with_transaction_unchecked(|| {
+          let context = XcmContext {
+            origin: Some(parent.clone()),
+            message_id: [1; 32],
+            topic: None,
+          };
+          let mut holding =
+            ActorAwareAssetTransactor::withdraw_asset(&native, &parent, Some(&context)).unwrap();
+          holding
+            .subsume_assets(ActorAwareAssetTransactor::mint_asset(&foreign, &context).unwrap());
+          let before = polkadot_sdk::sp_io::storage::root(crate::VERSION.state_version());
+          let refuse = |single: AssetsInHolding, expected: &Asset| {
+            let (returned, error) = ActorAwareAssetTransactor::deposit_asset_with_surplus(
+              single,
+              &beneficiary,
+              Some(&context),
+            )
+            .unwrap_err();
+            assert_eq!(
+              error,
+              XcmError::FailedToTransactAsset("Actors funding precommit failed")
+            );
+            assert_eq!(
+              returned.assets_iter().collect::<Vec<_>>(),
+              vec![expected.clone()]
+            );
+            assert_eq!(
+              polkadot_sdk::sp_io::storage::root(crate::VERSION.state_version()),
+              before
+            );
+            returned
+          };
+          let mut failed = AssetsInHolding::new();
+          for (single, expected) in holding.into_per_asset_holdings().zip([&native, &foreign]) {
+            failed.subsume_assets(refuse(single, expected));
+          }
+          assert_eq!(failed.len(), 2);
+          let mut retry = failed.into_per_asset_holdings();
+          let first = refuse(retry.next().unwrap(), &native);
+          assert_eq!(
+            retry.next().unwrap().assets_iter().collect::<Vec<_>>(),
+            vec![foreign.clone()]
+          );
+          drop(first);
+          TransactionOutcome::Rollback(())
+        });
+      }
+      process_parent(
+        Xcm(vec![
+          unpaid(),
+          WithdrawAsset(native.into()),
+          ReserveAssetDeposited(foreign.into()),
+          deposit(),
+        ]),
+        1,
+        false,
+      );
+      crate::System::assert_has_event(RuntimeEvent::PolkadotXcm(
+        pallet_xcm::Event::ProcessXcmError {
+          origin: parent.clone(),
+          error: XcmError::FailedToTransactAsset(""),
+          message_id: [1; 32],
+        },
+      ));
+      let supply = || {
+        crate::pallet_assets::Asset::<Runtime>::get(id)
+          .unwrap()
+          .supply
+      };
+      assert_eq!(supply(), 100);
+      assert_eq!(Balances::total_issuance(), issuance);
+      assert_eq!(Balances::free_balance(&recipient), initial);
+      assert_eq!(Assets::balance(id, &recipient), 0);
+      assert_eq!(PolkadotXcm::asset_trap(&hash), 1);
+      assert!(!Actors::pending_signal(actor));
+      assert!(!ServiceNodes::<Runtime>::contains_key(actor));
+      assert_eq!(ServiceHeader::<Runtime>::get().count, u32::MAX);
+      ServiceHeader::<Runtime>::put(&header);
+      process_parent(
+        Xcm(vec![
+          unpaid(),
+          ClaimAsset {
+            assets: both,
+            ticket: Location::here(),
+          },
+          deposit(),
+        ]),
+        2,
+        true,
+      );
+      assert_eq!(Balances::free_balance(&recipient), initial + q);
+      assert_eq!(Assets::balance(id, &recipient), 100);
+      assert_eq!(PolkadotXcm::asset_trap(&hash), 0);
+      assert!(Actors::pending_signal(actor));
+      assert!(ServiceNodes::<Runtime>::contains_key(actor));
+      assert_eq!(ServiceHeader::<Runtime>::get().count, header.count + 1);
+      assert_eq!(supply(), 100);
+      assert_eq!(Balances::total_issuance(), issuance);
+    });
+  }
+
+  #[cfg(not(feature = "runtime-benchmarks"))]
+  #[test]
+  fn parent_mixed_deposit_latches_system_once() {
+    check_mixed_latch(pallet_deos_actors::ActorType::System);
+  }
+
+  #[cfg(all(
+    not(feature = "runtime-benchmarks"),
+    feature = "benchmark-authority-scaffolding"
+  ))]
+  #[test]
+  fn parent_mixed_deposit_charges_user_once() {
+    check_mixed_latch(pallet_deos_actors::ActorType::User);
+  }
+
+  #[cfg(not(feature = "runtime-benchmarks"))]
+  fn check_mixed_latch(actor_type: pallet_deos_actors::ActorType) {
+    use crate::{
+      Actors,
+      tests::{actors_integration_tests::mixed_xcm_recipient, common::ALICE},
+    };
+    use pallet_deos_actors::{ActorType, ServiceHeader, ServiceNodes};
+    use polkadot_sdk::frame_support::{assert_ok, traits::Get};
+    crate::tests::common::seeded_test_ext().execute_with(|| {
+      let id = register_relay_asset();
+      let (actor, recipient, fee) = mixed_xcm_recipient(None, actor_type);
+      assert_eq!(fee > 0, actor_type == ActorType::User);
+      let beneficiary = Location::new(
+        0,
+        [AccountId32 {
+          network: None,
+          id: recipient.clone().into(),
+        }],
+      );
+      let parent = Location::parent();
+      let sovereign = LocationToAccountId::convert_location(&parent).unwrap();
+      let q = crate::EXISTENTIAL_DEPOSIT;
+      assert_ok!(Balances::transfer_keep_alive(
+        RuntimeOrigin::signed(ALICE),
+        sovereign.clone().into(),
+        3 * q
+      ));
+      let sink = <Runtime as pallet_deos_actors::Config>::FeeSink::get();
+      let sink_before = Balances::free_balance(&sink);
+      let initial = Balances::free_balance(&recipient);
+      let issuance = Balances::total_issuance();
+      let count = ServiceHeader::<Runtime>::get().count;
+      assert!(!Actors::pending_signal(actor));
+      assert!(!ServiceNodes::<Runtime>::contains_key(actor));
+      let mut publication = None;
+      for nonce in [1u8, 2] {
+        process_parent(
+          Xcm(vec![
+            UnpaidExecution {
+              weight_limit: Limited(crate::configs::MessageQueueServiceWeight::get()),
+              check_origin: Some(parent.clone()),
+            },
+            WithdrawAsset((Here, q).into()),
+            ReserveAssetDeposited((parent.clone(), 100u128).into()),
+            DepositAsset {
+              assets: AllCounted(2).into(),
+              beneficiary: beneficiary.clone(),
+            },
+          ]),
+          nonce,
+          true,
+        );
+        assert_eq!(
+          Balances::free_balance(&recipient),
+          initial + u128::from(nonce) * q - fee
+        );
+        assert_eq!(Assets::balance(id, &recipient), 100 * u128::from(nonce));
+        assert_eq!(Balances::free_balance(&sink), sink_before + fee);
+        assert_eq!(Balances::total_issuance(), issuance);
+        assert!(Actors::pending_signal(actor));
+        let header = ServiceHeader::<Runtime>::get();
+        assert_eq!(header.count, count + 1);
+        let node = ServiceNodes::<Runtime>::get(actor).unwrap();
+        assert_eq!(node.eligible_from, crate::System::block_number() + 1);
+        let current = (header, node).encode();
+        assert_eq!(publication.get_or_insert_with(|| current.clone()), &current);
+      }
+    });
+  }
+
+  #[cfg(not(feature = "runtime-benchmarks"))]
+  #[test]
+  fn parent_foreign_supply_separates_issue_deposit_and_claim_headroom() {
+    use crate::{
+      pallet_assets::{Asset as Class, Event as AssetEvent},
+      tests::common::ALICE,
+    };
+    use polkadot_sdk::frame_support::traits::fungibles::Mutate;
+    // A pre-existing trap precedes the large mint. Otherwise the mint precedes ingress.
+    for (room, preexisting) in [200u128, 199, 101, 100, 99]
+      .into_iter()
+      .map(|room| (room, false))
+      .chain([100, 99, 1, 0].map(|room| (room, true)))
+    {
+      crate::tests::common::new_test_ext().execute_with(|| {
+        let id = register_relay_asset();
+        let parent = Location::parent();
+        let recipient = AccountId::new([77; 32]);
+        let funding = Balance::MAX - room - if preexisting { 100 } else { 0 };
+        if !preexisting {
+          assert_eq!(Assets::mint_into(id, &ALICE, funding), Ok(funding));
+        }
+        let supply = || Class::<Runtime>::get(id).unwrap().supply;
+        let native = Balances::total_issuance();
+        let requested: Asset = (parent.clone(), 100u128).into();
+        if !preexisting && room < 100 {
+          // Direct mint control: no deposit, trap or retry can affect this amount.
+          let context = XcmContext {
+            origin: Some(parent.clone()),
+            message_id: [1; 32],
+            topic: None,
+          };
+          let holding = ActorAwareAssetTransactor::mint_asset(&requested, &context).unwrap();
+          assert_eq!(
+            holding.assets_iter().collect::<Vec<_>>(),
+            vec![Asset::from((parent, room))]
+          );
+          assert_eq!(supply(), Balance::MAX);
+          drop(holding);
+          assert_eq!(supply(), funding);
+          return;
+        }
+        let assets: xcm::latest::Assets = requested.into();
+        let versioned = xcm::VersionedAssets::from(assets.clone());
+        let hash = polkadot_sdk::sp_core::H256::from(polkadot_sdk::sp_io::hashing::blake2_256(
+          &(parent.clone(), versioned.clone()).encode(),
+        ));
+        let unpaid = || UnpaidExecution {
+          weight_limit: Limited(crate::configs::MessageQueueServiceWeight::get()),
+          check_origin: Some(parent.clone()),
+        };
+        let deposit = || DepositAsset {
+          assets: AllCounted(1).into(),
+          beneficiary: Location::new(
+            0,
+            [AccountId32 {
+              network: None,
+              id: recipient.clone().into(),
+            }],
+          ),
+        };
+        let fits = !preexisting && room >= 200;
+        crate::System::reset_events();
+        process_parent(
+          Xcm(vec![
+            unpaid(),
+            ReserveAssetDeposited(assets.clone()),
+            if preexisting { Trap(0) } else { deposit() },
+          ]),
+          1,
+          fits,
+        );
+        crate::System::assert_has_event(RuntimeEvent::Assets(AssetEvent::IssuedCredit {
+          asset_id: id,
+          amount: 100,
+        }));
+        assert_eq!(Assets::balance(id, &recipient), if fits { 100 } else { 0 });
+        assert_eq!(PolkadotXcm::asset_trap(&hash), u32::from(!fits));
+        if preexisting {
+          assert_eq!(supply(), 100);
+          assert_eq!(Assets::mint_into(id, &ALICE, funding), Ok(funding));
+        }
+        assert_eq!(supply(), funding + 100);
+        if !fits {
+          let delivered = if preexisting { room } else { room - 100 };
+          let claim = || {
+            Xcm(vec![
+              unpaid(),
+              ClaimAsset {
+                assets: assets.clone(),
+                ticket: Location::here(),
+              },
+              deposit(),
+            ])
+          };
+          crate::System::reset_events();
+          process_parent(claim(), 2, true);
+          crate::System::assert_has_event(RuntimeEvent::PolkadotXcm(
+            pallet_xcm::Event::AssetsClaimed {
+              hash,
+              origin: parent.clone(),
+              assets: versioned,
+            },
+          ));
+          let mut expected = vec![AssetEvent::IssuedCredit {
+            asset_id: id,
+            amount: delivered,
+          }];
+          if delivered != 0 {
+            expected.push(AssetEvent::BurnedCredit {
+              asset_id: id,
+              amount: delivered,
+            });
+          }
+          expected.push(AssetEvent::Deposited {
+            asset_id: id,
+            who: recipient.clone(),
+            amount: delivered,
+          });
+          let actual: Vec<_> = crate::System::events()
+            .into_iter()
+            .filter_map(|record| match record.event {
+              RuntimeEvent::Assets(event) => Some(event),
+              _ => None,
+            })
+            .collect();
+          assert_eq!(actual, expected);
+          assert_eq!(
+            crate::pallet_assets::Account::<Runtime>::contains_key(id, &recipient),
+            delivered != 0
+          );
+          assert_eq!(PolkadotXcm::asset_trap(&hash), 0);
+          assert_eq!(Assets::balance(id, &recipient), delivered);
+          process_parent(claim(), 3, false);
+          assert_eq!(Assets::balance(id, &recipient), delivered);
+        }
+        assert_eq!(supply(), funding + 100);
+        assert_eq!(Assets::balance(id, &ALICE), funding);
+        assert_eq!(Balances::total_issuance(), native);
+      });
+    }
+  }
+
+  #[cfg(not(feature = "runtime-benchmarks"))]
+  #[test]
+  fn parent_foreign_subminimum_claim_retraps_only_the_reconstructed_amount() {
+    use crate::{System, pallet_assets::Asset as Class, tests::common::ALICE};
+    use polkadot_sdk::frame_support::traits::fungibles::Mutate;
+    for (room, prior) in [(0u128, 0u32), (1, 0), (99, 0), (100, 0), (1, 1), (99, 1)] {
+      crate::tests::common::new_test_ext().execute_with(|| {
+        let id = register_relay_asset_with_minimum(100);
+        let parent = Location::parent();
+        let recipient = AccountId::new([77; 32]);
+        let assets = |amount: Balance| -> xcm::latest::Assets { (parent.clone(), amount).into() };
+        let ticket_hash = |amount| {
+          polkadot_sdk::sp_core::H256::from(polkadot_sdk::sp_io::hashing::blake2_256(
+            &(parent.clone(), xcm::VersionedAssets::from(assets(amount))).encode(),
+          ))
+        };
+        let unpaid = || UnpaidExecution {
+          weight_limit: Limited(crate::configs::MessageQueueServiceWeight::get()),
+          check_origin: Some(parent.clone()),
+        };
+        let claim = |amount, who: AccountId| {
+          Xcm(vec![
+            unpaid(),
+            ClaimAsset {
+              assets: assets(amount),
+              ticket: Location::here(),
+            },
+            DepositAsset {
+              assets: AllCounted(1).into(),
+              beneficiary: Location::new(
+                0,
+                [AccountId32 {
+                  network: None,
+                  id: who.into(),
+                }],
+              ),
+            },
+          ])
+        };
+        let original = ticket_hash(100);
+        let native = Balances::total_issuance();
+        process_parent(
+          Xcm(vec![unpaid(), ReserveAssetDeposited(assets(100)), Trap(0)]),
+          1,
+          false,
+        );
+        assert_eq!(PolkadotXcm::asset_trap(&original), 1);
+        if prior == 1 {
+          process_parent(
+            Xcm(vec![unpaid(), ReserveAssetDeposited(assets(room)), Trap(0)]),
+            2,
+            false,
+          );
+          assert_eq!(PolkadotXcm::asset_trap(&ticket_hash(room)), prior);
+        }
+        let outstanding = 100 + Balance::from(prior) * room;
+        let funding = Balance::MAX - outstanding - room;
+        assert_eq!(Assets::mint_into(id, &ALICE, funding), Ok(funding));
+        let supply = || Class::<Runtime>::get(id).unwrap().supply;
+        assert_eq!(supply() - Assets::balance(id, &ALICE), outstanding);
+        let refused = (1..100).contains(&room);
+        System::reset_events();
+        process_parent(claim(100, recipient.clone()), 3, !refused);
+        System::assert_has_event(RuntimeEvent::PolkadotXcm(
+          pallet_xcm::Event::AssetsClaimed {
+            hash: original,
+            origin: parent.clone(),
+            assets: xcm::VersionedAssets::from(assets(100)),
+          },
+        ));
+        assert_eq!(PolkadotXcm::asset_trap(&original), 0);
+        assert_eq!(
+          Assets::balance(id, &recipient),
+          if room == 100 { 100 } else { 0 }
+        );
+        assert_eq!(
+          crate::pallet_assets::Account::<Runtime>::contains_key(id, &recipient),
+          room == 100
+        );
+        let traps: Vec<_> = System::events()
+          .into_iter()
+          .filter_map(|record| match record.event {
+            RuntimeEvent::PolkadotXcm(pallet_xcm::Event::AssetsTrapped {
+              hash,
+              origin,
+              assets,
+            }) => Some((hash, origin, assets)),
+            _ => None,
+          })
+          .collect();
+        if refused {
+          let reduced = ticket_hash(room);
+          assert_ne!(original, reduced);
+          assert_eq!(
+            traps,
+            vec![(
+              reduced,
+              parent.clone(),
+              xcm::VersionedAssets::from(assets(room))
+            )]
+          );
+          let count = prior + 1;
+          assert_eq!(PolkadotXcm::asset_trap(&reduced), count);
+          assert_eq!(outstanding - Balance::from(count) * room, 100 - room);
+          // The old ticket cannot spend a reduced occurrence. Another failed deposit
+          // of the reduced amount consumes and re-traps one under the same key.
+          process_parent(claim(100, ALICE), 4, false);
+          assert_eq!(PolkadotXcm::asset_trap(&reduced), count);
+          System::reset_events();
+          process_parent(claim(room, recipient.clone()), 5, false);
+          for event in [
+            pallet_xcm::Event::AssetsClaimed {
+              hash: reduced,
+              origin: parent.clone(),
+              assets: xcm::VersionedAssets::from(assets(room)),
+            },
+            pallet_xcm::Event::AssetsTrapped {
+              hash: reduced,
+              origin: parent.clone(),
+              assets: xcm::VersionedAssets::from(assets(room)),
+            },
+          ] {
+            System::assert_has_event(RuntimeEvent::PolkadotXcm(event));
+          }
+          assert_eq!(PolkadotXcm::asset_trap(&reduced), count);
+          assert_eq!(Assets::balance(id, &recipient), 0);
+          assert_eq!(Assets::balance(id, &ALICE), funding);
+          for paid in 1..=count {
+            process_parent(claim(room, ALICE), 5 + paid as u8, true);
+            let remaining = PolkadotXcm::asset_trap(&reduced);
+            assert_eq!(remaining, count - paid);
+            let balance = Assets::balance(id, &ALICE);
+            assert_eq!(balance, funding + Balance::from(paid) * room);
+            assert_eq!(
+              supply() - balance - Balance::from(remaining) * room,
+              100 - room
+            );
+          }
+          process_parent(claim(room, ALICE), 8, false);
+          assert_eq!(
+            Assets::balance(id, &ALICE),
+            funding + Balance::from(count) * room
+          );
+        } else {
+          assert!(traps.is_empty());
+          assert_eq!(Assets::balance(id, &ALICE), funding);
+        }
+        assert_eq!(supply(), funding + outstanding);
+        assert_eq!(Balances::total_issuance(), native);
+      });
+    }
+  }
+
+  #[cfg(not(feature = "runtime-benchmarks"))]
+  #[test]
+  fn parent_first_trap_authenticates_prior_absence() {
+    use crate::tests::common::{ALICE, new_test_ext};
+    use codec::Encode;
+    use polkadot_sdk::{
+      frame_support::assert_ok,
+      sp_core::{Blake2Hasher, H256},
+      sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
+    };
+    let parent = Location::parent();
+    let q = crate::EXISTENTIAL_DEPOSIT;
+    let assets: xcm::latest::Assets = (Here, q).into();
+    let versioned_assets = xcm::VersionedAssets::from(assets.clone());
+    let trap_hash = H256::from(polkadot_sdk::sp_io::hashing::blake2_256(
+      &(parent.clone(), versioned_assets).encode(),
+    ));
+    let unpaid = UnpaidExecution {
+      weight_limit: Limited(crate::configs::MessageQueueServiceWeight::get()),
+      check_origin: Some(parent.clone()),
+    };
+    let mut ext = new_test_ext();
+    ext.execute_with(|| {
+      let sovereign = LocationToAccountId::convert_location(&parent)
+        .expect("ParentIsPreset supplies the Parent sovereign");
+      assert_ok!(Balances::transfer_keep_alive(
+        RuntimeOrigin::signed(ALICE),
+        sovereign.into(),
+        2 * q,
+      ));
+    });
+    ext.commit_all().unwrap();
+    let root: H256 = *ext.as_backend().root();
+    let mut trap_key =
+      polkadot_sdk::frame_support::storage::storage_prefix(b"PolkadotXcm", b"AssetTraps").to_vec();
+    trap_key.extend_from_slice(trap_hash.as_bytes());
+    let recorder = Recorder::<Blake2Hasher>::default();
+    ext.execute_with_recorder(recorder.clone(), || {
+      process_parent(Xcm(vec![unpaid, WithdrawAsset(assets), Trap(0)]), 1, false);
+    });
+    ext.execute_with(|| assert_eq!(PolkadotXcm::asset_trap(&trap_hash), 1));
+    let proof = recorder.to_storage_proof();
+    let db = proof.to_memory_db::<Blake2Hasher>();
+    let read = read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &trap_key, None, None);
+    assert_eq!(read.unwrap(), None);
+  }
+
+  #[cfg(not(feature = "runtime-benchmarks"))]
+  #[test]
+  fn parent_second_claim_proves_original_remaining_trap_count_domain() {
+    use crate::tests::common::{ALICE, new_test_ext};
+    use codec::Encode;
+    use polkadot_sdk::{
+      frame_support::assert_ok,
+      sp_core::{Blake2Hasher, H256},
+      sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
+    };
+    let parent = Location::parent();
+    let beneficiary = AccountId::new([80; 32]);
+    let beneficiary_location = Location::new(
+      0,
+      [AccountId32 {
+        network: None,
+        id: beneficiary.clone().into(),
+      }],
+    );
+    let q = crate::EXISTENTIAL_DEPOSIT;
+    let assets: xcm::latest::Assets = (Here, q).into();
+    let versioned_assets = xcm::VersionedAssets::from(assets.clone());
+    let trap_hash = H256::from(polkadot_sdk::sp_io::hashing::blake2_256(
+      &(parent.clone(), versioned_assets.clone()).encode(),
+    ));
+    let unpaid = || UnpaidExecution {
+      weight_limit: Limited(crate::configs::MessageQueueServiceWeight::get()),
+      check_origin: Some(parent.clone()),
+    };
+    let trap = || Xcm(vec![unpaid(), WithdrawAsset(assets.clone()), Trap(0)]);
+    let claim = Xcm(vec![
+      unpaid(),
+      ClaimAsset {
+        assets: assets.clone(),
+        ticket: Location::here(),
+      },
+      DepositAsset {
+        assets: AllCounted(1).into(),
+        beneficiary: beneficiary_location.clone(),
+      },
+    ]);
+    let mut ext = new_test_ext();
+    ext.execute_with(|| {
+      let sovereign = LocationToAccountId::convert_location(&parent)
+        .expect("ParentIsPreset supplies the Parent sovereign");
+      assert_ok!(Balances::transfer_keep_alive(
+        RuntimeOrigin::signed(ALICE),
+        sovereign.into(),
+        4 * q,
+      ));
+      process_parent(trap(), 1, false);
+      process_parent(trap(), 2, false);
+      assert_eq!(PolkadotXcm::asset_trap(&trap_hash), 2);
+    });
+    ext.commit_all().unwrap();
+    let root: H256 = *ext.as_backend().root();
+    let mut trap_key =
+      polkadot_sdk::frame_support::storage::storage_prefix(b"PolkadotXcm", b"AssetTraps").to_vec();
+    trap_key.extend_from_slice(trap_hash.as_bytes());
+    let recorder = Recorder::<Blake2Hasher>::default();
+    ext.execute_with_recorder(recorder.clone(), || {
+      process_parent(claim, 3, true);
+    });
+    ext.execute_with(|| {
+      assert_eq!(PolkadotXcm::asset_trap(&trap_hash), 1);
+      assert_eq!(Balances::free_balance(&beneficiary), q);
+    });
+    let proof = recorder.to_storage_proof();
+    let db = proof.to_memory_db::<Blake2Hasher>();
+    let read = read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &trap_key, None, None);
+    assert_eq!(read.unwrap(), Some(2u32.encode()));
+  }
+
+  #[cfg(not(feature = "runtime-benchmarks"))]
+  #[test]
+  fn parent_native_claim_removal_proves_original_trap_count_domain() {
+    use crate::tests::common::{ALICE, new_test_ext};
+    use codec::Encode;
+    use polkadot_sdk::{
+      frame_support::assert_ok,
+      sp_core::{Blake2Hasher, H256},
+      sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
+    };
+    let parent = Location::parent();
+    let beneficiary = AccountId::new([79; 32]);
+    let beneficiary_location = Location::new(
+      0,
+      [AccountId32 {
+        network: None,
+        id: beneficiary.clone().into(),
+      }],
+    );
+    let q = crate::EXISTENTIAL_DEPOSIT;
+    let assets: xcm::latest::Assets = (Here, q).into();
+    let versioned_assets = xcm::VersionedAssets::from(assets.clone());
+    let trap_hash = H256::from(polkadot_sdk::sp_io::hashing::blake2_256(
+      &(parent.clone(), versioned_assets.clone()).encode(),
+    ));
+    let unpaid = || UnpaidExecution {
+      weight_limit: Limited(crate::configs::MessageQueueServiceWeight::get()),
+      check_origin: Some(parent.clone()),
+    };
+    let claim = Xcm(vec![
+      unpaid(),
+      ClaimAsset {
+        assets: assets.clone(),
+        ticket: Location::here(),
+      },
+      DepositAsset {
+        assets: AllCounted(1).into(),
+        beneficiary: beneficiary_location.clone(),
+      },
+    ]);
+    let mut ext = new_test_ext();
+    ext.execute_with(|| {
+      let sovereign = LocationToAccountId::convert_location(&parent)
+        .expect("ParentIsPreset supplies the Parent sovereign");
+      assert_ok!(Balances::transfer_keep_alive(
+        RuntimeOrigin::signed(ALICE),
+        sovereign.into(),
+        2 * q,
+      ));
+      process_parent(
+        Xcm(vec![unpaid(), WithdrawAsset(assets.clone()), Trap(0)]),
+        1,
+        false,
+      );
+      assert_eq!(PolkadotXcm::asset_trap(&trap_hash), 1);
+    });
+    ext.commit_all().unwrap();
+    let root: H256 = *ext.as_backend().root();
+    let mut trap_key =
+      polkadot_sdk::frame_support::storage::storage_prefix(b"PolkadotXcm", b"AssetTraps").to_vec();
+    trap_key.extend_from_slice(trap_hash.as_bytes());
+    let recorder = Recorder::<Blake2Hasher>::default();
+    ext.execute_with_recorder(recorder.clone(), || {
+      process_parent(claim, 2, true);
+    });
+    ext.execute_with(|| {
+      assert_eq!(PolkadotXcm::asset_trap(&trap_hash), 0);
+      assert_eq!(Balances::free_balance(&beneficiary), q);
+    });
+    let proof = recorder.to_storage_proof();
+    let db = proof.to_memory_db::<Blake2Hasher>();
+    let read = read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &trap_key, None, None);
+    assert_eq!(read.unwrap(), Some(1u32.encode()));
+  }
+
+  #[cfg(not(feature = "runtime-benchmarks"))]
+  #[test]
+  fn parent_trap_increment_proves_original_count_and_storage_domain() {
+    use crate::tests::common::seeded_test_ext;
+    use polkadot_sdk::{
+      frame_support::traits::StorageInfoTrait,
+      sp_core::{Blake2Hasher, H256},
+      sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
+    };
+    let mut ext = seeded_test_ext();
+    let relay = Location::parent();
+    let assets: xcm::latest::Assets = (relay.clone(), 100u128).into();
+    let versioned = xcm::VersionedAssets::from(assets.clone());
+    let hash = H256::from(polkadot_sdk::sp_io::hashing::blake2_256(
+      &(relay.clone(), versioned).encode(),
+    ));
+    let unpaid = || UnpaidExecution {
+      weight_limit: Limited(crate::configs::MessageQueueServiceWeight::get()),
+      check_origin: Some(relay.clone()),
+    };
+    let message = || {
+      Xcm(vec![
+        unpaid(),
+        ReserveAssetDeposited(assets.clone()),
+        Trap(0),
+      ])
+    };
+    ext.execute_with(|| {
+      let _ = register_relay_asset();
+      process_parent(message(), 1, false);
+      assert_eq!(PolkadotXcm::asset_trap(&hash), 1);
+    });
+    ext.commit_all().unwrap();
+    let parent_root = *ext.as_backend().root();
+    let mut trap_key =
+      polkadot_sdk::frame_support::storage::storage_prefix(b"PolkadotXcm", b"AssetTraps").to_vec();
+    trap_key.extend_from_slice(hash.as_bytes());
+    assert_eq!(trap_key.len(), 64);
+    let info = <crate::AllPalletsWithSystem as StorageInfoTrait>::storage_info();
+    let trap_info = info
+      .iter()
+      .find(|info| info.pallet_name == b"PolkadotXcm" && info.storage_name == b"AssetTraps")
+      .expect("AssetTraps storage info is declared");
+    // pallet-xcm is `#[pallet::without_storage_info]`, so the source domain is asserted here.
+    assert_eq!(trap_info.max_size, None);
+    let recorder = Recorder::<Blake2Hasher>::default();
+    ext.execute_with_recorder(recorder.clone(), || {
+      process_parent(message(), 2, false);
+    });
+    ext.execute_with(|| {
+      assert_eq!(PolkadotXcm::asset_trap(&hash), 2);
+    });
+    let proof = recorder.to_storage_proof();
+    let db = proof.to_memory_db::<Blake2Hasher>();
+    assert_eq!(
+      read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &parent_root, &trap_key, None, None)
+        .unwrap(),
+      Some(1u32.encode())
+    );
+  }
+
+  #[cfg(not(feature = "runtime-benchmarks"))]
+  #[test]
+  fn direct_signed_claim_requires_matching_claimer_and_version() {
+    check_direct_claim(None);
+  }
+
+  #[cfg(not(feature = "runtime-benchmarks"))]
+  #[test]
+  fn direct_signed_claim_rolls_back_incomplete_but_commits_short_delivery() {
+    for room in [99, 0] {
+      check_direct_claim(Some(room));
+    }
+  }
+
+  #[cfg(not(feature = "runtime-benchmarks"))]
+  fn check_direct_claim(headroom: Option<Balance>) {
+    use crate::tests::common::{ALICE, BOB};
+    use polkadot_sdk::frame_support::assert_ok;
+    use xcm::IntoVersion;
+    crate::tests::common::new_test_ext().execute_with(|| {
+      let id = register_relay_asset_with_minimum(100);
+      let parent = Location::parent();
+      let local = |who: AccountId| {
+        Location::new(
+          0,
+          [AccountId32 {
+            network: None,
+            id: who.into(),
+          }],
+        )
+      };
+      let assets: xcm::latest::Assets = (parent.clone(), 100u128).into();
+      let current = xcm::VersionedAssets::from(assets.clone());
+      let hash = |origin: Location| {
+        polkadot_sdk::sp_core::H256::from(polkadot_sdk::sp_io::hashing::blake2_256(
+          &(origin, current.clone()).encode(),
+        ))
+      };
+      let relay = hash(parent.clone());
+      let signed = hash(local(ALICE));
+      assert_ne!(relay, signed);
+      let dispatch = |who, versioned, beneficiary| {
+        PolkadotXcm::claim_assets(
+          RuntimeOrigin::signed(who),
+          Box::new(versioned),
+          Box::new(xcm::VersionedLocation::from(local(beneficiary))),
+        )
+      };
+      let claim = |who, versioned| dispatch(who, versioned, BOB);
+      let unknown = || {
+        DispatchError::from(
+          pallet_xcm::Error::<Runtime>::LocalExecutionIncompleteWithError {
+            index: 0,
+            error: XcmError::UnknownClaim.into(),
+          },
+        )
+      };
+      for hinted in [false, true] {
+        let mut instructions = vec![
+          UnpaidExecution {
+            weight_limit: Limited(crate::configs::MessageQueueServiceWeight::get()),
+            check_origin: Some(parent.clone()),
+          },
+          ReserveAssetDeposited(assets.clone()),
+        ];
+        if hinted {
+          instructions.push(SetHints {
+            hints: vec![xcm::latest::Hint::AssetClaimer {
+              location: local(ALICE),
+            }]
+            .try_into()
+            .unwrap(),
+          });
+        }
+        instructions.push(Trap(0));
+        process_parent(Xcm(instructions), 1 + u8::from(hinted), false);
+        assert_eq!(PolkadotXcm::asset_trap(&relay), 1);
+        assert_eq!(PolkadotXcm::asset_trap(&signed), u32::from(hinted));
+        let before = polkadot_sdk::sp_io::storage::root(crate::VERSION.state_version());
+        if !hinted {
+          assert_eq!(claim(ALICE, current.clone()), Err(unknown()));
+        } else {
+          assert_eq!(claim(BOB, current.clone()), Err(unknown()));
+          assert_eq!(
+            claim(ALICE, current.clone().into_version(4).unwrap()),
+            Err(unknown())
+          );
+        }
+        assert_eq!(
+          polkadot_sdk::sp_io::storage::root(crate::VERSION.state_version()),
+          before
+        );
+      }
+      assert_eq!(Assets::balance(id, &BOB), 0);
+      if let Some(room) = headroom {
+        use polkadot_sdk::frame_support::traits::fungibles::Mutate;
+        let funding = Balance::MAX - 200 - room;
+        assert_eq!(Assets::mint_into(id, &ALICE, funding), Ok(funding));
+        let native = Balances::total_issuance();
+        crate::System::reset_events();
+        if room > 0 {
+          let before = polkadot_sdk::sp_io::storage::root(crate::VERSION.state_version());
+          assert_eq!(
+            claim(ALICE, current.clone()),
+            Err(
+              pallet_xcm::Error::<Runtime>::LocalExecutionIncompleteWithError {
+                index: 1,
+                error: XcmError::FailedToTransactAsset("").into(),
+              }
+              .into()
+            )
+          );
+          assert_eq!(
+            polkadot_sdk::sp_io::storage::root(crate::VERSION.state_version()),
+            before
+          );
+          assert_eq!(crate::System::event_count(), 0);
+          assert_eq!(PolkadotXcm::asset_trap(&signed), 1);
+          // Same original ticket, now targeting an existing holding.
+          assert_ok!(dispatch(ALICE, current.clone(), ALICE));
+        } else {
+          assert_ok!(claim(ALICE, current.clone()));
+        }
+        crate::System::assert_has_event(RuntimeEvent::PolkadotXcm(
+          pallet_xcm::Event::AssetsClaimed {
+            hash: signed,
+            origin: local(ALICE),
+            assets: current.clone(),
+          },
+        ));
+        assert_eq!(PolkadotXcm::asset_trap(&signed), 0);
+        assert_eq!(PolkadotXcm::asset_trap(&relay), 1);
+        assert_eq!(Assets::balance(id, &ALICE), funding + room);
+        assert!(!crate::pallet_assets::Account::<Runtime>::contains_key(
+          id, &BOB
+        ));
+        assert_eq!(
+          crate::pallet_assets::Asset::<Runtime>::get(id)
+            .unwrap()
+            .supply,
+          funding + 200
+        );
+        assert_eq!(Balances::total_issuance(), native);
+        assert_eq!(claim(ALICE, current), Err(unknown()));
+        return;
+      }
+      assert_ok!(claim(ALICE, current.clone()));
+      assert_eq!(Assets::balance(id, &BOB), 100);
+      assert_eq!(PolkadotXcm::asset_trap(&signed), 0);
+      assert_eq!(PolkadotXcm::asset_trap(&relay), 1);
+      assert_eq!(claim(ALICE, current), Err(unknown()));
+      assert_eq!(Assets::balance(id, &BOB), 100);
+    });
+  }
+
+  #[cfg(not(feature = "runtime-benchmarks"))]
+  fn check_foreign_claim(restore_before_claim: Option<bool>) {
+    use crate::pallet_assets::{Asset as Class, Event as AssetEvent};
+
+    crate::tests::common::seeded_test_ext().execute_with(|| {
+      let id = register_relay_asset();
+      let parent = Location::parent();
+      let recipient = AccountId::new([77; 32]);
+      let beneficiary = Location::new(
+        0,
+        [AccountId32 {
+          network: None,
+          id: recipient.clone().into(),
+        }],
+      );
+      let assets: xcm::latest::Assets = (parent.clone(), 100u128).into();
+      let versioned = xcm::VersionedAssets::from(assets.clone());
+      let hash = polkadot_sdk::sp_core::H256::from(polkadot_sdk::sp_io::hashing::blake2_256(
+        &(parent.clone(), versioned.clone()).encode(),
+      ));
+      let unpaid = || UnpaidExecution {
+        weight_limit: Limited(crate::configs::MessageQueueServiceWeight::get()),
+        check_origin: Some(parent.clone()),
+      };
+      let native = Balances::total_issuance();
+      let supply = || Class::<Runtime>::get(id).unwrap().supply;
+      assert_eq!(supply(), 0);
+      assert_eq!(PolkadotXcm::asset_trap(&hash), 0);
+      process_parent(
+        Xcm(vec![
+          unpaid(),
+          ReserveAssetDeposited(assets.clone()),
+          Trap(0),
+        ]),
+        1,
+        false,
+      );
+      assert_eq!(PolkadotXcm::asset_trap(&hash), 1);
+      assert_eq!(supply(), 100);
+      assert_eq!(Assets::balance(id, &recipient), 0);
+      assert_eq!(Balances::total_issuance(), native);
+
+      let moved = Location::new(1, [Parachain(7001)]);
+      let migrate = |from: &Location, to: &Location| {
+        crate::AssetRegistry::migrate_location_key(RuntimeOrigin::root(), from.clone(), to.clone())
+          .unwrap();
+        assert_eq!(crate::AssetRegistry::location_to_asset(from.clone()), None);
+        assert_eq!(
+          crate::AssetRegistry::location_to_asset(to.clone()),
+          Some(id)
+        );
+        assert_eq!(
+          crate::AssetRegistry::asset_to_location(id).as_ref(),
+          Some(to)
+        );
+        assert_eq!(supply(), 100);
+      };
+      if let Some(restore) = restore_before_claim {
+        migrate(&parent, &moved);
+        if restore {
+          migrate(&moved, &parent);
+        }
+        assert_eq!(PolkadotXcm::asset_trap(&hash), 1);
+      }
+      let claim = || {
+        Xcm(vec![
+          unpaid(),
+          ClaimAsset {
+            assets: assets.clone(),
+            ticket: Location::here(),
+          },
+          DepositAsset {
+            assets: AllCounted(1).into(),
+            beneficiary: beneficiary.clone(),
+          },
+        ])
+      };
+      let supported = restore_before_claim != Some(false);
+      for (nonce, complete) in [(2, true), (3, false)] {
+        crate::System::reset_events();
+        process_parent(claim(), nonce, complete);
+        assert_eq!(
+          crate::System::events().iter().any(|r| matches!(
+            &r.event,
+            RuntimeEvent::PolkadotXcm(pallet_xcm::Event::AssetsClaimed { hash: h, origin, assets })
+              if *h == hash && origin == &parent && assets == &versioned
+          )),
+          complete
+        );
+        let changes: Vec<_> = crate::System::events()
+          .into_iter()
+          .filter_map(|r| match r.event {
+            RuntimeEvent::Assets(event) => Some(event),
+            _ => None,
+          })
+          .collect();
+        let expected = if complete && supported {
+          vec![
+            AssetEvent::IssuedCredit {
+              asset_id: id,
+              amount: 100,
+            },
+            AssetEvent::BurnedCredit {
+              asset_id: id,
+              amount: 100,
+            },
+            AssetEvent::Deposited {
+              asset_id: id,
+              who: recipient.clone(),
+              amount: 100,
+            },
+          ]
+        } else {
+          Vec::new()
+        };
+        assert_eq!(changes, expected);
+        assert_eq!(PolkadotXcm::asset_trap(&hash), 0);
+        assert_eq!(supply(), 100);
+        assert_eq!(
+          Assets::balance(id, &recipient),
+          if supported { 100 } else { 0 }
+        );
+        assert_eq!(Balances::free_balance(&recipient), 0);
+        assert_eq!(Balances::total_issuance(), native);
+        if complete && !supported {
+          // Restoring the mapping after consumption cannot restore the claim ticket.
+          migrate(&moved, &parent);
+          assert_eq!(PolkadotXcm::asset_trap(&hash), 0);
+        }
+      }
+    });
+  }
+
   #[test]
   fn relay_reserve_deposit_uses_registered_foreign_ledger_not_native_supply() {
     crate::tests::common::seeded_test_ext().execute_with(|| {
       let relay_location = Location::parent();
-      crate::AssetRegistry::register_foreign_asset(
-        RuntimeOrigin::root(),
-        relay_location.clone(),
-        primitives::assets::CurrencyMetadata {
-          name: b"Relay Reserve".to_vec(),
-          symbol: b"RLY".to_vec(),
-          decimals: 12,
-        },
-        1,
-        true,
-      )
-      .expect("relay reserve asset registration must succeed");
-      let asset_id = crate::AssetRegistry::location_to_asset(relay_location.clone())
-        .expect("registered relay reserve must resolve");
+      let asset_id = register_relay_asset();
       let recipient = AccountId::new([77u8; 32]);
       let recipient_location = Location::new(
         0,
@@ -1024,17 +3060,17 @@ mod tests {
       unknown_holding
         .fungible
         .insert(unknown_asset.id.clone(), Box::new(BenchmarkCredit(100)));
-      let Err((returned, _)) = <ActorAwareAssetTransactor as TransactAsset>::deposit_asset(
-        unknown_holding,
-        &recipient_location,
-        None,
-      ) else {
-        panic!("unknown foreign mapping must fail with its holding"); // deos-bypass: panic-owner — test-only negative assertion
-      };
-      assert_eq!(
-        returned.assets_iter().collect::<Vec<_>>(),
-        vec![unknown_asset.clone()]
-      );
+      for _ in 0..2 {
+        let (returned, error) =
+          ActorAwareAssetTransactor::deposit_asset(unknown_holding, &recipient_location, None)
+            .unwrap_err();
+        assert_eq!(error, XcmError::AssetNotFound);
+        assert_eq!(
+          returned.assets_iter().collect::<Vec<_>>(),
+          vec![unknown_asset.clone()]
+        );
+        unknown_holding = returned;
+      }
 
       let invalid_destination = Location::new(0, [GeneralIndex(7)]);
       let native_asset = Asset {
@@ -1046,19 +3082,23 @@ mod tests {
         native_asset.id.clone(),
         Box::new(BenchmarkCredit(1_000_000_000_000)),
       );
-      let Err((returned, _)) =
-        <ActorAwareAssetTransactor as TransactAsset>::deposit_asset_with_surplus(
+      for _ in 0..2 {
+        let (returned, error) = ActorAwareAssetTransactor::deposit_asset_with_surplus(
           invalid_holding,
           &invalid_destination,
           None,
         )
-      else {
-        panic!("unconvertible destination must fail with its holding"); // deos-bypass: panic-owner — test-only negative assertion
-      };
-      assert_eq!(
-        returned.assets_iter().collect::<Vec<_>>(),
-        vec![native_asset]
-      );
+        .unwrap_err();
+        assert_eq!(
+          error,
+          XcmError::FailedToTransactAsset("AccountIdConversionFailed")
+        );
+        assert_eq!(
+          returned.assets_iter().collect::<Vec<_>>(),
+          vec![native_asset.clone()]
+        );
+        invalid_holding = returned;
+      }
       assert_eq!(crate::Balances::free_balance(&recipient), 0);
       assert_eq!(
         polkadot_sdk::sp_io::storage::root(polkadot_sdk::sp_runtime::StateVersion::V1),

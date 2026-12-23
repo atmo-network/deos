@@ -86,6 +86,7 @@ Authority:
   GitHub release: paritytech/polkadot-sdk polkadot-stable2611
   DEOS runtime package line: Polkadot SDK 2611; local corrections remain separate
   Worker/node qualification is separate from download/checksum verification.
+  Full and partial downloads check installed Omni SDK bindings before writing.
   Legacy reference acceptance stays bound to its original SDK and cannot be
   selected against the stock 2611 bundle.
   Supported hosts: Linux x86_64 and macOS arm64 (checksum-pinned release assets)
@@ -329,6 +330,20 @@ cleanup_binary_staging() {
 
 check_bundle_root() {
     local operation="$1" marker="$BIN_DIR/.polkadot-sdk-release" index path
+    # An imported selection predates the full marker. Check both bindings before any write.
+    if [[ "$operation" == write ]]; then
+        local field
+        for field in sdk_release source.tag; do
+            path="$BIN_DIR/.deos-omni-node.json"
+            if [[ "$field" == source.tag ]]; then path="$BIN_DIR/.deos-omni-node-acceptance.json"; fi
+            [[ -e "$path" || -L "$path" ]] || continue
+            if [[ ! -f "$path" || -L "$path" ]] ||
+                ! jq -es --arg release "$POLKADOT_SDK_RELEASE" "length == 1 and .[0].$field == \$release" "$path" >/dev/null; then
+                log_error "SDK binding in $path is inconsistent with $POLKADOT_SDK_RELEASE; use a separate directory"
+                return 1
+            fi
+        done
+    fi
     if [[ -e "$marker" || -L "$marker" ]]; then
         if [[ ! -f "$marker" || -L "$marker" ]] ||
             ! cmp -s "$marker" <(printf '%s\n' "$POLKADOT_SDK_RELEASE"); then
@@ -552,6 +567,30 @@ self_test() (
     expect_refusal --self-test --check
     expect_refusal --self-test --legacy-2609-2
     expect_refusal --check-reference-bundle "$fixture" --legacy-2609-2
+    # Import binds the SDK before any stock binaries or full marker exist.
+    (
+        BIN_DIR="$fixture/imported"
+        mkdir "$BIN_DIR"
+        local receipt="$BIN_DIR/.deos-omni-node.json" acceptance="$BIN_DIR/.deos-omni-node-acceptance.json"
+        printf '{"sdk_release":"polkadot-stable2609-2"}\n' >"$receipt"
+        cp "$SCRIPT_DIR/inputs/canonical-linux-reference.json" "$acceptance"
+        local mode
+        for mode in full partial; do
+            if [[ "$mode" == partial ]]; then select_args --only polkadot-prepare-worker --only polkadot-execute-worker; fi
+            if (download_bundle) >/dev/null 2>&1; then
+                log_error "Imported legacy root accepted a $mode current download"
+                exit 1
+            fi
+            [[ ! -e "$fixture/calls" && ! -e "$BIN_DIR/.downloads" && ! -e "$BIN_DIR/.polkadot-sdk-release" ]]
+            (POLKADOT_SDK_RELEASE=polkadot-stable2609-2; check_bundle_root write)
+        done
+        printf '{"sdk_release":"polkadot-stable2611"}\n' >"$receipt"
+        if check_bundle_root write >/dev/null 2>&1; then exit 1; fi
+        rm "$acceptance"
+        check_bundle_root write
+        printf 'invalid\n' >"$receipt"
+        if check_bundle_root write >/dev/null 2>&1; then exit 1; fi
+    )
     # Model the default directory inside the fixture, never touch the real bin.
     (
         PROJECT_ROOT="$fixture/project"

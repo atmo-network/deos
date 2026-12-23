@@ -87,6 +87,7 @@ fn run_uniform_public_history(class: ActorType, lengths: &[u32], funding: Fundin
       let members = fixture.members;
       let actors = fixture.actors;
       let mut fifo = actors.actor_ids.iter().copied().collect::<VecDeque<_>>();
+      let mut wave = ManualWave::new(workload, length, &actors.actor_ids);
       let mut state = actors.storage;
       let mut parent = parent_header_for(state.clone(), &[], 2);
       let mut paid = BTreeMap::new();
@@ -134,13 +135,10 @@ fn run_uniform_public_history(class: ActorType, lengths: &[u32], funding: Fundin
           &mut fifo,
           (actors.next_control_maximum, actors.next_effect_maximum),
           final_step,
-          StepPosition {
-            workload,
-            index,
-            completes_cycle: final_step,
-          },
+          ExpectedSteps::Manual(&mut wave),
         );
         assert_eq!(accounting["successfulActions"], 2);
+        assert!(wave.cursors.values().all(|cursor| *cursor == index + 1));
         if index > 0 {
           assert_eq!(
             accounting["collectedFees"][1], "0",

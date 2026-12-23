@@ -176,6 +176,7 @@ parameter_types! {
 	static Frozen: HashMap<(u32, u64), u64> = Default::default();
 	static OnHold: HashMap<(u32, u64), u64> = Default::default();
 	static Hooks: Vec<Hook> = Default::default();
+	pub static BlockOnDeath: Option<u64> = None;
 }
 
 pub struct TestHolder;
@@ -233,6 +234,9 @@ impl FrozenBalance<u32, u64, u64> for TestFreezer {
 
 		// Sanity check: dead accounts have no balance.
 		assert!(Assets::balance(asset, *who).is_zero());
+		if let Some(dest) = BlockOnDeath::take() {
+			assert_ok!(Assets::block(RuntimeOrigin::signed(*who), asset, dest));
+		}
 	}
 
 	/// Return a value that indicates if there are registered freezes for a given asset.

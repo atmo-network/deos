@@ -6,7 +6,10 @@ Excludes: SCALE metadata conformance, generated descriptors, runtime execution, 
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { projectActorEligibility } from '../src/lib/automation/eligibility.ts';
+import {
+  ACTOR_CLOSE_REASONS,
+  projectActorEligibility,
+} from '../src/lib/automation/eligibility.ts';
 
 function active(residence, executionPhase = { type: 'Ready' }) {
   return {
@@ -25,6 +28,22 @@ function active(residence, executionPhase = { type: 'Ready' }) {
     },
   };
 }
+
+test('terminal reasons accept only payload-free variants', () => {
+  const input = active({ type: 'Disabled' });
+  const classification = input.value.value.eligibility;
+  for (const type of ACTOR_CLOSE_REASONS) {
+    classification.terminal_reason = { type };
+    assert.equal(projectActorEligibility(input).terminalReason, type);
+    for (const value of [1, 0, false, null, {}]) {
+      classification.terminal_reason = { type, value };
+      assert.throws(
+        () => projectActorEligibility(input),
+        /Unsupported runtime close reason/,
+      );
+    }
+  }
+});
 
 test('prepared eligibility retains all Service kinds and Disabled', () => {
   for (const kind of ['Pending', 'Live', 'Closing']) {
