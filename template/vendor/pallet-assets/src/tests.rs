@@ -32,10 +32,7 @@ use frame_support::{
 };
 use pallet_balances::Error as BalancesError;
 use sp_io::storage;
-use sp_runtime::{
-	traits::{ConstU32, ConvertInto},
-	ArithmeticError, TokenError,
-};
+use sp_runtime::{traits::{ConstU32, ConvertInto}, TokenError};
 
 mod sets;
 
@@ -1593,6 +1590,40 @@ fn destroy_accounts_calls_died_hooks() {
 }
 
 /// Destroying an asset calls the `FrozenBalance::died` hooks of all accounts.
+#[test]
+fn direct_destroy_zero_limit_removes_nothing() {
+	build_and_execute(|| {
+		assert_ok!(Assets::force_create(RuntimeOrigin::root(), 0, 1, true, 1));
+		assert_ok!(Assets::mint(RuntimeOrigin::signed(1), 0, 2, 100));
+		Balances::make_free_balance_be(&1, 2);
+		assert_ok!(Assets::approve_transfer(RuntimeOrigin::signed(1), 0, 3, 50));
+		assert_ok!(Assets::start_destroy(RuntimeOrigin::signed(1), 0));
+
+		assert_eq!(
+			<Assets as frame_support::traits::fungibles::Destroy<u64>>::destroy_accounts(0, 0),
+			Ok(0)
+		);
+		assert_eq!(
+			<Assets as frame_support::traits::fungibles::Destroy<u64>>::destroy_approvals(0, 0),
+			Ok(0)
+		);
+		assert_eq!(Asset::<Test>::get(0).unwrap().accounts, 1);
+		assert_eq!(Asset::<Test>::get(0).unwrap().approvals, 1);
+		assert_eq!(Account::<Test>::iter_prefix(0).count(), 1);
+		assert_eq!(Approvals::<Test>::iter_prefix((0,)).count(), 1);
+
+		assert_eq!(
+			<Assets as frame_support::traits::fungibles::Destroy<u64>>::destroy_accounts(0, 1),
+			Ok(1)
+		);
+		assert_eq!(
+			<Assets as frame_support::traits::fungibles::Destroy<u64>>::destroy_approvals(0, 1),
+			Ok(1)
+		);
+		assert_ok!(Assets::finish_destroy(RuntimeOrigin::signed(1), 0));
+	});
+}
+
 #[test]
 fn finish_destroy_asset_destroys_asset() {
 	build_and_execute(|| {

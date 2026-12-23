@@ -1475,7 +1475,7 @@ fn non_lp_destruction_distinct_refunds_and_direct_limits() {
       assert_eq!(counts, (accounts, approvals));
     };
     // Same prepared rows; only the trait argument differs. Neither call is an extrinsic.
-    for (limit, removed) in [(0, 1), (1001, 1001)] {
+    for (limit, removed) in [(0, 0), (1001, 1001)] {
       with_transaction_unchecked(|| {
         assert_eq!(
           <Assets as Destroy<AccountId>>::destroy_accounts(id, limit),

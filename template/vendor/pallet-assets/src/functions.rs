@@ -880,26 +880,29 @@ impl<T: Config<I>, I: 'static> Pallet<T, I> {
 			// Should only destroy accounts while the asset is in a destroying state
 			ensure!(details.status == AssetStatus::Destroying, Error::<T, I>::IncorrectStatus);
 
-			for (i, (who, mut v)) in Account::<T, I>::iter_prefix(&id).enumerate() {
-				if Self::ensure_account_can_die(id.clone(), &who).is_err() {
-					continue;
-				}
-				// unreserve the existence deposit if any
-				if let Some((depositor, deposit)) = v.reason.take_deposit_from() {
-					T::Currency::unreserve(&depositor, deposit);
-				} else if let Some(deposit) = v.reason.take_deposit() {
-					T::Currency::unreserve(&who, deposit);
-				}
-				if let Remove = Self::dead_account(&who, &mut details, &v.reason, false) {
-					Account::<T, I>::remove(&id, &who);
-					dead_accounts.push(who);
-				} else {
-					// deposit may have been released, need to update `Account`
-					Account::<T, I>::insert(&id, &who, v);
-					defensive!("destroy did not result in dead account?!");
-				}
-				if i + 1 >= (max_items as usize) {
-					break;
+			// DEOS correction: a zero maximum removes no accounts and performs no account reads.
+			if max_items > 0 {
+				for (i, (who, mut v)) in Account::<T, I>::iter_prefix(&id).enumerate() {
+					if Self::ensure_account_can_die(id.clone(), &who).is_err() {
+						continue;
+					}
+					// unreserve the existence deposit if any
+					if let Some((depositor, deposit)) = v.reason.take_deposit_from() {
+						T::Currency::unreserve(&depositor, deposit);
+					} else if let Some(deposit) = v.reason.take_deposit() {
+						T::Currency::unreserve(&who, deposit);
+					}
+					if let Remove = Self::dead_account(&who, &mut details, &v.reason, false) {
+						Account::<T, I>::remove(&id, &who);
+						dead_accounts.push(who);
+					} else {
+						// deposit may have been released, need to update `Account`
+						Account::<T, I>::insert(&id, &who, v);
+						defensive!("destroy did not result in dead account?!");
+					}
+					if i + 1 >= (max_items as usize) {
+						break;
+					}
 				}
 			}
 			remaining_accounts = details.accounts;
@@ -936,12 +939,15 @@ impl<T: Config<I>, I: 'static> Pallet<T, I> {
 				// Should only destroy accounts while the asset is in a destroying state.
 				ensure!(details.status == AssetStatus::Destroying, Error::<T, I>::IncorrectStatus);
 
-				for ((owner, _), approval) in Approvals::<T, I>::drain_prefix((id.clone(),)) {
-					T::Currency::unreserve(&owner, approval.deposit);
-					removed_approvals = removed_approvals.saturating_add(1);
-					details.approvals = details.approvals.saturating_sub(1);
-					if removed_approvals >= max_items {
-						break;
+				// DEOS correction: a zero maximum removes no approvals and opens no drain iterator.
+				if max_items > 0 {
+					for ((owner, _), approval) in Approvals::<T, I>::drain_prefix((id.clone(),)) {
+						T::Currency::unreserve(&owner, approval.deposit);
+						removed_approvals = removed_approvals.saturating_add(1);
+						details.approvals = details.approvals.saturating_sub(1);
+						if removed_approvals >= max_items {
+							break;
+						}
 					}
 				}
 				Self::deposit_event(Event::ApprovalsDestroyed {
