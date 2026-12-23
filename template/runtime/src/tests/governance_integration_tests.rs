@@ -11866,6 +11866,40 @@ fn burned_veto_supply_preserves_unanimous_runtime_upgrade_path() {
 }
 
 #[test]
+fn runtime_exact_protection_backing_is_protocol_veto_scoped() {
+  use crate::configs::governance_config::RuntimeVotePowerCustody;
+  use pallet_governance::VotePowerCustody as _;
+
+  let veto_asset = primitives::ecosystem::protocol_tokens::VETO_ASSET_ID;
+  let backing = |domain, lock_id, amount| {
+    <RuntimeVotePowerCustody as pallet_governance::VotePowerCustody<
+      crate::AccountId,
+      u32,
+      u32,
+      crate::Balance,
+    >>::exact_protection_backing(domain, lock_id, amount)
+  };
+  assert_eq!(
+    backing(PROTOCOL_GOVERNANCE_DOMAIN, veto_asset, 0),
+    Some(pallet_governance::U256::from(0u128))
+  );
+  assert_eq!(
+    backing(PROTOCOL_GOVERNANCE_DOMAIN, veto_asset, u128::MAX),
+    Some(pallet_governance::U256::from(u128::MAX))
+  );
+  assert_eq!(
+    backing(
+      PROTOCOL_GOVERNANCE_DOMAIN,
+      primitives::ecosystem::protocol_tokens::BLDR_ASSET_ID,
+      7
+    ),
+    None
+  );
+  assert_eq!(backing(TACTICAL_GOVERNANCE_DOMAIN, veto_asset, 7), None);
+  assert_eq!(backing(PROTOCOL_GOVERNANCE_DOMAIN, 0, 7), None);
+}
+
+#[test]
 fn governance_custody_late_lock_and_unlock_failures_restore_exact_root() {
   new_test_ext().execute_with(|| {
     use crate::configs::governance_config::RuntimeVotePowerCustody;

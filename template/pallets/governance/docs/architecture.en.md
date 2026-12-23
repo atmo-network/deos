@@ -164,7 +164,7 @@ The reference host has not opted in. The following source coverage does not tran
 
 | Dispatch owner | Existing evidence | Missing before qualification |
 | --- | --- | --- |
-| Signed `cast_vote`: exact capture and evaluation | Mock signed Pass with reused custody, capture refusal, unavailable versus zero supply | Host final per-source position, replacement in both directions, rollback, scoped policy, maximum reachable Pass set and checked evaluation |
+| Signed `cast_vote`: exact capture and evaluation | Mock signed Pass with reused custody, capture refusal, unavailable versus zero supply; host `exact_protection_backing` protocol/VETO scope with zero and `u128::MAX` conversion; signed replacement in both directions, second-proposal custody reuse, late lock/unlock rollback and 256-voter fold | Signed exact-mode reference dispatch (host policy remains default-inactive), exact maximum-Pass evaluation on that host and complete Q-C execution/proof evidence |
 | Signed `cast_vote`: immediate Veto | Both-family cancellation fixtures and exact-policy mock cancellation with unavailable supply | Host signed exact-policy control, maximum terminal and late-refusal geometry |
 | Signed `cast_vote`: urgent and immediate upgrade | Extra `cast_vote_urgent_upgrade(c)` covers last-slot move and full urgent destination with one normalized voter | Exact capture and summation, both bucket and reverse-reservation domains, preimage/upgrade, cleanup and late rollback at the complete dispatch boundary |
 | Root `requeue_proposal_for_auto_finalization` | Regular last-slot move and extra `requeue_full_window_refusal`; refusal checks the root | Compare forward probes, source removal and preserved refusal on one qualified artifact; requeue does not evaluate votes |
