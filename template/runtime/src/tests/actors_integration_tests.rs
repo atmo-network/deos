@@ -18602,6 +18602,77 @@ fn system_set_code_without_checks_proves_original_code_and_absent_flags() {
 
 #[test]
 #[cfg(not(feature = "runtime-benchmarks"))]
+fn system_set_code_checked_upgrade_proves_original_new_validation_code_and_absent_flags() {
+  use codec::Encode;
+  use cumulus_test_relay_sproof_builder::RelayStateSproofBuilder;
+  use polkadot_sdk::{
+    cumulus_pallet_parachain_system::{
+      DidSetValidationCode, HostConfiguration, NewValidationCode, PendingValidationCode,
+      UpgradeRestrictionSignal, ValidationData,
+    },
+    cumulus_primitives_core::{PersistedValidationData, relay_chain::UpgradeRestriction},
+    sp_core::{
+      Blake2Hasher, H256,
+      traits::{ReadRuntimeVersionExt, RuntimeCode, WrappedRuntimeCode},
+    },
+    sp_state_machine::BasicExternalities,
+    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
+  };
+  use sc_executor::{RuntimeVersionOf, WasmExecutor};
+  use std::borrow::Cow;
+  let mut next_version = crate::VERSION.clone();
+  next_version.spec_version = crate::VERSION.spec_version + 1;
+  let empty_module = [0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00];
+  let code = polkadot_sdk::sp_version::embed::embed_runtime_version(&empty_module, next_version)
+    .expect("embed newer runtime version in valid empty Wasm");
+  let executor = WasmExecutor::<polkadot_sdk::sp_io::SubstrateHostFunctions>::builder().build();
+  let runtime_code = RuntimeCode {
+    code_fetcher: &WrappedRuntimeCode(Cow::Borrowed(&code)),
+    heap_pages: None,
+    hash: H256::from(polkadot_sdk::sp_io::hashing::blake2_256(&code)).encode(),
+  };
+  assert_eq!(
+    executor
+      .runtime_version(&mut BasicExternalities::default(), &runtime_code)
+      .expect("embedded newer version is readable")
+      .spec_version,
+    crate::VERSION.spec_version + 1
+  );
+  let mut ext = seeded_test_ext();
+  ext.register_extension(ReadRuntimeVersionExt::new(executor));
+  let old_code = ext.execute_with(|| {
+    ValidationData::<Runtime>::put(PersistedValidationData::default());
+    HostConfiguration::<Runtime>::put(RelayStateSproofBuilder::default().host_config);
+    UpgradeRestrictionSignal::<Runtime>::put(None::<UpgradeRestriction>);
+    NewValidationCode::<Runtime>::put(vec![0xaa, 0xbb]);
+    NewValidationCode::<Runtime>::get()
+      .expect("old validation code")
+      .encode()
+  });
+  ext.commit_all().unwrap();
+  let root: H256 = *ext.as_backend().root();
+  let code_key = NewValidationCode::<Runtime>::hashed_key();
+  let did_key = DidSetValidationCode::<Runtime>::hashed_key();
+  let pending_key = PendingValidationCode::<Runtime>::hashed_key();
+  let recorder = Recorder::<Blake2Hasher>::default();
+  ext.execute_with_recorder(recorder.clone(), || {
+    assert_ok!(System::set_code(RuntimeOrigin::root(), code.clone()));
+  });
+  ext.execute_with(|| {
+    assert_eq!(NewValidationCode::<Runtime>::get(), Some(code.clone()));
+    assert!(DidSetValidationCode::<Runtime>::get());
+    assert_eq!(PendingValidationCode::<Runtime>::get(), code);
+  });
+  let proof = recorder.to_storage_proof();
+  let db = proof.to_memory_db::<Blake2Hasher>();
+  let read = |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None);
+  assert_eq!(read(&code_key).unwrap(), Some(old_code));
+  assert_eq!(read(&did_key).unwrap(), None);
+  assert_eq!(read(&pending_key).unwrap(), None);
+}
+
+#[test]
+#[cfg(not(feature = "runtime-benchmarks"))]
 fn parachain_system_first_custom_validation_head_data_blindly_inserts() {
   use polkadot_sdk::{
     cumulus_pallet_parachain_system::CustomValidationHeadData,
