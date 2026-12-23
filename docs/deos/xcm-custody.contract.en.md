@@ -1,0 +1,12 @@
+# DEOS XCM Custody Contract
+
+## Scope
+
+This contract defines the reference runtime's obligations for foreign-asset entitlements already accepted into XCM custody and not yet delivered. Transport acknowledgement, a successful instruction, or a token's aggregate issuance is not a delivery receipt. The [Asset Registry](../../template/pallets/asset-registry/docs/architecture.en.md) owns the live `Location` ↔ `AssetId` mapping; the custody owner must preserve the right to the undelivered value independently of changes to that mapping. This contract does not create a new public query, recovery authority or storage layout.
+
+## Identity and settlement
+
+- **Stable entitlement.** A pending entitlement must keep its original claim authority, occurrence identity, local `AssetId`, and amount in that asset's base units. An authorized `Location` change may update routing for future ingress, but must not change who may claim already accepted value or silently change its identity, amount or claimability. A registry change that cannot preserve those properties must refuse without changing the mapping or custody state.
+- **Exact per-asset accounting.** On successful settlement, for each asset in the authorized entitlement, the amount outstanding before settlement must equal the amount actually delivered plus the amount still outstanding afterward. Delivery means value credited to the authorized destination, not issuance, transport progress or consumption of a claim record. Outstanding value must remain both backed and claimable under the same authorization; coalescing equal entries must not erase the multiplicity or value of distinct live occurrences.
+- **Atomic refusal or settlement.** A caller may settle in parts only if its contract expressly permits it and commits each delivery together with the exact remaining entitlement. Otherwise the settlement is all-or-nothing. If authorization, identity, amount, backing or a supported disposition cannot be established for any requested asset, refuse atomically: no committed delivery, consumed entitlement or success receipt. This does not erase incurred work or waive applicable admission and fee rules.
+- **Bounded ownership.** Any binding must name the owner that preserves the entitlement, the limits on retained state and settlement work, and the authority for retirement. It must not depend on scanning historical messages, on off-chain bookkeeping for correctness, or on expanding claim or registry privileges.

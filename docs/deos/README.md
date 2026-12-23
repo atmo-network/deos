@@ -12,6 +12,7 @@ This hub routes readers to canonical contracts and shipped architecture. `DEOS` 
 - [Core Architecture](./core.architecture.en.md)
 - [Read-Model Contract](./read-model.contract.en.md)
 - [State Witness and Resource Accounting Contract](./state-witness-accounting.contract.en.md)
+- [XCM Custody Contract](./xcm-custody.contract.en.md)
 - [Manifesto](./manifesto.en.md)
 
 ## Economic Standard and Reference Economy
