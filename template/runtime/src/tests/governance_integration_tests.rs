@@ -11868,7 +11868,6 @@ fn burned_veto_supply_preserves_unanimous_runtime_upgrade_path() {
 #[test]
 fn runtime_exact_protection_backing_is_protocol_veto_scoped() {
   use crate::configs::governance_config::RuntimeVotePowerCustody;
-  use pallet_governance::VotePowerCustody as _;
 
   let veto_asset = primitives::ecosystem::protocol_tokens::VETO_ASSET_ID;
   let backing = |domain, lock_id, amount| {
@@ -11897,6 +11896,99 @@ fn runtime_exact_protection_backing_is_protocol_veto_scoped() {
   );
   assert_eq!(backing(TACTICAL_GOVERNANCE_DOMAIN, veto_asset, 7), None);
   assert_eq!(backing(PROTOCOL_GOVERNANCE_DOMAIN, 0, 7), None);
+}
+
+#[test]
+fn immediate_veto_terminal_bucket_refusal_restores_state_then_recovers_next_epoch() {
+  use crate::configs::governance_config::governance_vote_power_custody_account;
+  use pallet_governance::{
+    FinalizedProposalOutcome, FinalizedProposalOutcomeExpiryBuckets, FinalizedProposalTouch,
+    ProposalVoteKind,
+  };
+  use polkadot_sdk::sp_core::storage::StateVersion;
+
+  new_test_ext().execute_with(|| {
+    let domain = PROTOCOL_GOVERNANCE_DOMAIN;
+    let item_id = 200u32;
+    let veto_asset = primitives::ecosystem::protocol_tokens::VETO_ASSET_ID;
+    assert_ok!(<Assets as FungiblesMutate<_>>::mint_into(
+      veto_asset, &ALICE, 1,
+    ));
+    submit_root_action_proposal(item_id, crate::Hash::repeat_byte(50));
+
+    let capacity =
+      <Runtime as pallet_governance::Config>::MaxFinalizedProposalOutcomesPerEpoch::get();
+    let retention =
+      <Runtime as pallet_governance::Config>::FinalizedProposalOutcomeRetentionEpochs::get();
+    let now = System::block_number();
+    assert_eq!(now, 1);
+    let expiry = now + retention;
+    let saturated = polkadot_sdk::frame_support::BoundedVec::try_from(
+      (0..capacity)
+        .map(|offset| FinalizedProposalTouch {
+          domain: 8u32,
+          item_id: 2_000 + offset,
+        })
+        .collect::<Vec<_>>(),
+    )
+    .expect("terminal expiry bucket saturation fits the configured bound");
+    FinalizedProposalOutcomeExpiryBuckets::<Runtime>::insert(expiry, &saturated);
+
+    let root_before = polkadot_sdk::sp_io::storage::root(StateVersion::V1);
+    let events_before = System::events();
+    assert!(Governance::proposal_votes(domain, item_id).is_none());
+    assert_noop!(
+      Governance::cast_vote(
+        RuntimeOrigin::signed(ALICE),
+        domain,
+        item_id,
+        ProposalVoteKind::Veto,
+      ),
+      pallet_governance::Error::<Runtime>::FinalizedProposalOutcomeExpiryBucketFull
+    );
+    assert_eq!(
+      polkadot_sdk::sp_io::storage::root(StateVersion::V1),
+      root_before
+    );
+    assert_eq!(System::events(), events_before);
+    assert!(Governance::proposal_votes(domain, item_id).is_none());
+    assert!(pallet_governance::ActiveProposals::<Runtime>::contains_key(
+      domain, item_id
+    ));
+    assert!(Governance::finalized_proposal_outcome(domain, item_id).is_none());
+    assert_eq!(Assets::balance(veto_asset, &ALICE), 1);
+    assert_eq!(
+      Assets::balance(veto_asset, &governance_vote_power_custody_account()),
+      0
+    );
+    assert!(Governance::vote_power_custody(ALICE, veto_asset).is_none());
+    assert!(Governance::governance_lock(ALICE).is_none());
+    assert_eq!(
+      Governance::govxp_counters(domain, ALICE).total_participations,
+      0
+    );
+
+    System::set_block_number(2);
+    assert_ok!(Governance::cast_vote(
+      RuntimeOrigin::signed(ALICE),
+      domain,
+      item_id,
+      ProposalVoteKind::Veto,
+    ));
+    assert!(matches!(
+      Governance::finalized_proposal_outcome(domain, item_id),
+      Some(FinalizedProposalOutcome::VetoCancelled {
+        finalized_epoch: 2,
+        veto_weight,
+      }) if !veto_weight.is_zero()
+    ));
+    assert!(!pallet_governance::ActiveProposals::<Runtime>::contains_key(domain, item_id));
+    assert!(Governance::proposal_votes(domain, item_id).is_none());
+    assert_eq!(
+      FinalizedProposalOutcomeExpiryBuckets::<Runtime>::get(expiry),
+      saturated
+    );
+  });
 }
 
 #[test]
