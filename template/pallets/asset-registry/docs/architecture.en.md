@@ -90,7 +90,7 @@ graph TD
 
 The [registration bodies](../src/lib.rs) publish both mappings before fallible ledger creation, metadata and hook calls. Their generated dispatch layer and explicit transaction restore storage on error; earlier map, ledger, encoding and callback work is still incurred. Linking skips creation/metadata but retains mapping-before-hook/event order. An arbitrary raw old reverse mapping is not authenticated merely by migrating its forward key.
 
-Try-state proves the retained mapping is an exact live bijection: every Location owns one unique foreign-namespaced `AssetId`, no Location is host-reserved, every forward identity resolves to the same reverse Location, forward/reverse cardinalities match, and every mapped ID still exists in `pallet-assets`. Corruption tests separately falsify missing, mismatched, orphan, duplicate, non-foreign, reserved-location, and deleted-ledger identities.
+Try-state proves the retained mapping is an exact live bijection: every Location owns one unique foreign-namespaced `AssetId`, no Location is host-reserved, every forward identity resolves to the same reverse Location, forward/reverse cardinalities match, and every mapped ID still exists in `pallet-assets`. Corruption tests separately falsify missing, mismatched, orphan, duplicate, non-foreign, reserved-location, and deleted-ledger identities. The registry does not own `pallet-assets` destruction: a host composition must prevent a mapped ledger from being destroyed while its mapping is retained, or define an explicit atomic retirement lifecycle that preserves bijectivity. Without that host policy, generic owner or force destruction can leave an orphaned mapping that try-state rejects.
 
 ### Why Hybrid (Not Pure Hashing)?
 
