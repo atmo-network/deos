@@ -1743,6 +1743,23 @@ fn xcm_discovery_failed_prefix_then_ump_success_has_distinct_storage_owners() {
 }
 
 #[test]
+fn selected_parachain_inherent_proof_ceiling_binds_one_sixth_constructor_limit() {
+  let weights = <Runtime as polkadot_sdk::frame_system::Config>::BlockWeights::get();
+  assert_eq!(crate::MAXIMUM_BLOCK_WEIGHT.proof_size(), 10_485_760);
+  assert_eq!(weights.max_block, crate::MAXIMUM_BLOCK_WEIGHT);
+  assert_eq!(weights.max_block.proof_size() / 6, 1_747_626);
+  TestExternalities::new(reference_genesis_storage(&[])).execute_with(|| {
+    assert_eq!(System::block_weight().total(), Weight::zero());
+    let remaining = System::remaining_block_weight().remaining().proof_size();
+    assert!(remaining >= 1_747_626);
+    assert_eq!(
+      (weights.max_block.proof_size() / 6).min(remaining),
+      1_747_626
+    );
+  });
+}
+
+#[test]
 fn selected_parachain_inherent_config_binds_v2_offsets_without_v3_scheduling() {
   use crate::cumulus_primitives_core::VerifySchedulingSignature;
   use polkadot_sdk::frame_support::traits::Get;
