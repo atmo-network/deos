@@ -698,7 +698,16 @@ Extra `cast_vote_urgent_upgrade(c)` records a signed unanimous Pass after admini
 
 The regular `requeue_proposal_for_auto_finalization` benchmark starts at ordinary maturity with the proposal last in a full source bucket. Every candidate in the forward window is full except the last, which has one slot. Verification checks the exact surviving source peers, destination order and reverse index. Extra `requeue_full_window_refusal` fills that slot too and checks the typed refusal, retained reservation and unchanged storage root. Only the Root dispatch is recorded; synthetic peer occupancy is not a signed history. The extra is outside default generation, so pricing must compare both paths separately. Neither fixture establishes a physical upper.
 
-The owner reads the active record and the reverse reservation (including its absence on unscheduled recovery), then probes up to `MaxMaturityReservationWindow` distinct forward buckets. The last-slot fixture also reads and rewrites a separate source bucket, writes the destination and reverse reservation, and emits the requeue event. The full-window refusal still reads/scans every candidate but leaves the source and reservation untouched. The fixtures do not cover the absent-reservation fallback or a candidate equal to the indexed source. These are logical storage domains, not recorder DB counts or additive trie proof bytes; host epoch and event accounting must remain explicit when measuring the complete dispatch.
+Every requeue reaching the forward scan reads the active record and reverse reservation. With `W = MaxMaturityReservationWindow`, these are the maximum logical bucket domains and mutation targets, excluding host epoch/event work:
+
+| Path | Bucket domains read | Mutation targets | Evidence |
+| --- | --- | --- | --- |
+| Last-slot move from a distinct source | `W` candidates plus source | Destination, reverse reservation, source | Regular benchmark |
+| Full-window refusal | `W` candidates | None | Extra benchmark |
+| Candidate equals indexed source | Up to `W`; selected source is itself a candidate | Selected bucket, reverse reservation; no separate source removal | `admin_requeue_moves_the_indexed_urgent_reservation_only_once` |
+| No indexed source | Up to `W`, plus natural bucket if distinct from the chosen slot | Same as the selected move shape; the reverse lookup authenticates absence | `admin_requeue_preserves_the_indexed_source_until_a_forward_slot_exists` |
+
+The fixture with a free last slot does not read a full selected bucket containing the already-indexed touch. The full-window refusal scans full candidates, but performs no successful mutation. Read/write domain counts therefore do not prove that either benchmark dominates these functional controls in RefTime or ProofSize, or that presence and absence witnesses have the same cost. A qualified comparison must cover the maximum candidate scans, encoded value shapes and original witnesses together with host epoch/event work, using recorder DB terms rather than summing logical accesses or proof operands.
 
 The `service_maturing_proposals(n)` benchmark seeds one domain with `n` due proposals and verifies they all leave Active in one call. Its advertised upper endpoint is the smaller of the host's per-call limit and per-domain active capacity; the per-call limit is checked against the epoch bucket capacity by `integrity_test`. The reference range is 1–2, not the mock's 1–3. This ordinary fixture does not cover a full bucket with a retained FIFO remainder.
 
