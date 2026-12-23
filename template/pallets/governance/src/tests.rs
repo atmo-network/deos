@@ -3735,6 +3735,109 @@ fn exact_urgent_pass_freezes_custody_and_authorizes_once() {
 }
 
 #[test]
+fn exact_urgent_full_destination_executes_immediately_and_preserves_ordinary_reservation() {
+  new_test_ext().execute_with(|| {
+    MockProtectionCustody::set(true);
+    MockExactUnanimity::set(true);
+    MockExactSupply::set(Some(2));
+    drop(Balances::deposit_creating(&PROTECTION_CUSTODY_ACCOUNT, 1));
+    set_payload_preimage_state(H256::default(), true, false);
+    set_payload_executor_enabled(true);
+    submit_urgent_root_action(150, 6, 1);
+    set_veto_total_issuance(2);
+    set_veto_vote_weight(10, 1);
+    set_veto_vote_weight(11, 1);
+    let ordinary = Governance::proposal_scheduled_maturity_epoch(42, 150)
+      .expect("ordinary maturity is scheduled");
+    assert!(ordinary > 2);
+    let ordinary_bucket = Governance::proposal_maturity_bucket(ordinary);
+    assert_eq!(ordinary_bucket.len(), 1);
+    assert_eq!(
+      crate::ProposalMaturityReservedAt::<Test>::get(42, 150),
+      Some(ordinary)
+    );
+    let filler = (900..904u32)
+      .map(|item_id| crate::MaturingProposalTouch { domain: 1, item_id })
+      .collect::<Vec<_>>();
+    let urgent_filler = BoundedVec::try_from(filler).expect("full urgent destination fits");
+    crate::ProposalMaturityBuckets::<Test>::insert(2, urgent_filler.clone());
+
+    assert_ok!(Governance::cast_vote(
+      RuntimeOrigin::signed(10),
+      42,
+      150,
+      ProposalVoteKind::Pass,
+    ));
+    assert_eq!(
+      Governance::proposal_votes(42, 150).unwrap().passes[0].exact_backing,
+      Some(crate::U256::one())
+    );
+    assert_eq!(ProposalUrgentAuthorizedAt::<Test>::get(42, 150), None);
+    assert!(Governance::active_proposal(42, 150).is_some());
+
+    assert_ok!(Governance::cast_vote(
+      RuntimeOrigin::signed(11),
+      42,
+      150,
+      ProposalVoteKind::Pass,
+    ));
+    assert_eq!(Governance::active_proposal(42, 150), None);
+    assert_eq!(ProposalUrgentAuthorizedAt::<Test>::get(42, 150), None);
+    assert_eq!(
+      Governance::finalized_proposal_outcome(42, 150),
+      Some(approved_outcome(
+        1,
+        0,
+        crate::ProposalEnactmentOutcome::Enacted { epoch: 1 }
+      ))
+    );
+    assert_eq!(
+      polkadot_sdk::frame_support::storage::unhashed::get::<H256>(
+        b"mock-governance-payload-effect"
+      ),
+      Some(H256::default())
+    );
+    assert!(Governance::proposal_votes(42, 150).is_none());
+    assert_eq!(payload_execution_calls(), 1);
+    assert_eq!(Governance::proposal_scheduled_maturity_epoch(42, 150), None);
+    assert_eq!(
+      crate::ProposalMaturityReservedAt::<Test>::get(42, 150),
+      None
+    );
+    assert_eq!(
+      crate::ProposalMaturityBuckets::<Test>::get(2),
+      urgent_filler
+    );
+    assert_eq!(
+      Governance::proposal_maturity_bucket(ordinary),
+      ordinary_bucket
+    );
+    let events = System::events();
+    assert_eq!(
+      events
+        .iter()
+        .filter(|record| record.event
+          == RuntimeEvent::Governance(Event::ProposalExactUrgentAuthorized {
+            domain: 42,
+            item_id: 150,
+            authorization_epoch: 1,
+            exact_pass_backing: crate::U256::from(2u8),
+            exact_eligible_supply: crate::U256::from(2u8),
+          }))
+        .count(),
+      1
+    );
+    assert!(events.iter().any(|record| record.event
+      == RuntimeEvent::Governance(Event::ProposalUrgentAccelerationRefused {
+        domain: 42,
+        item_id: 150,
+        authorization_epoch: 1,
+        reserved_maturity_epoch: Some(ordinary),
+      })));
+  });
+}
+
+#[test]
 fn exact_pass_requires_backing_but_does_not_require_supply_availability() {
   for supply in [None, Some(0)] {
     new_test_ext().execute_with(|| {
