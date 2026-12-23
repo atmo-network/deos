@@ -211,11 +211,12 @@ fn seed_full_binary_resolution_votes<T: Config>(
     ] {
       for index in 0..maximum {
         target
-          .try_push(ProposalBallot {
+          .try_push(crate::ProtectionBallot {
             account: account(label, index, 0),
             vote_epoch: submitted_epoch,
-            weight: U256::zero(),
-            raw_power: U256::zero(),
+            weight: 0,
+            raw_power: 0,
+            exact_backing: None,
           })
           .expect("resolution protection companion must fit");
       }
@@ -226,8 +227,8 @@ fn seed_full_binary_resolution_votes<T: Config>(
       votes.encoded_size(),
       frame::deps::codec::Compact(n).encoded_size()
         + n as usize * ballot_width
-        + 3
-          * (frame::deps::codec::Compact(maximum).encoded_size() + maximum as usize * ballot_width)
+        + 3 * frame::deps::codec::Compact(maximum).encoded_size()
+        + maximum as usize * (ballot_width + 2 * votes.passes[0].encoded_size())
         + 3
     );
   });
@@ -1355,39 +1356,45 @@ mod benches {
     // Seed provider-priced ballots, not a claimed signed/custodied public history.
     // Unfunded protection peers may have zero power; unit raw veto seeds would
     // already exceed the helper's 100-unit supply before this call at N = 256.
-    for (label, count, target, protection) in [
-      ("prior-aye", maximum, &mut votes.ayes, false),
-      ("prior-nay", maximum, &mut votes.nays, false),
-      ("prior-veto", maximum - 1, &mut votes.vetoes, true),
-      ("prior-pass", maximum, &mut votes.passes, true),
+    let mut distinct_account = |label, index| {
+      let account = account::<T::AccountId>(label, index, 0);
+      assert!(
+        !accounts.contains(&account),
+        "benchmark accounts must be distinct"
+      );
+      accounts.push(account.clone());
+      account
+    };
+    for (label, target) in [
+      ("prior-aye", &mut votes.ayes),
+      ("prior-nay", &mut votes.nays),
     ] {
-      for index in 0..count {
-        let account = account::<T::AccountId>(label, index, 0);
-        assert!(
-          !accounts.contains(&account),
-          "benchmark accounts must be distinct"
-        );
-        accounts.push(account.clone());
-        let (weight, raw_power) = if protection {
-          (
-            U256::from(T::VetoVotePowerProvider::vote_weight(
-              domain,
-              &protection_context,
-              &account,
-            )),
-            U256::from(T::VetoVotePowerProvider::raw_vote_weight(domain, &account)),
-          )
-        } else {
-          let weight =
-            T::ProposalVoteWeightProvider::vote_weight(domain, &primary_context, &account);
-          (weight, weight)
-        };
+      for index in 0..maximum {
+        let account = distinct_account(label, index);
+        let weight = T::ProposalVoteWeightProvider::vote_weight(domain, &primary_context, &account);
         target
           .try_push(ProposalBallot {
             account,
             vote_epoch: current_epoch,
             weight,
-            raw_power,
+            raw_power: weight,
+          })
+          .expect("benchmark companion vector must fit configured maximum");
+      }
+    }
+    for (label, count, target) in [
+      ("prior-veto", maximum - 1, &mut votes.vetoes),
+      ("prior-pass", maximum, &mut votes.passes),
+    ] {
+      for index in 0..count {
+        let account = distinct_account(label, index);
+        target
+          .try_push(crate::ProtectionBallot {
+            weight: T::VetoVotePowerProvider::vote_weight(domain, &protection_context, &account),
+            raw_power: T::VetoVotePowerProvider::raw_vote_weight(domain, &account),
+            account,
+            vote_epoch: current_epoch,
+            exact_backing: None,
           })
           .expect("benchmark companion vector must fit configured maximum");
       }
@@ -1402,17 +1409,12 @@ mod benches {
         .expect("benchmark protection tally must be valid")
         .is_none()
     );
-    let ballot_width = ProposalBallot {
-      account: voter.clone(),
-      vote_epoch: current_epoch,
-      weight: U256::zero(),
-      raw_power: U256::zero(),
-    }
-    .encoded_size();
-    let expected_bytes = 3
-      * (frame::deps::codec::Compact(maximum).encoded_size() + maximum as usize * ballot_width)
+    let primary_width = votes.ayes[0].encoded_size();
+    let protection_width = votes.passes[0].encoded_size();
+    let expected_bytes = 3 * frame::deps::codec::Compact(maximum).encoded_size()
+      + maximum as usize * (2 * primary_width + protection_width)
       + frame::deps::codec::Compact(maximum - 1).encoded_size()
-      + (maximum - 1) as usize * ballot_width
+      + (maximum - 1) as usize * protection_width
       + 3;
     assert_eq!(votes.encoded_size(), expected_bytes);
     ProposalVotesByItem::<T>::insert(domain, item_id, &votes);
@@ -1585,34 +1587,42 @@ mod benches {
       passes: BoundedVec::default(),
     };
     let mut accounts = alloc::vec![voter.clone()];
-    for (label, target, protection) in [
-      ("invoice-nay", &mut votes.nays, false),
-      ("invoice-amplify", &mut votes.amplifies, false),
-      ("invoice-approve", &mut votes.approves, false),
-      ("invoice-reduce", &mut votes.reduces, false),
-      ("invoice-veto", &mut votes.vetoes, true),
-      ("invoice-pass", &mut votes.passes, true),
+    let mut distinct_account = |label, index| {
+      let account = account::<T::AccountId>(label, index, 0);
+      assert!(!accounts.contains(&account));
+      accounts.push(account.clone());
+      account
+    };
+    for (label, target) in [
+      ("invoice-nay", &mut votes.nays),
+      ("invoice-amplify", &mut votes.amplifies),
+      ("invoice-approve", &mut votes.approves),
+      ("invoice-reduce", &mut votes.reduces),
     ] {
       for index in 0..maximum {
-        let account = account::<T::AccountId>(label, index, 0);
-        assert!(!accounts.contains(&account));
-        accounts.push(account.clone());
-        let (weight, raw_power) = if protection {
-          (
-            U256::from(T::VetoVotePowerProvider::vote_weight(
-              domain, &context, &account,
-            )),
-            U256::from(T::VetoVotePowerProvider::raw_vote_weight(domain, &account)),
-          )
-        } else {
-          (wide, wide)
-        };
         target
           .try_push(ProposalBallot {
+            account: distinct_account(label, index),
+            vote_epoch: current_epoch,
+            weight: wide,
+            raw_power: wide,
+          })
+          .expect("Invoice companion fits");
+      }
+    }
+    for (label, target) in [
+      ("invoice-veto", &mut votes.vetoes),
+      ("invoice-pass", &mut votes.passes),
+    ] {
+      for index in 0..maximum {
+        let account = distinct_account(label, index);
+        target
+          .try_push(crate::ProtectionBallot {
+            weight: T::VetoVotePowerProvider::vote_weight(domain, &context, &account),
+            raw_power: T::VetoVotePowerProvider::raw_vote_weight(domain, &account),
             account,
             vote_epoch: current_epoch,
-            weight,
-            raw_power,
+            exact_backing: None,
           })
           .expect("Invoice companion fits");
       }
@@ -1628,10 +1638,8 @@ mod benches {
         // Frozen source Pass represents a previous accepted cast; its setup is not timed.
         let prior = votes.passes.last_mut().expect("nonempty Pass vector");
         prior.account = voter.clone();
-        prior.weight = U256::from(T::VetoVotePowerProvider::vote_weight(
-          domain, &context, &voter,
-        ));
-        prior.raw_power = U256::from(T::VetoVotePowerProvider::raw_vote_weight(domain, &voter));
+        prior.weight = T::VetoVotePowerProvider::vote_weight(domain, &context, &voter);
+        prior.raw_power = T::VetoVotePowerProvider::raw_vote_weight(domain, &voter);
       }
       ProposalVoteKind::Veto
     };
@@ -1770,11 +1778,12 @@ mod benches {
     ] {
       for index in 0..maximum {
         target
-          .try_push(ProposalBallot {
+          .try_push(crate::ProtectionBallot {
             account: account(label, index, 0),
             vote_epoch: current_epoch,
-            weight: U256::zero(),
-            raw_power: U256::zero(),
+            weight: 0,
+            raw_power: 0,
+            exact_backing: None,
           })
           .expect("benchmark protection companion must fit");
       }

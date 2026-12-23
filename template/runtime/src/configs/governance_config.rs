@@ -242,13 +242,21 @@ impl pallet_governance::VotePowerCustody<AccountId, AssetId, AssetId, Balance>
     amount: Balance,
   ) -> polkadot_sdk::sp_runtime::DispatchResult {
     use polkadot_sdk::frame_support::traits::{fungibles::Mutate, tokens::Preservation};
-    <crate::Assets as Mutate<AccountId>>::transfer(
+    let custody = governance_vote_power_custody_account();
+    let mismatch = pallet_governance::Error::<crate::Runtime>::VotePowerCustodyTransferMismatch;
+    if account == &custody {
+      return Err(mismatch.into());
+    }
+    let credited = <crate::Assets as Mutate<AccountId>>::transfer(
       lock_id,
       account,
-      &governance_vote_power_custody_account(),
+      &custody,
       amount,
       Preservation::Expendable,
     )?;
+    if credited != amount {
+      return Err(mismatch.into());
+    }
     #[cfg(test)]
     if VOTE_POWER_CUSTODY_FAULT
       .with(|configured| configured.get() == Some(VotePowerCustodyFault::LockAfterTransfer))
@@ -289,6 +297,16 @@ impl pallet_governance::VotePowerCustody<AccountId, AssetId, AssetId, Balance>
       lock_id,
       &governance_vote_power_custody_account(),
     ))
+  }
+
+  fn exact_protection_backing(
+    domain: AssetId,
+    lock_id: AssetId,
+    amount: Balance,
+  ) -> Option<sp_core::U256> {
+    (domain == protocol_governance_domain()
+      && lock_id == primitives::ecosystem::protocol_tokens::VETO_ASSET_ID)
+      .then(|| sp_core::U256::from(amount))
   }
 }
 
@@ -944,6 +962,20 @@ impl pallet_governance::VetoVotePowerProvider<AccountId, AssetId, u32, BlockNumb
 
   fn total_issuance(domain: AssetId) -> u64 {
     normalize_protection_total(protection_track_total_issuance(domain))
+  }
+
+  fn exact_total_issuance(domain: AssetId) -> Option<sp_core::U256> {
+    use polkadot_sdk::frame_support::traits::fungibles::Inspect;
+
+    let asset_id = primitives::ecosystem::protocol_tokens::VETO_ASSET_ID;
+    if domain != protocol_governance_domain()
+      || !<crate::Assets as Inspect<AccountId>>::asset_exists(asset_id)
+    {
+      return None;
+    }
+    Some(sp_core::U256::from(
+      <crate::Assets as Inspect<AccountId>>::total_issuance(asset_id),
+    ))
   }
 }
 

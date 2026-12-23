@@ -71,6 +71,7 @@ pub trait VotePowerCustody<AccountId, DomainId, LockId, Balance> {
     Ok(current_locked)
   }
 
+  /// Complete the exact custody transfer or return an error in the enclosing transaction.
   fn lock(
     _account: &AccountId,
     _lock_id: LockId,
@@ -88,6 +89,15 @@ pub trait VotePowerCustody<AccountId, DomainId, LockId, Balance> {
   }
 
   fn custodied_amount(_lock_id: LockId) -> Option<Balance> {
+    None
+  }
+
+  /// Represent the final position in the exact eligible-supply units for this domain.
+  fn exact_protection_backing(
+    _domain: DomainId,
+    _lock_id: LockId,
+    _amount: Balance,
+  ) -> Option<U256> {
     None
   }
 }
@@ -149,6 +159,9 @@ pub trait ProposalUrgentPolicyProvider<DomainId> {
     _domain: DomainId,
     _payload_kind: ProposalPayloadKind,
   ) -> bool {
+    false
+  }
+  fn requires_exact_unanimity(_domain: DomainId, _payload_kind: ProposalPayloadKind) -> bool {
     false
   }
 }
@@ -403,6 +416,9 @@ pub trait VetoVotePowerProvider<AccountId, DomainId, ItemId, Epoch> {
   ) -> u64;
   fn raw_vote_weight(domain: DomainId, account: &AccountId) -> u64;
   fn total_issuance(domain: DomainId) -> u64;
+  fn exact_total_issuance(_domain: DomainId) -> Option<U256> {
+    None
+  }
 }
 
 pub trait ProposalPayloadPreimageProvider<Hash, DomainId> {
@@ -1305,6 +1321,17 @@ pub mod pallet {
   #[derive(
     Clone, Debug, PartialEq, Eq, Encode, Decode, DecodeWithMemTracking, MaxEncodedLen, TypeInfo,
   )]
+  pub struct ProtectionBallot<AccountId, Epoch> {
+    pub account: AccountId,
+    pub vote_epoch: Epoch,
+    pub weight: u64,
+    pub raw_power: u64,
+    pub exact_backing: Option<U256>,
+  }
+
+  #[derive(
+    Clone, Debug, PartialEq, Eq, Encode, Decode, DecodeWithMemTracking, MaxEncodedLen, TypeInfo,
+  )]
   pub struct GovernanceLock<Epoch> {
     pub lock_until: Epoch,
   }
@@ -1343,8 +1370,8 @@ pub mod pallet {
     pub amplifies: BoundedVec<ProposalBallot<AccountId, Epoch>, MaxProposalVotesPerDirection>,
     pub approves: BoundedVec<ProposalBallot<AccountId, Epoch>, MaxProposalVotesPerDirection>,
     pub reduces: BoundedVec<ProposalBallot<AccountId, Epoch>, MaxProposalVotesPerDirection>,
-    pub vetoes: BoundedVec<ProposalBallot<AccountId, Epoch>, MaxProposalVotesPerDirection>,
-    pub passes: BoundedVec<ProposalBallot<AccountId, Epoch>, MaxProposalVotesPerDirection>,
+    pub vetoes: BoundedVec<ProtectionBallot<AccountId, Epoch>, MaxProposalVotesPerDirection>,
+    pub passes: BoundedVec<ProtectionBallot<AccountId, Epoch>, MaxProposalVotesPerDirection>,
   }
 
   #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1359,6 +1386,25 @@ pub mod pallet {
     pub pass_weight: U256,
     pub total_protection_supply: U256,
     pub execute_immediately: bool,
+    pub exact: bool,
+  }
+
+  #[derive(
+    Clone,
+    Copy,
+    Debug,
+    PartialEq,
+    Eq,
+    Encode,
+    Decode,
+    DecodeWithMemTracking,
+    MaxEncodedLen,
+    TypeInfo,
+  )]
+  pub enum ExactUrgencyUnavailable {
+    Supply,
+    Backing,
+    TallyOverflow,
   }
 
   pub type MaturingProposalTouch<DomainId, ItemId> = ProposalIdentity<DomainId, ItemId>;
@@ -1751,6 +1797,18 @@ pub mod pallet {
       pass_weight: U256,
       total_protection_supply: U256,
     },
+    ProposalExactUrgentAuthorized {
+      domain: T::DomainId,
+      item_id: T::WinningVoteItemId,
+      authorization_epoch: T::Epoch,
+      exact_pass_backing: U256,
+      exact_eligible_supply: U256,
+    },
+    ProposalExactUrgencyUnavailable {
+      domain: T::DomainId,
+      item_id: T::WinningVoteItemId,
+      reason: ExactUrgencyUnavailable,
+    },
     /// Urgency was authorized but the accelerated deadline could not be reserved. The ordinary
     /// ballot cutoff and the ordinary auto-finalization epoch remain in force.
     ProposalUrgentAccelerationRefused {
@@ -1903,8 +1961,10 @@ pub mod pallet {
     InsufficientProposalOpeningFeeBalance,
     ProposalVoteSetFull,
     ProposalVoteTallyOverflow,
+    ExactPassBackingUnavailable,
     ProposalProtectionTrackClosed,
     VotePowerCustodyTargetDecreased,
+    VotePowerCustodyTransferMismatch,
     VotePowerCustodyNotFound,
     VotePowerCustodyLockActive,
     ActiveProposalCapReached,

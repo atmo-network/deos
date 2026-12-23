@@ -30,14 +30,28 @@ fn prepare(
   let power = U256::from(u128::MAX) * U256::from(7);
   set_vote_weight(VOTER, power);
   set_veto_total_issuance(100);
-  let ballots = |direction: u64, primary: bool| {
+  let ballots = |direction: u64| {
     BoundedVec::try_from(
       (0..maximum)
         .map(|index| ProposalBallot {
           account: direction * u64::from(maximum) + u64::from(index) + 1,
           vote_epoch: 1,
-          weight: if primary { power } else { U256::zero() },
-          raw_power: if primary { power } else { U256::zero() },
+          weight: power,
+          raw_power: power,
+        })
+        .collect::<Vec<_>>(),
+    )
+    .unwrap()
+  };
+  let protection = |direction: u64| {
+    BoundedVec::try_from(
+      (0..maximum)
+        .map(|index| crate::ProtectionBallot {
+          account: direction * u64::from(maximum) + u64::from(index) + 1,
+          vote_epoch: 1,
+          weight: 0,
+          raw_power: 0,
+          exact_backing: None,
         })
         .collect::<Vec<_>>(),
     )
@@ -47,33 +61,34 @@ fn prepare(
     ayes: if invoice {
       BoundedVec::default()
     } else {
-      ballots(0, true)
+      ballots(0)
     },
-    nays: ballots(1, true),
+    nays: ballots(1),
     amplifies: if invoice {
-      ballots(2, true)
+      ballots(2)
     } else {
       BoundedVec::default()
     },
     approves: if invoice {
-      ballots(3, true)
+      ballots(3)
     } else {
       BoundedVec::default()
     },
     reduces: if invoice {
-      ballots(4, true)
+      ballots(4)
     } else {
       BoundedVec::default()
     },
-    vetoes: ballots(5, false),
-    passes: ballots(6, false),
+    vetoes: protection(5),
+    passes: protection(6),
   };
-  let populated = if invoice { 6 } else { 4 };
-  let ballot_width = votes.nays[0].encoded_size();
+  let primary = if invoice { 4 } else { 2 };
+  let full = |width: usize| codec::Compact(maximum).encoded_size() + maximum as usize * width;
   assert_eq!(
     votes.encoded_size(),
-    populated * (codec::Compact(maximum).encoded_size() + maximum as usize * ballot_width)
-      + (7 - populated)
+    primary * full(votes.nays[0].encoded_size())
+      + 2 * full(votes.passes[0].encoded_size())
+      + (5 - primary)
   );
   assert!(
     Governance::current_veto_cancellation(domain, ITEM, &votes, false)
@@ -172,6 +187,7 @@ fn maximum_family_protection_replacement_and_cancellation_dispatch_are_distinct(
             assert_eq!(target.len(), maximum as usize);
             assert_eq!(source.len(), (maximum - 1) as usize);
             assert_eq!(target.last().unwrap().account, VOTER);
+            assert_eq!(target.last().unwrap().exact_backing, None);
             assert_eq!(after.encoded_size(), before);
             assert!(ActiveProposals::<Test>::contains_key(domain, ITEM));
             assert!(!FinalizedProposals::<Test>::contains_key(domain, ITEM));

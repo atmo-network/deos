@@ -767,11 +767,12 @@ fn two_visit_full_electorate_maturity_exceeds_quarter_by_db_and_proof_structure(
   let win_added = bounded_storage_proof_addition(b"Governance", b"WinningVoteWindows", 128, false);
   let part_added =
     bounded_storage_proof_addition(b"Governance", b"ParticipationTotalsByAccount", 84, false);
+  // This includes the typed protection ballot's largest encoded option, not only the normalized fixture.
   let votes_added =
-    bounded_storage_proof_addition(b"Governance", b"ProposalVotesByItem", 179_254, false);
+    bounded_storage_proof_addition(b"Governance", b"ProposalVotesByItem", 171_574, false);
   assert_eq!(
     (win_added, part_added, votes_added),
-    (2_603, 2_559, 181_729)
+    (2_603, 2_559, 174_049)
   );
   assert!(512 * win_added > phase_room.proof_size());
   assert!(512 * 2_475 > phase_room.proof_size());

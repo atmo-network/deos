@@ -8952,7 +8952,7 @@ fn governance_cast_vote_proves_original_proposal_votes_domain() {
     .iter()
     .find(|info| info.pallet_name == b"Governance" && info.storage_name == b"ProposalVotesByItem")
     .expect("Governance.ProposalVotesByItem storage info is declared");
-  assert_eq!(votes_info.max_size, Some(179_254));
+  assert_eq!(votes_info.max_size, Some(171_574));
   let recorder = Recorder::<Blake2Hasher>::default();
   ext.execute_with_recorder(recorder.clone(), || {
     assert_ok!(Governance::cast_vote(
@@ -9748,13 +9748,13 @@ fn full_protection_pass_vector_fold_authorizes_runtime_upgrade_immediately() {
       pending
         .passes
         .iter()
-        .all(|ballot| ballot.raw_power == U256::from(1u128))
+        .all(|ballot| U256::from(ballot.raw_power) == U256::from(1u128))
     );
     let pending_raw = pending
       .passes
       .iter()
       .try_fold(U256::zero(), |total, ballot| {
-        total.checked_add(ballot.raw_power)
+        total.checked_add(U256::from(ballot.raw_power))
       })
       .unwrap();
     assert_eq!(pending_raw, U256::from(u128::from(max - 1)));
@@ -10183,7 +10183,7 @@ fn check_terminal_pass_recovery(normalized_supply: u128, scale: u128, full_urgen
       pending
         .passes
         .iter()
-        .all(|ballot| ballot.raw_power == U256::from(units))
+        .all(|ballot| U256::from(ballot.raw_power) == U256::from(units))
     );
     assert!(
       pending.ayes.is_empty()
@@ -10651,13 +10651,13 @@ fn check_full_urgent_destination(normalized_supply: u128, scale: u128, remainder
       pending
         .passes
         .iter()
-        .all(|ballot| ballot.raw_power == U256::from(units))
+        .all(|ballot| U256::from(ballot.raw_power) == U256::from(units))
     );
     let pending_raw = pending
       .passes
       .iter()
       .try_fold(U256::zero(), |total, ballot| {
-        total.checked_add(ballot.raw_power)
+        total.checked_add(U256::from(ballot.raw_power))
       })
       .unwrap();
     assert_eq!(pending_raw, U256::from(units * u128::from(max - 1)));
@@ -10772,9 +10772,9 @@ fn check_full_urgent_destination(normalized_supply: u128, scale: u128, remainder
       assert_eq!(votes.passes.len(), max as usize);
       let last = votes.passes.last().unwrap();
       assert_eq!(&last.account, last_voter);
-      assert_eq!(last.raw_power, U256::from(last_units));
+      assert_eq!(U256::from(last.raw_power), U256::from(last_units));
       assert_eq!(
-        pending_raw + last.raw_power,
+        pending_raw + U256::from(last.raw_power),
         total_supply - U256::from(max - 1)
       );
       assert_eq!(Assets::balance(veto_asset, &custody_account), supply);
@@ -11061,11 +11061,11 @@ fn protection_normalization_cap_boundary_accepts_zero_unit_ballot_without_unanim
       assert_eq!(after_high.passes.len(), 1);
       assert_eq!(after_high.passes[0].account, ALICE);
       assert_eq!(
-        after_high.passes[0].raw_power,
+        U256::from(after_high.passes[0].raw_power),
         U256::from(expected_high_raw)
       );
       assert_eq!(
-        after_high.passes[0].weight,
+        U256::from(after_high.passes[0].weight),
         U256::from(expected_high_raw) * U256::from(7u64)
       );
       assert_eq!(
@@ -11150,13 +11150,13 @@ fn protection_normalization_cap_boundary_accepts_zero_unit_ballot_without_unanim
         assert_eq!(votes.passes.len(), 2);
         assert_eq!(votes.passes[0].account, ALICE);
         assert_eq!(votes.passes[1].account, BOB);
-        assert_eq!(votes.passes[1].raw_power, U256::zero());
-        assert_eq!(votes.passes[1].weight, U256::zero());
+        assert_eq!(U256::from(votes.passes[1].raw_power), U256::zero());
+        assert_eq!(U256::from(votes.passes[1].weight), U256::zero());
         let pass_raw = votes
           .passes
           .iter()
           .try_fold(U256::zero(), |total, ballot| {
-            total.checked_add(ballot.raw_power)
+            total.checked_add(U256::from(ballot.raw_power))
           })
           .unwrap();
         assert_eq!(pass_raw, U256::from(cap - 1));
@@ -11277,7 +11277,7 @@ fn protection_normalization_cap_boundary_separates_floor_loss_from_zero_ballot()
       Governance::proposal_votes(domain, item_id).expect("high holder ballot is stored");
     assert_eq!(after_high.passes.len(), 1);
     assert_eq!(
-      after_high.passes[0].raw_power,
+      U256::from(after_high.passes[0].raw_power),
       U256::from(expected_high_raw)
     );
     assert_eq!(
@@ -11324,14 +11324,20 @@ fn protection_normalization_cap_boundary_separates_floor_loss_from_zero_ballot()
       .expect("both positive normalized holders remain on the active proposal");
     assert_eq!(votes.passes.len(), 2);
     assert_eq!(votes.passes[0].account, ALICE);
-    assert_eq!(votes.passes[0].raw_power, U256::from(expected_high_raw));
+    assert_eq!(
+      U256::from(votes.passes[0].raw_power),
+      U256::from(expected_high_raw)
+    );
     assert_eq!(votes.passes[1].account, BOB);
-    assert_eq!(votes.passes[1].raw_power, U256::from(expected_low_raw));
+    assert_eq!(
+      U256::from(votes.passes[1].raw_power),
+      U256::from(expected_low_raw)
+    );
     let pass_raw = votes
       .passes
       .iter()
       .try_fold(U256::zero(), |total, ballot| {
-        total.checked_add(ballot.raw_power)
+        total.checked_add(U256::from(ballot.raw_power))
       })
       .unwrap();
     assert_eq!(pass_raw, U256::from(cap - 1));
@@ -11432,7 +11438,7 @@ fn protection_normalization_cap_boundary_custody_cannot_recover_frozen_backing()
       );
       assert_eq!(frozen + Assets::balance(asset, &BOB) == supply, early);
       let ballot = Governance::proposal_votes(domain, 135).unwrap().passes[0].clone();
-      assert_eq!(ballot.raw_power, 50u64.into());
+      assert_eq!(ballot.raw_power, 50u64);
       (ballot, position)
     })
   };
@@ -11513,9 +11519,12 @@ fn protection_normalization_cap_boundary_accepts_unvoted_holder_after_issuance_g
       Governance::proposal_votes(domain, item_id).expect("first pass ballot is stored");
     assert_eq!(after_high.passes.len(), 1);
     assert_eq!(after_high.passes[0].account, ALICE);
-    assert_eq!(after_high.passes[0].raw_power, U256::from(cap - 1));
     assert_eq!(
-      after_high.passes[0].weight,
+      U256::from(after_high.passes[0].raw_power),
+      U256::from(cap - 1)
+    );
+    assert_eq!(
+      U256::from(after_high.passes[0].weight),
       U256::from(cap - 1) * U256::from(7u64)
     );
     assert_eq!(
@@ -11558,7 +11567,10 @@ fn protection_normalization_cap_boundary_accepts_unvoted_holder_after_issuance_g
     let after_mint =
       Governance::proposal_votes(domain, item_id).expect("stored ballot survives issuance growth");
     assert_eq!(after_mint.passes.len(), 1);
-    assert_eq!(after_mint.passes[0].raw_power, U256::from(cap - 1));
+    assert_eq!(
+      U256::from(after_mint.passes[0].raw_power),
+      U256::from(cap - 1)
+    );
     assert_eq!(
       Governance::finalized_proposal_outcome(domain, item_id),
       None
@@ -13346,7 +13358,7 @@ fn production_primary_power_full_range_resolves_normal_urgent_and_invoice() {
 
 #[test]
 fn governance_wide_ballot_resource_domain_has_exact_codec_and_trie_coordinates() {
-  use pallet_governance::{ProposalBallot, ProposalVotes, U256};
+  use pallet_governance::{ProposalBallot, ProposalVotes, ProtectionBallot, U256};
   use polkadot_sdk::{
     frame_support::BoundedVec,
     sp_core::{Blake2Hasher, H256},
@@ -13355,6 +13367,7 @@ fn governance_wide_ballot_resource_domain_has_exact_codec_and_trie_coordinates()
     },
   };
   type Ballot = ProposalBallot<crate::AccountId, u32>;
+  type Protection = ProtectionBallot<crate::AccountId, u32>;
   type Votes = ProposalVotes<
     crate::AccountId,
     u32,
@@ -13383,37 +13396,58 @@ fn governance_wide_ballot_resource_domain_has_exact_codec_and_trie_coordinates()
     )
     .unwrap()
   };
+  let protection_ballots = |direction: u32| {
+    BoundedVec::try_from(
+      (0..limit)
+        .map(|index| {
+          let mut account = [0u8; 32];
+          account[..4].copy_from_slice(&direction.to_le_bytes());
+          account[4..8].copy_from_slice(&index.to_le_bytes());
+          Protection {
+            account: account.into(),
+            vote_epoch: 1,
+            weight: 1,
+            raw_power: 1,
+            exact_backing: None,
+          }
+        })
+        .collect::<Vec<_>>(),
+    )
+    .unwrap()
+  };
   let typed = Votes {
     ayes: ballots(0),
     nays: ballots(1),
     amplifies: ballots(2),
     approves: ballots(3),
     reduces: ballots(4),
-    vetoes: ballots(5),
-    passes: ballots(6),
+    vetoes: protection_ballots(5),
+    passes: protection_ballots(6),
   };
   assert_eq!(Ballot::max_encoded_len(), 100);
   assert_eq!(typed.ayes[0].encoded_size(), Ballot::max_encoded_len());
   assert_eq!(codec::Compact(limit).encoded_size(), 2);
-  assert_eq!(typed.encoded_size(), 7 * (2 + 256 * 100));
-  assert_eq!(typed.encoded_size(), Votes::max_encoded_len());
-  assert_eq!(typed.encoded_size(), 179_214);
-  // Family-coherent vector geometry, not jointly funded public history. Protection's
-  // provider normalization is unchanged; fixed-width encoding does not need wide vetoes.
+  assert_eq!(Protection::max_encoded_len(), 85);
+  assert_eq!(typed.vetoes[0].encoded_size(), 53);
+  assert_eq!(
+    typed.encoded_size(),
+    5 * (2 + 256 * 100) + 2 * (2 + 256 * 53)
+  );
+  assert_eq!(
+    Votes::max_encoded_len(),
+    5 * (2 + 256 * 100) + 2 * (2 + 256 * 85)
+  );
+  assert_eq!(typed.encoded_size(), 155_150);
+  // Family-coherent vector geometry, not jointly funded public history. The reference
+  // runtime uses normalized protection ballots without exact backing.
   let mut binary = Votes::decode(&mut &typed.encode()[..]).unwrap();
   binary.amplifies.clear();
   binary.approves.clear();
   binary.reduces.clear();
   let mut invoice = Votes::decode(&mut &typed.encode()[..]).unwrap();
   invoice.ayes.clear();
-  for votes in [&mut binary, &mut invoice] {
-    for ballot in votes.vetoes.iter_mut().chain(votes.passes.iter_mut()) {
-      ballot.weight = U256::one();
-      ballot.raw_power = U256::one();
-    }
-  }
-  assert_eq!(binary.encoded_size(), 102_411);
-  assert_eq!(invoice.encoded_size(), 153_613);
+  assert_eq!(binary.encoded_size(), 78_347);
+  assert_eq!(invoice.encoded_size(), 129_549);
   for (domain, votes, primary_directions, kind) in [
     (
       PROTOCOL_GOVERNANCE_DOMAIN,
@@ -13498,7 +13532,7 @@ fn governance_wide_ballot_resource_domain_has_exact_codec_and_trie_coordinates()
       .max_size
       .unwrap()
   };
-  assert_eq!(max_size(b"ProposalVotesByItem"), 179_254);
+  assert_eq!(max_size(b"ProposalVotesByItem"), 171_574);
   assert_eq!(max_size(b"FinalizedProposals"), 297);
   let key = pallet_governance::ProposalVotesByItem::<Runtime>::hashed_key_for(0, 128);
   assert_eq!(key.len(), 72); // Pallet/item prefix32 plus two Blake2_128Concat(u32) keys20.

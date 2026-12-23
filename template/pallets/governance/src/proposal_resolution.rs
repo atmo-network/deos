@@ -19,6 +19,12 @@ pub(crate) enum CoreResolutionOutcome {
   Passing(ProposalPrimaryTrackOption),
 }
 
+enum UrgentDecision {
+  NotAuthorized,
+  Authorized(UrgentAuthorization),
+  ExactUnavailable(ExactUrgencyUnavailable),
+}
+
 impl<T: Config> Pallet<T> {
   /// Returns an empty proposal votes struct with all directions defaulted.
   fn empty_proposal_votes()
@@ -64,8 +70,11 @@ impl<T: Config> Pallet<T> {
     votes: &ProposalVotes<T::AccountId, T::Epoch, T::MaxWinningVoteAccountsPerCall>,
     account: &T::AccountId,
   ) -> bool {
-    Self::proposal_ballots_contain_account(&votes.vetoes, account)
-      || Self::proposal_ballots_contain_account(&votes.passes, account)
+    votes
+      .vetoes
+      .iter() // deos-bypass: bounded-iter — both protection vectors are capped per proposal
+      .chain(&votes.passes)
+      .any(|ballot| ballot.account == *account)
   }
 
   /// Shared storage cleanup for terminal proposal states.
@@ -142,8 +151,13 @@ impl<T: Config> Pallet<T> {
       Self::proposal_governance_lock_until(domain, item_id, proposal.submitted_epoch)?;
     let current_epoch = T::EpochProvider::current_epoch();
     let protection_close_epoch = Self::proposal_protection_close_epoch(proposal.submitted_epoch)?;
-    let primary_track_family = Self::do_proposal_primary_track_family(domain, item_id)
-      .ok_or(Error::<T>::ProposalNotActive)?;
+    let payload_kind = ProposalMetadataByItem::<T>::get(domain, item_id)
+      .ok_or(Error::<T>::ProposalNotActive)?
+      .payload_kind;
+    let primary_track_family = T::ProposalPrimaryTrackFamilyProvider::family(domain, payload_kind);
+    let exact_unanimity =
+      T::ProposalUrgentPolicyProvider::requires_exact_unanimity(domain, payload_kind);
+    let capture_exact_pass = vote == ProposalVoteKind::Pass && exact_unanimity;
     let (
       aye_count,
       nay_count,
@@ -151,7 +165,7 @@ impl<T: Config> Pallet<T> {
       pass_count,
       replaced_vote,
       immediate_cancellation,
-      urgent_authorization,
+      urgent_decision,
       is_first_participation,
     ) = ProposalVotesByItem::<T>::try_mutate(
       domain,
@@ -164,7 +178,7 @@ impl<T: Config> Pallet<T> {
           u32,
           Option<ProposalVoteKind>,
           Option<VetoCancellation>,
-          Option<UrgentAuthorization>,
+          UrgentDecision,
           bool,
         ),
         DispatchError,
@@ -371,10 +385,32 @@ impl<T: Config> Pallet<T> {
         let pass_count = votes.passes.len() as u32;
         let immediate_cancellation =
           Self::current_veto_cancellation(domain, item_id, &votes, false)?;
-        let urgent_authorization = if immediate_cancellation.is_none() {
-          Self::current_urgent_authorization(domain, item_id, &votes)?
+        if capture_exact_pass {
+          let (lock_id, amount) = Self::update_vote_power_custody(
+            domain,
+            ProposalTrackFamily::Veto,
+            &account,
+            vote_lock_until,
+          )?
+          .ok_or(Error::<T>::ExactPassBackingUnavailable)?;
+          let exact = T::VotePowerCustody::exact_protection_backing(domain, lock_id, amount)
+            .ok_or(Error::<T>::ExactPassBackingUnavailable)?;
+          votes
+            .passes
+            .last_mut()
+            .ok_or(Error::<T>::ExactPassBackingUnavailable)?
+            .exact_backing = Some(exact);
+        }
+        let urgent_decision = if immediate_cancellation.is_none() {
+          Self::current_urgent_authorization(
+            domain,
+            item_id,
+            payload_kind,
+            exact_unanimity,
+            &votes,
+          )?
         } else {
-          None
+          UrgentDecision::NotAuthorized
         };
         *maybe_votes = Some(votes);
         Ok((
@@ -384,7 +420,7 @@ impl<T: Config> Pallet<T> {
           pass_count,
           replaced_vote,
           immediate_cancellation,
-          urgent_authorization,
+          urgent_decision,
           is_first_participation,
         ))
       },
@@ -394,7 +430,9 @@ impl<T: Config> Pallet<T> {
     } else {
       ProposalTrackFamily::Ordinary
     };
-    Self::update_vote_power_custody(domain, track, &account, vote_lock_until)?;
+    if !capture_exact_pass {
+      Self::update_vote_power_custody(domain, track, &account, vote_lock_until)?;
+    }
     Self::extend_governance_lock(account.clone(), vote_lock_until);
     if is_first_participation {
       Self::note_total_participation(domain, &account)?;
@@ -414,11 +452,21 @@ impl<T: Config> Pallet<T> {
     if let Some(cancellation) = immediate_cancellation {
       return Self::veto_cancel_active_proposal(domain, item_id, cancellation);
     }
-    if let Some(urgent_authorization) = urgent_authorization {
-      Self::authorize_urgent_fast_track(domain, item_id, current_epoch, urgent_authorization);
-      if urgent_authorization.execute_immediately {
-        return Self::resolve_active_proposal_without_winners(domain, item_id);
+    match urgent_decision {
+      UrgentDecision::Authorized(authorization) => {
+        Self::authorize_urgent_fast_track(domain, item_id, current_epoch, authorization);
+        if authorization.execute_immediately {
+          return Self::resolve_active_proposal_without_winners(domain, item_id);
+        }
       }
+      UrgentDecision::ExactUnavailable(reason) => {
+        Self::deposit_event(Event::ProposalExactUrgencyUnavailable {
+          domain,
+          item_id,
+          reason,
+        });
+      }
+      UrgentDecision::NotAuthorized => {}
     }
     // Reset confirm timer if a new vote changes the passing state during confirm
     if !T::ProposalConfirmPeriod::get().is_zero()
@@ -483,9 +531,9 @@ impl<T: Config> Pallet<T> {
     track: ProposalTrackFamily,
     account: &T::AccountId,
     lock_until: T::Epoch,
-  ) -> DispatchResult {
+  ) -> Result<Option<(T::VotePowerLockId, BalanceOf<T>)>, DispatchError> {
     let Some(lock_id) = T::VotePowerCustody::lock_id(domain, track) else {
-      return Ok(());
+      return Ok(None);
     };
     let previous = VotePowerCustodyByAccount::<T>::get(account, lock_id);
     let previous_amount = previous
@@ -508,7 +556,7 @@ impl<T: Config> Pallet<T> {
       .map(|position| position.lock_until.max(lock_until))
       .unwrap_or(lock_until);
     if target.is_zero() {
-      return Ok(());
+      return Ok(None);
     }
     VotePowerCustodyByAccount::<T>::insert(
       account,
@@ -525,7 +573,7 @@ impl<T: Config> Pallet<T> {
       new_amount: target,
       lock_until: new_lock_until,
     });
-    Ok(())
+    Ok(Some((lock_id, target)))
   }
 
   fn extend_governance_lock(account: T::AccountId, lock_until: T::Epoch) {
@@ -579,7 +627,7 @@ impl<T: Config> Pallet<T> {
     current_epoch: T::Epoch,
     protection_close_epoch: T::Epoch,
     account: &T::AccountId,
-  ) -> ProposalBallot<T::AccountId, T::Epoch> {
+  ) -> ProtectionBallot<T::AccountId, T::Epoch> {
     let context = Self::proposal_vote_context(
       item_id,
       proposal.submitted_epoch,
@@ -587,13 +635,12 @@ impl<T: Config> Pallet<T> {
       protection_close_epoch,
       current_epoch,
     );
-    ProposalBallot {
+    ProtectionBallot {
       account: account.clone(),
       vote_epoch: current_epoch,
-      weight: U256::from(T::VetoVotePowerProvider::vote_weight(
-        domain, &context, account,
-      )),
-      raw_power: U256::from(T::VetoVotePowerProvider::raw_vote_weight(domain, account)),
+      weight: T::VetoVotePowerProvider::vote_weight(domain, &context, account),
+      raw_power: T::VetoVotePowerProvider::raw_vote_weight(domain, account),
+      exact_backing: None,
     }
   }
 
@@ -655,7 +702,10 @@ impl<T: Config> Pallet<T> {
     current_epoch: T::Epoch,
     submitted_epoch: T::Epoch,
     maturity_epoch: T::Epoch,
-    ballots: &BoundedVec<ProposalBallot<T::AccountId, T::Epoch>, T::MaxWinningVoteAccountsPerCall>,
+    ballots: &BoundedVec<
+      ProtectionBallot<T::AccountId, T::Epoch>,
+      T::MaxWinningVoteAccountsPerCall,
+    >,
   ) -> Result<U256, DispatchError> {
     let _ = (
       domain,
@@ -666,26 +716,32 @@ impl<T: Config> Pallet<T> {
     );
     ballots.iter().try_fold(U256::zero(), |total, ballot| {
       total
-        .checked_add(ballot.weight)
+        .checked_add(U256::from(ballot.weight))
         .ok_or(Error::<T>::ProposalVoteTallyOverflow.into())
     })
   }
 
   pub(crate) fn proposal_raw_protection_weight_sum(
     domain: T::DomainId,
-    ballots: &BoundedVec<ProposalBallot<T::AccountId, T::Epoch>, T::MaxWinningVoteAccountsPerCall>,
+    ballots: &BoundedVec<
+      ProtectionBallot<T::AccountId, T::Epoch>,
+      T::MaxWinningVoteAccountsPerCall,
+    >,
   ) -> Result<U256, DispatchError> {
     let _ = domain;
     ballots.iter().try_fold(U256::zero(), |total, ballot| {
       total
-        .checked_add(ballot.raw_power)
+        .checked_add(U256::from(ballot.raw_power))
         .ok_or(Error::<T>::ProposalVoteTallyOverflow.into())
     })
   }
 
   pub(crate) fn proposal_raw_veto_weight_sum(
     domain: T::DomainId,
-    ballots: &BoundedVec<ProposalBallot<T::AccountId, T::Epoch>, T::MaxWinningVoteAccountsPerCall>,
+    ballots: &BoundedVec<
+      ProtectionBallot<T::AccountId, T::Epoch>,
+      T::MaxWinningVoteAccountsPerCall,
+    >,
   ) -> Result<U256, DispatchError> {
     Self::proposal_raw_protection_weight_sum(domain, ballots)
   }
@@ -819,34 +875,65 @@ impl<T: Config> Pallet<T> {
     ProposalUrgentAuthorizedAt::<T>::contains_key(domain, item_id)
   }
 
-  pub(crate) fn current_urgent_authorization(
+  fn current_urgent_authorization(
     domain: T::DomainId,
     item_id: T::WinningVoteItemId,
+    payload_kind: ProposalPayloadKind,
+    exact_unanimity: bool,
     votes: &ProposalVotes<T::AccountId, T::Epoch, T::MaxWinningVoteAccountsPerCall>,
-  ) -> Result<Option<UrgentAuthorization>, DispatchError> {
-    if Self::proposal_is_urgent_authorized(domain, item_id) {
-      return Ok(None);
+  ) -> Result<UrgentDecision, DispatchError> {
+    if Self::proposal_is_urgent_authorized(domain, item_id)
+      || !T::ProposalUrgentPolicyProvider::is_expeditable(domain, payload_kind)
+    {
+      return Ok(UrgentDecision::NotAuthorized);
     }
-    let Some(metadata) = ProposalMetadataByItem::<T>::get(domain, item_id) else {
-      return Ok(None);
+    let immediate_policy = || {
+      T::ProposalUrgentPolicyProvider::executes_immediately_on_unanimous_pass(domain, payload_kind)
     };
-    if !T::ProposalUrgentPolicyProvider::is_expeditable(domain, metadata.payload_kind) {
-      return Ok(None);
+    if exact_unanimity {
+      if !immediate_policy() || votes.passes.is_empty() {
+        return Ok(UrgentDecision::NotAuthorized);
+      }
+      let Some(supply) = T::VetoVotePowerProvider::exact_total_issuance(domain) else {
+        return Ok(UrgentDecision::ExactUnavailable(
+          ExactUrgencyUnavailable::Supply,
+        ));
+      };
+      if supply.is_zero() {
+        return Ok(UrgentDecision::NotAuthorized);
+      }
+      let backing = votes
+        .passes
+        .iter() // deos-bypass: bounded-iter — Pass vector is capped per proposal
+        .try_fold(U256::zero(), |sum, ballot| {
+          let backing = ballot
+            .exact_backing
+            .ok_or(ExactUrgencyUnavailable::Backing)?;
+          sum
+            .checked_add(backing)
+            .ok_or(ExactUrgencyUnavailable::TallyOverflow)
+        });
+      return Ok(match backing {
+        Ok(backing) if backing == supply => UrgentDecision::Authorized(UrgentAuthorization {
+          pass_weight: backing,
+          total_protection_supply: supply,
+          execute_immediately: true,
+          exact: true,
+        }),
+        Ok(_) => UrgentDecision::NotAuthorized,
+        Err(reason) => UrgentDecision::ExactUnavailable(reason),
+      });
     }
     let pass_weight = Self::proposal_raw_protection_weight_sum(domain, &votes.passes)?;
     let total_protection_supply = U256::from(T::VetoVotePowerProvider::total_issuance(domain));
     if !Self::pass_weight_meets_fast_track_threshold(pass_weight, total_protection_supply) {
-      return Ok(None);
+      return Ok(UrgentDecision::NotAuthorized);
     }
-    let execute_immediately = pass_weight == total_protection_supply
-      && T::ProposalUrgentPolicyProvider::executes_immediately_on_unanimous_pass(
-        domain,
-        metadata.payload_kind,
-      );
-    Ok(Some(UrgentAuthorization {
+    Ok(UrgentDecision::Authorized(UrgentAuthorization {
       pass_weight,
       total_protection_supply,
-      execute_immediately,
+      execute_immediately: pass_weight == total_protection_supply && immediate_policy(),
+      exact: false,
     }))
   }
 
@@ -863,12 +950,22 @@ impl<T: Config> Pallet<T> {
     // so, instead of silently dropping the acceleration.
     ProposalUrgentAuthorizedAt::<T>::insert(domain, item_id, authorization_epoch);
     let accelerated = Self::schedule_urgent_maturity(domain, item_id, authorization_epoch);
-    Self::deposit_event(Event::ProposalUrgentAuthorized {
-      domain,
-      item_id,
-      authorization_epoch,
-      pass_weight: urgent_authorization.pass_weight,
-      total_protection_supply: urgent_authorization.total_protection_supply,
+    Self::deposit_event(if urgent_authorization.exact {
+      Event::ProposalExactUrgentAuthorized {
+        domain,
+        item_id,
+        authorization_epoch,
+        exact_pass_backing: urgent_authorization.pass_weight,
+        exact_eligible_supply: urgent_authorization.total_protection_supply,
+      }
+    } else {
+      Event::ProposalUrgentAuthorized {
+        domain,
+        item_id,
+        authorization_epoch,
+        pass_weight: urgent_authorization.pass_weight,
+        total_protection_supply: urgent_authorization.total_protection_supply,
+      }
     });
     if !accelerated {
       Self::deposit_event(Event::ProposalUrgentAccelerationRefused {
@@ -1603,8 +1700,23 @@ impl<T: Config> Pallet<T> {
     votes: &ProposalVotes<T::AccountId, T::Epoch, T::MaxWinningVoteAccountsPerCall>,
     account: &T::AccountId,
   ) -> Option<ProposalFrozenBallot<T::Epoch>> {
-    Self::account_frozen_ballot(&votes.vetoes, ProposalVoteKind::Veto, account)
-      .or_else(|| Self::account_frozen_ballot(&votes.passes, ProposalVoteKind::Pass, account))
+    for (ballots, vote) in [
+      (&votes.vetoes, ProposalVoteKind::Veto),
+      (&votes.passes, ProposalVoteKind::Pass),
+    ] {
+      let ballot = ballots
+        .iter() // deos-bypass: bounded-iter — one capped protection vector per direction
+        .find(|ballot| ballot.account == *account);
+      if let Some(ballot) = ballot {
+        return Some(ProposalFrozenBallot {
+          vote,
+          vote_epoch: ballot.vote_epoch,
+          weight: U256::from(ballot.weight),
+          raw_power: U256::from(ballot.raw_power),
+        });
+      }
+    }
+    None
   }
 
   pub(crate) fn do_account_governance_power_view(

@@ -150,6 +150,13 @@ impl pallet_governance::ProposalUrgentPolicyProvider<DomainId>
   ) -> bool {
     domain == 42 && payload_kind == pallet_governance::ProposalPayloadKind::L1RootAction
   }
+
+  fn requires_exact_unanimity(
+    domain: DomainId,
+    payload_kind: pallet_governance::ProposalPayloadKind,
+  ) -> bool {
+    MockExactUnanimity::get() && Self::is_expeditable(domain, payload_kind)
+  }
 }
 
 pub struct MockProposalSubmissionAuthorityProvider;
@@ -377,6 +384,13 @@ impl pallet_governance::VetoVotePowerProvider<AccountId, DomainId, u32, Epoch>
   fn total_issuance(_domain: DomainId) -> u64 {
     VETO_TOTAL_ISSUANCE.with(|total| *total.borrow())
   }
+
+  fn exact_total_issuance(domain: DomainId) -> Option<crate::U256> {
+    (domain == 42)
+      .then(MockExactSupply::get)
+      .flatten()
+      .map(crate::U256::from)
+  }
 }
 
 pub struct MockProposalPayloadPreimageProvider;
@@ -533,6 +547,9 @@ parameter_types! {
   pub static ProposalUrgentVotingPeriod: Epoch = 1;
   pub static ProposalEnactmentDelay: Epoch = 0;
   pub static MockProtectionCustody: bool = false;
+  pub static MockExactUnanimity: bool = false;
+  pub static MockExactSupply: Option<u128> = None;
+  pub static MockExactBackingAvailable: bool = true;
 }
 
 pub const PROTECTION_CUSTODY_ACCOUNT: AccountId = 129;
@@ -583,6 +600,15 @@ impl crate::VotePowerCustody<AccountId, DomainId, DomainId, u128> for MockVotePo
 
   fn custodied_amount(_lock_id: DomainId) -> Option<u128> {
     Some(Balances::free_balance(PROTECTION_CUSTODY_ACCOUNT).saturating_sub(1))
+  }
+
+  fn exact_protection_backing(
+    domain: DomainId,
+    lock_id: DomainId,
+    amount: u128,
+  ) -> Option<crate::U256> {
+    (domain == 42 && lock_id == 42 && MockExactBackingAvailable::get())
+      .then(|| crate::U256::from(amount))
   }
 }
 
@@ -770,6 +796,9 @@ pub fn new_test_ext() -> polkadot_sdk::sp_io::TestExternalities {
     ProposalUrgentVotingPeriod::set(1);
     ProposalEnactmentDelay::set(0);
     MockProtectionCustody::set(false);
+    MockExactUnanimity::set(false);
+    MockExactSupply::set(None);
+    MockExactBackingAvailable::set(true);
     System::set_block_number(1);
   });
   ext
