@@ -802,6 +802,58 @@ fn session_authority_bound_covers_declared_genesis_presets() {
 }
 
 #[test]
+fn aura_on_new_session_truncates_authority_change_to_max_and_encodes_649_bytes() {
+  use polkadot_sdk::{
+    frame_support::traits::{Get, OneSessionHandler},
+    sp_consensus_aura::{AURA_ENGINE_ID, ConsensusLog, sr25519::AuthorityId},
+    sp_core::sr25519::Public,
+  };
+
+  let maximum: u32 = <Runtime as polkadot_sdk::pallet_aura::Config>::MaxAuthorities::get();
+  assert_eq!(maximum, 20);
+  let pairs = (0..=maximum)
+    .map(|index| {
+      let raw = [index as u8; 32];
+      (
+        crate::AccountId::new(raw),
+        AuthorityId::from(Public::from_raw(raw)),
+      )
+    })
+    .collect::<Vec<_>>();
+  let expected_authorities = pairs[..maximum as usize]
+    .iter()
+    .map(|(_, authority)| authority.clone())
+    .collect::<Vec<_>>();
+  let expected_log = DigestItem::Consensus(
+    AURA_ENGINE_ID,
+    ConsensusLog::<AuthorityId>::AuthoritiesChange(expected_authorities).encode(),
+  );
+  assert_eq!(expected_log.encode().len(), 649);
+
+  let validator_inputs = pairs
+    .iter()
+    .map(|(account, authority)| (account, authority.clone()))
+    .collect::<Vec<_>>();
+  TestExternalities::new(reference_genesis_storage(&[])).execute_with(|| {
+    let before = System::digest().logs.len();
+    <polkadot_sdk::pallet_aura::Pallet<Runtime> as OneSessionHandler<
+      crate::AccountId,
+    >>::on_new_session(
+      true,
+      validator_inputs.clone().into_iter(),
+      validator_inputs.into_iter(),
+    );
+    let logs = System::digest().logs;
+    assert_eq!(logs.len(), before + 1);
+    assert_eq!(logs.last(), Some(&expected_log));
+    assert_eq!(
+      polkadot_sdk::pallet_aura::Authorities::<Runtime>::get().len(),
+      maximum as usize
+    );
+  });
+}
+
+#[test]
 fn trusted_genesis_session_callbacks_preserve_empty_security_obligations() {
   use crate::{Session, SessionRotation, Staking};
   use polkadot_sdk::frame_support::{assert_noop, traits::Hooks};
