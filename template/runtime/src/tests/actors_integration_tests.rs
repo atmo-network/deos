@@ -37004,13 +37004,13 @@ fn message_queue_service_proves_original_head_book_and_page() {
   assert_eq!(read(&page_key), Some(page));
 }
 
-// The cold empty prefix costs no position supplement but still reaches Message Queue.
+// The cold empty prefix costs no position supplement and must not reach Message Queue.
 #[test]
-fn xcmp_empty_forwarded_prefix_knits_then_retires_a_pageless_book() {
+fn xcmp_empty_forwarded_prefix_does_not_publish_empty_book() {
   use polkadot_sdk::{
     cumulus_pallet_xcmp_queue::{WeightInfo, WeightInfoExt},
     cumulus_primitives_core::{AggregateMessageOrigin, XcmpMessageFormat, XcmpMessageHandler},
-    frame_support::traits::{BatchFootprint, QueueFootprintQuery, ServiceQueues},
+    frame_support::traits::{BatchFootprint, QueueFootprintQuery},
     pallet_message_queue::{BookStateFor, Pages, ServiceHead},
     staging_xcm::{
       VersionedXcm,
@@ -37048,23 +37048,8 @@ fn xcmp_empty_forwarded_prefix_knits_then_retires_a_pageless_book() {
       (1, allowance)
     );
     check_empty();
-    assert_eq!(ServiceHead::<Runtime>::get(), Some(origin.clone()));
-    let links = Some((origin.clone(), origin.clone()));
-    assert_eq!(
-      BookStateFor::<Runtime>::get(&origin).encode(),
-      (0u32, 0u32, 0u32, links, 0u64, 0u64).encode()
-    );
-    assert_eq!(
-      MessageQueue::do_try_state(),
-      Err("There must be some messages if in ReadyRing".into())
-    );
-    let limit = crate::configs::MessageQueueServiceWeight::get();
-    let used = MessageQueue::service_queues(limit);
-    assert!(used.any_gt(Weight::zero()) && used.all_lte(limit));
-    check_empty();
+    assert!(!BookStateFor::<Runtime>::contains_key(&origin));
     assert_eq!(ServiceHead::<Runtime>::get(), None);
-    assert!(BookStateFor::<Runtime>::contains_key(&origin));
-    assert_eq!(BookStateFor::<Runtime>::get(&origin).encode(), vec![0; 29]);
     assert_ok!(MessageQueue::do_try_state());
     assert_eq!(System::event_count(), events);
   });

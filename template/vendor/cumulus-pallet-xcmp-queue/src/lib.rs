@@ -775,10 +775,14 @@ impl<T: Config> Pallet<T> {
 			result.has_out_of_weight_msgs = true;
 			return result;
 		}
-		T::XcmpQueue::enqueue_messages(
-			xcms.iter().take(best_batch_footprint.msgs_count).copied(),
-			sender,
-		);
+		// DEOS correction: an empty selection still enters MessageQueue's ring logic and
+		// publishes a book without pages. Do not call the queue when no message fits.
+		if best_batch_footprint.msgs_count > 0 {
+			T::XcmpQueue::enqueue_messages(
+				xcms.iter().take(best_batch_footprint.msgs_count).copied(),
+				sender,
+			);
+		}
 
 		if best_batch_footprint.msgs_count < msgs_count {
 			tracing::error!(

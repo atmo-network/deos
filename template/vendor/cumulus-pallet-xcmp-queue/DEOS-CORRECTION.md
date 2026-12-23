@@ -1,6 +1,6 @@
 # DEOS correction in `cumulus-pallet-xcmp-queue 0.36.0`
 
-Vendored from the published `cumulus-pallet-xcmp-queue 0.36.0` with two fallible-settlement corrections. The
+Vendored from the published `cumulus-pallet-xcmp-queue 0.36.0` with two fallible-settlement corrections and a zero-message enqueue guard. The
 package name and version stay those of the release.
 
 ## Correction
@@ -18,7 +18,7 @@ enqueue search is unchanged.
 
 A second site carries the same defect: when no batch fits, `search_best_by` returns an empty
 footprint and the enqueue attempt still charged its base through `consume`, tripping the SDK meter.
-That settle is fallible too and drops the batch with `has_out_of_weight_msgs` when it cannot pay.
+That settle is fallible too and drops the batch with `has_out_of_weight_msgs` when it cannot pay. If no message fits, it must not call the queue with a zero-sized iterator: that still enters Message Queue's ready-ring logic and publishes an empty book without pages. The guard skips the queue call when `msgs_count` is zero and preserves the zero-weight empty settlement and the out-of-weight result.
 
 Audit (pass 43): no saturating `meter.consume` remains in this crate; every weight settlement on a
 path reachable from `handle_xcmp_messages` or the enqueue path is a `try_consume` whose failure has a
@@ -33,11 +33,13 @@ defined outcome (refuse the page, refuse the signal, or drop the batch).
   correction installed.
 - `xcmp_decoder_charge_can_exceed_the_declared_fixed_component` keeps the arithmetic visible: a full
   65,536-byte page charges 2,922,446,848 ps of decoder weight against a 350,000,000 ps margin.
+- `xcmp_empty_forwarded_prefix_does_not_publish_empty_book` supplies a cold prefix with a zero-message
+  batch and verifies no ready head, book, page, event or invalid try-state exists after dispatch.
 
 ## Retirement
 
 Retire this package when the selected SDK line settles **both** installed sites through fallible
 checks itself — the byte-scaled decoder extra in `take_first_concatenated_xcm` and the enqueue base
-reached when no fitting batch is available — or when upstream supplies a justified different refusal
-shape for each shortfall; re-derive the guard witnesses against that source before removing either
-site.
+reached when no fitting batch is available — and does not publish a page-less book for an empty
+selection, or when upstream supplies a justified different refusal shape for each shortfall;
+re-derive the guard witnesses against that source before removing any site.
