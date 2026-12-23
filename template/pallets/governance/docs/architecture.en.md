@@ -158,6 +158,19 @@ The arithmetic envelope is source-derived, not calibrated: with individual prima
 
 Generated annotations must derive `ProposalVotesByItem` bounds from the embedding runtime's current storage metadata, including its key geometry. Neither that metadata nor the encoded ballot value is a complete trie-proof size or physical rate. Refresh annotations and coefficients together only through the standard benchmark metadata/generator route after source/domain and measurement acceptance; hand-editing comments or coefficients does not close that obligation.
 
+### Exact protection: declaration ownership
+
+The reference host has not opted in. The following source coverage does not transfer to exact dispatch Weight; Q-C still needs complete execution rows or a justified dominating bound, including joint proof/DB coverage for the selected host.
+
+| Dispatch owner | Existing evidence | Missing before qualification |
+| --- | --- | --- |
+| Signed `cast_vote`: exact capture and evaluation | Mock signed Pass with reused custody, capture refusal, unavailable versus zero supply | Host final per-source position, replacement in both directions, rollback, scoped policy, maximum reachable Pass set and checked evaluation |
+| Signed `cast_vote`: immediate Veto | Both-family cancellation fixtures and exact-policy mock cancellation with unavailable supply | Host signed exact-policy control, maximum terminal and late-refusal geometry |
+| Signed `cast_vote`: urgent and immediate upgrade | Extra `cast_vote_urgent_upgrade(c)` covers last-slot move and full urgent destination with one normalized voter | Exact capture and summation, both bucket and reverse-reservation domains, preimage/upgrade, cleanup and late rollback at the complete dispatch boundary |
+| Root `requeue_proposal_for_auto_finalization` | Regular last-slot move and extra `requeue_full_window_refusal`; refusal checks the root | Compare forward probes, source removal and preserved refusal on one qualified artifact; requeue does not evaluate votes |
+
+The mock checks test the pallet contract, not live `$VETO` issuance or transferable custody in the reference host. `TallyOverflow` is a generic provider case; its bound or test cannot be inferred from native durations or the one-voter benchmark. Signed reference behavior and generated RefTime, ProofSize and DB terms remain separate obligations.
+
 ### Winning-vote window
 
 `WinningVoteWindow` stores:

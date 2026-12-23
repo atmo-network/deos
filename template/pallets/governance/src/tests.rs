@@ -3782,6 +3782,48 @@ fn exact_pass_requires_backing_but_does_not_require_supply_availability() {
 }
 
 #[test]
+fn exact_urgency_supply_unavailable_does_not_preempt_immediate_veto() {
+  new_test_ext().execute_with(|| {
+    MockProtectionCustody::set(true);
+    MockExactUnanimity::set(true);
+    MockExactSupply::set(Some(2));
+    drop(Balances::deposit_creating(&PROTECTION_CUSTODY_ACCOUNT, 1));
+    submit_urgent_root_action(150, 6, 1);
+    set_veto_total_issuance(3);
+    set_veto_vote_weight(10, 1);
+    set_veto_vote_weight(11, 2);
+    assert_ok!(Governance::cast_vote(
+      RuntimeOrigin::signed(10),
+      42,
+      150,
+      ProposalVoteKind::Pass,
+    ));
+    assert_eq!(Governance::proposal_votes(42, 150).unwrap().passes.len(), 1);
+
+    MockExactSupply::set(None);
+    assert_ok!(Governance::cast_vote(
+      RuntimeOrigin::signed(11),
+      42,
+      150,
+      ProposalVoteKind::Veto,
+    ));
+    assert_eq!(
+      Governance::finalized_proposal_outcome(42, 150),
+      Some(veto_cancelled_outcome(1, 2u128.into()))
+    );
+    assert_eq!(Governance::vote_power_custody(10, 42).unwrap().amount, 1);
+    assert_eq!(Governance::vote_power_custody(11, 42).unwrap().amount, 1);
+    assert!(Governance::authorized_runtime_upgrade().is_none());
+    assert!(!System::events().iter().any(|r| matches!(
+      r.event,
+      RuntimeEvent::Governance(
+        Event::ProposalExactUrgentAuthorized { .. } | Event::ProposalExactUrgencyUnavailable { .. }
+      )
+    )));
+  });
+}
+
+#[test]
 fn full_terminal_bucket_rolls_back_unanimous_urgent_vote_until_next_epoch() {
   new_test_ext().execute_with(|| {
     MockProtectionCustody::set(true);
