@@ -293,7 +293,10 @@ test(
       const result = await readActorCost(api, at, 7);
       if (changed) {
         // The uniform six-component record is supported now; only unknown components refuse.
-        assert.equal(result.projection?.stateHold.components.declarativeLifecycle, 36n);
+        assert.equal(
+          result.projection?.stateHold.components.declarativeLifecycle,
+          36n,
+        );
         assert.equal(result.unavailableReason, null);
       } else {
         assert.deepEqual(
