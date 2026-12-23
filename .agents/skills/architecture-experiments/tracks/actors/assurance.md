@@ -3447,6 +3447,15 @@ The seeded runtime `stock_immediate_urgent_pass_bypasses_pending_enactments_whil
 
 On `bc063cb67860cccef3f8f7f9576e1c213c214a9a` (`polkadot-stable2611` lock, Rust 1.94.1), `scripts/ci-local.sh --only tests --package deos-runtime --features runtime-benchmarks --test-filter maturity_benchmark_advertises_and_serves_the_reference_range` passed with `SKIP_WASM_BUILD=1` (one selected test). This confirms native registration, execution and verification of both requeue fixtures. It does not record measured rows for comparison, recover Q-C artifact provenance or close the declaration gap. The [package map](../../../../../template/pallets/governance/docs/architecture.en.md#runtime-binding) owns the source coverage and missing paths.
 
+**Native requeue SDK rows.** On source `1d3f7cd437403f9c75340504f30a9d92d37e1ec4` with diagnostic test blob `8c75c335e6615a83135d756456ea51ee93b358a6`, Rust 1.94.1 and the locked 2611 line, the [native requeue gate](../../../../../template/README.md) passed. Two fresh native test hosts ran one selected row each, `verify=false` and no caller-supplied whitelist additions; the dispatcher still applies its own defaults. The separate routing smoke above provides verification. No timing fields were read or retained.
+
+| Fixture | SDK proof interval delta (B) | Post-commit DB (read, repeat read, write, repeat write) | Active prefix (R/W) | Reservation prefix (R/W) | Maturity bucket prefix (R/W) |
+| --- | ---: | --- | --- | --- | --- |
+| Last-slot move | 840 | `(11, 1, 5, 0)` | `1/0` | `1/1` | `5/2` |
+| Full-window refusal | 831 | `(7, 0, 0, 0)` | `1/0` | `1/0` | `4/0` |
+
+These are recorder estimates over the SDK interval, not absolute parent proofs, MaxEncodedLen guarantees, full-key membership witnesses or bounds. Retained prefix counts are not the complete host counters. The close proof deltas do not make refusal equivalent to success, prove a dominating bound over fallback or same-source cases, or transfer to a benchmark Wasm, accepted DB profile or production Weight. No repeat is needed for the unchanged native question.
+
 **Historical source comparison.**
 
 At `991d8c8a20e5d18b790eb552658e419f411641c4`, the diff from `7cf52668` in `proposal_resolution.rs` changes the urgent lock selection and adds the maturity touch; `epoch_service.rs`, the runtime Governance configuration and the generated Governance Weight implementation are unchanged. Apply the following as a source delta to the preceding cast kernel, not as a recalibrated weight or a new upper for the complete caller.

@@ -4026,6 +4026,64 @@ fn maturity_benchmark_advertises_and_serves_the_reference_range() {
 
 #[cfg(feature = "runtime-benchmarks")]
 #[test]
+#[ignore = "opt-in native SDK requeue DB/proof diagnostic; no timing or Weight qualification"]
+fn requeue_native_sdk_rows_without_verification() {
+  use crate::configs::governance_config::MaxMaturityReservationWindow;
+  use polkadot_sdk::{frame_benchmarking::Benchmarking, frame_support::storage::storage_prefix};
+
+  let window = MaxMaturityReservationWindow::get();
+  for (name, moved) in [
+    ("requeue_proposal_for_auto_finalization", true),
+    ("requeue_full_window_refusal", false),
+  ] {
+    super::common::with_benchmarking_host(
+      super::common::benchmarking_storage(new_test_ext()),
+      |_| {
+        // The separate routing smoke verifies fixture outcomes. No verification reads belong here.
+        let rows =
+          <Governance as Benchmarking>::run_benchmark(name.as_bytes(), &[], &[], false, 1).unwrap();
+        let [row] = rows.as_slice() else {
+          panic!("expected one native SDK row for {name}")
+        };
+        assert!(row.components.is_empty());
+        assert!(row.proof_size > 0);
+        let prefix_counts = |storage: &[u8]| {
+          let prefix = storage_prefix(b"Governance", storage);
+          let (_, reads, writes, whitelisted) = row
+            .keys
+            .iter()
+            .find(|(key, ..)| key.as_slice() == prefix)
+            .expect("Governance storage prefix must be tracked");
+          assert!(!whitelisted);
+          (*reads, *writes)
+        };
+        let active = prefix_counts(b"ActiveProposals");
+        let reservation = prefix_counts(b"ProposalMaturityReservedAt");
+        let buckets = prefix_counts(b"ProposalMaturityBuckets");
+        assert_eq!(active, (1, 0));
+        assert_eq!(reservation, (1, u32::from(moved)));
+        assert_eq!(buckets, (window + u32::from(moved), 2 * u32::from(moved)));
+        println!(
+          "GOVERNANCE_REQUEUE_NATIVE_ROW_V1 {}",
+          serde_json::json!({
+            "benchmark": name,
+            "verify": false,
+            "sdkInternalRepeats": 1,
+            "callerSuppliedWhitelistEntries": 0,
+            "proofIntervalBytes": row.proof_size,
+            "postCommitCounters": [row.reads, row.repeat_reads, row.writes, row.repeat_writes],
+            "activePrefix": active,
+            "reservationPrefix": reservation,
+            "bucketPrefix": buckets,
+          })
+        );
+      },
+    );
+  }
+}
+
+#[cfg(feature = "runtime-benchmarks")]
+#[test]
 fn full_index_value_classes_metadata_is_extra_only() {
   use polkadot_sdk::frame_benchmarking::{BenchmarkParameter, Benchmarking};
   let name = b"on_initialize_full_index_value_classes";
