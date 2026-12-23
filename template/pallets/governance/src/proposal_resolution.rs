@@ -152,7 +152,6 @@ impl<T: Config> Pallet<T> {
       replaced_vote,
       immediate_cancellation,
       urgent_authorization,
-      urgent_executes_immediately,
       is_first_participation,
     ) = ProposalVotesByItem::<T>::try_mutate(
       domain,
@@ -166,7 +165,6 @@ impl<T: Config> Pallet<T> {
           Option<ProposalVoteKind>,
           Option<VetoCancellation>,
           Option<UrgentAuthorization>,
-          bool,
           bool,
         ),
         DispatchError,
@@ -378,11 +376,6 @@ impl<T: Config> Pallet<T> {
         } else {
           None
         };
-        let urgent_executes_immediately = if urgent_authorization.is_some() {
-          Self::urgent_fast_track_executes_immediately(domain, item_id, &votes)?
-        } else {
-          false
-        };
         *maybe_votes = Some(votes);
         Ok((
           aye_count,
@@ -392,7 +385,6 @@ impl<T: Config> Pallet<T> {
           replaced_vote,
           immediate_cancellation,
           urgent_authorization,
-          urgent_executes_immediately,
           is_first_participation,
         ))
       },
@@ -424,7 +416,7 @@ impl<T: Config> Pallet<T> {
     }
     if let Some(urgent_authorization) = urgent_authorization {
       Self::authorize_urgent_fast_track(domain, item_id, current_epoch, urgent_authorization);
-      if urgent_executes_immediately {
+      if urgent_authorization.execute_immediately {
         return Self::resolve_active_proposal_without_winners(domain, item_id);
       }
     }
@@ -846,29 +838,16 @@ impl<T: Config> Pallet<T> {
     if !Self::pass_weight_meets_fast_track_threshold(pass_weight, total_protection_supply) {
       return Ok(None);
     }
+    let execute_immediately = pass_weight == total_protection_supply
+      && T::ProposalUrgentPolicyProvider::executes_immediately_on_unanimous_pass(
+        domain,
+        metadata.payload_kind,
+      );
     Ok(Some(UrgentAuthorization {
       pass_weight,
       total_protection_supply,
+      execute_immediately,
     }))
-  }
-
-  pub(crate) fn urgent_fast_track_executes_immediately(
-    domain: T::DomainId,
-    item_id: T::WinningVoteItemId,
-    votes: &ProposalVotes<T::AccountId, T::Epoch, T::MaxWinningVoteAccountsPerCall>,
-  ) -> Result<bool, DispatchError> {
-    let Some(metadata) = ProposalMetadataByItem::<T>::get(domain, item_id) else {
-      return Ok(false);
-    };
-    if !T::ProposalUrgentPolicyProvider::executes_immediately_on_unanimous_pass(
-      domain,
-      metadata.payload_kind,
-    ) {
-      return Ok(false);
-    }
-    let pass_weight = Self::proposal_raw_protection_weight_sum(domain, &votes.passes)?;
-    let total_protection_supply = U256::from(T::VetoVotePowerProvider::total_issuance(domain));
-    Ok(total_protection_supply > U256::zero() && pass_weight == total_protection_supply)
   }
 
   pub(crate) fn authorize_urgent_fast_track(

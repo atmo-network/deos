@@ -1358,6 +1358,7 @@ pub mod pallet {
   pub struct UrgentAuthorization {
     pub pass_weight: U256,
     pub total_protection_supply: U256,
+    pub execute_immediately: bool,
   }
 
   pub type MaturingProposalTouch<DomainId, ItemId> = ProposalIdentity<DomainId, ItemId>;
