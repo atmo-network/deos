@@ -4867,6 +4867,126 @@ fn asset_conversion_create_pool_nonsufficient_asset_proves_pool_account_creator_
 
 #[test]
 #[cfg(not(feature = "runtime-benchmarks"))]
+fn asset_conversion_touch_proves_original_asset_and_lp_absence_and_conditional_touch_domains() {
+  use crate::pallet_assets::{Account as AssetAccount, Asset};
+  use polkadot_sdk::{
+    pallet_asset_conversion::{PoolLocator, Pools},
+    sp_core::{Blake2Hasher, H256},
+    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
+  };
+  let asset_id = 901_537u32;
+  let pair = (AssetKind::Native, AssetKind::Local(asset_id));
+  let pool_id = <Runtime as polkadot_sdk::pallet_asset_conversion::Config>::PoolLocator::pool_id(
+    &pair.0, &pair.1,
+  )
+  .expect("pool id");
+  let mut ext = seeded_test_ext();
+  let (pool_account, lp_asset_id, old_asset_class, old_lp_class, old_pool, old_bob) = ext
+    .execute_with(|| {
+      assert_ok!(Assets::force_create(
+        RuntimeOrigin::root(),
+        asset_id,
+        ALICE.into(),
+        false,
+        1
+      ));
+      assert_ok!(create_pool(RuntimeOrigin::signed(ALICE), pair.0, pair.1));
+      let pool_account =
+        <Runtime as polkadot_sdk::pallet_asset_conversion::Config>::PoolLocator::address(&pool_id)
+          .expect("pool account");
+      let pool = Pools::<Runtime>::get(pool_id).expect("pool exists");
+      let lp_asset_id = pool.lp_token;
+      assert!(AssetAccount::<Runtime>::contains_key(
+        asset_id,
+        &pool_account
+      ));
+      assert!(AssetAccount::<Runtime>::contains_key(
+        lp_asset_id,
+        &pool_account
+      ));
+      for removed_asset in [asset_id, lp_asset_id] {
+        assert_ok!(Assets::refund_other(
+          RuntimeOrigin::signed(ALICE),
+          removed_asset,
+          pool_account.clone().into()
+        ));
+        assert!(!AssetAccount::<Runtime>::contains_key(
+          removed_asset,
+          &pool_account
+        ));
+      }
+      (
+        pool_account,
+        lp_asset_id,
+        Asset::<Runtime>::get(asset_id)
+          .expect("asset class")
+          .encode(),
+        Asset::<Runtime>::get(lp_asset_id)
+          .expect("lp class")
+          .encode(),
+        pool.encode(),
+        System::account(&BOB).encode(),
+      )
+    });
+  ext.commit_all().unwrap();
+  let root: H256 = *ext.as_backend().root();
+  let asset_account_key = AssetAccount::<Runtime>::hashed_key_for(asset_id, &pool_account);
+  let lp_account_key = AssetAccount::<Runtime>::hashed_key_for(lp_asset_id, &pool_account);
+  let asset_class_key = Asset::<Runtime>::hashed_key_for(asset_id);
+  let lp_class_key = Asset::<Runtime>::hashed_key_for(lp_asset_id);
+  let pool_key = Pools::<Runtime>::hashed_key_for(pool_id);
+  let bob_key = polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(&BOB);
+  let recorder = Recorder::<Blake2Hasher>::default();
+  ext.execute_with_recorder(recorder.clone(), || {
+    assert_ok!(crate::AssetConversion::touch(
+      RuntimeOrigin::signed(BOB),
+      Box::new(pair.0),
+      Box::new(pair.1)
+    ));
+  });
+  ext.execute_with(|| {
+    assert!(AssetAccount::<Runtime>::contains_key(
+      asset_id,
+      &pool_account
+    ));
+    assert!(AssetAccount::<Runtime>::contains_key(
+      lp_asset_id,
+      &pool_account
+    ));
+    assert_ne!(
+      Asset::<Runtime>::get(asset_id)
+        .expect("asset class")
+        .encode(),
+      old_asset_class
+    );
+    assert_ne!(
+      Asset::<Runtime>::get(lp_asset_id)
+        .expect("lp class")
+        .encode(),
+      old_lp_class
+    );
+    assert_eq!(
+      Pools::<Runtime>::get(pool_id)
+        .expect("pool exists")
+        .encode(),
+      old_pool
+    );
+    assert_ne!(System::account(&BOB).encode(), old_bob);
+  });
+  let proof = recorder.to_storage_proof();
+  let db = proof.to_memory_db::<Blake2Hasher>();
+  let read =
+    |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None).unwrap();
+  assert_eq!(read(&asset_account_key), None);
+  assert_eq!(read(&lp_account_key), None);
+  assert_eq!(read(&asset_class_key), Some(old_asset_class));
+  assert_eq!(read(&lp_class_key), Some(old_lp_class));
+  assert_eq!(read(&pool_key), Some(old_pool));
+  assert_eq!(read(&bob_key), Some(old_bob));
+}
+
+#[test]
+#[cfg(not(feature = "runtime-benchmarks"))]
 fn asset_conversion_next_pool_id_old_state_and_pool_domain_are_recorded() {
   use polkadot_sdk::{
     frame_support::traits::StorageInfoTrait,
