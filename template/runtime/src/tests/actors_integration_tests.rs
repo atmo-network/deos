@@ -18130,6 +18130,101 @@ fn parachain_system_drops_included_ancestor_and_recovers_old_segment_domain() {
 
 #[test]
 #[cfg(not(feature = "runtime-benchmarks"))]
+fn parachain_system_bandwidth_subtraction_preserves_empty_aggregate() {
+  use cumulus_test_relay_sproof_builder::RelayStateSproofBuilder;
+  use polkadot_sdk::{
+    cumulus_pallet_parachain_system::{
+      AggregatedUnincludedSegment, HostConfiguration, MessagingStateSnapshot,
+      PendingUpwardMessages, RelevantMessagingState, UnincludedSegment, UpwardDeliveryFeeFactor,
+      UpwardMessages, ValidationData,
+      parachain_inherent::{
+        BasicParachainInherentData, InboundDownwardMessages, InboundHrmpMessages,
+        InboundMessagesData,
+      },
+      relay_state_snapshot::RelayDispatchQueueRemainingCapacity,
+    },
+    cumulus_primitives_core::PersistedValidationData,
+    frame_support::traits::Hooks,
+    sp_runtime::{FixedU128, traits::Hash as _},
+  };
+  let payload = vec![0xaa, 0xbb, 0xcc, 0xdd];
+  let head_bytes = vec![0xaa, 0xbb, 0xcc];
+  let mut ext = seeded_test_ext();
+  let (basic, inbound) = ext.execute_with(|| {
+    System::set_block_number(1);
+    ValidationData::<Runtime>::put(PersistedValidationData {
+      relay_parent_number: 1,
+      ..Default::default()
+    });
+    HostConfiguration::<Runtime>::put(RelayStateSproofBuilder::default().host_config);
+    RelevantMessagingState::<Runtime>::put(MessagingStateSnapshot {
+      dmq_mqc_head: Default::default(),
+      relay_dispatch_queue_remaining_capacity: RelayDispatchQueueRemainingCapacity {
+        remaining_count: 10,
+        remaining_size: 4_096,
+      },
+      ingress_channels: Vec::new(),
+      egress_channels: Vec::new(),
+    });
+    UpwardDeliveryFeeFactor::<Runtime>::put(FixedU128::from_u32(10));
+    PendingUpwardMessages::<Runtime>::put(vec![payload.clone()]);
+    <crate::ParachainSystem as Hooks<u32>>::on_finalize(1);
+    let used = AggregatedUnincludedSegment::<Runtime>::get()
+      .expect("finalization publishes aggregated segment")
+      .used_bandwidth()
+      .clone();
+    assert_eq!(
+      (used.ump_msg_count, used.ump_total_bytes),
+      (1, payload.len() as u32)
+    );
+    assert_eq!(UnincludedSegment::<Runtime>::get().len(), 1);
+    assert_eq!(UpwardMessages::<Runtime>::get(), vec![payload.clone()]);
+    let parent_hash = <Runtime as polkadot_sdk::frame_system::Config>::Hashing::hash(&head_bytes);
+    System::initialize(&2, &parent_hash, &Default::default());
+    let _ = <crate::ParachainSystem as Hooks<u32>>::on_initialize(2);
+    let mut builder = RelayStateSproofBuilder::default();
+    builder.para_id = crate::ParachainInfo::parachain_id();
+    builder.included_para_head =
+      Some(polkadot_sdk::polkadot_parachain_primitives::primitives::HeadData(head_bytes.clone()));
+    let (relay_parent_storage_root, relay_chain_state) = builder.into_state_root_and_proof();
+    let basic = BasicParachainInherentData {
+      validation_data: PersistedValidationData {
+        relay_parent_number: 2,
+        relay_parent_storage_root,
+        max_pov_size: crate::MAXIMUM_BLOCK_WEIGHT.proof_size().try_into().unwrap(),
+        ..Default::default()
+      },
+      relay_chain_state,
+      relay_parent_descendants: Vec::new(),
+      collator_peer_id: None,
+    };
+    let mut size_limit = (crate::MAXIMUM_BLOCK_WEIGHT.proof_size() / 6) as usize;
+    let inbound = InboundMessagesData::new(
+      InboundDownwardMessages::new(Vec::new()).into_abridged(&mut size_limit),
+      InboundHrmpMessages::from_map(std::collections::BTreeMap::new())
+        .into_abridged(&mut size_limit),
+    );
+    (basic, inbound)
+  });
+  ext.commit_all().unwrap();
+  ext.execute_with(|| {
+    assert_ok!(crate::ParachainSystem::set_validation_data(
+      RuntimeOrigin::none(),
+      basic,
+      inbound,
+    ));
+    assert!(UnincludedSegment::<Runtime>::get().is_empty());
+    let used = AggregatedUnincludedSegment::<Runtime>::get()
+      .expect("aggregated segment remains after included ancestor removal")
+      .used_bandwidth()
+      .clone();
+    assert_eq!((used.ump_msg_count, used.ump_total_bytes), (0, 0));
+    assert!(used.hrmp_outgoing.is_empty());
+  });
+}
+
+#[test]
+#[cfg(not(feature = "runtime-benchmarks"))]
 fn parachain_system_go_ahead_applies_pending_code_and_recovers_original_pending_domain() {
   use codec::Encode;
   use cumulus_test_relay_sproof_builder::RelayStateSproofBuilder;
