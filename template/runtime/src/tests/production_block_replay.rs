@@ -1691,6 +1691,19 @@ fn xcm_discovery_failed_prefix_then_ump_success_has_distinct_storage_owners() {
 }
 
 #[test]
+fn selected_parachain_inherent_config_binds_v2_offsets_without_v3_scheduling() {
+  use crate::cumulus_primitives_core::VerifySchedulingSignature;
+  use polkadot_sdk::frame_support::traits::Get;
+
+  assert_eq!(
+    <<Runtime as cumulus_pallet_parachain_system::Config>::RelayParentOffset as Get<u32>>::get(),
+    0
+  );
+  assert!(!<<Runtime as cumulus_pallet_parachain_system::Config>::SchedulingSignatureVerifier as VerifySchedulingSignature>::V3_SCHEDULING_ENABLED);
+  assert_eq!(crate::ParachainSystem::max_claim_queue_offset(), 1);
+}
+
+#[test]
 fn ump_relay_capacity_is_not_a_local_pending_queue_bound() {
   use polkadot_sdk::sp_runtime::traits::Dispatchable;
   use polkadot_sdk::staging_xcm::{VersionedLocation, VersionedXcm, latest::prelude::*};
