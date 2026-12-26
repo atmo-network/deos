@@ -11091,6 +11091,25 @@ fn prepare_veto_holder_runtime_upgrade_proposal(item_id: u32) -> crate::Hash {
   code_hash
 }
 
+fn urgency_decisions() -> Vec<RuntimeEvent> {
+  use pallet_governance::Event;
+
+  System::events()
+    .into_iter()
+    .map(|record| record.event)
+    .filter(|event| {
+      matches!(
+        event,
+        RuntimeEvent::Governance(
+          Event::ProposalExactUrgentAuthorized { .. }
+            | Event::ProposalUrgentAuthorized { .. }
+            | Event::ProposalExactUrgencyUnavailable { .. }
+        )
+      )
+    })
+    .collect()
+}
+
 #[test]
 fn exact_pass_uses_live_veto_supply_and_frozen_custody_across_normalization_cap() {
   use crate::configs::governance_config::{
@@ -11205,22 +11224,8 @@ fn exact_pass_uses_live_veto_supply_and_frozen_custody_across_normalization_cap(
         assert!(
           pallet_governance::ProposalMaturityReservedAt::<Runtime>::get(domain, item_id).is_none()
         );
-        let decisions = System::events()
-          .into_iter()
-          .map(|record| record.event)
-          .filter(|event| {
-            matches!(
-              event,
-              RuntimeEvent::Governance(
-                Event::ProposalExactUrgentAuthorized { .. }
-                  | Event::ProposalUrgentAuthorized { .. }
-                  | Event::ProposalExactUrgencyUnavailable { .. }
-              )
-            )
-          })
-          .collect::<Vec<_>>();
         assert_eq!(
-          decisions,
+          urgency_decisions(),
           vec![RuntimeEvent::Governance(
             Event::ProposalExactUrgentAuthorized {
               domain,
@@ -12342,6 +12347,112 @@ fn check_immediate_veto_recovery(policy: PassPolicy) {
       FinalizedProposalOutcomeExpiryBuckets::<Runtime>::get(expiry),
       saturated
     );
+  });
+}
+
+#[test]
+fn exact_supply_unavailable_commits_unanimous_pass_until_eligible_replacement() {
+  use crate::configs::governance_config::{
+    exact_supply_calls, governance_vote_power_custody_account, with_exact_unanimity,
+    withhold_next_exact_supply,
+  };
+  use pallet_governance::{Event, ExactUrgencyUnavailable, ProposalVoteKind, U256};
+
+  with_exact_unanimity(|| {
+    new_test_ext().execute_with(|| {
+      let domain = PROTOCOL_GOVERNANCE_DOMAIN;
+      let item_id = 202;
+      let asset = primitives::ecosystem::protocol_tokens::VETO_ASSET_ID;
+      let custody = governance_vote_power_custody_account();
+      let code_hash = prepare_veto_holder_runtime_upgrade_proposal(item_id);
+      let ordinary = Governance::proposal_scheduled_maturity_epoch(domain, item_id).unwrap();
+      assert_ok!(<Assets as FungiblesMutate<_>>::mint_into(asset, &BOB, 40));
+      let vote =
+        |who, kind| Governance::cast_vote(RuntimeOrigin::signed(who), domain, item_id, kind);
+      assert_ok!(vote(ALICE, ProposalVoteKind::Pass));
+      assert_eq!(exact_supply_calls(), Some(1));
+      assert!(urgency_decisions().is_empty());
+
+      // Even normalized unanimity cannot substitute for the missing exact observation.
+      withhold_next_exact_supply();
+      assert_ok!(vote(BOB, ProposalVoteKind::Pass));
+      assert_eq!(exact_supply_calls(), Some(2));
+      let votes = Governance::proposal_votes(domain, item_id).unwrap();
+      assert_eq!(votes.passes.len(), 2);
+      for (ballot, (account, amount)) in votes.passes.iter().zip([(ALICE, 100u64), (BOB, 40)]) {
+        assert_eq!(ballot.account, account);
+        assert_eq!(ballot.raw_power, amount);
+        assert_eq!(ballot.exact_backing, Some(U256::from(amount)));
+        assert_eq!(Assets::balance(asset, &account), 0);
+        assert_eq!(
+          Governance::vote_power_custody(account, asset)
+            .unwrap()
+            .amount,
+          u128::from(amount)
+        );
+      }
+      assert_eq!(Assets::total_issuance(asset), 140);
+      assert_eq!(Assets::balance(asset, &custody), 140);
+      assert_eq!(
+        Governance::proposal_scheduled_maturity_epoch(domain, item_id),
+        Some(ordinary)
+      );
+      assert_eq!(
+        Governance::proposal_urgent_authorized_at(domain, item_id),
+        None
+      );
+      assert_eq!(
+        Governance::finalized_proposal_outcome(domain, item_id),
+        None
+      );
+      assert_eq!(Governance::authorized_runtime_upgrade(), None);
+      let unavailable = RuntimeEvent::Governance(Event::ProposalExactUrgencyUnavailable {
+        domain,
+        item_id,
+        reason: ExactUrgencyUnavailable::Supply,
+      });
+      assert_eq!(urgency_decisions(), vec![unavailable.clone()]);
+
+      // A duplicate is not an evaluation point. A minority Veto leaves 100/140.
+      assert_noop!(
+        vote(BOB, ProposalVoteKind::Pass),
+        pallet_governance::Error::<Runtime>::ProposalVoteAlreadyCast
+      );
+      assert_eq!(exact_supply_calls(), Some(2));
+      assert_ok!(vote(BOB, ProposalVoteKind::Veto));
+      assert_eq!(exact_supply_calls(), Some(3));
+      assert_eq!(urgency_decisions(), vec![unavailable.clone()]);
+      assert_eq!(Governance::authorized_runtime_upgrade(), None);
+
+      assert_ok!(vote(BOB, ProposalVoteKind::Pass));
+      assert_eq!(exact_supply_calls(), Some(4));
+      assert_eq!(
+        urgency_decisions(),
+        vec![
+          unavailable,
+          RuntimeEvent::Governance(Event::ProposalExactUrgentAuthorized {
+            domain,
+            item_id,
+            authorization_epoch: 1,
+            exact_pass_backing: U256::from(140),
+            exact_eligible_supply: U256::from(140)
+          })
+        ]
+      );
+      assert_eq!(Assets::balance(asset, &custody), 140);
+      assert_eq!(
+        Governance::govxp_counters(domain, BOB).total_participations,
+        1
+      );
+      assert!(Governance::proposal_votes(domain, item_id).is_none());
+      assert_eq!(
+        Governance::authorized_runtime_upgrade(),
+        Some(pallet_governance::AuthorizedRuntimeUpgrade {
+          code_hash,
+          check_version: true
+        })
+      );
+    });
   });
 }
 

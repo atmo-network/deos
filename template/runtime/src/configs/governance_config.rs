@@ -566,25 +566,39 @@ impl pallet_governance::ProposalPrimaryTrackFamilyProvider<AssetId>
 }
 
 #[cfg(test)]
+#[derive(Clone, Copy, Default)]
+struct ExactSupplyProbe {
+  calls: u32,
+  withhold_next: bool,
+}
+
+#[cfg(test)]
 std::thread_local! {
   // None selects the default policy. Scoped observations survive storage rollback.
-  static EXACT_SUPPLY_CALLS: core::cell::Cell<Option<u32>> = const { core::cell::Cell::new(None) };
+  static EXACT_SUPPLY: core::cell::Cell<Option<ExactSupplyProbe>> = const { core::cell::Cell::new(None) };
 }
 
 #[cfg(test)]
 pub(crate) fn exact_supply_calls() -> Option<u32> {
-  EXACT_SUPPLY_CALLS.get()
+  EXACT_SUPPLY.get().map(|probe| probe.calls)
+}
+
+#[cfg(test)]
+pub(crate) fn withhold_next_exact_supply() {
+  let mut probe = EXACT_SUPPLY.get().expect("exact policy scope");
+  probe.withhold_next = true;
+  EXACT_SUPPLY.set(Some(probe));
 }
 
 #[cfg(test)]
 pub(crate) fn with_exact_unanimity(test: impl FnOnce()) {
-  struct Restore(Option<u32>);
+  struct Restore(Option<ExactSupplyProbe>);
   impl Drop for Restore {
     fn drop(&mut self) {
-      EXACT_SUPPLY_CALLS.set(self.0);
+      EXACT_SUPPLY.set(self.0);
     }
   }
-  let _restore = Restore(EXACT_SUPPLY_CALLS.replace(Some(0)));
+  let _restore = Restore(EXACT_SUPPLY.replace(Some(ExactSupplyProbe::default())));
   test();
 }
 
@@ -1007,7 +1021,14 @@ impl pallet_governance::VetoVotePowerProvider<AccountId, AssetId, u32, BlockNumb
     use polkadot_sdk::frame_support::traits::fungibles::Inspect;
 
     #[cfg(test)]
-    EXACT_SUPPLY_CALLS.set(EXACT_SUPPLY_CALLS.get().map(|calls| calls + 1));
+    if let Some(mut probe) = EXACT_SUPPLY.get() {
+      probe.calls += 1;
+      let unavailable = core::mem::take(&mut probe.withhold_next);
+      EXACT_SUPPLY.set(Some(probe));
+      if unavailable {
+        return None;
+      }
+    }
 
     let asset_id = primitives::ecosystem::protocol_tokens::VETO_ASSET_ID;
     if domain != protocol_governance_domain()
