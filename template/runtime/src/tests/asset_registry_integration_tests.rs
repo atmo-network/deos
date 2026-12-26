@@ -1591,14 +1591,13 @@ fn foreign_destruction_start_currently_ignores_linkage_across_ledger_entrypoints
 }
 
 #[test]
-fn linked_non_lp_destruction_batches_release_backing_but_retain_identity() {
+fn unlinked_foreign_destruction_batches_release_sponsor_and_owner_deposits() {
   use crate::{AccountId, Balances, EXISTENTIAL_DEPOSIT as ED, Runtime};
   use pallet_assets::{Account, Approvals, Asset, Error, Metadata};
   use polkadot_sdk::frame_support::traits::Get;
 
   new_test_ext().execute_with(|| {
     let id = TYPE_FOREIGN | 126;
-    let location = sample_location(4103);
     let owner = <Runtime as pallet_asset_registry::Config>::AssetOwner::get();
     let caller = || RuntimeOrigin::signed(ALICE);
     let initial = Balances::reserved_balance(&ALICE);
@@ -1616,11 +1615,7 @@ fn linked_non_lp_destruction_batches_release_backing_but_retain_identity() {
       vec![2],
       12
     ));
-    assert_ok!(AssetRegistry::link_existing_asset(
-      RuntimeOrigin::root(),
-      location.clone(),
-      id
-    ));
+    assert_eq!(AssetRegistry::asset_to_location(id), None);
     for i in 0u32..1001 {
       let mut bytes = [77; 32];
       bytes[..4].copy_from_slice(&i.to_le_bytes());
@@ -1672,6 +1667,43 @@ fn linked_non_lp_destruction_batches_release_backing_but_retain_identity() {
     assert_eq!(Balances::reserved_balance(&owner), 0);
     assert!(!Metadata::<Runtime>::contains_key(id));
     assert!(!Asset::<Runtime>::contains_key(id));
+    assert_eq!(Balances::reserved_balance(&ALICE), initial);
+    assert_eq!(AssetRegistry::asset_to_location(id), None);
+    #[cfg(feature = "try-runtime")]
+    {
+      use polkadot_sdk::frame_support::traits::Hooks;
+      assert_ok!(<AssetRegistry as Hooks<crate::BlockNumber>>::try_state(0));
+    }
+  });
+}
+
+#[test]
+fn linked_foreign_destruction_currently_orphans_both_registry_directions() {
+  use crate::Runtime;
+  #[cfg(feature = "try-runtime")]
+  use polkadot_sdk::frame_support::traits::Hooks;
+
+  new_test_ext().execute_with(|| {
+    let id = TYPE_FOREIGN | 126;
+    let location = sample_location(4103);
+    assert_ok!(Assets::force_create(
+      RuntimeOrigin::root(),
+      id,
+      ALICE.into(),
+      true,
+      1
+    ));
+    assert_ok!(AssetRegistry::link_existing_asset(
+      RuntimeOrigin::root(),
+      location.clone(),
+      id
+    ));
+    // Defect witness: a linked class must eventually refuse at start, not at finish.
+    assert_ok!(Assets::start_destroy(RuntimeOrigin::root(), id));
+    #[cfg(feature = "try-runtime")]
+    assert_ok!(<AssetRegistry as Hooks<crate::BlockNumber>>::try_state(0));
+    assert_ok!(Assets::finish_destroy(RuntimeOrigin::signed(ALICE), id));
+    assert!(!Assets::asset_exists(id));
     assert_eq!(AssetRegistry::location_to_asset(location.clone()), Some(id));
     assert_eq!(AssetRegistry::asset_to_location(id), Some(location));
     assert_noop!(
@@ -1686,10 +1718,7 @@ fn linked_non_lp_destruction_batches_release_backing_but_retain_identity() {
       pallet_asset_registry::Error::<Runtime>::AssetIdCollision
     );
     #[cfg(feature = "try-runtime")]
-    {
-      use polkadot_sdk::frame_support::traits::Hooks;
-      assert!(<AssetRegistry as Hooks<crate::BlockNumber>>::try_state(0).is_err());
-    }
+    assert!(<AssetRegistry as Hooks<crate::BlockNumber>>::try_state(0).is_err());
   });
 }
 
