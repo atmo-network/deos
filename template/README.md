@@ -22,6 +22,19 @@ The workspace selects `polkadot-stable2611` through exact umbrella `2611.0.0`. T
 
 The [vendored package index](vendor/README.md) maps every local package to the workspace that patches it, its consumer chain and its purpose. The root Cargo manifest applies the remaining [Assets transfer/issuance](vendor/pallet-assets/DEOS-BACKPORT.md) backport without changing its SDK package version. The former client transaction-depth and XCMP admission backports are gone because `polkadot-stable2611` ships the depth write-back and no longer stores inbound pages. Local Hickory/roots security treatments and the [crypto-bigint maintained-primitive backport](vendor/crypto-bigint/SECURITY-BACKPORT.md) have separate package-owned provenance and limits; the SDK integration owner records the minimized graph. Source repair does not reissue published native binaries or qualify production artifacts, physical prices, the system quarter or the complete cryptographic advisory.
 
+## Named genesis parity
+
+Build an explicit guest with `./scripts/03-build-runtime.sh --output NEW_WASM` from the repository root. Check the actual Metadata API separately with `./scripts/export-papi-metadata.sh --wasm WASM --output METADATA`. To compare both named presets, select the same trusted artifact and its recorded SHA-256:
+
+```bash
+DEOS_DIAGNOSTIC_WASM=/absolute/path/to/guest.wasm DEOS_DIAGNOSTIC_WASM_SHA256=HEX_DIGEST \
+  SKIP_WASM_BUILD=1 RUST_TEST_NOCAPTURE=1 DEOS_VERBOSE=1 ./scripts/ci-local.sh \
+  --only tests --package deos-runtime --default-features --ignored \
+  --test-filter tests::production_block_replay::wasm_genesis_matches_native_presets
+```
+
+This test executes the guest’s `GenesisBuilder` exports without native fallback, compares the default and named patches as JSON, then compares every TOP key and value including host-supplied `:code`, the state root and [Parent and demo collateral identities](../docs/deos/actors.integration.en.md#parent-identity-at-first-service). It rejects child storage. It does not run a ChainSpec builder, approve an artifact or test a live network.
+
 ## Controlled relay qualification
 
 The [independent tools index](tools/README.md) routes full-checkout users to the `deos-bounded-dmp` relay-side formation overlay and native conformance check. It applies to a separate fresh relay, not to the DEOS parachain Cargo workspace or the stock node binary. Its native results do not qualify a relay Wasm, ChainSpec or joint block.

@@ -20,15 +20,57 @@ fn sample_metadata() -> CurrencyMetadata {
   }
 }
 
+#[cfg(not(feature = "runtime-benchmarks"))]
+fn assert_demo_collateral() {
+  let demo = 0xF000_0001;
+  assert_eq!(AssetRegistry::asset_to_location(demo), None);
+  assert_eq!(Assets::total_issuance(demo), 1u128 << 60);
+  let alice = polkadot_sdk::sp_keyring::Sr25519Keyring::Alice.to_account_id();
+  assert_eq!(Assets::balance(demo, &alice), 1u128 << 60);
+  let curve = crate::TokenMintingCurve::get_curve(primitives::AssetKind::Native).unwrap();
+  assert_eq!(curve.foreign_asset, primitives::AssetKind::Foreign(demo));
+  assert_eq!(
+    (curve.initial_price, curve.slope),
+    (1_000_000_000_000, 1_000_000)
+  );
+}
+
+#[cfg(not(feature = "runtime-benchmarks"))]
+pub(super) fn assert_preset_assets(preset: &str) -> u32 {
+  use crate::Runtime;
+  use polkadot_sdk::frame_support::traits::Get;
+
+  let parent = Location::parent();
+  let id = AssetRegistry::location_to_asset(parent.clone())
+    .unwrap_or_else(|| panic!("{preset} must register Parent before first queue service"));
+  assert_eq!(id, 0xFC77_8080);
+  assert_eq!(AssetRegistry::asset_to_location(id), Some(parent));
+  assert_eq!(AssetRegistry::location_to_asset(Location::here()), None);
+  let owner = crate::configs::assets_config::AssetRegistryAccount::get();
+  let class = pallet_assets::Asset::<Runtime>::get(id).unwrap();
+  assert_eq!(class.status, pallet_assets::AssetStatus::Live);
+  assert_eq!((class.supply, class.accounts, class.min_balance), (0, 0, 1));
+  assert!(class.is_sufficient);
+  for role in [class.owner, class.issuer, class.admin, class.freezer] {
+    assert_eq!(role, owner);
+  }
+  let metadata = pallet_assets::Metadata::<Runtime>::get(id);
+  assert_eq!(metadata.name.as_slice(), b"Relay Reserve");
+  assert_eq!(metadata.symbol.as_slice(), b"RLY");
+  assert_eq!(metadata.decimals, 12);
+  assert_demo_collateral();
+  id
+}
+
 // Use the actual named presets, not new_test_ext or a hand-registered relay class.
 #[cfg(not(feature = "runtime-benchmarks"))]
 #[test]
 fn named_presets_deliver_first_parent_reserve_without_registration() {
-  use crate::{AccountId, MessageQueue, Runtime, RuntimeCall, RuntimeEvent, System};
+  use crate::{AccountId, MessageQueue, RuntimeCall, RuntimeEvent, System};
   use codec::Encode;
   use polkadot_sdk::{
     cumulus_primitives_core::AggregateMessageOrigin,
-    frame_support::traits::{EnqueueMessage, Get, QueueFootprintQuery, ServiceQueues},
+    frame_support::traits::{EnqueueMessage, QueueFootprintQuery, ServiceQueues},
     pallet_message_queue::Event as QueueEvent,
     sp_io::{TestExternalities, hashing::blake2_256},
   };
@@ -64,37 +106,7 @@ fn named_presets_deliver_first_parent_reserve_without_registration() {
   for preset in crate::genesis_config_presets::preset_names() {
     let storage = super::production_block_replay::preset_genesis_storage(&[], &preset);
     TestExternalities::new(storage).execute_with(|| {
-      let id = AssetRegistry::location_to_asset(parent.clone())
-        .unwrap_or_else(|| panic!("{preset} must register Parent before first queue service"));
-      assert_eq!(id, 0xFC77_8080);
-      assert_eq!(AssetRegistry::asset_to_location(id), Some(parent.clone()));
-      assert_eq!(AssetRegistry::location_to_asset(Location::here()), None);
-      let owner = crate::configs::assets_config::AssetRegistryAccount::get();
-      let class = pallet_assets::Asset::<Runtime>::get(id).unwrap();
-      assert_eq!(class.status, pallet_assets::AssetStatus::Live);
-      assert_eq!((class.supply, class.accounts, class.min_balance), (0, 0, 1));
-      assert!(class.is_sufficient);
-      for role in [class.owner, class.issuer, class.admin, class.freezer] {
-        assert_eq!(role, owner);
-      }
-      let metadata = pallet_assets::Metadata::<Runtime>::get(id);
-      assert_eq!(metadata.name.as_slice(), b"Relay Reserve");
-      assert_eq!(metadata.symbol.as_slice(), b"RLY");
-      assert_eq!(metadata.decimals, 12);
-      let check_demo = || {
-        let demo = 0xF000_0001;
-        assert_eq!(AssetRegistry::asset_to_location(demo), None);
-        assert_eq!(Assets::total_issuance(demo), 1u128 << 60);
-        let alice = polkadot_sdk::sp_keyring::Sr25519Keyring::Alice.to_account_id();
-        assert_eq!(Assets::balance(demo, &alice), 1u128 << 60);
-        let curve = crate::TokenMintingCurve::get_curve(primitives::AssetKind::Native).unwrap();
-        assert_eq!(curve.foreign_asset, primitives::AssetKind::Foreign(demo));
-        assert_eq!(
-          (curve.initial_price, curve.slope),
-          (1_000_000_000_000, 1_000_000)
-        );
-      };
-      check_demo();
+      let id = assert_preset_assets(&preset);
       assert!(!System::account_exists(&recipient));
       System::set_block_number(1);
       let origin = AggregateMessageOrigin::Parent;
@@ -121,7 +133,7 @@ fn named_presets_deliver_first_parent_reserve_without_registration() {
           .count(),
         1
       );
-      check_demo();
+      assert_demo_collateral();
     });
   }
 }

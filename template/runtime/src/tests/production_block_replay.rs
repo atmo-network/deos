@@ -4027,6 +4027,107 @@ pub(crate) fn preset_genesis_storage(
   storage
 }
 
+#[cfg(all(
+  not(feature = "runtime-benchmarks"),
+  not(feature = "benchmark-authority-scaffolding")
+))]
+#[test]
+#[ignore = "requires DEOS_DIAGNOSTIC_WASM and DEOS_DIAGNOSTIC_WASM_SHA256"]
+fn wasm_genesis_matches_native_presets() {
+  use codec::DecodeAll;
+  use polkadot_sdk::{
+    sp_core::traits::{CallContext, CodeExecutor, RuntimeCode, WrappedRuntimeCode},
+    sp_genesis_builder::{self, PresetId},
+    sp_state_machine::BasicExternalities,
+  };
+
+  let wasm = hash_bound_diagnostic_wasm();
+  let fetcher = WrappedRuntimeCode(std::borrow::Cow::Borrowed(&wasm));
+  let code = RuntimeCode {
+    code_fetcher: &fetcher,
+    heap_pages: None,
+    hash: BlakeTwo256::hash(&wasm).encode(),
+  };
+  let executor =
+    sc_executor::WasmExecutor::<polkadot_sdk::sp_io::SubstrateHostFunctions>::builder()
+      .with_allow_missing_host_functions(true)
+      .build();
+  // Like sc-chain-spec, start every request with empty storage. Only build_state
+  // contributes to the resulting TOP; never seed it with native genesis.
+  let call = |method: &str, input: &[u8]| {
+    let mut ext = BasicExternalities::new_empty();
+    let (result, native) = executor.call(&mut ext, &code, method, input, CallContext::Offchain);
+    assert!(!native, "{method} used native fallback");
+    let bytes = result.unwrap_or_else(|e| panic!("{method}: {e}"));
+    (bytes, ext.into_storages())
+  };
+  let (bytes, _) = call("GenesisBuilder_preset_names", &[]);
+  let names = Vec::<PresetId>::decode_all(&mut bytes.as_slice()).unwrap();
+  assert_eq!(names, crate::genesis_config_presets::preset_names());
+  assert_eq!(
+    names,
+    [
+      sp_genesis_builder::DEV_RUNTIME_PRESET,
+      sp_genesis_builder::LOCAL_TESTNET_RUNTIME_PRESET
+    ]
+  );
+  let get = |id: Option<&PresetId>| {
+    let (bytes, _) = call("GenesisBuilder_get_preset", &id.encode());
+    let json = Option::<Vec<u8>>::decode_all(&mut bytes.as_slice())
+      .unwrap()
+      .unwrap_or_else(|| panic!("missing guest preset {id:?}"));
+    serde_json::from_slice::<serde_json::Value>(&json).unwrap()
+  };
+  let default = get(None);
+  assert_eq!(
+    default,
+    serde_json::to_value(RuntimeGenesisConfig::default()).unwrap(),
+    "guest default config"
+  );
+  for id in names {
+    let patch = get(Some(&id));
+    let native_patch = crate::genesis_config_presets::get_preset(&id).unwrap();
+    assert_eq!(
+      patch,
+      serde_json::from_slice::<serde_json::Value>(&native_patch).unwrap(),
+      "{id}: preset patch"
+    );
+    let mut config = default.clone();
+    merge_genesis_patch(&mut config, patch);
+    let input = serde_json::to_vec_pretty(&config).unwrap().encode();
+    let (bytes, mut guest) = call("GenesisBuilder_build_state", &input);
+    sp_genesis_builder::Result::decode_all(&mut bytes.as_slice())
+      .unwrap()
+      .unwrap();
+
+    let native = preset_genesis_storage(&wasm, &id);
+    assert!(native.children_default.is_empty() && guest.children_default.is_empty());
+    assert!(
+      guest
+        .top
+        .insert(well_known_keys::CODE.to_vec(), wasm.clone())
+        .is_none()
+    );
+    assert_eq!(guest.top.len(), native.top.len(), "{id}: TOP cardinality");
+    for (key, value) in &native.top {
+      assert!(
+        guest.top.get(key) == Some(value),
+        "{id}: different or missing TOP key {key:02x?}"
+      );
+    }
+    let count = guest.top.len();
+    let mut ext = externalities_with_bound_code(guest);
+    let root = *ext.backend.root();
+    assert_eq!(root, *externalities_with_bound_code(native).backend.root());
+    let parent =
+      ext.execute_with(|| super::asset_registry_integration_tests::assert_preset_assets(&id));
+    println!(
+      "GenesisBuilder preset={id} code_hash={:?} keys={count} root={root:?} parent={parent:#010x} native_fallback=false",
+      BlakeTwo256::hash(&wasm)
+    );
+  }
+}
+
 pub(super) fn current_top_storage() -> Storage {
   let mut storage = Storage::default();
   let mut cursor = Vec::new();
@@ -24394,9 +24495,7 @@ fn full_executive_w6_mixed_arrival_lifecycle_fixture_handles_stale_generations()
   not(feature = "runtime-benchmarks"),
   not(feature = "benchmark-authority-scaffolding")
 ))]
-#[test]
-#[ignore = "requires hash-bound diagnostic Wasm via DEOS_DIAGNOSTIC_WASM and DEOS_DIAGNOSTIC_WASM_SHA256"]
-fn full_executive_w6_mixed_arrival_lifecycle_replays_hash_bound_diagnostic_wasm() {
+fn hash_bound_diagnostic_wasm() -> Vec<u8> {
   let path = std::env::var_os("DEOS_DIAGNOSTIC_WASM")
     .expect("DEOS_DIAGNOSTIC_WASM must explicitly select the diagnostic artifact");
   let expected: H256 = std::env::var("DEOS_DIAGNOSTIC_WASM_SHA256")
@@ -24407,9 +24506,19 @@ fn full_executive_w6_mixed_arrival_lifecycle_replays_hash_bound_diagnostic_wasm(
   assert_eq!(
     H256::from(polkadot_sdk::sp_io::hashing::sha2_256(&wasm)),
     expected,
-    "W6 diagnostic replay must remain bound to the caller-qualified artifact"
+    "diagnostic execution must remain bound to the caller-qualified artifact"
   );
-  run_w6_mixed_arrival_lifecycle_campaign(&wasm, true);
+  wasm
+}
+
+#[cfg(all(
+  not(feature = "runtime-benchmarks"),
+  not(feature = "benchmark-authority-scaffolding")
+))]
+#[test]
+#[ignore = "requires hash-bound diagnostic Wasm via DEOS_DIAGNOSTIC_WASM and DEOS_DIAGNOSTIC_WASM_SHA256"]
+fn full_executive_w6_mixed_arrival_lifecycle_replays_hash_bound_diagnostic_wasm() {
+  run_w6_mixed_arrival_lifecycle_campaign(&hash_bound_diagnostic_wasm(), true);
 }
 
 #[cfg(not(all(
