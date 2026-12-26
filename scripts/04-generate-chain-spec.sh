@@ -231,6 +231,11 @@ run_self_tests() (
 set -eu
 printf 'invoked' >"${0}.invoked"
 printf '%s\n' "$@" >"${0}.argv"
+if [[ -f "${0}.no-output" ]]; then
+    [[ ! -e chain_spec.json ]] || exit 1
+    printf 'fixture: no output\n' >&2
+    exit 0
+fi
 if [[ -f "${0}.candidate" ]]; then
     cp "${0}.candidate" chain_spec.json
 else
@@ -253,6 +258,15 @@ BUILDER
     grep -Fxq -- 'named-preset' "${SELECTED_BUILDER}.argv" || exit 1
     grep -Fxq -- 'development' "${SELECTED_BUILDER}.argv" || exit 1
     node "$BUILDER_INPUTS/provenance.mjs" check-raw-spec "$CHAIN_SPEC_PATH" "$RUNTIME_WASM_PATH" || exit 1
+    # A returned CLI error can leave exit zero and no file. Keep a valid old
+    # spec so validating the destination instead of the fresh candidate fails this test.
+    cp "$CHAIN_SPEC_PATH" "$fixture/previous.json"
+    : >"${SELECTED_BUILDER}.no-output"
+    if (generate_chain_spec) >"$fixture/no-output.log" 2>&1; then exit 1; fi
+    grep -Fxq 'fixture: no output' "$fixture/no-output.log" || exit 1
+    grep -Fq 'Builder output is not a complete raw ChainSpec' "$fixture/no-output.log" || exit 1
+    cmp -s "$fixture/previous.json" "$CHAIN_SPEC_PATH" || exit 1
+    rm "${SELECTED_BUILDER}.no-output"
     local candidate
     for candidate in '' '{' '{}' '{"genesis":{"runtime":{}}}' \
         '{"name":"Fixture","id":"fixture","chainType":"Development","bootNodes":[],"properties":{},"genesis":{"raw":{"top":{},"childrenDefault":{}}}}'; do
@@ -276,7 +290,7 @@ BUILDER
     shopt -s nullglob
     leftovers=("$fixture"/.deos-chain-spec.*)
     [[ "${#leftovers[@]}" == 0 ]] || exit 1
-    log_success 'Both receipt checks, valid raw publication, exit-zero partial/invalid raw refusal, candidate cleanup and unsafe destination preservation passed (private stubs only)'
+    log_success 'Both receipt checks, valid raw publication, exit-zero missing/partial/invalid raw refusal, candidate cleanup and unsafe destination preservation passed (private stubs only)'
 )
 
 main() {
