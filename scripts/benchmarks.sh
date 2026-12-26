@@ -112,9 +112,10 @@ Options:
   mandatory_prepass_dependency_control is exact/raw-only, c=0 empty/1 member/2 completion
   scheduler_resource_pass_control is exact/raw-only, c=0 no-Action/1 zero/2 RefTime/3 ProofSize
                   cast_vote_invoice is exact/raw-only; c=0..4 selects Invoice paths
-                  cast_vote_urgent_upgrade (urgent maturity), cast_vote_urgent_expiry
-                  (terminal expiry; both c=0 last slot, 1 full) and
-                  requeue_full_window_refusal require exact --extra --raw-only --json-file
+                  cast_vote_urgent_upgrade (c=0 last urgent slot, 1 full),
+                  cast_vote_urgent_expiry (c=0/1 last urgent slot, 2/3 full;
+                  even=last expiry slot, odd=full expiry) and requeue_full_window_refusal
+                  require exact --extra --raw-only --json-file
                   runtime_xcm_deposit is exact/raw-only; mixed_deposit_success or
                   mixed_deposit_retry_refusal measures a complete Parent processor call
                   runtime_authorship is exact/raw-only; c,d are categorical
@@ -1991,6 +1992,7 @@ EOF
         assert_route 0 benchmark --skip-build --extra --raw-only --json-file "$fixture/samples.json" --extrinsic "$diagnostic" pallet_governance
     done
     assert_route 2 '' --extrinsic cast_vote_invoice --output "$fixture/focused.rs" pallet_governance
+    assert_route 0 benchmark --skip-build --extra --raw-only --json-file "$fixture/samples.json" --extrinsic cast_vote_urgent_expiry --low 3 --high 3 pallet_governance
     assert_route 2 '' --extra --extrinsic cast_vote_invoice --output "$fixture/focused.rs" pallet_governance
     assert_route 2 '' --skip-build --raw-only --json-file "$fixture/samples.json" --extrinsic cast_vote_invoice pallet_governance
     assert_route 2 '' --extra --merge-candidate "$fixture/slice.rs" --base "$fixture/base.rs" --extrinsic cast_vote_invoice --output "$fixture/merged.rs" pallet_governance

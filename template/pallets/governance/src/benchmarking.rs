@@ -1563,23 +1563,26 @@ mod benches {
     Ok(())
   }
 
-  // Hold the last urgent maturity slot open. Only terminal expiry occupancy varies.
+  // Two categorical pairs: last urgent slot (0/1), full urgent destination (2/3).
   #[benchmark(extra)]
-  fn cast_vote_urgent_expiry(c: Linear<0, 1>) -> Result<(), BenchmarkError> {
+  fn cast_vote_urgent_expiry(c: Linear<0, 3>) -> Result<(), BenchmarkError> {
     let voter: T::AccountId = whitelisted_caller();
     let item_id = benchmark_item_id::<T>(1);
-    let (domain, verify_upgrade) = prepare_urgent_upgrade::<T>(&voter, item_id, 0)?;
+    let full_urgent = c / 2;
+    let full_expiry = c % 2;
+    let (domain, verify_upgrade) = prepare_urgent_upgrade::<T>(&voter, item_id, full_urgent)?;
     let expiry = Pallet::<T>::add_epochs(
       T::EpochProvider::current_epoch(),
       T::FinalizedProposalOutcomeRetentionEpochs::get().into(),
     )?;
     let capacity = T::MaxFinalizedProposalOutcomesPerEpoch::get();
     assert!(capacity > 0);
+    // Reserve item 1 and every possible maturity peer in both pairs.
     let first_peer = T::MaxMaturingProposalsPerEpoch::get()
-      .checked_add(1)
+      .checked_add(2)
       .expect("distinct expiry peers fit");
     let mut peers = BoundedVec::default();
-    for index in 0..(capacity - 1 + c) {
+    for index in 0..(capacity - 1 + full_expiry) {
       peers
         .try_push(FinalizedProposalTouch {
           domain,
@@ -1600,7 +1603,7 @@ mod benches {
         ProposalVoteKind::Pass,
       );
     }
-    if c == 0 {
+    if full_expiry == 0 {
       result?;
       verify_upgrade();
       peers

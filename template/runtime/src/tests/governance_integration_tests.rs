@@ -4012,17 +4012,17 @@ fn maturity_benchmark_advertises_and_serves_the_reference_range() {
   verify(requeue, &[]);
   verify(refusal, &[]);
 
-  for urgent in [
-    b"cast_vote_urgent_upgrade".as_slice(),
-    b"cast_vote_urgent_expiry".as_slice(),
+  for (urgent, high) in [
+    (b"cast_vote_urgent_upgrade".as_slice(), 1),
+    (b"cast_vote_urgent_expiry".as_slice(), 3),
   ] {
     assert!(!regular.iter().any(|entry| entry.name == urgent));
     let extra = <Governance as Benchmarking>::benchmarks(true)
       .into_iter()
       .find(|entry| entry.name == urgent)
       .unwrap();
-    assert_eq!(extra.components, vec![(BenchmarkParameter::c, 0, 1)]);
-    for c in 0..=1 {
+    assert_eq!(extra.components, vec![(BenchmarkParameter::c, 0, high)]);
+    for c in 0..=high {
       let components = [(BenchmarkParameter::c, c)];
       verify(urgent, &components);
       // Even a reverted call must have evaluated exact supply once.
