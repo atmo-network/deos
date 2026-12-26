@@ -94,6 +94,8 @@ Try-state proves the retained mapping is an exact live bijection: every Location
 
 The test host alone uses the workspace-patched Assets callback. `reverse_mapping_guards_destruction_without_blocking_unlinked_cleanup` checks one `ForeignAssetLocationByAssetId::contains_key` predicate against actual storage. Root, owner and direct destruction refuse a mapped class; an unlinked class of the same namespace and owner completes cleanup. The mock Weight is a sentinel, not a host price. Independent hosts must supply their own lifecycle enforcement; the registry does not install this callback.
 
+The `runtime-benchmarks` extras `destruction_guard_present` and `destruction_guard_absent` isolate the negated reverse-key presence check. Both prepare two foreign classes with one retained eight-junction Location; the other mapping is removed only during fixture setup. Presence refuses, absence allows. Neither block runs a callback tuple, dispatches `start_destroy`, checks owner/holds/freezes, or writes status. These are predicate inputs, not whole-call weights or a bound on arbitrary trie geometry.
+
 ### Why Hybrid (Not Pure Hashing)?
 
 `Problem with pure hashing`:

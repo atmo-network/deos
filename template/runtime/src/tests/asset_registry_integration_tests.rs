@@ -1500,6 +1500,41 @@ fn non_lp_destruction_distinct_refunds_and_direct_limits() {
   });
 }
 
+#[cfg(feature = "runtime-benchmarks")]
+#[test]
+fn destruction_guard_benchmarks_isolate_one_reverse_read() {
+  use polkadot_sdk::{frame_benchmarking::Benchmarking, frame_support::storage::storage_prefix};
+
+  let regular = <AssetRegistry as Benchmarking>::benchmarks(false);
+  let extra = <AssetRegistry as Benchmarking>::benchmarks(true);
+  let prefix = storage_prefix(b"AssetRegistry", b"ForeignAssetLocationByAssetId");
+  for name in ["destruction_guard_present", "destruction_guard_absent"] {
+    assert!(!regular.iter().any(|entry| entry.name == name.as_bytes()));
+    assert!(extra.iter().any(|entry| entry.name == name.as_bytes()));
+    for verify in [true, false] {
+      super::common::with_benchmarking_host(
+        super::common::benchmarking_storage(new_test_ext()),
+        |_| {
+          let rows =
+            <AssetRegistry as Benchmarking>::run_benchmark(name.as_bytes(), &[], &[], verify, 1)
+              .unwrap();
+          assert_eq!(rows.len(), 1);
+          let row = &rows[0];
+          assert!(row.components.is_empty());
+          if !verify {
+            assert_eq!(row.keys, vec![(prefix.to_vec(), 1, 0, false)]);
+            assert!(row.proof_size > 0);
+            println!(
+              "{name} native predicate proof interval: {} B",
+              row.proof_size
+            );
+          }
+        },
+      );
+    }
+  }
+}
+
 #[test]
 fn foreign_destruction_start_currently_ignores_linkage_across_ledger_entrypoints() {
   use crate::Runtime;

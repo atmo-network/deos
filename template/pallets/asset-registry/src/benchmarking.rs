@@ -80,6 +80,65 @@ mod benches {
     link_existing_asset(RawOrigin::Root, link_location, asset_id);
   }
 
+  // Both probes start with the same two ledger classes and one occupied reverse key.
+  fn destruction_classes<T: Config>() -> (T::AssetId, T::AssetId)
+  where
+    T::AssetId: Into<u32> + Copy + From<u32>,
+    T::AssetIdParameter: From<T::AssetId> + Copy,
+    T::Balance: From<u32>,
+  {
+    use polkadot_sdk::staging_xcm::latest::{Junction, NetworkId};
+    let junction = Junction::AccountId32 {
+      network: Some(NetworkId::ByFork {
+        block_number: 1,
+        block_hash: [1; 32],
+      }),
+      id: [1; 32],
+    };
+    let linked = (primitives::assets::TYPE_FOREIGN | 80u32).into();
+    let unlinked = (primitives::assets::TYPE_FOREIGN | 81u32).into();
+    let temporary = test_location(4002);
+    for (id, location) in [
+      (linked, Location::new(1, [junction; 8])),
+      (unlinked, temporary.clone()),
+    ] {
+      Pallet::<T>::register_foreign_asset_with_id(
+        RawOrigin::Root.into(),
+        location,
+        id,
+        test_metadata(),
+        1u32.into(),
+        true,
+      )
+      .expect("destruction predicate fixture registration failed");
+    }
+    ForeignAssetMapping::<T>::remove(temporary);
+    ForeignAssetLocationByAssetId::<T>::remove(unlinked);
+    (linked, unlinked)
+  }
+
+  #[benchmark(extra)]
+  fn destruction_guard_present() {
+    let (id, _) = destruction_classes::<T>();
+    let allowed;
+    #[block]
+    {
+      allowed = !ForeignAssetLocationByAssetId::<T>::contains_key(id);
+    }
+    assert!(!allowed);
+  }
+
+  #[benchmark(extra)]
+  fn destruction_guard_absent() {
+    let (_, id) = destruction_classes::<T>();
+    let allowed;
+    #[block]
+    {
+      allowed = !ForeignAssetLocationByAssetId::<T>::contains_key(id);
+    }
+    assert!(allowed);
+  }
+
   #[benchmark]
   fn migrate_location_key() {
     let old_location = test_location(5000);
