@@ -18,7 +18,7 @@ It does **not** carry a custom node crate in this repository snapshot; deploymen
 
 ## Selected SDK Source Patches
 
-The workspace selects `polkadot-stable2611` through exact umbrella `2611.0.0`. The [SDK integration owner](../docs/deos/actors.integration.en.md#sdk-dependency-line) records source provenance, native validation and artifact limits. The downloader pins the published `stable2609-2` executable bundle; checksum identity does not qualify workers or a corrected node. Retained production Wasm/metadata/client evidence belongs to its earlier graph, not this source update. The signed Assets Wasm and secure PVF result use a diagnostic guest, prepared parents and a finite exact-tag Host/worker selection; see the distribution support table.
+The workspace selects `polkadot-stable2611` through exact umbrella `2611.0.0`. The [SDK integration owner](../docs/deos/actors.integration.en.md#sdk-dependency-line) records source provenance, native validation and artifact limits. The downloader defaults to the stock `polkadot-stable2611` bundle; `--legacy-2609-2` selects the historical pins. Checksum identity does not qualify workers or a corrected node. Retained production Wasm/metadata/client evidence belongs to its earlier graph, not this source update. The signed Assets Wasm and secure PVF result use a diagnostic guest, prepared parents and a finite exact-tag Host/worker selection; see the distribution support table.
 
 The [vendored package index](vendor/README.md) maps every local package to the workspace that patches it, its consumer chain and its purpose. The root Cargo manifest applies the remaining [Assets transfer/issuance](vendor/pallet-assets/DEOS-BACKPORT.md) backport without changing its SDK package version. The former client transaction-depth and XCMP admission backports are gone because `polkadot-stable2611` ships the depth write-back and no longer stores inbound pages. Local Hickory/roots security treatments and the [crypto-bigint maintained-primitive backport](vendor/crypto-bigint/SECURITY-BACKPORT.md) have separate package-owned provenance and limits; the SDK integration owner records the minimized graph. Source repair does not reissue published native binaries or qualify production artifacts, physical prices, the system quarter or the complete cryptographic advisory.
 
@@ -491,7 +491,7 @@ cd ..
 
 This workspace follows the repository rules from `../AGENTS.md`, especially:
 
-- Polkadot SDK 2609 patterns
+- Polkadot SDK patterns for the selected workspace line
 - FRAME v2 pallets and benchmark style
 - Runtime weight bridges in `runtime/src/weights/`
 - Bounded execution/storage surfaces
