@@ -10085,17 +10085,31 @@ fn governance_urgent_authorization_with_reduced_supply_proves_prior_absent_domai
 
 #[test]
 fn full_terminal_bucket_refuses_256th_protection_pass_then_recovers_next_epoch() {
-  check_terminal_pass_recovery(256, 1, false);
+  check_terminal_pass_recovery(256, 1, false, PassPolicy::Normalized);
 }
 
 #[test]
 fn wide_terminal_bucket_refuses_256th_protection_pass_then_recovers_next_epoch() {
-  check_terminal_pass_recovery(PROTECTION_CAP, WIDE_SCALE, false);
+  check_terminal_pass_recovery(PROTECTION_CAP, WIDE_SCALE, false, PassPolicy::Normalized);
 }
 
 #[test]
 fn full_urgent_and_expiry_buckets_roll_back_last_protection_pass_then_recover() {
-  check_terminal_pass_recovery(PROTECTION_CAP, WIDE_SCALE, true);
+  check_terminal_pass_recovery(PROTECTION_CAP, WIDE_SCALE, true, PassPolicy::Normalized);
+}
+
+#[test]
+fn exact_normalization_cap_terminal_refusal_rolls_back_256th_pass_then_recovers() {
+  crate::configs::governance_config::with_exact_unanimity(|| {
+    for full_urgent in [false, true] {
+      check_terminal_pass_recovery(PROTECTION_CAP, WIDE_SCALE, full_urgent, PassPolicy::Exact);
+    }
+  });
+}
+
+enum PassPolicy {
+  Normalized,
+  Exact,
 }
 
 // Use the largest multiple of the cap fitting u128. Integral normalized shares
@@ -10167,7 +10181,12 @@ fn fill_urgent_destination(urgent: u32) {
   assert_eq!(Governance::proposal_maturity_bucket(urgent), peers);
 }
 
-fn check_terminal_pass_recovery(normalized_supply: u128, scale: u128, full_urgent: bool) {
+fn check_terminal_pass_recovery(
+  normalized_supply: u128,
+  scale: u128,
+  full_urgent: bool,
+  policy: PassPolicy,
+) {
   use crate::configs::governance_config::{
     ProposalEnactmentDelay, ProposalUrgentVotingPeriod, governance_vote_power_custody_account,
   };
@@ -10251,6 +10270,16 @@ fn check_terminal_pass_recovery(normalized_supply: u128, scale: u128, full_urgen
         && pending.reduces.is_empty()
         && pending.vetoes.is_empty()
     );
+    let expected_backing = match policy {
+      PassPolicy::Normalized => None,
+      PassPolicy::Exact => Some(U256::from(voter_power)),
+    };
+    assert!(
+      pending
+        .passes
+        .iter()
+        .all(|ballot| ballot.exact_backing == expected_backing)
+    );
     let prefix_events = System::events();
     assert_eq!(
       prefix_events
@@ -10264,7 +10293,11 @@ fn check_terminal_pass_recovery(normalized_supply: u128, scale: u128, full_urgen
     );
     assert!(!prefix_events.iter().any(|record| matches!(
       record.event,
-      RuntimeEvent::Governance(pallet_governance::Event::ProposalUrgentAuthorized { .. })
+      RuntimeEvent::Governance(
+        pallet_governance::Event::ProposalUrgentAuthorized { .. }
+          | pallet_governance::Event::ProposalExactUrgentAuthorized { .. }
+          | pallet_governance::Event::ProposalExactUrgencyUnavailable { .. }
+      )
     )));
     let custody_account = governance_vote_power_custody_account();
     assert_eq!(
@@ -10572,6 +10605,8 @@ fn check_terminal_pass_recovery(normalized_supply: u128, scale: u128, full_urgen
         RuntimeEvent::Governance(
           event @ (pallet_governance::Event::ProposalVoteCast { .. }
           | pallet_governance::Event::ProposalUrgentAuthorized { .. }
+          | pallet_governance::Event::ProposalExactUrgentAuthorized { .. }
+          | pallet_governance::Event::ProposalExactUrgencyUnavailable { .. }
           | pallet_governance::Event::ProposalUrgentAccelerationRefused { .. }
           | pallet_governance::Event::ProposalRuntimeUpgradeAuthorized { .. }),
         ) => Some(event.clone()),
@@ -10593,12 +10628,21 @@ fn check_terminal_pass_recovery(normalized_supply: u128, scale: u128, full_urgen
           veto_count: 0,
           pass_count: max,
         },
-        pallet_governance::Event::ProposalUrgentAuthorized {
-          domain,
-          item_id,
-          authorization_epoch: next_epoch,
-          pass_weight: U256::from(normalized_supply),
-          total_protection_supply: U256::from(normalized_supply),
+        match policy {
+          PassPolicy::Exact => pallet_governance::Event::ProposalExactUrgentAuthorized {
+            domain,
+            item_id,
+            authorization_epoch: next_epoch,
+            exact_pass_backing: U256::from(supply),
+            exact_eligible_supply: U256::from(supply),
+          },
+          PassPolicy::Normalized => pallet_governance::Event::ProposalUrgentAuthorized {
+            domain,
+            item_id,
+            authorization_epoch: next_epoch,
+            pass_weight: U256::from(normalized_supply),
+            total_protection_supply: U256::from(normalized_supply),
+          },
         },
         pallet_governance::Event::ProposalRuntimeUpgradeAuthorized {
           domain,
