@@ -8003,6 +8003,149 @@ fn signed_governance_vote_retains_declared_weight_through_transaction_extensions
 }
 
 #[test]
+fn signed_exact_pass_validates_and_authorizes_with_declared_charge() {
+  use crate::configs::governance_config::{
+    exact_supply_calls, governance_vote_power_custody_account, with_exact_unanimity,
+  };
+  use pallet_governance::{Event, ProposalVoteKind, U256, WeightInfo};
+  use polkadot_sdk::sp_io::storage;
+
+  with_exact_unanimity(|| {
+    new_test_ext().execute_with(|| {
+      let pair = polkadot_sdk::sp_keyring::Sr25519Keyring::Bob.pair();
+      let signer = crate::AccountId::from(pair.public());
+      let domain = PROTOCOL_GOVERNANCE_DOMAIN;
+      let item_id = 203;
+      let asset = primitives::ecosystem::protocol_tokens::VETO_ASSET_ID;
+      let custody = governance_vote_power_custody_account();
+      let sink = actor_fee_sink_account();
+      drop(Balances::deposit_creating(
+        &signer,
+        super::common::INITIAL_BALANCE,
+      ));
+      let code_hash = prepare_veto_holder_runtime_upgrade_proposal(item_id);
+      // The final base unit normalizes to zero, so normalized unanimity cannot authorize.
+      assert_ok!(<Assets as FungiblesMutate<_>>::mint_into(
+        asset,
+        &ALICE,
+        PROTECTION_CAP - 100
+      ));
+      assert_ok!(<Assets as FungiblesMutate<_>>::mint_into(asset, &signer, 1));
+      assert_ok!(Governance::cast_vote(
+        RuntimeOrigin::signed(ALICE),
+        domain,
+        item_id,
+        ProposalVoteKind::Pass
+      ));
+      let call = RuntimeCall::Governance(pallet_governance::Call::cast_vote {
+        domain,
+        item_id,
+        vote: ProposalVoteKind::Pass,
+      });
+      let xt = signed_extrinsic(&pair, 0, call);
+      let info = xt.get_dispatch_info();
+      assert_eq!(
+        info.call_weight,
+        <Runtime as pallet_governance::Config>::WeightInfo::cast_vote()
+      );
+      let len = xt.encoded_size();
+      let charged = frame_system::calculate_consumed_extrinsic_weight::<RuntimeCall>(
+        &crate::configs::RuntimeBlockWeights::get(),
+        &info,
+        len,
+      );
+      let fee = crate::TransactionPayment::compute_fee(len as u32, &info, 0);
+      assert!(fee > 0);
+      assert_eq!(System::account_nonce(&signer), 0);
+      assert_eq!(exact_supply_calls(), Some(1));
+
+      // Synthetic parent and inherent inputs: exercise the native extrinsic, not block import.
+      let parent = crate::Hash::repeat_byte(1);
+      let validate = |hash| {
+        storage::start_transaction();
+        let result = Executive::validate_transaction(TransactionSource::External, xt.clone(), hash);
+        storage::rollback_transaction();
+        result
+      };
+      assert_ok!(validate(parent));
+      assert_eq!(exact_supply_calls(), Some(1));
+      assert_eq!(System::account_nonce(&signer), 0);
+      System::initialize(&2, &parent, &Default::default());
+      super::common::set_consensus_timestamp(2);
+      polkadot_sdk::cumulus_pallet_parachain_system::ValidationData::<Runtime>::put(
+        polkadot_sdk::cumulus_primitives_core::PersistedValidationData::default(),
+      );
+      let _ = Actors::on_initialize(2);
+      assert_ok!(Actors::actor_prepass(RuntimeOrigin::none()));
+      let frame_before = *System::block_weight().get(info.class);
+      let used_before = Actors::block_resource_state()
+        .unwrap()
+        .usage()
+        .user_dispatch_used();
+      let payer_before = Balances::free_balance(&signer);
+      let sink_before = Balances::free_balance(&sink);
+      assert_eq!(Governance::authorized_runtime_upgrade(), None);
+      assert_eq!(Assets::balance(asset, &custody), PROTECTION_CAP);
+      assert_eq!(Assets::balance(asset, &signer), 1);
+      assert_eq!(Executive::apply_extrinsic(xt.clone()), Ok(Ok(())));
+      assert_eq!(System::account_nonce(&signer), 1);
+      assert_eq!(
+        validate(crate::Hash::repeat_byte(2)),
+        Err(polkadot_sdk::sp_runtime::transaction_validity::InvalidTransaction::Stale.into())
+      );
+      assert_eq!(Balances::free_balance(&signer), payer_before - fee);
+      assert_eq!(Balances::free_balance(&sink), sink_before + fee);
+      assert_eq!(
+        System::block_weight()
+          .get(info.class)
+          .saturating_sub(frame_before),
+        charged
+      );
+      let state = Actors::block_resource_state().unwrap();
+      assert_eq!(
+        state
+          .usage()
+          .user_dispatch_used()
+          .saturating_sub(used_before),
+        charged
+      );
+      assert_eq!(state.outstanding_reservations(), 0);
+      assert_eq!(exact_supply_calls(), Some(2));
+      let supply = PROTECTION_CAP + 1;
+      assert_eq!(Assets::total_issuance(asset), supply);
+      assert_eq!(Assets::balance(asset, &custody), supply);
+      assert_eq!(Assets::balance(asset, &signer), 0);
+      assert_eq!(
+        Governance::vote_power_custody(&signer, asset)
+          .unwrap()
+          .amount,
+        1
+      );
+      assert_eq!(
+        urgency_decisions(),
+        vec![RuntimeEvent::Governance(
+          Event::ProposalExactUrgentAuthorized {
+            domain,
+            item_id,
+            authorization_epoch: 2,
+            exact_pass_backing: U256::from(supply),
+            exact_eligible_supply: U256::from(supply),
+          }
+        )]
+      );
+      assert_eq!(
+        Governance::authorized_runtime_upgrade(),
+        Some(pallet_governance::AuthorizedRuntimeUpgrade {
+          code_hash,
+          check_version: true
+        })
+      );
+      assert!(Governance::proposal_votes(domain, item_id).is_none());
+    });
+  });
+}
+
+#[test]
 fn declared_governance_vote_count_ceiling_uses_sdk_admission() {
   use polkadot_sdk::frame_support::{dispatch::DispatchClass, weights::Weight};
   use polkadot_sdk::sp_runtime::transaction_validity::InvalidTransaction;
