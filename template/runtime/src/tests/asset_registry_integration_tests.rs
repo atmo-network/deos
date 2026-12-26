@@ -1501,6 +1501,61 @@ fn non_lp_destruction_distinct_refunds_and_direct_limits() {
 }
 
 #[test]
+fn foreign_destruction_start_currently_ignores_linkage_across_ledger_entrypoints() {
+  use crate::Runtime;
+  use polkadot_sdk::frame_support::traits::fungibles::Destroy;
+
+  for linked in [false, true] {
+    for route in [0, 1, 2] {
+      new_test_ext().execute_with(|| {
+        let id = TYPE_FOREIGN | 125;
+        let location = sample_location(4102);
+        assert_ok!(Assets::force_create(
+          RuntimeOrigin::root(),
+          id,
+          ALICE.into(),
+          true,
+          1
+        ));
+        if linked {
+          assert_ok!(AssetRegistry::link_existing_asset(
+            RuntimeOrigin::root(),
+            location.clone(),
+            id
+          ));
+        }
+        let before = pallet_assets::Asset::<Runtime>::get(id).unwrap();
+        assert_eq!(before.owner, ALICE);
+        assert_eq!(before.supply, 0);
+        assert_noop!(
+          Assets::start_destroy(RuntimeOrigin::signed(crate::tests::common::BOB), id),
+          pallet_assets::Error::<Runtime>::NoPermission
+        );
+        let result = match route {
+          0 => Assets::start_destroy(RuntimeOrigin::root(), id),
+          1 => Assets::start_destroy(RuntimeOrigin::signed(ALICE), id),
+          _ => <Assets as Destroy<crate::AccountId>>::start_destroy(id, None),
+        };
+        // Current defect witness: only the unlinked arm should be able to start cleanup.
+        assert_ok!(result);
+        assert_eq!(
+          pallet_assets::Asset::<Runtime>::get(id).unwrap().status,
+          pallet_assets::AssetStatus::Destroying
+        );
+        assert_eq!(
+          AssetRegistry::asset_to_location(id),
+          linked.then_some(location)
+        );
+        if !linked {
+          assert_ok!(Assets::finish_destroy(RuntimeOrigin::signed(ALICE), id));
+          assert!(!Assets::asset_exists(id));
+        }
+      });
+    }
+  }
+}
+
+#[test]
 fn linked_non_lp_destruction_batches_release_backing_but_retain_identity() {
   use crate::{AccountId, Balances, EXISTENTIAL_DEPOSIT as ED, Runtime};
   use pallet_assets::{Account, Approvals, Asset, Error, Metadata};

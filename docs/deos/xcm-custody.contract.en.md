@@ -4,6 +4,12 @@
 
 This contract defines the reference runtime's obligations for foreign-asset entitlements already accepted into XCM custody and not yet delivered. Transport acknowledgement, a successful instruction, or a token's aggregate issuance is not a delivery receipt. The [Asset Registry](../../template/pallets/asset-registry/docs/architecture.en.md) owns the live `Location` ↔ `AssetId` mapping; the custody owner must preserve the right to the undelivered value independently of changes to that mapping. This contract does not create a new public query, recovery authority or storage layout.
 
+## Registered class lifetime
+
+A retained foreign mapping protects the class from entering destruction, even with zero issuance. Neither Root, the asset owner nor an internal ledger caller may start draining it. Refuse before the status change, event or cleanup; preserve both mappings, backing and outstanding claims. Conversely, an already destroying class cannot be linked. Unmapped foreign classes retain ordinary cleanup and LP protection is independent.
+
+There is no implicit unlink, ID reuse or new retirement authority. A future explicit retirement operation would first need an authorized, bounded disposition of all outstanding obligations. Changing a Location is not retirement. Use the existing reverse identity, not ownership, namespace alone or a second lifetime index, to distinguish linked classes.
+
 ## Identity and settlement
 
 - **Stable entitlement.** A pending entitlement must keep its original claim authority, occurrence identity, local `AssetId`, and amount in that asset's base units. An authorized `Location` change may update routing for future ingress, but must not change who may claim already accepted value or silently change its identity, amount or claimability. A registry change that cannot preserve those properties must refuse without changing the mapping or custody state.
