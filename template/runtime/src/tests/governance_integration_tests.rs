@@ -1542,10 +1542,24 @@ fn l2_parameter_allowlist_refuses_wrong_domains_calls_and_nonexact_bytes_without
 #[cfg(not(feature = "runtime-benchmarks"))]
 #[test]
 fn declared_presets_satisfy_the_governance_integrity_contract() {
-  use polkadot_sdk::frame_support::traits::Hooks as _;
+  use pallet_governance::{ActiveProposals, ProposalUrgentAuthorizedAt, ProposalVotesByItem};
+  use polkadot_sdk::frame_support::{StoragePrefixedMap, traits::Hooks as _};
 
-  for preset in crate::genesis_config_presets::preset_names() {
+  let presets = crate::genesis_config_presets::preset_names();
+  assert!(!presets.is_empty());
+  for preset in presets {
     let storage = super::production_block_replay::preset_genesis_storage(&[], &preset);
+    // Check raw keys, not just decodable votes reachable through an active ID.
+    for prefix in [
+      ActiveProposals::<Runtime>::final_prefix(),
+      ProposalVotesByItem::<Runtime>::final_prefix(),
+      ProposalUrgentAuthorizedAt::<Runtime>::final_prefix(),
+    ] {
+      assert!(
+        !storage.top.keys().any(|key| key.starts_with(&prefix)),
+        "{preset:?} has pre-existing Governance state under {prefix:?}"
+      );
+    }
     polkadot_sdk::sp_io::TestExternalities::new(storage).execute_with(|| {
       Governance::integrity_test();
     });
@@ -12258,6 +12272,58 @@ fn protection_normalization_cap_boundary_custody_cannot_recover_frozen_backing()
 }
 
 #[test]
+fn exact_policy_switch_cannot_backfill_a_live_normalized_pass() {
+  use crate::configs::governance_config::with_exact_unanimity;
+  use pallet_governance::{Event, ExactUrgencyUnavailable, ProposalVoteKind, U256};
+
+  let domain = PROTOCOL_GOVERNANCE_DOMAIN;
+  let item_id = 135;
+  let asset = primitives::ecosystem::protocol_tokens::VETO_ASSET_ID;
+  for early in [true, false] {
+    new_test_ext().execute_with(|| {
+      // Same storage layout throughout. Change only the test policy, not the ballots.
+      prepare_normalization_collision(early);
+      let first = Governance::proposal_votes(domain, item_id).unwrap().passes[0].clone();
+      assert_eq!(first.exact_backing, None);
+      let ordinary = Governance::proposal_scheduled_maturity_epoch(domain, item_id).unwrap();
+      let remaining = Assets::balance(asset, &BOB);
+      with_exact_unanimity(|| {
+        assert_ok!(Governance::cast_vote(
+          RuntimeOrigin::signed(BOB),
+          domain,
+          item_id,
+          ProposalVoteKind::Pass,
+        ));
+        let votes = Governance::proposal_votes(domain, item_id).unwrap();
+        assert_eq!(votes.passes.len(), 2);
+        assert_eq!(votes.passes[0], first);
+        assert_eq!(votes.passes[1].exact_backing, Some(U256::from(remaining)));
+        assert_eq!(
+          Governance::vote_power_custody(BOB, asset).unwrap().amount,
+          remaining
+        );
+        assert_eq!(
+          Governance::proposal_scheduled_maturity_epoch(domain, item_id),
+          Some(ordinary)
+        );
+        assert_eq!(
+          Governance::proposal_urgent_authorized_at(domain, item_id),
+          None
+        );
+        assert_eq!(Governance::authorized_runtime_upgrade(), None);
+        assert_single_urgency_v16(RuntimeEvent::Governance(
+          Event::ProposalExactUrgencyUnavailable {
+            domain,
+            item_id,
+            reason: ExactUrgencyUnavailable::Backing,
+          },
+        ));
+      });
+    });
+  }
+}
+
+#[test]
 fn exact_pass_normalization_cap_collision_requires_replacement_to_refresh_backing() {
   use crate::configs::governance_config::{
     governance_vote_power_custody_account, with_exact_unanimity,
@@ -12299,6 +12365,11 @@ fn exact_pass_normalization_cap_collision_requires_replacement_to_refresh_backin
         assert!(urgency_decisions().is_empty());
         assert_protection_views_v16(domain, 135, ALICE);
         let vote = |who, kind| Governance::cast_vote(RuntimeOrigin::signed(who), domain, 135, kind);
+        // Charlie transferred his only unit. No custody position means no snapshot to freeze.
+        assert_noop!(
+          vote(CHARLIE, ProposalVoteKind::Pass),
+          pallet_governance::Error::<Runtime>::ExactPassBackingUnavailable
+        );
         assert_ok!(vote(BOB, ProposalVoteKind::Pass));
         assert_eq!(Assets::balance(asset, &custody), supply);
         if !early {
