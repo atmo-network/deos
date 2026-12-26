@@ -66,6 +66,11 @@ impl AssetsCallback<AssetId, AccountId, Balance> for AssetsCallbackHandle {
 		}
 	}
 
+	fn destruction_guard() -> (Weight, fn(&AssetId) -> bool) {
+		// Sentinel components exercise dispatch composition, not calibration.
+		(Weight::from_parts(17, 23), |id| !storage::exists(&Self::guard_key(*id)))
+	}
+
 	fn destroyed(_id: &AssetId) -> Result<(), ()> {
 		if Self::should_err() {
 			Err(())
@@ -104,6 +109,10 @@ impl AssetsCallbackHandle {
 	pub const BURNED: &'static str = "asset_burned";
 	pub const DEPOSITED: &'static str = "asset_deposited";
 	pub const WITHDRAWN: &'static str = "asset_withdrawn";
+
+	pub fn guard_key(id: AssetId) -> Vec<u8> {
+		(b"linked", id).encode()
+	}
 
 	const RETURN_ERROR: &'static str = "return_error";
 

@@ -2093,6 +2093,32 @@ fn querying_roles_should_work() {
 }
 
 #[test]
+fn destruction_guard_precedes_cleanup_and_charges_the_complete_tuple() {
+	use frame_support::traits::fungibles::Destroy;
+	build_and_execute(|| {
+		assert_ok!(Assets::force_create(RuntimeOrigin::root(), 0, 1, false, 1));
+		let key = AssetsCallbackHandle::guard_key(0);
+		storage::set(&key, &[1]);
+		assert_noop!(Assets::start_destroy(RuntimeOrigin::signed(2), 0), Error::<Test>::NoPermission);
+		assert_noop!(Assets::start_destroy(RuntimeOrigin::signed(1), 0), Error::<Test>::CallbackFailed);
+		assert_noop!(Assets::start_destroy(RuntimeOrigin::root(), 0), Error::<Test>::CallbackFailed);
+		assert_noop!(<Assets as Destroy<u64>>::start_destroy(0, None), Error::<Test>::CallbackFailed);
+		let info = Call::<Test>::start_destroy { id: 0 }.get_dispatch_info();
+		let base = <<Test as Config>::WeightInfo as WeightInfo>::start_destroy();
+		assert_eq!(info.call_weight, base.saturating_add(Weight::from_parts(17, 23)));
+		type Pair = (AssetsCallbackHandle, AssetsCallbackHandle);
+		let (cost, allows) = <Pair as AssetsCallback<u32, u64, u64>>::destruction_guard();
+		assert_eq!(cost, Weight::from_parts(34, 46));
+		assert!(!allows(&0));
+		assert!(allows(&1));
+		assert_eq!(<() as AssetsCallback<u32, u64, u64>>::destruction_guard().0, Weight::zero());
+		storage::clear(&key);
+		assert_ok!(Assets::start_destroy(RuntimeOrigin::signed(1), 0));
+		assert_ok!(Assets::finish_destroy(RuntimeOrigin::signed(1), 0));
+	});
+}
+
+#[test]
 fn normal_asset_create_and_destroy_callbacks_should_work() {
 	build_and_execute(|| {
 		// Genesis seeds an asset, which fires `created`; clear the marker so the assertions below

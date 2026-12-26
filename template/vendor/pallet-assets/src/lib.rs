@@ -185,6 +185,7 @@ use frame_support::{
 	ensure,
 	pallet_prelude::DispatchResultWithPostInfo,
 	storage::KeyPrefixIterator,
+	weights::Weight,
 	traits::{
 		tokens::{
 			fungibles, DepositConsequence, Fortitude,
@@ -208,6 +209,12 @@ pub trait AssetsCallback<AssetId, AccountId, Balance> {
 	/// Indicates that asset with `id` was successfully created by the `owner`
 	fn created(_id: &AssetId, _owner: &AccountId) -> Result<(), ()> {
 		Ok(())
+	}
+
+	/// Return the worst-case additional dispatch weight and a read-only permission check.
+	/// Construction must be constant and storage-free. Direct Destroy callers own this cost too.
+	fn destruction_guard() -> (Weight, fn(&AssetId) -> bool) {
+		(Weight::zero(), |_| true)
 	}
 
 	/// Indicates that asset with `id` has just been destroyed
@@ -236,6 +243,21 @@ impl<AssetId, AccountId, Balance: Copy> AssetsCallback<AssetId, AccountId, Balan
 	fn created(id: &AssetId, owner: &AccountId) -> Result<(), ()> {
 		for_tuples!( #( Tuple::created(id, owner)?; )* );
 		Ok(())
+	}
+
+	fn destruction_guard() -> (Weight, fn(&AssetId) -> bool) {
+		let weight = Weight::zero();
+		for_tuples!( #(
+			let (cost, _) = Tuple::destruction_guard();
+			let weight = weight.saturating_add(cost);
+		)* );
+		(weight, |_id| {
+			for_tuples!( #(
+				let (_, allows) = Tuple::destruction_guard();
+				if !allows(_id) { return false; }
+			)* );
+			true
+		})
 	}
 
 	fn destroyed(id: &AssetId) -> Result<(), ()> {
@@ -986,6 +1008,7 @@ pub mod pallet {
 		/// It will fail with either [`Error::ContainsHolds`] or [`Error::ContainsFreezes`] if
 		/// an account contains holds or freezes in place.
 		#[pallet::call_index(2)]
+		#[pallet::weight(T::WeightInfo::start_destroy().saturating_add(T::CallbackHandle::destruction_guard().0))]
 		pub fn start_destroy(origin: OriginFor<T>, id: T::AssetIdParameter) -> DispatchResult {
 			let maybe_check_owner = match T::ForceOrigin::try_origin(origin) {
 				Ok(_) => None,

@@ -858,6 +858,8 @@ impl<T: Config<I>, I: 'static> Pallet<T, I> {
 			ensure!(!T::Holder::contains_holds(id.clone()), Error::<T, I>::ContainsHolds);
 			ensure!(!T::Freezer::contains_freezes(id.clone()), Error::<T, I>::ContainsFreezes);
 
+			let (_, allows) = T::CallbackHandle::destruction_guard();
+			ensure!(allows(&id), Error::<T, I>::CallbackFailed);
 			details.status = AssetStatus::Destroying;
 
 			Self::deposit_event(Event::DestructionStarted { asset_id: id });
