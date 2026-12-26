@@ -4014,7 +4014,7 @@ fn maturity_benchmark_advertises_and_serves_the_reference_range() {
 
   for (urgent, high) in [
     (b"cast_vote_urgent_upgrade".as_slice(), 1),
-    (b"cast_vote_urgent_expiry".as_slice(), 7),
+    (b"cast_vote_urgent_expiry".as_slice(), 12),
   ] {
     assert!(!regular.iter().any(|entry| entry.name == urgent));
     let extra = <Governance as Benchmarking>::benchmarks(true)
@@ -4025,7 +4025,8 @@ fn maturity_benchmark_advertises_and_serves_the_reference_range() {
     for c in 0..=high {
       let components = [(BenchmarkParameter::c, c)];
       verify(urgent, &components);
-      // Count all real prefix casts plus the final call, even when it rolls back.
+      // 255 prefix observations plus the final decision, or 256 prefix
+      // observations and none on a full-target rejection. Companions precede Pass.
       crate::configs::governance_config::with_exact_unanimity(|| {
         verify(urgent, &components);
         assert_eq!(

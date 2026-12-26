@@ -1118,18 +1118,34 @@ fn prepare_funded_pass_prefix<T: Config>(
   voter: &T::AccountId,
   domain: T::DomainId,
   item_id: T::WinningVoteItemId,
+  companions: bool,
+  full_target: bool,
 ) -> Result<impl FnOnce() + use<T>, BenchmarkError> {
   let Some(lock_id) = T::VotePowerCustody::lock_id(domain, ProposalTrackFamily::Veto) else {
     return Err(BenchmarkError::Skip);
   };
   let maximum = T::MaxWinningVoteAccountsPerCall::get();
   assert!(maximum > 1);
-  let peers = (1..maximum)
+  let prefix = maximum - u32::from(!full_target);
+  let peers = (1..=prefix)
     .map(|i| account::<T::AccountId>("funded-pass", i, 0))
     .collect::<Vec<_>>();
   for peer in &peers {
     assert_ne!(peer, voter);
     assert_eq!(T::BenchmarkHelper::prepare_protection_voter(peer)?, domain);
+  }
+  if companions {
+    for (label, kind) in [
+      ("urgent-aye", ProposalVoteKind::Aye),
+      ("urgent-nay", ProposalVoteKind::Nay),
+      ("urgent-veto", ProposalVoteKind::Veto),
+    ] {
+      for index in 0..maximum {
+        let peer = account::<T::AccountId>(label, index, 0);
+        assert_ne!(&peer, voter);
+        Pallet::<T>::cast_vote(RawOrigin::Signed(peer).into(), domain, item_id, kind)?;
+      }
+    }
   }
   for peer in &peers {
     Pallet::<T>::cast_vote(
@@ -1142,6 +1158,10 @@ fn prepare_funded_pass_prefix<T: Config>(
   let votes =
     ProposalVotesByItem::<T>::get(domain, item_id).expect("funded Pass prefix remains active");
   assert_eq!(votes.passes.len(), peers.len());
+  let expected = if companions { maximum as usize } else { 0 };
+  assert_eq!(votes.ayes.len(), expected);
+  assert_eq!(votes.nays.len(), expected);
+  assert_eq!(votes.vetoes.len(), expected);
   let exact = T::ProposalUrgentPolicyProvider::requires_exact_unanimity(
     domain,
     ProposalPayloadKind::L1RootAction,
@@ -1178,6 +1198,7 @@ fn prepare_urgent_upgrade<T: Config>(
   voter: &T::AccountId,
   item_id: T::WinningVoteItemId,
   c: u32,
+  companions: bool,
 ) -> Result<(T::DomainId, impl FnOnce() + use<T>), BenchmarkError>
 where
   T::WinningVoteItemId: From<u32>,
@@ -1209,6 +1230,17 @@ where
     hash,
   )?;
   let ordinary = ProposalMaturityReservedAt::<T>::get(domain, item_id).unwrap();
+  let now = if companions {
+    let open = Pallet::<T>::proposal_ordinary_primary_open_epoch(now)?;
+    if open >= Pallet::<T>::proposal_protection_close_epoch(now)? {
+      return Err(BenchmarkError::Skip);
+    }
+    frame_system::Pallet::<T>::set_block_number(current_epoch_u32::<T>(open).into());
+    assert_eq!(T::EpochProvider::current_epoch(), open);
+    open
+  } else {
+    now
+  };
   let urgent = Pallet::<T>::proposal_urgent_primary_close_epoch(now)?;
   assert!(now < urgent && urgent < ordinary);
   let capacity = T::MaxMaturingProposalsPerEpoch::get();
@@ -1611,7 +1643,7 @@ mod benches {
   fn cast_vote_urgent_upgrade(c: Linear<0, 1>) -> Result<(), BenchmarkError> {
     let voter: T::AccountId = whitelisted_caller();
     let item_id = benchmark_item_id::<T>(1);
-    let (domain, verify_upgrade) = prepare_urgent_upgrade::<T>(&voter, item_id, c)?;
+    let (domain, verify_upgrade) = prepare_urgent_upgrade::<T>(&voter, item_id, c, false)?;
 
     #[extrinsic_call]
     cast_vote(
@@ -1625,16 +1657,26 @@ mod benches {
     Ok(())
   }
 
-  // Repeat the one-voter calendar matrix (0..3) with a funded maximum (4..7).
+  // Calendar matrix: one voter, funded maximum, then full Binary companions.
+  // The final category refuses a funded caller before terminal processing.
   #[benchmark(extra)]
-  fn cast_vote_urgent_expiry(c: Linear<0, 7>) -> Result<(), BenchmarkError> {
+  fn cast_vote_urgent_expiry(c: Linear<0, 12>) -> Result<(), BenchmarkError> {
     let voter: T::AccountId = whitelisted_caller();
     let item_id = benchmark_item_id::<T>(1);
     let full_urgent = (c / 2) % 2;
     let full_expiry = c % 2;
-    let (domain, verify_upgrade) = prepare_urgent_upgrade::<T>(&voter, item_id, full_urgent)?;
+    let companions = c >= 8;
+    let full_target = c == 12;
+    let (domain, verify_upgrade) =
+      prepare_urgent_upgrade::<T>(&voter, item_id, full_urgent, companions)?;
     let verify_custody = if c >= 4 {
-      Some(prepare_funded_pass_prefix::<T>(&voter, domain, item_id)?)
+      Some(prepare_funded_pass_prefix::<T>(
+        &voter,
+        domain,
+        item_id,
+        companions,
+        full_target,
+      )?)
     } else {
       None
     };
@@ -1670,7 +1712,7 @@ mod benches {
         ProposalVoteKind::Pass,
       );
     }
-    if full_expiry == 0 {
+    if !full_target && full_expiry == 0 {
       result?;
       verify_upgrade();
       if let Some(verify) = verify_custody {
@@ -1682,7 +1724,11 @@ mod benches {
     } else {
       assert_eq!(
         result,
-        Err(Error::<T>::FinalizedProposalOutcomeExpiryBucketFull.into())
+        Err(if full_target {
+          Error::<T>::ProposalVoteSetFull.into()
+        } else {
+          Error::<T>::FinalizedProposalOutcomeExpiryBucketFull.into()
+        })
       );
       assert_eq!(
         polkadot_sdk::sp_io::storage::root(polkadot_sdk::sp_runtime::StateVersion::V1),
