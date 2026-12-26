@@ -4020,7 +4020,16 @@ fn maturity_benchmark_advertises_and_serves_the_reference_range() {
     .unwrap();
   assert_eq!(extra.components, vec![(BenchmarkParameter::c, 0, 1)]);
   for c in 0..=1 {
-    verify(urgent, &[(BenchmarkParameter::c, c)]);
+    let components = [(BenchmarkParameter::c, c)];
+    verify(urgent, &components);
+    // Both calendars still enact. The supply observation distinguishes exact from normalized.
+    crate::configs::governance_config::with_exact_unanimity(|| {
+      verify(urgent, &components);
+      assert_eq!(
+        crate::configs::governance_config::exact_supply_calls(),
+        Some(1)
+      );
+    });
   }
 }
 
