@@ -4,6 +4,95 @@ use crate::{ProposalPrimaryTrackOption, ProposalVotes, U256};
 const ITEM: u32 = 100;
 const VOTER: u64 = 10_000;
 
+#[test]
+fn funded_maximum_pass_uses_exact_backing_instead_of_normalized_unanimity() {
+  let limit = <<Test as crate::Config>::MaxWinningVoteAccountsPerCall as Get<u32>>::get();
+  assert_eq!(limit, 256);
+  let count = u64::from(limit);
+  for unanimous in [true, false] {
+    new_test_ext().execute_with(|| {
+      MockProtectionCustody::set(true);
+      MockExactUnanimity::set(true);
+      MockExactSupply::set(Some(u128::from(count) + u128::from(!unanimous)));
+      drop(Balances::deposit_creating(&PROTECTION_CUSTODY_ACCOUNT, 1));
+      set_payload_preimage_state(H256::default(), true, false);
+      set_payload_executor_enabled(true);
+      submit_urgent_root_action(ITEM, 6, 1);
+      // Deliberately invert the normalized signal: neither prefilter nor fallback is valid.
+      set_veto_total_issuance(if unanimous { count * 2 } else { count });
+      let ordinary = Governance::proposal_scheduled_maturity_epoch(42, ITEM).unwrap();
+      let pass =
+        |who| Governance::cast_vote(RuntimeOrigin::signed(who), 42, ITEM, ProposalVoteKind::Pass);
+      let last = VOTER + count;
+      for who in VOTER..last + u64::from(!unanimous) {
+        drop(Balances::deposit_creating(&who, 2));
+        set_veto_vote_weight(who, 1);
+      }
+      for who in VOTER..last {
+        assert_ok!(pass(who));
+        assert_eq!(Balances::free_balance(who), 1);
+        assert_eq!(Governance::vote_power_custody(who, 42).unwrap().amount, 1);
+      }
+      assert_eq!(
+        Balances::free_balance(PROTECTION_CUSTODY_ACCOUNT),
+        u128::from(count) + 1
+      );
+      let authorization = RuntimeEvent::Governance(Event::ProposalExactUrgentAuthorized {
+        domain: 42,
+        item_id: ITEM,
+        authorization_epoch: 1,
+        exact_pass_backing: U256::from(count),
+        exact_eligible_supply: U256::from(count),
+      });
+      let decisions = System::events()
+        .into_iter()
+        .map(|record| record.event)
+        .filter(|event| {
+          matches!(
+            event,
+            RuntimeEvent::Governance(
+              Event::ProposalExactUrgentAuthorized { .. }
+                | Event::ProposalUrgentAuthorized { .. }
+                | Event::ProposalExactUrgencyUnavailable { .. }
+            )
+          )
+        })
+        .collect::<Vec<_>>();
+      assert_eq!(decisions, vec![authorization; usize::from(unanimous)]);
+      if unanimous {
+        assert_eq!(payload_execution_calls(), 1);
+        assert!(Governance::active_proposal(42, ITEM).is_none());
+        assert!(Governance::proposal_votes(42, ITEM).is_none());
+        assert_eq!(
+          Governance::finalized_proposal_outcome(42, ITEM),
+          Some(approved_outcome(
+            1,
+            0,
+            crate::ProposalEnactmentOutcome::Enacted { epoch: 1 }
+          ))
+        );
+      } else {
+        assert_eq!(payload_execution_calls(), 0);
+        assert_eq!(ProposalUrgentAuthorizedAt::<Test>::get(42, ITEM), None);
+        assert_eq!(
+          Governance::proposal_scheduled_maturity_epoch(42, ITEM),
+          Some(ordinary)
+        );
+        let votes = Governance::proposal_votes(42, ITEM).unwrap();
+        assert_eq!(votes.passes.len(), limit as usize);
+        assert!(
+          votes
+            .passes
+            .iter()
+            .all(|ballot| ballot.exact_backing == Some(U256::one()))
+        );
+        assert_noop!(pass(last), Error::<Test>::ProposalVoteSetFull);
+        assert!(Governance::vote_power_custody(last, 42).is_none());
+      }
+    });
+  }
+}
+
 // Frozen value-domain fixtures: family-valid distinct accounts and legal individual
 // primary power, not jointly backed public histories or physical resource prices.
 fn prepare(
