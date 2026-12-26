@@ -10350,7 +10350,13 @@ fn exact_pass_can_coexist_with_full_binary_companions_at_primary_open() {
   // Signed-origin dispatch geometry only: synthetic issuance, no transaction fees,
   // and a clock jump, not 1,024 extrinsics admitted in a single block.
   with_exact_unanimity(|| {
-    for unvoted in [false, true] {
+    // Replacement trades a longer source search for fewer shifted Veto elements.
+    for (unvoted, replace_at) in [
+      (false, None),
+      (true, None),
+      (false, Some(0)),
+      (false, Some(255)),
+    ] {
       new_test_ext().execute_with(|| {
         let domain = PROTOCOL_GOVERNANCE_DOMAIN;
         let item = 204;
@@ -10366,8 +10372,9 @@ fn exact_pass_can_coexist_with_full_binary_companions_at_primary_open() {
         let now = advance_to_primary_open();
         let vote =
           |who, kind| Governance::cast_vote(RuntimeOrigin::signed(who), domain, item, kind);
-        // The companion accounts hold neither stake nor VETO. Only benchmark
-        // builds substitute one unit of primary power for every account.
+        let (last, prefix) = voters.split_last().unwrap();
+        // Only the replacement source holds VETO among the companion accounts.
+        // Benchmark builds substitute one unit of primary power for every account.
         for (tag, kind) in [
           (1, ProposalVoteKind::Aye),
           (2, ProposalVoteKind::Nay),
@@ -10377,10 +10384,14 @@ fn exact_pass_can_coexist_with_full_binary_companions_at_primary_open() {
             let mut bytes = [0x57; 32];
             bytes[0] = tag;
             bytes[28..].copy_from_slice(&index.to_le_bytes());
-            assert_ok!(vote(crate::AccountId::new(bytes), kind));
+            let account = if kind == ProposalVoteKind::Veto && replace_at == Some(index) {
+              last.clone()
+            } else {
+              crate::AccountId::new(bytes)
+            };
+            assert_ok!(vote(account, kind));
           }
         }
-        let (last, prefix) = voters.split_last().unwrap();
         for voter in prefix {
           assert_ok!(vote(voter.clone(), ProposalVoteKind::Pass));
         }
@@ -10402,12 +10413,12 @@ fn exact_pass_can_coexist_with_full_binary_companions_at_primary_open() {
             .chain(&before.nays)
             .all(|b| b.raw_power == primary)
         );
-        assert!(
-          before
-            .vetoes
-            .iter()
-            .all(|b| b.raw_power == 0 && b.exact_backing.is_none())
-        );
+        for (index, ballot) in before.vetoes.iter().enumerate() {
+          let source = replace_at == Some(index as u32);
+          assert_eq!(&ballot.account == last, source);
+          assert_eq!(ballot.raw_power, u64::from(source));
+          assert_eq!(ballot.exact_backing, None);
+        }
         assert!(
           before
             .passes
@@ -10415,10 +10426,37 @@ fn exact_pass_can_coexist_with_full_binary_companions_at_primary_open() {
             .all(|b| b.exact_backing == Some(U256::one()))
         );
         assert_eq!(before.encoded_size(), 86_454);
+        if replace_at.is_some() {
+          // Existing position plus a fresh transfer, not the reuse-only path.
+          assert_eq!(
+            Governance::vote_power_custody(last, asset).unwrap().amount,
+            1
+          );
+          assert_ok!(<Assets as FungiblesMutate<_>>::mint_into(asset, last, 1));
+        }
+        let represented = u128::from(max) + u128::from(replace_at.is_some());
+        assert_eq!(Assets::balance(asset, last), 1);
         assert_ok!(vote(last.clone(), ProposalVoteKind::Pass));
+        assert_eq!(Assets::balance(asset, last), 0);
+        assert_eq!(
+          Governance::vote_power_custody(last, asset).unwrap().amount,
+          1 + u128::from(replace_at.is_some())
+        );
+        assert_eq!(
+          Governance::govxp_counters(domain, last.clone()).total_participations,
+          1
+        );
+        if replace_at.is_some() {
+          assert!(System::events().iter().any(|e| matches!(&e.event,
+            RuntimeEvent::Governance(pallet_governance::Event::ProposalVoteCast {
+              account, vote: ProposalVoteKind::Pass, replaced_vote: Some(ProposalVoteKind::Veto),
+              veto_count: 255, pass_count: 256, ..
+            }) if account == last
+          )));
+        }
         assert_eq!(
           Assets::balance(asset, &governance_vote_power_custody_account()),
-          256
+          represented
         );
         if unvoted {
           let full = Governance::proposal_votes(domain, item).unwrap();
@@ -10447,8 +10485,8 @@ fn exact_pass_can_coexist_with_full_binary_companions_at_primary_open() {
                 domain,
                 item_id: item,
                 authorization_epoch: now,
-                exact_pass_backing: U256::from(max),
-                exact_eligible_supply: U256::from(max),
+                exact_pass_backing: U256::from(represented),
+                exact_eligible_supply: U256::from(represented),
               }
             )]
           );
