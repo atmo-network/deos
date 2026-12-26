@@ -1045,15 +1045,19 @@ The runtime codec guard `governance_wide_ballot_resource_domain_has_exact_codec_
 
 | Runtime data coordinate | Bytes | Scope |
 | --- | ---: | --- |
-| Ballot | 100 | AccountId32, Epoch32 and two fixed-width U256 values |
-| Binary family value | 102,411 | Four populated directions, three empty |
-| Invoice family value | 153,613 | Six populated directions, one empty |
-| Seven-vector type value | 179,214 | Type maximum, not one enabled primary family |
-| Ballot storage metadata maximum | 179,254 | Key/value metadata bound, not trie proof |
+| Primary ballot | 100 | AccountId32, Epoch32 and two fixed-width U256 values |
+| Protection ballot | 53 / 85 | Two u64 powers and absent / present exact U256 backing |
+| Normalized Binary / Invoice value | 78,347 / 129,549 | Two / four primary directions, both protection directions, all at 256 |
+| Exact protocol Binary value | 86,539 | Only Pass gains 32 × 256 bytes; Veto stays at 53 bytes per ballot |
+| Seven-vector value with no exact backing | 155,150 | Synthetic: Aye and Invoice-only directions cannot coexist |
+| Seven-vector type maximum | 171,534 | Also admits exact fields on Veto at the codec level, not via dispatch |
+| Ballot storage metadata maximum | 171,574 | Type maximum plus 40 key bytes, not trie proof |
 | Tally | 316 | Complete typed SCALE value |
 | Finalized record / storage metadata maximum | 257 / 297 | Type/storage maxima; ordinary Approved fixture remains 234 |
 
-The family-coherent snapshots use distinct accounts and legal individual primary power, not jointly funded public history. Their isolated original-value read witnesses do not bound dispatch, deletion repair, hooks, blocks or PoV. The existing Binary cancellation benchmark now includes complete companion-vector geometry at its selected opening; native mock validation supplies no universal replacement/Invoice or physical maximum. Generated ballot storage annotations still describe the old 93,238-byte domain and require qualification/regeneration, not a manual numerical patch.
+`exact_pass_can_coexist_with_full_binary_companions_at_primary_open` uses signed origins during the overlap of primary and protection voting. With 256 Aye, 256 Nay, 256 Veto and 255 funded Pass ballots the original value is `11 + 512 × 100 + 256 × 53 + 255 × 85 = 86,454` bytes. The last funded Pass authorizes at 256/256. With one additional unvoted unit, 256/257 instead retains the full 86,539-byte value and rejects another funded Pass with `ProposalVoteSetFull`. The companions need no stake or protection balance: their powers are zero except for the benchmark-only primary provider returning one. Prepared issuance and a clock jump show dispatch coexistence, not fee-paying block history or policy approval of zero-power votes.
+
+The codec guard's family-coherent snapshots use distinct accounts and legal individual primary power, not jointly funded public history. Their isolated original-value read witnesses do not bound dispatch, deletion repair, hooks, blocks or PoV. The existing Binary cancellation benchmark now includes complete companion-vector geometry at its selected opening; native mock validation supplies no universal replacement/Invoice or physical maximum. Generated ballot storage annotations still describe the old 93,238-byte domain and require qualification/regeneration, not a manual numerical patch.
 
 The default-only `production_funded_binary_history_success_and_last_winner_refusal` in [runtime tests](../../template/runtime/src/tests/governance_integration_tests.rs) adds actual reference-provider backing: two signed1000-unit stakes,13 direct signed-origin Intent submissions,25 votes and account histories filling3×4 slots. Existing Root force-resolution authority supplies success and last-winner-cap refusal; this is not ordinary signed-user resolution or full Executive history. Both arms retain real receipt custody, providers, thirteen opening fees, pending/discovery state and monotone reward-expiry hooks. The full global64×3 and jointly populated256-voter companion/history domains remain open.
 

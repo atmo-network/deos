@@ -10340,6 +10340,124 @@ fn full_urgent_and_expiry_buckets_roll_back_last_protection_pass_then_recover() 
 }
 
 #[test]
+fn exact_pass_can_coexist_with_full_binary_companions_at_primary_open() {
+  use crate::configs::governance_config::{
+    governance_vote_power_custody_account, with_exact_unanimity,
+  };
+  use pallet_governance::{ProposalVoteKind, U256};
+
+  // Signed-origin dispatch geometry only: synthetic issuance, no transaction fees,
+  // and a clock jump, not 1,024 extrinsics admitted in a single block.
+  with_exact_unanimity(|| {
+    for unvoted in [false, true] {
+      new_test_ext().execute_with(|| {
+        let domain = PROTOCOL_GOVERNANCE_DOMAIN;
+        let item = 204;
+        let hash = crate::Hash::repeat_byte(52);
+        let asset = primitives::ecosystem::protocol_tokens::VETO_ASSET_ID;
+        let (voters, max) = prepare_funded_protection_voter_proposal(item, hash);
+        assert_eq!(max, 256);
+        if unvoted {
+          assert_ok!(<Assets as FungiblesMutate<_>>::mint_into(
+            asset, &CHARLIE, 1
+          ));
+        }
+        let now = advance_to_primary_open();
+        let vote =
+          |who, kind| Governance::cast_vote(RuntimeOrigin::signed(who), domain, item, kind);
+        // The companion accounts hold neither stake nor VETO. Only benchmark
+        // builds substitute one unit of primary power for every account.
+        for (tag, kind) in [
+          (1, ProposalVoteKind::Aye),
+          (2, ProposalVoteKind::Nay),
+          (3, ProposalVoteKind::Veto),
+        ] {
+          for index in 0..max {
+            let mut bytes = [0x57; 32];
+            bytes[0] = tag;
+            bytes[28..].copy_from_slice(&index.to_le_bytes());
+            assert_ok!(vote(crate::AccountId::new(bytes), kind));
+          }
+        }
+        let (last, prefix) = voters.split_last().unwrap();
+        for voter in prefix {
+          assert_ok!(vote(voter.clone(), ProposalVoteKind::Pass));
+        }
+        let before = Governance::proposal_votes(domain, item).unwrap();
+        assert_eq!(
+          (
+            before.ayes.len(),
+            before.nays.len(),
+            before.vetoes.len(),
+            before.passes.len()
+          ),
+          (256, 256, 256, 255)
+        );
+        let primary = U256::from(u8::from(cfg!(feature = "runtime-benchmarks")));
+        assert!(
+          before
+            .ayes
+            .iter()
+            .chain(&before.nays)
+            .all(|b| b.raw_power == primary)
+        );
+        assert!(
+          before
+            .vetoes
+            .iter()
+            .all(|b| b.raw_power == 0 && b.exact_backing.is_none())
+        );
+        assert!(
+          before
+            .passes
+            .iter()
+            .all(|b| b.exact_backing == Some(U256::one()))
+        );
+        assert_eq!(before.encoded_size(), 86_454);
+        assert_ok!(vote(last.clone(), ProposalVoteKind::Pass));
+        assert_eq!(
+          Assets::balance(asset, &governance_vote_power_custody_account()),
+          256
+        );
+        if unvoted {
+          let full = Governance::proposal_votes(domain, item).unwrap();
+          assert_eq!(full.passes.len(), 256);
+          assert_eq!(full.encoded_size(), 86_539);
+          assert_noop!(
+            vote(CHARLIE, ProposalVoteKind::Pass),
+            pallet_governance::Error::<Runtime>::ProposalVoteSetFull
+          );
+          assert_eq!(Assets::balance(asset, &CHARLIE), 1);
+          assert_eq!(Governance::authorized_runtime_upgrade(), None);
+          assert!(urgency_decisions().is_empty());
+        } else {
+          assert!(Governance::proposal_votes(domain, item).is_none());
+          assert_eq!(
+            Governance::authorized_runtime_upgrade(),
+            Some(pallet_governance::AuthorizedRuntimeUpgrade {
+              code_hash: hash,
+              check_version: true
+            })
+          );
+          assert_eq!(
+            urgency_decisions(),
+            vec![RuntimeEvent::Governance(
+              pallet_governance::Event::ProposalExactUrgentAuthorized {
+                domain,
+                item_id: item,
+                authorization_epoch: now,
+                exact_pass_backing: U256::from(max),
+                exact_eligible_supply: U256::from(max),
+              }
+            )]
+          );
+        }
+      });
+    }
+  });
+}
+
+#[test]
 fn exact_normalization_cap_terminal_refusal_rolls_back_256th_pass_then_recovers() {
   crate::configs::governance_config::with_exact_unanimity(|| {
     for full_urgent in [false, true] {
