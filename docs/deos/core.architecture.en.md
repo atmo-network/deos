@@ -210,10 +210,10 @@ The DEOS reference runtime extends its "Omnivorous" philosophy to the Polkadot e
 
 ### 5.1 XCM Integration Strategy
 
-The parachain acts as a `Sovereign Liquidity Hub`, accepting assets from Relay Chain and Sibling Parachains after governance registration in the Asset Registry.
+The parachain can receive registered reserve assets from the relay chain and sibling parachains. Neither fresh reference preset [binds Parent before queue service](actors.integration.en.md#parent-identity-at-first-service). Trusting a reserve is separate from recognizing its asset and accepting it for fees.
 
 - `Ingress Protocol`: The system accepts registered reserve assets through `ReserveAssetDeposited`; teleporting is disabled by both the executor and the pallet dispatch filter.
-- `Asset Identity`: The local balances currency `$NTVE` is concrete XCM `Here`, and the runtime reserves that Location against foreign registration, linking, and migration. Relay `Parent` and distinct sibling-origin assets enter separate governance-registered `0xF...` `pallet-assets` ledgers; collision checks and the bidirectional registry keep currently mapped identities distinct, and a relay reserve deposit cannot mint `$NTVE`.
+- `Asset Identity`: The local balances currency `$NTVE` is concrete XCM `Here`, and the runtime reserves that Location against foreign registration, linking, and migration. Relay `Parent` and distinct sibling-origin assets enter separate registry-linked `0xF...` `pallet-assets` ledgers; collision checks and the bidirectional registry keep currently mapped identities distinct, and a relay reserve deposit cannot mint `$NTVE`.
 - `Asset Mapping (Hybrid)`: Bidirectional `Location <-> AssetId` is stored on-chain in the Asset Registry; automatic registration derives the local ID once from the location, while explicit registration and linking supply it. Conversions use the live mapping. Location-key migration preserves the local ledger ID and both O(1) lookups. This is not a guarantee of pending XCM claim continuity; the [XCM Custody Contract](xcm-custody.contract.en.md) owns that separate requirement.
 - `Holding Register`: Incoming assets are held temporarily before dispatch to the asset transactor. `XcmConfig::MaxAssetsIntoHolding = 1` is the input to an executor admission check that permits up to twice this count. `FixedWeightBounds` uses a one-asset deposit weight; coverage of multiple per-asset calls and retries within one instruction is not established. Ordinary and surplus-deposit tests preserve exact holdings and state on unknown mappings, unconvertible destinations, and Actors ingress rejection.
 - `Sovereign Transact Surface`: The current reference line keeps barrier/origin-conversion plumbing for paid and explicit unpaid execution classes, but exposes no sovereign-XCM runtime-call dispatch surface by default; both `XcmExecuteFilter = Nothing` and `SafeCallFilter = Nothing` keep arbitrary execution fail-closed unless a later constitutional/runtime slice explicitly opts concrete calls in.
@@ -223,12 +223,12 @@ The parachain acts as a `Sovereign Liquidity Hub`, accepting assets from Relay C
 The `ForeignAssetsTransactor` (configured in `xcm_config.rs`) provides the bridge between XCM locations and the internal `pallet-assets` registry.
 
 - `Storage Lookup`: Uses the Asset Registry mapping (O(1) storage) to resolve `Location -> AssetId` (`0xF...` namespace), with symmetric reverse lookup available when runtime integration needs `AssetId -> Location`.
-- `Governance-Gated Onboarding`: New assets are registered via registry extrinsics (deterministic ID, manual ID, or linking pre-created `0xF...`), then consumed by XCM flows.
+- `Root-Gated Onboarding`: Registry calls require Root (`configs/assets_config.rs::RegistryOrigin`). They can derive an ID at registration, accept an explicit ID or link an existing class. DEOS Governance does not expose a general Root dispatcher.
 
 ### 5.3 Cross-Chain Identity
 
 - `Sovereignty`: The parachain maintains sovereign accounts on other chains to manage its own liquidity reserves.
-- `Sibling Recognition`: `ForeignAssetsFromSibling` filter ensures that assets originating from sibling parachains are recognized as valid reserve assets, enabling seamless cross-chain swaps.
+- `Sibling Recognition`: `ForeignAssetsFromSibling` checks the origin prefix of the asset location. Passing this check does not create a registry entry or guarantee delivery.
 - `Controller Separation`: XCMP queue control remains Root-only on the current line even though relay/sibling/account-style XCM origins can still be converted for other executor/controller plumbing; origin conversion does not itself widen queue-control authority.
 
 ### 5.4 Randomness and Collator Gate

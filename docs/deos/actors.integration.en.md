@@ -7832,6 +7832,25 @@ For these routes, the last shared fallible transport operation is `ChildParachai
 
 **Coverage limit.** Rococo `XcmPallet::send` prepends `DescendOrigin` for nonempty interior origins; Root can send as `Here`. Root’s `ParasSudoWrapper::sudo_queue_downward_xcm` calls DMP directly. Neither performs the reserve transfer merely by sending bytes. A router-only check misses direct producers; counting every syntactic indication as fresh backing is not a substitute. See Rococo `xcm_config.rs`, relay `common/src/{xcm_sender,paras_sudo_wrapper}.rs`, `pallet-xcm/src/lib.rs::{local_reserve_transfer_programs,add_fees_to_xcm,send_xcm}` and `staging-xcm-builder/src/{barriers,weight}.rs`.
 
+#### Parent identity at first service
+
+**Neither fresh preset binds Parent.** In `template/runtime/src/genesis_config_presets.rs`, `development` and `local_testnet` share `testnet_genesis`. They create a foreign class (`0xF000_0001`, `$FRGN`) with an Alice balance of `2^60` and a TMC curve, not a relay reserve identity. Vendored Assets genesis invokes `CallbackHandle::created`, but `configs/assets_config.rs` selects `()`. The registry has no genesis mapping builder or initialization writer. Neither a Parent sovereign account nor the safe XCM version populates `ForeignAssetMapping` or `ForeignAssetLocationByAssetId`. The existing endowment is not evidence of relay backing.
+
+**No automatic onboarding.** The registry’s registration and linking calls require Root here; migration needs an existing mapping. The protocol `L1RootAction` executor authorizes a runtime upgrade, not arbitrary Root calls, and `decode_protocol_parameter_change` does not accept registration. Normal MessageQueue service runs in `on_initialize` without waiting for registry readiness (`configs/mod.rs`). Both `register_relay_asset_with_minimum` and the [five-block replay](#parent-queue-and-direct-claim-transactions) explicitly prepare registration. Neither proves it at genesis.
+
+**Unmapped first notice.** Assume an admitted [Parent reserve prefix](#relay-reserve-construction-and-commit) with one positive Parent fungible, empty holding, no installed handler or appendix and no enclosing rollback. This is a source trace, not a replay.
+
+| Boundary | Result |
+| --- | --- |
+| `ReserveAssetDeposited` | `NativeAsset` trusts the asset ID equal to origin. That does not make Parent local `Here`. |
+| `ActorAwareAssetTransactor::mint_asset` | The native adapter declines. The tuple continues to `ConvertedConcreteId::matches_fungibles`, whose registry lookup returns `None` before `Assets::issue`. |
+| Executor | `FailedToTransactAsset("AssetIdConversionFailed")` aborts the instruction. No credit enters holding. Payment and deposit are skipped; empty `post_process` creates no trap. |
+| Queue | `Incomplete` becomes `Ok(false)`. Service commits `Processed { success: false }` and retires the item, not a retry or a return of remote backing. |
+
+SCALE skips the detail string (`staging-xcm/src/v5/traits.rs`); the recorded `ProcessXcmError` variant alone cannot identify the missing mapping. Check the registry at instruction entry. The unknown-mapping deposit test starts with an existing holding; it does not exercise this earlier mint failure. See `staging-xcm-executor/src/traits/{transact_asset,token_matching}.rs` and `staging-xcm-builder/src/{asset_conversion,fungibles_adapter}.rs`.
+
+**Recovery limit.** Late registration neither recreates the queue item nor increments a ticket. Without a matching occurrence, `pallet-xcm` returns `None` and the executor’s `ClaimAsset` fails with `UnknownClaim`. A pre-existing identical ticket belongs to another occurrence. Registration alone does not make Parent a valid execution fee.
+
 #### Parent settlement reports
 
 **Decision.** The relay can check who answered a query without establishing what the beneficiary received. In the [selected SDK](#sdk-dependency-line), Rococo maps UMP to the sending parachain (`rococo/src/lib.rs::MessageProcessor`). Its `AllowKnownQueryResponses<XcmPallet>` barrier can admit a lone expected response after stripping a trailing topic. For a pending query, `pallet-xcm` checks the query ID, responder and any required querier, then stores a ready response or attempts notification (`OnResponse`, lines 4030–4211). These checks do not establish DEOS beneficiary credit. No selected callback turns those reports into Parent custody releases.
