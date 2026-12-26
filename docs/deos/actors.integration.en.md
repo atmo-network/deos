@@ -7840,6 +7840,27 @@ The test-only alternative in `configs/xcm_config/tests/terminal_capacity.rs` bin
 
 For example, after merging 100 fresh and 100 claimed units, a credit of 100 to the selected account does not say which obligation remains. A custody update could share the ledger’s rollback boundary, but the deposit hook alone cannot assign the credit, verify destination authority for that occurrence or compute its backed remainder. This is a source inference, not a replay of combined same-ID ingress or an installed release mechanism.
 
+#### Same-ID admission before merging
+
+**Claim refusal protects only one order.** The [instruction transaction](#parent-queue-and-direct-claim-transactions) can undo a claim before its credit joins holding. It cannot rewind a previous claim from a later reserve instruction, or make a skipped reserve instruction run. XCM v5 defines `ReserveAssetDeposited` as notice of ownership already received on the origin system. A local refusal does not reverse that transfer. Conversely, syntax alone does not establish a remote transfer for each possible branch.
+
+**Source cases, not replays.** Assume an admitted unpaid Parent message, one current-version Parent ticket for 100, stable class, sufficient headroom, unchanged origin and no claimer override. Let `R` be trusted reserve ingress of another 100 of the same ID, `C` the claim, and `D` a deposit of the entire holding. Assume successful setters and no outer rollback. Refusals of a collision are hypothetical, not installed behavior.
+
+| Order after the unpaid prefix | Consequence |
+| --- | --- |
+| `R; C` | Refusing `C` inside its transaction leaves the original ticket and fresh holding. With no further instructions, `pallet-xcm::drop_assets` traps the fresh 100 under the same key: two occurrences of 100, not one of 200. |
+| `C; R` | Refusing `C` in anticipation skips `R`. Letting `C` succeed and refusing `R` leaves the claim committed and no fresh credit. Re-trapping the claimed 100 is not retention of both obligations. |
+| `SetErrorHandler(R); C; D` | After successful `C`, successful `D` discards the handler. A final failure of `D` restores the claimed holding before the handler runs `R` against it. |
+| `SetAppendix(C); R; D` | Successful `D` empties holding before `C`; a final failure of `D` restores the fresh holding before the same appendix runs. |
+
+**Control flow.** In `staging-xcm-executor 30.0.0/src/lib.rs::{execute,process}`, the first error skips the rest of that fragment. On failure the VM takes the current handler, falling back to the appendix if the handler is empty. On success it discards the handler and takes the appendix. Setters replace registers. Each selected fragment goes through the loop again; a handler can replace the pending appendix. `ClearError` cannot resume a skipped suffix. There is one final `post_process`.
+
+**Limits of static checks.** The initial `FixedWeightBounds` walk shares `MaxInstructions = 100` across local fragments. `DenyRecursively<DenyReserveTransferToRelayChain>` visits handlers and appendices but logs rather than rejects incoming Parent reserves (`staging-xcm-builder/src/{weight,barriers}.rs`). Distinct IDs do not bound occurrences on their own. Repeated singleton inputs of one ID can each pass the one-plus-one length check because merging leaves one entry. Rejecting every mixed program would also reject non-overlapping deliveries. A barrier refusal returns `Incomplete` before the VM, not a [lossless return](#parent-admission-and-outstanding-custody).
+
+**Required information.** The reference custody owner needs the actual holding transition or an equivalent proof. `ClaimAssets` sees the request and context, not live holding or the continuation. `mint_asset` also serves reconstruction. `ProcessTransaction` gets an opaque closure. At the merge itself, `AssetsInHolding::subsume_assets` and FRAME’s `saturating_subsume` have no refusal result. A hook at just one of these points is insufficient.
+
+**Commit points.** Provide [lossless admission](xcm-custody.contract.en.md#progress-at-capacity) for independent ingress even if its instruction never runs. Within one VM, carry bounded per-occurrence attribution through both ingress orders, takes, retries and terminal disposition unless the attribution is provably unique. Roll back attribution with each failed instruction and respect enclosing rollback. `transactional_process_with_custom_rollback` automatically restores only holding and fees beyond storage. Stage a separate register update until the last fallible step or restore it explicitly; a credit left outside the rollback can duplicate the restored balance. No allocation rule, executor change or price is selected here.
+
 #### Parent queue and direct claim transactions
 
 `configs/mod.rs::RuntimeXcmProcessor` selects `staging-xcm-builder 32.0.0::ProcessXcmMessage`. In ordinary tests `close_binding/execution.rs` forwards untagged traffic with notice mode off. The benchmark queue uses a no-op. Within the real processor, `staging-xcm-executor 30.0.0` runs reserve minting, claim and deposit in separate instruction transactions. A failed deposit can restore its input holding, not the original ticket. `post_process` traps what remains before returning the outcome.
