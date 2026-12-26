@@ -12182,10 +12182,23 @@ fn runtime_exact_protection_backing_is_protocol_veto_scoped() {
 
 #[test]
 fn immediate_veto_terminal_bucket_refusal_restores_state_then_recovers_next_epoch() {
-  use crate::configs::governance_config::governance_vote_power_custody_account;
+  check_immediate_veto_recovery(PassPolicy::Normalized);
+}
+
+#[test]
+fn exact_immediate_veto_terminal_refusal_and_retry_skip_supply_after_funded_pass() {
+  crate::configs::governance_config::with_exact_unanimity(|| {
+    check_immediate_veto_recovery(PassPolicy::Exact);
+  });
+}
+
+fn check_immediate_veto_recovery(policy: PassPolicy) {
+  use crate::configs::governance_config::{
+    exact_supply_calls, governance_vote_power_custody_account,
+  };
   use pallet_governance::{
-    FinalizedProposalOutcome, FinalizedProposalOutcomeExpiryBuckets, FinalizedProposalTouch,
-    ProposalVoteKind,
+    Event, FinalizedProposalOutcome, FinalizedProposalOutcomeExpiryBuckets, FinalizedProposalTouch,
+    ProposalVoteKind, U256, VetoCancellationMode,
   };
   use polkadot_sdk::sp_core::storage::StateVersion;
 
@@ -12193,11 +12206,39 @@ fn immediate_veto_terminal_bucket_refusal_restores_state_then_recovers_next_epoc
     let domain = PROTOCOL_GOVERNANCE_DOMAIN;
     let item_id = 200u32;
     let veto_asset = primitives::ecosystem::protocol_tokens::VETO_ASSET_ID;
+    let (veto, pass) = match policy {
+      PassPolicy::Normalized => (1, 0),
+      PassPolicy::Exact => (2, 1),
+    };
     assert_ok!(<Assets as FungiblesMutate<_>>::mint_into(
-      veto_asset, &ALICE, 1,
+      veto_asset, &ALICE, veto,
     ));
     submit_root_action_proposal(item_id, crate::Hash::repeat_byte(50));
 
+    if pass > 0 {
+      assert_ok!(<Assets as FungiblesMutate<_>>::mint_into(
+        veto_asset, &BOB, pass
+      ));
+      assert_ok!(Governance::cast_vote(
+        RuntimeOrigin::signed(BOB),
+        domain,
+        item_id,
+        ProposalVoteKind::Pass
+      ));
+      let votes = Governance::proposal_votes(domain, item_id).unwrap();
+      assert_eq!(votes.passes.len(), 1);
+      assert_eq!(votes.passes[0].account, BOB);
+      assert_eq!(votes.passes[0].exact_backing, Some(U256::from(pass)));
+      assert_eq!(Assets::balance(veto_asset, &BOB), 0);
+    }
+    // A reverted Veto would still increment the test-only supply observation count.
+    let calls = (pass > 0).then_some(1);
+    assert_eq!(exact_supply_calls(), calls);
+    let prior = Governance::vote_power_custody(BOB, veto_asset);
+    assert_eq!(
+      prior.as_ref().map(|position| position.amount),
+      (pass > 0).then_some(pass)
+    );
     let capacity =
       <Runtime as pallet_governance::Config>::MaxFinalizedProposalOutcomesPerEpoch::get();
     let retention =
@@ -12218,7 +12259,8 @@ fn immediate_veto_terminal_bucket_refusal_restores_state_then_recovers_next_epoc
 
     let root_before = polkadot_sdk::sp_io::storage::root(StateVersion::V1);
     let events_before = System::events();
-    assert!(Governance::proposal_votes(domain, item_id).is_none());
+    let votes_before = Governance::proposal_votes(domain, item_id);
+    assert_eq!(votes_before.is_none(), pass == 0);
     assert_noop!(
       Governance::cast_vote(
         RuntimeOrigin::signed(ALICE),
@@ -12233,15 +12275,18 @@ fn immediate_veto_terminal_bucket_refusal_restores_state_then_recovers_next_epoc
       root_before
     );
     assert_eq!(System::events(), events_before);
-    assert!(Governance::proposal_votes(domain, item_id).is_none());
+    assert_eq!(
+      Governance::proposal_votes(domain, item_id).encode(),
+      votes_before.encode()
+    );
     assert!(pallet_governance::ActiveProposals::<Runtime>::contains_key(
       domain, item_id
     ));
     assert!(Governance::finalized_proposal_outcome(domain, item_id).is_none());
-    assert_eq!(Assets::balance(veto_asset, &ALICE), 1);
+    assert_eq!(Assets::balance(veto_asset, &ALICE), veto);
     assert_eq!(
       Assets::balance(veto_asset, &governance_vote_power_custody_account()),
-      0
+      pass
     );
     assert!(Governance::vote_power_custody(ALICE, veto_asset).is_none());
     assert!(Governance::governance_lock(ALICE).is_none());
@@ -12264,6 +12309,33 @@ fn immediate_veto_terminal_bucket_refusal_restores_state_then_recovers_next_epoc
         veto_weight,
       }) if !veto_weight.is_zero()
     ));
+    assert_eq!(exact_supply_calls(), calls);
+    assert_eq!(Governance::vote_power_custody(BOB, veto_asset), prior);
+    assert_eq!(
+      Governance::vote_power_custody(ALICE, veto_asset)
+        .unwrap()
+        .amount,
+      veto
+    );
+    assert_eq!(
+      Assets::balance(veto_asset, &governance_vote_power_custody_account()),
+      veto + pass
+    );
+    assert_eq!(Governance::authorized_runtime_upgrade(), None);
+    let events = System::events();
+    assert!(events.iter().any(|record| matches!(&record.event,
+      RuntimeEvent::Governance(Event::ProposalVetoCancelled {
+        mode: VetoCancellationMode::ImmediateThreshold, epoch: 2, pass_weight, ..
+      }) if pass_weight.is_zero() == (pass == 0)
+    )));
+    assert!(!events.iter().any(|record| matches!(
+      record.event,
+      RuntimeEvent::Governance(
+        Event::ProposalUrgentAuthorized { .. }
+          | Event::ProposalExactUrgentAuthorized { .. }
+          | Event::ProposalExactUrgencyUnavailable { .. }
+      )
+    )));
     assert!(!pallet_governance::ActiveProposals::<Runtime>::contains_key(domain, item_id));
     assert!(Governance::proposal_votes(domain, item_id).is_none());
     assert_eq!(

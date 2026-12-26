@@ -559,18 +559,24 @@ impl pallet_governance::ProposalPrimaryTrackFamilyProvider<AssetId>
 
 #[cfg(test)]
 std::thread_local! {
-  static EXACT_UNANIMITY: core::cell::Cell<bool> = const { core::cell::Cell::new(false) };
+  // None selects the default policy. Scoped observations survive storage rollback.
+  static EXACT_SUPPLY_CALLS: core::cell::Cell<Option<u32>> = const { core::cell::Cell::new(None) };
+}
+
+#[cfg(test)]
+pub(crate) fn exact_supply_calls() -> Option<u32> {
+  EXACT_SUPPLY_CALLS.get()
 }
 
 #[cfg(test)]
 pub(crate) fn with_exact_unanimity(test: impl FnOnce()) {
-  struct Restore(bool);
+  struct Restore(Option<u32>);
   impl Drop for Restore {
     fn drop(&mut self) {
-      EXACT_UNANIMITY.set(self.0);
+      EXACT_SUPPLY_CALLS.set(self.0);
     }
   }
-  let _restore = Restore(EXACT_UNANIMITY.replace(true));
+  let _restore = Restore(EXACT_SUPPLY_CALLS.replace(Some(0)));
   test();
 }
 
@@ -583,7 +589,7 @@ impl pallet_governance::ProposalUrgentPolicyProvider<AssetId>
     domain: AssetId,
     payload_kind: pallet_governance::ProposalPayloadKind,
   ) -> bool {
-    EXACT_UNANIMITY.get() && Self::is_expeditable(domain, payload_kind)
+    exact_supply_calls().is_some() && Self::is_expeditable(domain, payload_kind)
   }
 
   fn is_expeditable(domain: AssetId, payload_kind: pallet_governance::ProposalPayloadKind) -> bool {
@@ -991,6 +997,9 @@ impl pallet_governance::VetoVotePowerProvider<AccountId, AssetId, u32, BlockNumb
 
   fn exact_total_issuance(domain: AssetId) -> Option<sp_core::U256> {
     use polkadot_sdk::frame_support::traits::fungibles::Inspect;
+
+    #[cfg(test)]
+    EXACT_SUPPLY_CALLS.set(EXACT_SUPPLY_CALLS.get().map(|calls| calls + 1));
 
     let asset_id = primitives::ecosystem::protocol_tokens::VETO_ASSET_ID;
     if domain != protocol_governance_domain()
