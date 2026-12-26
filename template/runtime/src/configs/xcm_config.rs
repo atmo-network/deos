@@ -2880,7 +2880,7 @@ mod tests {
       static REQUIRE_EXACT: Cell<bool> = const { Cell::new(false) };
     }
 
-    pub(super) fn with_exact_claim(test: impl FnOnce()) {
+    pub(super) fn with_exact_claim<T>(test: impl FnOnce() -> T) -> T {
       struct Restore(bool);
       impl Drop for Restore {
         fn drop(&mut self) {
@@ -2888,7 +2888,7 @@ mod tests {
         }
       }
       let _restore = Restore(REQUIRE_EXACT.replace(true));
-      test();
+      test()
     }
 
     pub struct ClaimProbe;
