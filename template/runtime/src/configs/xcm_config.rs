@@ -1314,7 +1314,7 @@ mod tests {
   }
 
   #[cfg(not(feature = "runtime-benchmarks"))]
-  fn process_parent(mut message: Xcm<RuntimeCall>, nonce: u8, complete: bool) {
+  fn process_parent(mut message: Xcm<RuntimeCall>, nonce: u8, complete: bool) -> Weight {
     use polkadot_sdk::{
       cumulus_primitives_core::AggregateMessageOrigin,
       frame_support::{traits::ProcessMessage, weights::WeightMeter},
@@ -1345,6 +1345,7 @@ mod tests {
       ),
       Ok(complete)
     );
+    meter.consumed()
   }
 
   #[cfg(not(feature = "runtime-benchmarks"))]
@@ -1544,6 +1545,61 @@ mod tests {
       );
       assert_eq!(Balances::total_issuance(), issuance);
     });
+  }
+
+  #[cfg(not(feature = "runtime-benchmarks"))]
+  #[test]
+  fn parent_deposit_limit_changes_delivery_but_not_instruction_weight() {
+    use crate::tests::common::{ALICE, BOB, seeded_test_ext};
+    use polkadot_sdk::{frame_support::assert_ok, staging_xcm_executor::traits::WeightBounds};
+
+    for limit in [1, 2] {
+      seeded_test_ext().execute_with(|| {
+        let id = register_relay_asset();
+        let parent = Location::parent();
+        let sovereign = LocationToAccountId::convert_location(&parent).unwrap();
+        let q = crate::EXISTENTIAL_DEPOSIT;
+        assert_ok!(Balances::transfer_keep_alive(
+          RuntimeOrigin::signed(ALICE),
+          sovereign.into(),
+          2 * q
+        ));
+        let before = Balances::free_balance(&BOB);
+        let foreign: Asset = (parent.clone(), 100u128).into();
+        let remaining = xcm::VersionedAssets::from(xcm::latest::Assets::from(foreign.clone()));
+        let trap = polkadot_sdk::sp_core::H256::from(polkadot_sdk::sp_io::hashing::blake2_256(
+          &(parent.clone(), remaining).encode(),
+        ));
+        let mut deposit = DepositAsset {
+          assets: AllCounted(limit).into(),
+          beneficiary: Location::new(
+            0,
+            [AccountId32 {
+              network: None,
+              id: BOB.into(),
+            }],
+          ),
+        };
+        let unit = UnitWeightCost::get();
+        assert_eq!(
+          <XcmConfig as xcm_executor::Config>::Weigher::instr_weight(&mut deposit),
+          Ok(unit)
+        );
+        let message = Xcm(vec![
+          UnpaidExecution {
+            weight_limit: Limited(unit.saturating_mul(4)),
+            check_origin: Some(parent),
+          },
+          WithdrawAsset((Here, q).into()),
+          ReserveAssetDeposited(foreign.into()),
+          deposit,
+        ]);
+        assert_eq!(process_parent(message, 1, true), unit.saturating_mul(4));
+        assert_eq!(Balances::free_balance(&BOB), before + q);
+        assert_eq!(Assets::balance(id, &BOB), if limit == 1 { 0 } else { 100 });
+        assert_eq!(PolkadotXcm::asset_trap(&trap), u32::from(limit == 1));
+      });
+    }
   }
 
   #[test]
@@ -2017,7 +2073,7 @@ mod tests {
           TransactionOutcome::Rollback(())
         });
       }
-      process_parent(
+      let consumed = process_parent(
         Xcm(vec![
           unpaid(),
           WithdrawAsset(native.into()),
@@ -2027,6 +2083,7 @@ mod tests {
         1,
         false,
       );
+      assert_eq!(consumed, UnitWeightCost::get().saturating_mul(4));
       crate::System::assert_has_event(RuntimeEvent::PolkadotXcm(
         pallet_xcm::Event::ProcessXcmError {
           origin: parent.clone(),
