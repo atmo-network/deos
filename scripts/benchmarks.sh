@@ -114,6 +114,8 @@ Options:
                   cast_vote_invoice is exact/raw-only; c=0..4 selects Invoice paths
                   cast_vote_urgent_upgrade (c=0 last slot, 1 full) and
                   requeue_full_window_refusal require exact --extra --raw-only --json-file
+                  runtime_xcm_deposit is exact/raw-only; mixed_deposit_success or
+                  mixed_deposit_retry_refusal measures a complete Parent processor call
                   runtime_authorship is exact/raw-only; c,d are categorical
                   (pin --low C,D --high C,D for one corner); see --list
   --extrinsic NAME
@@ -432,6 +434,12 @@ parse_args() {
     if [[ -n "$RUNTIME_WASM_OVERRIDE" \
         && ( "$SKIP_BUILD" != 1 || "$RAW_ONLY" != 1 || "$EXTRINSIC_PATTERN" == '*' || -n "$ACTION" ) ]]; then
         log_error "--runtime requires exact --skip-build --raw-only --extrinsic --json-file selection, not another action"
+        exit 2
+    fi
+    if [[ "$TARGET_PALLET" == runtime_xcm_deposit ]] \
+        && [[ ( "$EXTRINSIC_PATTERN" != mixed_deposit_success && "$EXTRINSIC_PATTERN" != mixed_deposit_retry_refusal ) \
+            || "$INCLUDE_EXTRA_BENCHMARKS" != 1 || "$RAW_ONLY" != 1 || -n "$MERGE_INPUT" ]]; then
+        log_error "runtime_xcm_deposit requires --extra --raw-only --json-file and an exact mixed deposit case"
         exit 2
     fi
     if [[ "$TARGET_PALLET" == runtime_authorship ]] \
@@ -1598,6 +1606,16 @@ EOF
         run_pallet_benchmark pallet_deos_router > "$fixture/profile-fallback-log" 2>&1 || return 1
         grep -Fxq "cd '$TEMPLATE_DIR' && CARGO_TARGET_DIR='$TEMPLATE_DIR/target/benchmarks' cargo test --release --locked --features 'runtime-benchmarks,benchmark-authority-scaffolding' -p deos-runtime -- benchmark --nocapture" "$fixture/profile-command" || return 1
     ) || return 1
+
+    for extrinsic in mixed_deposit_success mixed_deposit_retry_refusal; do
+        (
+            parse_args --extra --raw-only --extrinsic "$extrinsic" --json-file "$fixture/xcm.json" runtime_xcm_deposit
+            is_known_pallet "$TARGET_PALLET" && [[ " ${PALLETS[*]} " != *" runtime_xcm_deposit "* ]]
+        ) || return 1
+    done
+    if (parse_args --extra --extrinsic mixed_deposit_success --output "$fixture/xcm.rs" runtime_xcm_deposit) >/dev/null 2>&1; then return 1; fi
+    if (parse_args --raw-only --extrinsic mixed_deposit_success --json-file "$fixture/xcm.json" runtime_xcm_deposit) >/dev/null 2>&1; then return 1; fi
+    if (parse_args --extra --raw-only --extrinsic other --json-file "$fixture/xcm.json" runtime_xcm_deposit) >/dev/null 2>&1; then return 1; fi
 
     # Runtime hook diagnostics are exact/raw-only and never join bulk weight generation.
     for extrinsic in authorship_complete authorship_with_initialize authorship_initialize_root; do
@@ -2784,6 +2802,7 @@ list_pallets() {
             echo "  - $pallet (no weight file)"
         fi
     done
+    echo "  - runtime_xcm_deposit (diagnostic only: --extra --raw-only --extrinsic mixed_deposit_success|mixed_deposit_retry_refusal --json-file FILE)"
     echo "  - runtime_authorship (diagnostic only: --extra --raw-only --extrinsic authorship_complete|authorship_with_initialize|authorship_initialize_root --json-file FILE)"
 }
 
@@ -2791,7 +2810,7 @@ is_known_pallet() {
     local candidate="$1"
     local pallet
 
-    if [[ "$candidate" == runtime_authorship && "$RAW_ONLY" == 1 ]]; then return 0; fi
+    if [[ ( "$candidate" == runtime_authorship || "$candidate" == runtime_xcm_deposit ) && "$RAW_ONLY" == 1 ]]; then return 0; fi
     for pallet in "${PALLETS[@]}"; do
         if [[ "$pallet" == "$candidate" ]]; then
             return 0

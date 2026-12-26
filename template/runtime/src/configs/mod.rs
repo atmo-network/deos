@@ -12,6 +12,8 @@ pub mod staking_config;
 pub(crate) mod tmc_config;
 pub mod unsigned;
 mod xcm_config;
+#[cfg(feature = "runtime-benchmarks")]
+pub(crate) mod xcm_deposit;
 
 use cumulus_pallet_parachain_system::RelayNumberMonotonicallyIncreases;
 use cumulus_primitives_core::{AggregateMessageOrigin, ParaId};
@@ -37,7 +39,6 @@ use polkadot_runtime_common::{
 };
 use polkadot_sdk::pallet_asset_conversion::PoolLocator;
 use polkadot_sdk::{staging_parachain_info as parachain_info, staging_xcm as xcm, *};
-#[cfg(not(feature = "runtime-benchmarks"))]
 use polkadot_sdk::{staging_xcm_builder as xcm_builder, staging_xcm_executor as xcm_executor};
 use sp_consensus_aura::sr25519::AuthorityId as AuraId;
 use sp_runtime::traits::Zero;
@@ -292,7 +293,6 @@ parameter_types! {
     pub const MessageQueueServiceWeight: Weight = Weight::from_parts(350_000_000_000, 875_000);
 }
 
-#[cfg(not(feature = "runtime-benchmarks"))]
 type RuntimeXcmProcessor = xcm_builder::ProcessXcmMessage<
   AggregateMessageOrigin,
   xcm_executor::XcmExecutor<xcm_config::XcmConfig>,

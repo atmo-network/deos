@@ -13727,6 +13727,25 @@ fn replay_signed_parked_user_epoch_churn_with_pvf(
     let secondary = sr25519::Pair::from_string("//Bob", None).unwrap();
     let secondary_owner = crate::AccountId::from(secondary.public());
     let mut input = externalities_with_bound_code(storage.clone());
+    // A parent mismatch precedes script construction, so the payment capture cannot see it.
+    if input.backend.root() != parent.state_root()
+      && let Some(directory) = std::env::var_os("DEOS_SCRIPTED_PAYMENT_FAILURE_DIR")
+    {
+      use std::io::Write;
+      let path = std::path::PathBuf::from(directory).join(format!(
+        "parked-parent-{}-{:?}.scale",
+        parent.number(),
+        parent.hash()
+      ));
+      let capture = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&path)
+        .and_then(|mut file| {
+          file.write_all(&(&*parent, input.backend.root(), &storage.top).encode())
+        });
+      eprintln!("Parked parent mismatch input {path:?}: {capture:?}");
+    }
     assert_construction_parent_matches_state(&mut input, parent);
     let (nonce, script, next_nonces) = input.execute_with(|| {
       assert!(Actors::block_resource_state().is_none());

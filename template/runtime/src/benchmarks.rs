@@ -3,6 +3,7 @@ pub(crate) mod authorship;
 
 polkadot_sdk::frame_benchmarking::define_benchmarks!(
   [runtime_authorship, crate::benchmarks::authorship::Pallet::<Runtime>]
+  [runtime_xcm_deposit, crate::configs::xcm_deposit::Pallet::<Runtime>]
   [frame_system, SystemBench::<Runtime>]
   [pallet_balances, Balances]
   [pallet_session, SessionBench::<Runtime>]
