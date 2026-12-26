@@ -13,6 +13,12 @@ The [pallet](../src/lib.rs) associates a current XCM `Location` with a foreign c
 
 All four calls require the host’s `RegistryOrigin`. The two creation paths call Assets with Root, so the host must admit Root through Assets’ `ForceOrigin`. Neither the class owner nor a particular generator is fixed by the package.
 
+### Genesis registration
+
+`GenesisConfig::registrations` defaults to an empty list. Each entry supplies the location, metadata, minimum and sufficiency to `register_foreign_asset` in order. With nonempty input both `RegistryOrigin` and Assets’ `ForceOrigin` must accept Root. The host must place existing Assets classes before the registry and make any hook prerequisites available at that point. Genesis does not grant a new dispatch origin or install an ongoing onboarding mechanism.
+
+Failure aborts construction; discard the entire failed build, not just its last entry. Verify the resulting maps and classes rather than expecting block-zero events. `genesis_uses_the_host_generator_and_rejects_invalid_registrations` exercises the mock host’s successful creation, reserved and duplicate keys, invalid namespace, derived collision, oversize symbol, zero minimum and rejecting hook.
+
 ### Registration Flow
 
 Automatic creation uses the host’s generator only after checking metadata length, the host’s reserved locations and forward-key availability. The [mock generator](../src/mock.rs) uses a sibling parachain index, not a required hash algorithm. A generated ID outside the foreign namespace fails; see `generated_registration_rejects_non_foreign_namespace` in the [tests](../src/tests.rs).

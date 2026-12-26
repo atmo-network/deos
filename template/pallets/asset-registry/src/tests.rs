@@ -9,6 +9,74 @@ use primitives::assets::{CurrencyMetadata, TYPE_FOREIGN};
 use std::sync::Arc;
 
 #[test]
+fn genesis_uses_the_host_generator_and_rejects_invalid_registrations() {
+  use polkadot_sdk::sp_runtime::BuildStorage;
+  let location = Location::new(1, [Parachain(1000)]);
+  let id = TYPE_FOREIGN | 1000;
+  let metadata = CurrencyMetadata {
+    name: b"Sibling Token".to_vec(),
+    symbol: b"SIBL".to_vec(),
+    decimals: 12,
+  };
+  let entry = (location.clone(), metadata, 10, false);
+  let build = |registrations| {
+    RuntimeGenesisConfig {
+      asset_registry: crate::GenesisConfig { registrations },
+      ..Default::default()
+    }
+    .build_storage()
+    .unwrap()
+  };
+  polkadot_sdk::sp_io::TestExternalities::new(build(vec![entry.clone()])).execute_with(|| {
+    assert_eq!(AssetRegistry::location_to_asset(&location), Some(id));
+    assert_eq!(AssetRegistry::asset_to_location(id), Some(location.clone()));
+    assert_eq!(Assets::total_issuance(id), 0);
+    assert_eq!(Assets::minimum_balance(id), 10);
+    assert!(!Assets::is_sufficient(id));
+    assert_eq!(
+      pallet_assets::Metadata::<Test>::get(id).symbol,
+      entry.1.symbol
+    );
+    #[cfg(feature = "try-runtime")]
+    assert_ok!(AssetRegistry::do_try_state());
+  });
+
+  let mut reserved = entry.clone();
+  reserved.0 = Location::here();
+  let mut invalid_id = entry.clone();
+  invalid_id.0 = Location::parent(); // Not a sibling under the mock generator.
+  let mut collision = entry.clone();
+  collision.0 = Location::new(1, [Parachain(1000 + (1 << 28))]);
+  let mut long = entry.clone();
+  long.1.symbol = vec![b'x'; 51];
+  let mut zero = entry.clone();
+  zero.0 = Location::new(1, [Parachain(2000)]);
+  zero.2 = 0;
+  for (invalid, reason) in [
+    (reserved, "ReservedLocation"),
+    (invalid_id, "InvalidAssetIdMask"),
+    (entry.clone(), "AssetAlreadyRegistered"),
+    (collision, "AssetIdCollision"),
+    (long, "MetadataTooLong"),
+    (zero, "MinBalanceZero"),
+  ] {
+    let error = std::panic::catch_unwind(|| build(vec![entry.clone(), invalid])).unwrap_err();
+    let message = error.downcast_ref::<String>().unwrap();
+    assert!(message.contains(reason), "expected {reason}, got {message}");
+  }
+  set_token_domain_hook_failure(true);
+  let result = std::panic::catch_unwind(|| build(vec![entry]));
+  set_token_domain_hook_failure(false);
+  let error = result.unwrap_err();
+  assert!(
+    error
+      .downcast_ref::<String>()
+      .unwrap()
+      .contains("TokenDomainHookRejected")
+  );
+}
+
+#[test]
 fn register_foreign_asset_works() {
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);

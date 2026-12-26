@@ -20,6 +20,164 @@ fn sample_metadata() -> CurrencyMetadata {
   }
 }
 
+// Use the actual named presets, not new_test_ext or a hand-registered relay class.
+#[cfg(not(feature = "runtime-benchmarks"))]
+#[test]
+fn named_presets_deliver_first_parent_reserve_without_registration() {
+  use crate::{AccountId, MessageQueue, Runtime, RuntimeCall, RuntimeEvent, System};
+  use codec::Encode;
+  use polkadot_sdk::{
+    cumulus_primitives_core::AggregateMessageOrigin,
+    frame_support::traits::{EnqueueMessage, Get, QueueFootprintQuery, ServiceQueues},
+    pallet_message_queue::Event as QueueEvent,
+    sp_io::{TestExternalities, hashing::blake2_256},
+  };
+  use xcm::{
+    VersionedAssets, VersionedXcm,
+    latest::prelude::{
+      AccountId32, AllCounted, DepositAsset, ReserveAssetDeposited, Unlimited, UnpaidExecution, Xcm,
+    },
+  };
+
+  let parent = Location::parent();
+  let recipient = AccountId::new([77; 32]);
+  let reserve = xcm::latest::Assets::from((parent.clone(), 1u128));
+  let ticket = blake2_256(&(parent.clone(), VersionedAssets::from(reserve.clone())).encode());
+  let payload = VersionedXcm::<RuntimeCall>::from(Xcm(vec![
+    UnpaidExecution {
+      weight_limit: Unlimited,
+      check_origin: Some(parent.clone()),
+    },
+    ReserveAssetDeposited(reserve),
+    DepositAsset {
+      assets: AllCounted(1).into(),
+      beneficiary: Location::new(
+        0,
+        [AccountId32 {
+          network: None,
+          id: recipient.clone().into(),
+        }],
+      ),
+    },
+  ]))
+  .encode();
+  for preset in crate::genesis_config_presets::preset_names() {
+    let storage = super::production_block_replay::preset_genesis_storage(&[], &preset);
+    TestExternalities::new(storage).execute_with(|| {
+      let id = AssetRegistry::location_to_asset(parent.clone())
+        .unwrap_or_else(|| panic!("{preset} must register Parent before first queue service"));
+      assert_eq!(id, 0xFC77_8080);
+      assert_eq!(AssetRegistry::asset_to_location(id), Some(parent.clone()));
+      assert_eq!(AssetRegistry::location_to_asset(Location::here()), None);
+      let owner = crate::configs::assets_config::AssetRegistryAccount::get();
+      let class = pallet_assets::Asset::<Runtime>::get(id).unwrap();
+      assert_eq!(class.status, pallet_assets::AssetStatus::Live);
+      assert_eq!((class.supply, class.accounts, class.min_balance), (0, 0, 1));
+      assert!(class.is_sufficient);
+      for role in [class.owner, class.issuer, class.admin, class.freezer] {
+        assert_eq!(role, owner);
+      }
+      let metadata = pallet_assets::Metadata::<Runtime>::get(id);
+      assert_eq!(metadata.name.as_slice(), b"Relay Reserve");
+      assert_eq!(metadata.symbol.as_slice(), b"RLY");
+      assert_eq!(metadata.decimals, 12);
+      let check_demo = || {
+        let demo = 0xF000_0001;
+        assert_eq!(AssetRegistry::asset_to_location(demo), None);
+        assert_eq!(Assets::total_issuance(demo), 1u128 << 60);
+        let alice = polkadot_sdk::sp_keyring::Sr25519Keyring::Alice.to_account_id();
+        assert_eq!(Assets::balance(demo, &alice), 1u128 << 60);
+        let curve = crate::TokenMintingCurve::get_curve(primitives::AssetKind::Native).unwrap();
+        assert_eq!(curve.foreign_asset, primitives::AssetKind::Foreign(demo));
+        assert_eq!(
+          (curve.initial_price, curve.slope),
+          (1_000_000_000_000, 1_000_000)
+        );
+      };
+      check_demo();
+      assert!(!System::account_exists(&recipient));
+      System::set_block_number(1);
+      let origin = AggregateMessageOrigin::Parent;
+      MessageQueue::enqueue_message(payload.as_slice().try_into().unwrap(), origin.clone());
+      for _ in 0..2 {
+        MessageQueue::service_queues(crate::configs::MessageQueueServiceWeight::get());
+        assert_eq!(MessageQueue::footprint(origin.clone()), Default::default());
+        assert_eq!(Assets::total_issuance(id), 1);
+        assert_eq!(Assets::balance(id, &recipient), 1);
+        assert_eq!(System::account(&recipient).sufficients, 1);
+        assert_eq!(crate::PolkadotXcm::asset_trap(&ticket.into()), 0);
+      }
+      assert_eq!(
+        System::events()
+          .iter()
+          .filter(|r| matches!(
+            &r.event,
+            RuntimeEvent::MessageQueue(QueueEvent::Processed {
+              origin: AggregateMessageOrigin::Parent,
+              success: true,
+              ..
+            })
+          ))
+          .count(),
+        1
+      );
+      check_demo();
+    });
+  }
+}
+
+#[cfg(not(feature = "runtime-benchmarks"))]
+#[test]
+fn named_presets_trap_parent_payment_instead_of_spending_it_as_native() {
+  use crate::{Balances, MessageQueue, RuntimeCall, RuntimeEvent, System};
+  use codec::Encode;
+  use polkadot_sdk::{
+    cumulus_primitives_core::AggregateMessageOrigin,
+    frame_support::traits::{EnqueueMessage, QueueFootprintQuery, ServiceQueues},
+    pallet_xcm::Event as XcmEvent,
+    sp_io::{TestExternalities, hashing::blake2_256},
+  };
+  use xcm::{
+    VersionedAssets, VersionedXcm,
+    latest::prelude::{BuyExecution, ClearOrigin, ReserveAssetDeposited, Unlimited, Xcm, XcmError},
+  };
+
+  let parent = Location::parent();
+  let amount = crate::UNIT;
+  let reserve = xcm::latest::Assets::from((parent.clone(), amount));
+  let ticket = blake2_256(&(parent.clone(), VersionedAssets::from(reserve.clone())).encode());
+  let payload = VersionedXcm::<RuntimeCall>::from(Xcm(vec![
+    ReserveAssetDeposited(reserve),
+    ClearOrigin,
+    BuyExecution {
+      fees: (parent.clone(), amount).into(),
+      weight_limit: Unlimited,
+    },
+  ]))
+  .encode();
+  for preset in crate::genesis_config_presets::preset_names() {
+    let storage = super::production_block_replay::preset_genesis_storage(&[], &preset);
+    TestExternalities::new(storage).execute_with(|| {
+      let id = AssetRegistry::location_to_asset(parent.clone()).unwrap();
+      let native = Balances::total_issuance();
+      System::set_block_number(1);
+      let origin = AggregateMessageOrigin::Parent;
+      MessageQueue::enqueue_message(payload.as_slice().try_into().unwrap(), origin.clone());
+      MessageQueue::service_queues(crate::configs::MessageQueueServiceWeight::get());
+      assert_eq!(MessageQueue::footprint(origin), Default::default());
+      assert!(System::events().iter().any(|r| matches!(
+        &r.event,
+        RuntimeEvent::PolkadotXcm(XcmEvent::ProcessXcmError {
+          origin, error: XcmError::TooExpensive, ..
+        }) if origin == &parent
+      )));
+      assert_eq!(crate::PolkadotXcm::asset_trap(&ticket.into()), 1);
+      assert_eq!(Assets::total_issuance(id), amount);
+      assert_eq!(Balances::total_issuance(), native);
+    });
+  }
+}
+
 #[test]
 fn register_foreign_asset_creates_mapping_and_metadata() {
   new_test_ext().execute_with(|| {

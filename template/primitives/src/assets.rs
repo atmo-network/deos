@@ -212,8 +212,18 @@ pub mod well_known {
 }
 
 /// Metadata container for currencies
-#[derive(Encode, Decode, DecodeWithMemTracking, Eq, PartialEq, Clone, Debug, TypeInfo)]
-#[cfg_attr(feature = "std", derive(Serialize, Deserialize))]
+#[derive(
+  Encode,
+  Decode,
+  DecodeWithMemTracking,
+  Eq,
+  PartialEq,
+  Clone,
+  Debug,
+  TypeInfo,
+  Serialize,
+  Deserialize,
+)]
 pub struct CurrencyMetadata {
   pub name: Vec<u8>,
   pub symbol: Vec<u8>,

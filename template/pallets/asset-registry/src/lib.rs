@@ -83,6 +83,35 @@ pub mod pallet {
 
   const STORAGE_VERSION: StorageVersion = StorageVersion::new(1);
 
+  /// Fresh foreign classes, in registration order. Empty unless the host opts in.
+  #[pallet::genesis_config]
+  #[derive(frame::prelude::DefaultNoBound)]
+  pub struct GenesisConfig<T: Config> {
+    /// Location, metadata, minimum balance and account sufficiency.
+    pub registrations: Vec<(Location, CurrencyMetadata, T::Balance, bool)>,
+  }
+
+  #[pallet::genesis_build]
+  impl<T: Config> BuildGenesisConfig for GenesisConfig<T>
+  where
+    T::AssetId: Into<u32> + Copy,
+    T::AssetIdParameter: Copy,
+  {
+    fn build(&self) {
+      // Keep origin checks, collision handling, ledger creation and the host hook identical.
+      for (location, metadata, minimum, sufficient) in &self.registrations {
+        Pallet::<T>::register_foreign_asset(
+          frame_system::RawOrigin::Root.into(),
+          location.clone(),
+          metadata.clone(),
+          *minimum,
+          *sufficient,
+        )
+        .expect("foreign asset genesis registration failed"); // deos-bypass: panic-owner — invalid genesis must not launch.
+      }
+    }
+  }
+
   #[pallet::hooks]
   impl<T: Config> Hooks<BlockNumberFor<T>> for Pallet<T>
   where
@@ -156,7 +185,8 @@ pub mod pallet {
     /// - `location`: The XCM location of the asset.
     /// - `metadata`: Name, Symbol, and Decimals.
     /// - `min_balance`: The minimum balance (ED) for the asset.
-    /// - `is_sufficient`: Whether the asset can be used to pay fees (requires `pallet-assets` support).
+    /// - `is_sufficient`: Whether a holding can sustain an account without a provider.
+    ///   This does not select a fee currency.
     #[pallet::call_index(0)]
     #[pallet::weight(<T as crate::pallet::Config>::WeightInfo::register_foreign_asset())]
     #[transactional]

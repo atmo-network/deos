@@ -210,7 +210,7 @@ The DEOS reference runtime extends its "Omnivorous" philosophy to the Polkadot e
 
 ### 5.1 XCM Integration Strategy
 
-The parachain can receive registered reserve assets from the relay chain and sibling parachains. Neither fresh reference preset [binds Parent before queue service](actors.integration.en.md#parent-identity-at-first-service). Trusting a reserve is separate from recognizing its asset and accepting it for fees.
+The parachain can receive registered reserve assets from the relay chain and sibling parachains. Both local presets [register Parent before queue service](actors.integration.en.md#parent-identity-at-first-service) as a distinct foreign class with zero initial issuance. Trusting a reserve is separate from recognizing its asset and accepting it for fees.
 
 - `Ingress Protocol`: The system accepts registered reserve assets through `ReserveAssetDeposited`; teleporting is disabled by both the executor and the pallet dispatch filter.
 - `Asset Identity`: The local balances currency `$NTVE` is concrete XCM `Here`, and the runtime reserves that Location against foreign registration, linking, and migration. Relay `Parent` and distinct sibling-origin assets enter separate registry-linked `0xF...` `pallet-assets` ledgers; collision checks and the bidirectional registry keep currently mapped identities distinct, and a relay reserve deposit cannot mint `$NTVE`.

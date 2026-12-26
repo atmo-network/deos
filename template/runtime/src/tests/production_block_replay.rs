@@ -2622,20 +2622,19 @@ fn parent_dmp_incomplete_claim_commits_reduced_trap_through_native_replay() {
   };
   let relay = Location::parent();
   let funding = u128::MAX - 199;
-  // Prepare only the class and its issuance. Every trap transition runs through DMP.
+  // Raise the minimum only in this fixture: a short reconstruction of 99 cannot
+  // open an account. Retain the preset registration and exercise all traps via DMP.
+  let mut config =
+    preset_genesis_config(&polkadot_sdk::sp_genesis_builder::DEV_RUNTIME_PRESET.into());
+  let (_, _, minimum, _) = config
+    .asset_registry
+    .registrations
+    .iter_mut()
+    .find(|(location, ..)| location == &relay)
+    .expect("development preset registers Parent");
+  *minimum = 100;
   let (id, mut storage) =
-    TestExternalities::new(reference_genesis_storage(&[])).execute_with(|| {
-      assert_ok!(crate::AssetRegistry::register_foreign_asset(
-        RuntimeOrigin::root(),
-        relay.clone(),
-        primitives::assets::CurrencyMetadata {
-          name: b"Relay Reserve".to_vec(),
-          symbol: b"RLY".to_vec(),
-          decimals: 12
-        },
-        100,
-        true
-      ));
+    TestExternalities::new(config.build_storage().unwrap()).execute_with(|| {
       let id = crate::AssetRegistry::location_to_asset(relay.clone()).unwrap();
       assert_eq!(crate::Assets::mint_into(id, &ALICE, funding), Ok(funding));
       (id, current_top_storage())
@@ -3991,18 +3990,8 @@ fn reference_genesis_storage(wasm: &[u8]) -> Storage {
 
 #[cfg(not(feature = "runtime-benchmarks"))]
 fn genesis_storage_for_para_id(para_id: u32) -> Storage {
-  let preset = crate::genesis_config_presets::get_preset(
-    &polkadot_sdk::sp_genesis_builder::DEV_RUNTIME_PRESET.into(),
-  )
-  .expect("development preset is declared by the runtime");
-  let mut config = serde_json::to_value(RuntimeGenesisConfig::default())
-    .expect("default runtime genesis serializes");
-  merge_genesis_patch(
-    &mut config,
-    serde_json::from_slice(&preset).expect("runtime-owned preset is JSON"),
-  );
-  let mut config: RuntimeGenesisConfig =
-    serde_json::from_value(config).expect("complete runtime preset deserializes");
+  let mut config =
+    preset_genesis_config(&polkadot_sdk::sp_genesis_builder::DEV_RUNTIME_PRESET.into());
   config.parachain_info.parachain_id = para_id.into();
   let mut storage = config.build_storage().expect("custom-para genesis builds");
   storage
@@ -4011,13 +4000,7 @@ fn genesis_storage_for_para_id(para_id: u32) -> Storage {
   storage
 }
 
-pub(super) fn preset_genesis_storage(
-  wasm: &[u8],
-  id: &polkadot_sdk::sp_genesis_builder::PresetId,
-) -> Storage {
-  if !wasm.is_empty() {
-    super::common::ensure_artifact_profile().expect("Wasm-bound native genesis profile");
-  }
+fn preset_genesis_config(id: &polkadot_sdk::sp_genesis_builder::PresetId) -> RuntimeGenesisConfig {
   let preset = crate::genesis_config_presets::get_preset(id)
     .expect("requested preset is declared by the runtime");
   let mut config = serde_json::to_value(RuntimeGenesisConfig::default())
@@ -4026,8 +4009,17 @@ pub(super) fn preset_genesis_storage(
     &mut config,
     serde_json::from_slice(&preset).expect("runtime-owned preset is JSON"),
   );
-  let config: RuntimeGenesisConfig =
-    serde_json::from_value(config).expect("complete runtime preset deserializes");
+  serde_json::from_value(config).expect("complete runtime preset deserializes")
+}
+
+pub(crate) fn preset_genesis_storage(
+  wasm: &[u8],
+  id: &polkadot_sdk::sp_genesis_builder::PresetId,
+) -> Storage {
+  if !wasm.is_empty() {
+    super::common::ensure_artifact_profile().expect("Wasm-bound native genesis profile");
+  }
+  let config = preset_genesis_config(id);
   let mut storage = config.build_storage().expect("reference genesis builds");
   storage
     .top

@@ -11,6 +11,7 @@ This pallet follows the DEOS workspace's pinned Polkadot SDK line; [`template/Ca
 The current kernel/runtime slice provides:
 
 - Governance-controlled foreign asset registration from XCM `Location`
+- Optional [genesis registration](./docs/architecture.en.md#genesis-registration) through the same checks, empty by default
 - Deterministic foreign `AssetId` generation for new registrations
 - Persistent bidirectional `Location <-> AssetId` storage as the runtime source of truth
 - Manual registration with explicit `AssetId` override for collision handling

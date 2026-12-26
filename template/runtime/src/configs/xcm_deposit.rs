@@ -7,7 +7,7 @@ use alloc::{vec, vec::Vec};
 use codec::Encode;
 use polkadot_sdk::{
   cumulus_primitives_core::AggregateMessageOrigin,
-  frame_benchmarking::v2::*,
+  frame_benchmarking::{BenchmarkError, v2::*},
   frame_support::{traits::ProcessMessage, weights::WeightMeter},
   frame_system,
   sp_core::H256,
@@ -29,25 +29,25 @@ struct Fixture {
 }
 
 impl Fixture {
-  fn prepare(minimum: u128) -> Self {
+  fn prepare(minimum: u128) -> Result<Self, BenchmarkError> {
     crate::System::set_block_number(1);
     let parent = Location::parent();
-    AssetRegistry::register_foreign_asset(
-      RuntimeOrigin::root(),
-      parent.clone(),
-      primitives::assets::CurrencyMetadata {
-        name: b"Relay Reserve".to_vec(),
-        symbol: b"RLY".to_vec(),
-        decimals: 12,
-      },
-      minimum,
-      true,
-    )
-    .expect("fresh relay reserve class");
-    let asset = AssetRegistry::location_to_asset(parent.clone()).unwrap();
-    let sovereign = LocationToAccountId::convert_location(&parent).unwrap();
+    let asset = AssetRegistry::location_to_asset(parent.clone())
+      .ok_or(BenchmarkError::Stop("missing preset Parent mapping"))?;
+    // Vary only the fresh-account threshold, outside the measured processor.
+    let mut class = polkadot_sdk::pallet_assets::Asset::<Runtime>::get(asset)
+      .ok_or(BenchmarkError::Stop("missing preset Parent class"))?;
+    if class.supply != 0 || class.accounts != 0 || !class.is_sufficient {
+      return Err(BenchmarkError::Stop(
+        "expected empty sufficient Parent class",
+      ));
+    }
+    class.min_balance = minimum;
+    polkadot_sdk::pallet_assets::Asset::<Runtime>::insert(asset, class);
+    let sovereign = LocationToAccountId::convert_location(&parent)
+      .ok_or(BenchmarkError::Stop("missing Parent sovereign"))?;
     let ed = crate::EXISTENTIAL_DEPOSIT;
-    Balances::force_set_balance(RuntimeOrigin::root(), sovereign.into(), 2 * ed).unwrap();
+    Balances::force_set_balance(RuntimeOrigin::root(), sovereign.into(), 2 * ed)?;
     let recipient = AccountId::new([76; 32]);
     assert!(!crate::System::account_exists(&recipient));
     let native: Asset = (Here, ed).into();
@@ -78,13 +78,13 @@ impl Fixture {
       },
     ]))
     .encode();
-    Self {
+    Ok(Self {
       body,
       recipient,
       asset,
       trap,
       meter: WeightMeter::with_limit(cap),
-    }
+    })
   }
 
   fn process(&mut self) -> Result<bool, polkadot_sdk::frame_support::traits::ProcessMessageError> {
@@ -127,8 +127,8 @@ mod cases {
   use super::*;
 
   #[benchmark(extra, pov_mode = Measured)]
-  fn mixed_deposit_success() {
-    let mut fixture = Fixture::prepare(100);
+  fn mixed_deposit_success() -> Result<(), BenchmarkError> {
+    let mut fixture = Fixture::prepare(100)?;
     let result;
     #[block]
     {
@@ -136,11 +136,12 @@ mod cases {
     }
     assert_eq!(result, Ok(true));
     fixture.verify(true);
+    Ok(())
   }
 
   #[benchmark(extra, pov_mode = Measured)]
-  fn mixed_deposit_retry_refusal() {
-    let mut fixture = Fixture::prepare(101);
+  fn mixed_deposit_retry_refusal() -> Result<(), BenchmarkError> {
+    let mut fixture = Fixture::prepare(101)?;
     let result;
     #[block]
     {
@@ -148,20 +149,24 @@ mod cases {
     }
     assert_eq!(result, Ok(false));
     fixture.verify(false);
+    Ok(())
   }
 }
 
 #[cfg(test)]
 #[test]
 fn mixed_deposit_extras_verify_through_the_real_processor() {
-  use crate::tests::common::{benchmarking_storage, new_test_ext, with_benchmarking_host};
+  use crate::tests::{
+    common::with_benchmarking_host, production_block_replay::preset_genesis_storage,
+  };
   use polkadot_sdk::frame_benchmarking::Benchmarking;
   let regular = <Pallet<Runtime> as Benchmarking>::benchmarks(false);
   assert!(regular.is_empty());
   let extra = <Pallet<Runtime> as Benchmarking>::benchmarks(true);
   for name in ["mixed_deposit_success", "mixed_deposit_retry_refusal"] {
     assert!(extra.iter().any(|entry| entry.name == name.as_bytes()));
-    with_benchmarking_host(benchmarking_storage(new_test_ext()), |_| {
+    let preset = polkadot_sdk::sp_genesis_builder::DEV_RUNTIME_PRESET.into();
+    with_benchmarking_host(preset_genesis_storage(&[], &preset), |_| {
       let rows =
         <Pallet<Runtime> as Benchmarking>::run_benchmark(name.as_bytes(), &[], &[], true, 1)
           .unwrap();
