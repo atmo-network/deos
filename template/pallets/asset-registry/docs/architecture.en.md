@@ -1,297 +1,84 @@
-# Asset Registry: Digital Twin Architecture
+# Asset Registry Architecture
 
-> **On-Chain Account** (PalletId: `assetreg`)
->
-> - SS58: `5EYCAe5fj8dBvWz8Un9gAkZKFqRiKaxdbjQHMLr33ZUfT78H`
-> - Hex: `0x6d6f646c61737365747265670000000000000000000000000000000000000000`
+The [pallet](../src/lib.rs) associates a current XCM `Location` with a foreign class in `pallet-assets`. It owns the two identity maps, not reserve trust, delivery, fee selection or economic activation. Having a foreign class does not imply registration. A registered class need not have issuance, a pool or a curve.
 
-## Executive Summary
+## Registration and lookup
 
-The Asset Registry is the `Foreign Asset Gateway` that bridges XCM locations into the runtime's native asset system. It maintains a persistent bidirectional mapping between XCM `Location` identifiers and deterministic `AssetId` values, creating a stable digital twin for every registered foreign asset.
+| Operation | Source of identity | Ledger action |
+| --- | --- | --- |
+| `register_foreign_asset` | Host `AssetIdGenerator::convert(location)`, once | Create and set metadata |
+| `register_foreign_asset_with_id` | Explicit ID under the same collision checks | Create and set metadata |
+| `link_existing_asset` | Existing live or frozen class | Read status and symbol; no built-in ledger mutation |
+| `migrate_location_key` | Stored ID at the old location | No class change |
 
-It implements a `Hybrid Registry Pattern`: deterministic ID generation via BLAKE2 hashing at registration time, combined with persistent bidirectional storage for XCM location-key resilience and O(1) inverse lookup. Once registered, foreign assets become first-class citizens in `pallet-assets`, enabling seamless integration with the Router, Burn Actor, and liquidity-provisioning actors.
-
-## Architecture Overview
-
-### Design Philosophy
-
-1. `Deterministic ID Generation`: BLAKE2 hash of XCM Location → 32-bit index with 0xF type prefix
-2. `Bidirectional Identity`: the live contract persists both `Location -> AssetId` and `AssetId -> Location`
-3. `Location Changes`: explicit remapping preserves the local ID, not arbitrary serialized keys or outstanding claims
-4. `Namespace Safety`: bitmask classification prevents foreign/local/LP/native collisions
-5. `Host Location Safety`: `ReservedLocations` prevents host-owned locations such as Native `Here` from entering the foreign bijection through registration, linking, or migration
-6. `Governance Control`: all registration requires `RegistryOrigin` (Root/Governance)
-
-### Architectural Boundary
-
-Asset Registry is primarily an identity/namespace layer, not a policy engine.
-
-- `In scope`: asset identity, deterministic IDs, XCM mapping persistence, migration
-- `Out of scope`: treasury policy, emission policy, bucket governance logic
-- `Runtime glue`: optional callback can notify economic pallets that a token was registered (idempotent domain bootstrap)
-
-Token lifecycle orchestration remains documented in `core.architecture.en.md` and executed by runtime policy wiring across economic pallets.
-
-`TokenDomainHook` is a host-supplied boundary after identity publication. The unit implementation adds no child work; a nonunit implementation may perform additional work or reject. Registration and linking do not hardcode curve creation, treasury policy or Actor activation. Concrete reference-runtime composition belongs in the integration owner.
-
-### System Architecture
-
-```mermaid
-graph TD
-    XCM[XCM Message<br/>with Foreign Asset] -->|Location| Converter[LocationToAssetId<br/>Converter]
-
-    Converter -->|O1 Lookup| Storage[ForeignAssetMapping<br/>Storage]
-    Storage -->|AssetId: 0xF...| Runtime[Runtime<br/>pallet-assets]
-
-    Gov[Governance] -->|register_foreign_asset| Registry[Asset Registry Pallet]
-
-    subgraph "Registration Flow"
-        Registry -->|1. Location| Generator[AssetIdGenerator<br/>BLAKE2 Hash]
-        Generator -->|2. Derive ID| Validator{Validate<br/>0xF Bitmask}
-        Validator -->|3. Persist both mappings| Storage
-        Storage -->|4. Root create then metadata| PAssets[pallet-assets]
-        PAssets -->|5. TokenDomainHook| Hook[Host callback]
-        Hook -->|6. Emit Event| Event[ForeignAssetRegistered]
-    end
-
-    Runtime -->|Available to| Router[DEOS Router]
-    Runtime -->|Available to| BurnActor[Burn Actor]
-    Runtime -->|Available to| LiquidityActor[Liquidity Actor]
-```
-
-## Core Logic: The Hybrid Registry Pattern
+All four calls require the host’s `RegistryOrigin`. The two creation paths call Assets with Root, so the host must admit Root through Assets’ `ForceOrigin`. Neither the class owner nor a particular generator is fixed by the package.
 
 ### Registration Flow
 
-`ID Generation (Deterministic)`:
+Automatic creation uses the host’s generator only after checking metadata length, the host’s reserved locations and forward-key availability. The [mock generator](../src/mock.rs) uses a sibling parachain index, not a required hash algorithm. A generated ID outside the foreign namespace fails; see `generated_registration_rejects_non_foreign_namespace` in the [tests](../src/tests.rs).
 
-1. Encode XCM `Location` to SCALE bytes
-2. Hash with BLAKE2-256 → 32-byte digest
-3. Extract first 4 bytes as u32 (little-endian)
-4. Apply FOREIGN type mask: `TYPE_FOREIGN | (derived_id & MASK_INDEX)`
-   - Result: `0xF000_0000 | 28-bit index` → `0xFXXX_XXXX`
+Both creation paths require:
 
-`Validation`:
-
-1. Verify `(asset_id & MASK_TYPE) == TYPE_FOREIGN` → ensures 0xF... namespace
-2. Check `!ForeignAssetMapping::contains_key(location)` → no duplicate Location
-3. Check generated and manual IDs both satisfy the `0xF...` namespace contract
-4. Reject collisions against both live `pallet-assets` identity and any retained reverse mapping, including a mapping whose ledger asset was later destroyed
-5. Reject every host-reserved location before creating or changing either mapping direction
+1. Name and symbol each fit the Assets `StringLimit`.
+2. The location is not in `ReservedLocations` and has no forward entry.
+3. The ID satisfies `(asset_id & MASK_TYPE) == TYPE_FOREIGN`.
+4. Neither the ledger nor the reverse map already contains the ID. A retained reverse key is sufficient to block reuse even after ledger deletion.
+5. The minimum is nonzero and Assets accepts creation. `is_sufficient` governs account existence, not acceptance as a fee currency.
 
 `Transactional publication and delegation`:
 
 1. Store `ForeignAssetMapping[location] = asset_id`
 2. Store `ForeignAssetLocationByAssetId[asset_id] = location`
-3. Call `pallet_assets::force_create(asset_id, AssetOwner, ...)` via Root origin
+3. Call `pallet_assets::force_create` with `AssetOwner::get()`, sufficiency and minimum via Root
 4. Call `pallet_assets::force_set_metadata(...)` via Root origin
 5. Invoke `TokenDomainHook::on_token_registered(Foreign(asset_id))`
 6. Emit `ForeignAssetRegistered { asset_id, location, symbol }`
 
 The [registration bodies](../src/lib.rs) publish both mappings before fallible ledger creation, metadata and hook calls. Their generated dispatch layer and explicit transaction restore storage on error; earlier map, ledger, encoding and callback work is still incurred. Linking skips creation/metadata but retains mapping-before-hook/event order. An arbitrary raw old reverse mapping is not authenticated merely by migrating its forward key.
 
-Try-state proves the retained mapping is an exact live bijection: every Location owns one unique foreign-namespaced `AssetId`, no Location is host-reserved, every forward identity resolves to the same reverse Location, forward/reverse cardinalities match, and every mapped ID still exists in `pallet-assets`. Corruption tests separately falsify missing, mismatched, orphan, duplicate, non-foreign, reserved-location, and deleted-ledger identities. The registry does not own `pallet-assets` destruction: a host composition must prevent a mapped ledger from being destroyed while its mapping is retained, or define an explicit atomic retirement lifecycle that preserves bijectivity. Without that host policy, generic owner or force destruction can leave an orphaned mapping that try-state rejects.
+`try_state_reconciles_exact_foreign_asset_bijection_and_ledger_identity` exercises the full `try-runtime` audit. The audit scans forward entries, checks namespace, reservations, distinct IDs, ledger existence and exact inverse, then counts reverse keys to catch orphans. This is not a hot-path scan or a test of live status: a destroying class still has a ledger row. A host must prevent destruction under a retained mapping or supply an authorized atomic retirement lifecycle.
 
 The test host alone uses the workspace-patched Assets callback. `reverse_mapping_guards_destruction_without_blocking_unlinked_cleanup` checks one `ForeignAssetLocationByAssetId::contains_key` predicate against actual storage. Root, owner and direct destruction refuse a mapped class; an unlinked class of the same namespace and owner completes cleanup. The mock Weight is a sentinel, not a host price. Independent hosts must supply their own lifecycle enforcement; the registry does not install this callback.
 
 The `runtime-benchmarks` extras `destruction_guard_present` and `destruction_guard_absent` isolate the negated reverse-key presence check. Both prepare two foreign classes with one retained eight-junction Location; the other mapping is removed only during fixture setup. Presence refuses, absence allows. Neither block runs a callback tuple, dispatches `start_destroy`, checks owner/holds/freezes, or writes status. These are predicate inputs, not whole-call weights or a bound on arbitrary trie geometry.
 
-### Why Hybrid (Not Pure Hashing)?
+### Why retain the mapping?
 
 Deriving the ID from every incoming `Location` would make identity depend on the current routing key and its encoding. Instead, automatic registration derives the ID once, and conversion looks up the retained mapping. [Location remapping](#location-remapping) changes that association without reassigning the ledger class.
 
 ### Manual Registration (Edge Cases)
 
-`register_foreign_asset_with_id(location, asset_id)`:
+`register_foreign_asset_with_id` takes an explicit ID alongside location, metadata, minimum and sufficiency. It can select a free foreign ID after a generator collision; it cannot overwrite a class or a retained reverse entry. See `register_collision_fails` and `registration_rejects_retained_reverse_identity_after_ledger_removal`.
 
-- For manual ID assignment (collision resolution, specific namespace requirements)
-- Still validates 0xF... bitmask
-- Use case: Governance override when hash collides with existing asset
-
-`link_existing_asset(location, asset_id)`:
+`link_existing_asset`:
 
 - Reads the existing `Assets::Asset` row once instead of testing key presence. Missing rows return `AssetNotFound`; `Destroying` returns Assets `IncorrectStatus` before either mapping, hook or event. Live and frozen classes remain eligible. `link_existing_asset_refuses_destruction_but_accepts_frozen_class` checks rollback, completion of unlinked destruction and reuse of the Location for a frozen class. The same key count does not establish unchanged decoding cost.
-- Executes mapping, token-domain hook, and event atomically; hook rejection leaves both mapping directions unchanged
-- Use case: Retroactive registration after manual asset creation
-- Skips `force_create`, only stores mapping
+- Reads the existing symbol for the registration event; see `link_existing_asset_emits_symbol` and `failed_link_hook_rolls_back_both_identity_directions`.
 
 ## AssetKind Bitmask Classification
 
-The runtime uses a 4-bit type prefix for O(1) asset kind inspection:
+The [shared primitives](../../../primitives/src/assets.rs) distinguish the Native ledger from every Assets key, including local ID zero. Protocol, local staking receipts, foreign staking receipts and LP classes have separate prefixes. A foreign ID uses the high nibble `0xF` and a 28-bit index. Even `u32::MAX` satisfies this mask: absence cannot be encoded as that ID. A namespace check is not a membership lookup.
 
-| Type | Bitmask | Example | Description |
-| --- | --- | --- | --- |
-| `Native` | `0x0000_0000` | `0x0000_0000` | Native chain token (single instance) |
-| `Protocol` | `0x1XXX_XXXX` | `0x1000_0042` | Protocol/local assets (28-bit index) |
-| `StakedLocal` | `0x5XXX_XXXX` | `0x5000_002A` | Native/local staking receipt assets |
-| `StakedForeign` | `0x6XXX_XXXX` | `0x6000_002A` | Foreign staking receipt assets |
-| `LP` | `0x7XXX_XXXX` | `0x7000_002A` | Liquidity pool tokens (28-bit index) |
-| `Foreign` | `0xFXXX_XXXX` | `0xF123_4567` | XCM-bridged foreign assets (28-bit index) |
-
-`Classification logic`:
-
-```rust
-pub fn is_foreign(asset_id: AssetId) -> bool {
-    (asset_id & MASK_TYPE) == TYPE_FOREIGN
-}
-```
-
-`Namespace capacity`:
-
-- Each type: 2^28 = 268,435,456 unique assets
-- Each production namespace has 2^28 = 268,435,456 possible indices under the current 4-bit type-prefix contract
-- Foreign assets guaranteed non-overlapping with protocol/staked/LP local namespaces
+`AssetKind::Local(id)` and `AssetKind::Foreign(id)` name the same physical ledger for the same number. Only one is canonical; see `local_and_foreign_same_id_share_ledger_identity` and `canonical_asset_representation_is_unique`.
 
 ## Core Components
 
-### 1. Bidirectional Registry Storage
+Both [storage maps](../src/lib.rs) use `Blake2_128Concat` and `OptionQuery`. The storage hasher is independent of the configured ID generator.
 
-```rust
-#[pallet::storage]
-pub type ForeignAssetMapping<T: Config> = StorageMap<
-    _,
-    Blake2_128Concat,
-    Location,
-    AssetId,
-    OptionQuery,
->;
-
-#[pallet::storage]
-pub type ForeignAssetLocationByAssetId<T: Config> = StorageMap<
-    _,
-    Blake2_128Concat,
-    AssetId,
-    Location,
-    OptionQuery,
->;
-```
-
-`Access patterns`:
-
-- `location_to_asset(location)` → O(1) lookup during XCM execution
-- `asset_to_location(asset_id)` / `convert_back(asset_id)` → O(1) reverse lookup when the runtime needs inverse identity
-- Bijectivity checks stay O(1) instead of scanning all registered foreign assets
-
-### 2. AssetIdGenerator (xcm_config.rs)
-
-```rust
-pub struct Blake2AssetIdGenerator;
-
-impl Convert<Location, AssetId> for Blake2AssetIdGenerator {
-    fn convert(location: Location) -> AssetId {
-        let hash = blake2_256(&location.encode());
-        let raw_id = u32::from_le_bytes([hash[0], hash[1], hash[2], hash[3]]);
-        TYPE_FOREIGN | (raw_id & MASK_INDEX)
-    }
-}
-```
-
-`Properties`:
-
-- Deterministic: Same Location → Same ID (at time of registration)
-- Uniform distribution: BLAKE2 ensures even spread across 28-bit space
-- Collision rate: ~1 in 268M (negligible for typical parachain deployments)
-
-### 3. LocationToAssetId Converter
-
-XCM AssetTransactor uses this converter to resolve incoming assets:
-
-```rust
-impl Convert<Location, AssetId> for LocationToAssetIdConverter {
-    fn convert(location: Location) -> AssetId {
-        // O(1) storage lookup (NOT re-hashing)
-        ForeignAssetMapping::<Runtime>::get(location)
-            .unwrap_or(AssetId::MAX)  // Reject unregistered assets
-    }
-}
-```
-
-`Failure mode`: Unregistered assets return invalid ID → transfer rejected.
-
-### 4. Governance Parameters
-
-| Parameter | Type | Description |
+| Storage | Getter | Conversion on `Pallet<T>` |
 | --- | --- | --- |
-| `RegistryOrigin` | `EnsureOrigin` | Who can register assets (typically Root/Council) |
-| `AssetOwner` | `AccountId` | Account that owns created assets (typically Treasury) |
-| `AssetIdGenerator` | `Convert<Location, AssetId>` | Hashing strategy (BLAKE2 default) |
-| `ReservedLocations` | `Contains<Location>` | Host-owned locations excluded from every foreign mapping transition |
+| `ForeignAssetMapping` | `location_to_asset` | `Convert<Location, Option<T::AssetId>>` or `MaybeEquivalence::convert` |
+| `ForeignAssetLocationByAssetId` | `asset_to_location` | `MaybeEquivalence::convert_back` |
+
+Each conversion looks up one key and returns `None` if absent. There is no sentinel, fallback derivation or ledger validation during conversion. `register_lookup_isomorphism` compares both getters with the trait results after explicit registration. A host transactor decides how a miss affects execution.
+
+The host binds `RegistryOrigin`, `AssetOwner`, `AssetIdGenerator`, `ReservedLocations`, `TokenDomainHook` and `WeightInfo`. A hook may commit additional state or reject the operation. The unit hook does nothing; remapping invokes no registration hook.
 
 ## Asset Registry Read-Model Contract
 
-This subsystem follows the project-wide [`read-model.contract.en.md`](../../../../docs/deos/read-model.contract.en.md) split.
+The [read-model contract](../../../../docs/deos/read-model.contract.en.md) distinguishes bounded on-chain reads from materialized history. Current forward and reverse entries, a known class and its Assets metadata are chain-native. A consumer that needs class status must read it separately. The two maps do not expose old routes, custody, or settlement.
 
-### Canonical on-chain asset-registry projections
-
-The current pallet already provides chain-native bounded reads for foreign-asset identity truth through:
-
-- `location_to_asset(location)` as the authoritative `Location -> AssetId` mapping
-- `asset_to_location(asset_id)` / `MaybeEquivalence::convert_back(asset_id)` as the bounded reverse projection
-- the linked `pallet-assets` existence/metadata surface for a known `AssetId`
-- governance-controlled registration and migration events/state transitions for known assets
-- deterministic namespace validation (`0xF...`); downstream economic activation remains separate from registry identity in the current DEOS runtime
-
-These are the authoritative bounded surfaces for live foreign-asset identity in both directions.
-
-### Indexed / materialized asset-registry views
-
-The pallet intentionally does **not** promise these as canonical on-chain surfaces:
-
-- full registration history timelines
-- migration history timelines
-- broad catalog browsing/search across all registered foreign assets beyond the bounded reverse projection
-- operator-facing onboarding dashboards and ecosystem directories
-
-Those belong to events plus external indexing/materialization rather than extra permanent registry storage.
-
-### Current boundary for asset discovery
-
-The current boundary is intentionally bounded, not asymmetric:
-
-- known `Location -> AssetId` resolution is chain-native
-- known `AssetId -> Location` resolution is chain-native
-- known `AssetId -> metadata` resolution is chain-native through `pallet-assets`
-- broad catalog discovery/search across many assets is still an indexed/materialized concern
-
-## Ecosystem Integration
-
-### Connection to XCM (Primary Inflow)
-
-When an XCM message transfers foreign assets:
-
-1. XCM executor calls `AssetTransactor::transfer_asset(asset, location, ...)`
-2. AssetTransactor converts `asset.id` (Location) → `AssetId` via storage lookup
-3. If registered → standard `pallet-assets` transfer
-4. If unregistered → reject transfer (asset not whitelisted)
-
-`Implicit whitelist`: Only governance-registered assets can enter the runtime.
-
-### Connection to DEOS Router (Foreign Swaps)
-
-Router accepts foreign assets in swap paths if:
-
-1. Asset is registered (has valid AssetId)
-2. Liquidity pool exists for the pair
-
-Example: `swap(USDC_Foreign, Native)` where `USDC_Foreign = 0xF123_4567` (registered).
-
-### Connection to Burn Actor (Fee Compression)
-
-The Burn Actor processes foreign assets via:
-
-1. Check if asset is in `BurnableAssets` registry
-2. If `asset.is_foreign()` → swap to Native
-3. Burn Native through the configured Burn Actor Step
-
-Foreign assets must be registered before the Burn Actor can process them.
-
-### Connection to Liquidity-Provisioning Actors (Foreign LP Pairs)
-
-Liquidity-provisioning actors can create liquidity pools with foreign assets:
-
-- Example: `Native <-> USDC_Foreign` pool
-- Both assets must exist in `pallet-assets`
-- Foreign asset must be registered via Asset Registry first
+Registration and migration events are chain outputs. Full timelines, cross-asset catalog search and onboarding dashboards require materialization; there is no corresponding bounded registry query.
 
 ## Events
 
@@ -305,11 +92,3 @@ Liquidity-provisioning actors can create liquidity pools with foreign assets:
 `src/lib.rs::migrate_location_key` takes two `staging_xcm::latest::Location` values, not version-tagged locations. It requires `RegistryOrigin`, an existing source and a free, non-reserved destination. It removes the old forward key, writes the new forward and reverse entries for the same ID and emits `MigrationApplied`. It does not convert an incompatible storage encoding.
 
 The call neither rewrites balances and approvals nor translates messages or claim records keyed by the old location. A host that needs continuity for outstanding obligations cannot infer it from unchanged ledger identity.
-
-## Implementation Status
-
-- `Mechanism`: Governance-triggered registration (no user extrinsics).
-- `Strategy`: Hybrid (deterministic generation + persistent storage).
-- `Security`: RegistryOrigin, generated/manual bitmask validation, live-ledger plus retained-reverse collision checks, and transactional hook composition.
-- `Integration`: Full support in Router, Burn Actor, and liquidity-provisioning actors via `pallet-assets`.
-- `Domain Bootstrap Hook`: Host-supplied composition runs after mapping/ledger publication; no economic bootstrap is built into the registry.
