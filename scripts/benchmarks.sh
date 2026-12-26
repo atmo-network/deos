@@ -3,11 +3,19 @@
 set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/_common.sh"
 
-readonly GOVERNANCE_DIAGNOSTICS=(
-    service_pending_enactments_full_topology service_finalized_proposal_outcomes_diverse
-    on_initialize_finalized_cleanup on_initialize_finalized_cleanup_diverse
-    on_initialize_full_index_value_classes cast_vote_invoice
-    cast_vote_urgent_upgrade cast_vote_urgent_expiry requeue_full_window_refusal
+# Use the bencher's qualified names for both selection guards and bulk exclusions.
+readonly RAW_ONLY_PALLET_EXTRAS=(
+    pallet_asset_registry::destruction_guard_present
+    pallet_asset_registry::destruction_guard_absent
+    pallet_governance::service_pending_enactments_full_topology
+    pallet_governance::service_finalized_proposal_outcomes_diverse
+    pallet_governance::on_initialize_finalized_cleanup
+    pallet_governance::on_initialize_finalized_cleanup_diverse
+    pallet_governance::on_initialize_full_index_value_classes
+    pallet_governance::cast_vote_invoice
+    pallet_governance::cast_vote_urgent_upgrade
+    pallet_governance::cast_vote_urgent_expiry
+    pallet_governance::requeue_full_window_refusal
 )
 
 WEIGHTS_DIR="$TEMPLATE_DIR/runtime/src/weights"
@@ -111,6 +119,8 @@ Options:
   mandatory_prepass_deadline_control is exact/raw-only, c=0 populated/1 deep retry
   mandatory_prepass_dependency_control is exact/raw-only, c=0 empty/1 member/2 completion
   scheduler_resource_pass_control is exact/raw-only, c=0 no-Action/1 zero/2 RefTime/3 ProofSize
+                  pallet_asset_registry: destruction_guard_present and destruction_guard_absent
+                  require exact --extra --raw-only --json-file; no generation or merge
                   cast_vote_invoice is exact/raw-only; c=0..4 selects Invoice paths
                   cast_vote_urgent_upgrade (c=0 last urgent slot, 1 full),
                   cast_vote_urgent_expiry (c=0..3 one voter, 4..7 funded maximum,
@@ -464,11 +474,11 @@ parse_args() {
         log_error "Actors scheduler_on_initialize_cutoff, scheduler_on_idle_base and block_resource_finalize are source-unqualified: bulk generation and exact collection/merge are refused; source controls remain diagnostic-only"
         exit 2
     fi
-    if [[ "$TARGET_PALLET" == pallet_governance && ( "$RAW_ONLY" != 1 || "$INCLUDE_EXTRA_BENCHMARKS" != 1 ) ]]; then
-        local governance_diagnostic
-        for governance_diagnostic in "${GOVERNANCE_DIAGNOSTICS[@]}"; do
-            if [[ "$EXTRINSIC_PATTERN" == "$governance_diagnostic" ]]; then
-                log_error "$EXTRINSIC_PATTERN requires --extra --raw-only --json-file; unqualified topology is not a production Weight binding"
+    if [[ "$RAW_ONLY" != 1 || "$INCLUDE_EXTRA_BENCHMARKS" != 1 ]]; then
+        local diagnostic
+        for diagnostic in "${RAW_ONLY_PALLET_EXTRAS[@]}"; do
+            if [[ "$diagnostic" == "${TARGET_PALLET}::${EXTRINSIC_PATTERN}" ]]; then
+                log_error "$diagnostic requires --extra --raw-only --json-file; no Weight generation or merge"
                 exit 2
             fi
         done
@@ -1751,6 +1761,21 @@ EOF
             if [[ "$raw_behavior" == changed ]]; then printf 'mutated runtime\n' > "$fixture/runtime.wasm"; fi
             if [[ "$raw_behavior" == success || "$raw_behavior" == changed ]]; then printf '[{"samples":1}]\n' > "$json"; fi
         }
+        # Capture bulk argv with the raw stub: it refuses --output before writing weights.
+        (
+            WEIGHTS_DIR="$fixture"
+            parse_args --skip-build --extra pallet_asset_registry
+            if run_pallet_benchmark pallet_asset_registry > "$fixture/registry-log" 2>&1; then return 1; fi
+            grep -Fxq -- '--output' "$fixture/raw-args" || return 1
+            grep -Fxq -- '--extra' "$fixture/raw-args" || return 1
+            [[ "$(grep -A1 -Fx -- '--extrinsic' "$fixture/raw-args")" == $'--extrinsic\n*' ]] || return 1
+            for extrinsic in destruction_guard_present destruction_guard_absent; do
+                if ! grep -A1 -Fx -- '--exclude-extrinsics' "$fixture/raw-args" | grep -Fxq "pallet_asset_registry::$extrinsic"; then
+                    log_error "Bulk registry --extra did not exclude $extrinsic"
+                    return 1
+                fi
+            done
+        ) || return 1
         parse_args --raw-only --json-file "$fixture/samples.json" \
             --extrinsic close_detach_user --low 2 --high 2 pallet_deos_actors
         local raw_behavior status
@@ -1821,6 +1846,15 @@ EOF
                     grep -Fq 'changed during benchmark execution' "$fixture/raw-log" || return 1
                 fi
             fi
+        done
+        for extrinsic in destruction_guard_present destruction_guard_absent; do
+            parse_args --skip-build --extra --raw-only --json-file "$fixture/$extrinsic.json" \
+                --extrinsic "$extrinsic" pallet_asset_registry
+            run_pallet_benchmark pallet_asset_registry > "$fixture/registry-log" 2>&1 || return 1
+            [[ "$(grep -A1 -Fx -- '--extrinsic' "$fixture/raw-args")" == $'--extrinsic\n'"$extrinsic" ]] || return 1
+            grep -Fxq -- '--extra' "$fixture/raw-args" || return 1
+            ! grep -Fxq "pallet_asset_registry::$extrinsic" "$fixture/raw-args" || return 1
+            grep -Fq 'pallet_asset_registry::destruction_guard_' "$fixture/raw-args" || return 1
         done
         parse_args --skip-build --extra --raw-only --json-file "$fixture/prepass.json" \
             --extrinsic mandatory_prepass_control --low 2 --high 2 pallet_deos_actors
@@ -1988,6 +2022,17 @@ EOF
     assert_route 2 '' --raw-only --json-file "$fixture/samples.json" pallet_deos_actors
     assert_route 0 benchmark --skip-build --raw-only --json-file "$fixture/samples.json" --extrinsic close_detach_user --low 2 --high 2 pallet_deos_actors
     local diagnostic endpoint
+    for diagnostic in destruction_guard_present destruction_guard_absent; do
+        assert_route 2 '' --extra --extrinsic "$diagnostic" --output "$fixture/focused.rs" pallet_asset_registry
+        assert_route 2 '' --extra --merge-candidate "$fixture/slice.rs" --base "$fixture/base.rs" --extrinsic "$diagnostic" --output "$fixture/merged.rs" pallet_asset_registry
+        assert_route 2 '' --skip-build --raw-only --json-file "$fixture/samples.json" --extrinsic "$diagnostic" pallet_asset_registry
+        assert_route 2 '' --extra --raw-only --extrinsic "$diagnostic" pallet_asset_registry
+        assert_route 0 benchmark --skip-build --extra --raw-only --json-file "$fixture/samples.json" --extrinsic "$diagnostic" pallet_asset_registry
+    done
+    assert_route 2 '' --extra --raw-only --json-file "$fixture/samples.json" --extrinsic 'destruction_guard_*' pallet_asset_registry
+    assert_route 0 benchmark --skip-build --extra pallet_asset_registry
+    assert_route 0 benchmark --skip-build --extrinsic link_existing_asset --output "$fixture/focused.rs" pallet_asset_registry
+    assert_route 0 merge --merge-candidate "$fixture/slice.rs" --base "$fixture/base.rs" --extrinsic link_existing_asset --output "$fixture/merged.rs" pallet_asset_registry
     for diagnostic in cast_vote_urgent_upgrade cast_vote_urgent_expiry requeue_full_window_refusal; do
         assert_route 2 '' --extra --extrinsic "$diagnostic" --output "$fixture/focused.rs" pallet_governance
         assert_route 2 '' --skip-build --raw-only --json-file "$fixture/samples.json" --extrinsic "$diagnostic" pallet_governance
@@ -2622,14 +2667,12 @@ run_pallet_benchmark() {
         fi
     fi
 
-    if [[ "$pallet_name" == pallet_governance ]]; then
-        local governance_diagnostic
-        for governance_diagnostic in "${GOVERNANCE_DIAGNOSTICS[@]}"; do
-            if [[ "$EXTRINSIC_PATTERN" != "$governance_diagnostic" ]]; then
-                exclude_args+=(--exclude-extrinsics "pallet_governance::${governance_diagnostic}")
-            fi
-        done
-    fi
+    local diagnostic
+    for diagnostic in "${RAW_ONLY_PALLET_EXTRAS[@]}"; do
+        if [[ "$diagnostic" == "${pallet_name}::"* && "$diagnostic" != "${pallet_name}::${EXTRINSIC_PATTERN}" ]]; then
+            exclude_args+=(--exclude-extrinsics "$diagnostic")
+        fi
+    done
 
     log_info "Benchmarking: $pallet_name (steps=$STEPS, repeat=$REPEAT)"
 
