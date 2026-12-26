@@ -582,7 +582,10 @@ impl xcm_executor::Config for XcmConfig {
   type Aliasers = Nothing;
   type AssetExchanger = ();
   type AssetLocker = ();
+  #[cfg(any(not(test), feature = "runtime-benchmarks"))]
   type AssetTrap = PolkadotXcm;
+  #[cfg(all(test, not(feature = "runtime-benchmarks")))]
+  type AssetTrap = tests::ClaimProbe;
   type AssetTransactor = ActorAwareAssetTransactor;
   type Barrier = Barrier;
   type CallDispatcher = RuntimeCall;
@@ -2860,8 +2863,66 @@ mod tests {
   }
 
   #[cfg(not(feature = "runtime-benchmarks"))]
+  mod claim_probe {
+    use super::*;
+    use std::cell::Cell;
+    use xcm_executor::traits::{ClaimAssets, DropAssets};
+
+    thread_local! {
+      static REQUIRE_EXACT: Cell<bool> = const { Cell::new(false) };
+    }
+
+    pub(super) fn with_exact_claim(test: impl FnOnce()) {
+      struct Restore(bool);
+      impl Drop for Restore {
+        fn drop(&mut self) {
+          REQUIRE_EXACT.set(self.0);
+        }
+      }
+      let _restore = Restore(REQUIRE_EXACT.replace(true));
+      test();
+    }
+
+    pub struct ClaimProbe;
+
+    impl DropAssets for ClaimProbe {
+      fn drop_assets(origin: &Location, assets: AssetsInHolding, context: &XcmContext) -> Weight {
+        <PolkadotXcm as DropAssets>::drop_assets(origin, assets, context)
+      }
+    }
+
+    impl ClaimAssets for ClaimProbe {
+      fn claim_assets(
+        origin: &Location,
+        ticket: &Location,
+        what: &xcm::latest::Assets,
+        context: &XcmContext,
+      ) -> Option<AssetsInHolding> {
+        // Drop a rejected credit here, while ClaimAsset still owns the storage transaction.
+        <PolkadotXcm as ClaimAssets>::claim_assets(origin, ticket, what, context).filter(|held| {
+          !REQUIRE_EXACT.get() || held.assets_iter().eq(what.inner().iter().cloned())
+        })
+      }
+    }
+  }
+
+  #[cfg(not(feature = "runtime-benchmarks"))]
+  pub use claim_probe::ClaimProbe;
+
+  #[cfg(not(feature = "runtime-benchmarks"))]
   #[test]
   fn parent_queue_commits_fresh_reserve_and_short_claim_in_one_payload() {
+    check_parent_queue_claim(false);
+  }
+
+  #[cfg(not(feature = "runtime-benchmarks"))]
+  #[test]
+  fn parent_exact_reconstruction_refuses_short_claim_without_reverting_reserve_credit() {
+    claim_probe::with_exact_claim(|| check_parent_queue_claim(true));
+  }
+
+  #[cfg(not(feature = "runtime-benchmarks"))]
+  fn check_parent_queue_claim(require_exact: bool) {
     use crate::{
       MessageQueue, System,
       tests::common::{ALICE, BOB, new_test_ext},
@@ -2880,7 +2941,8 @@ mod tests {
       sp_io::{hashing::blake2_256, storage},
     };
 
-    for complete in [false, true] {
+    for existing in [false, true] {
+      let complete = existing && !require_exact;
       new_test_ext().execute_with(|| {
         let id = register_relay_asset_with_minimum(100);
         let funding = Balance::MAX - 300;
@@ -2907,7 +2969,7 @@ mod tests {
         let payload = VersionedXcm::<RuntimeCall>::from(Xcm(vec![
           unpaid, ReserveAssetDeposited(assets(1)), deposit(BOB),
           ClaimAsset { assets: assets(100), ticket: Location::here() },
-          deposit(if complete { ALICE } else { absent.clone() }),
+          deposit(if existing { ALICE } else { absent.clone() }),
         ])).encode();
         let origin = AggregateMessageOrigin::Parent;
         let limit = crate::configs::MessageQueueServiceWeight::get();
@@ -2916,7 +2978,23 @@ mod tests {
           assert_eq!(Assets::balance(id, &BOB), 101);
           assert_eq!(Assets::balance(id, &ALICE), funding + if complete { 99 } else { 0 });
           assert_eq!(Assets::balance(id, &absent), 0);
-          assert_eq!((count(100), count(99)), (0, u32::from(!complete)));
+          if require_exact {
+            assert_eq!((count(100), count(99)), (1, 0));
+            assert!(System::events().iter().any(|r| matches!(
+              &r.event,
+              RuntimeEvent::PolkadotXcm(pallet_xcm::Event::ProcessXcmError {
+                error: XcmError::UnknownClaim, ..
+              })
+            )));
+            assert!(!System::events().iter().any(|r| matches!(
+              &r.event,
+              RuntimeEvent::PolkadotXcm(
+                pallet_xcm::Event::AssetsClaimed { .. } | pallet_xcm::Event::AssetsTrapped { .. }
+              )
+            )));
+          } else {
+            assert_eq!((count(100), count(99)), (0, u32::from(!complete)));
+          }
         };
         System::reset_events();
         MessageQueue::enqueue_message(payload.as_slice().try_into().unwrap(), origin.clone());
@@ -2944,6 +3022,42 @@ mod tests {
           RuntimeEvent::MessageQueue(QueueEvent::Processed { origin: AggregateMessageOrigin::Parent, success, .. })
           if *success == complete
         )));
+        if require_exact {
+          use frame_support::traits::tokens::{Fortitude, Preservation};
+          // Restore just enough headroom, then retry only the retained claim.
+          assert_eq!(
+            Assets::burn_from(id, &ALICE, 1, Preservation::Preserve, Precision::Exact, Fortitude::Polite),
+            Ok(1)
+          );
+          let retry = |delivery| Xcm(vec![
+            UnpaidExecution { weight_limit: Unlimited, check_origin: Some(relay.clone()) },
+            ClaimAsset { assets: assets(100), ticket: Location::here() },
+            delivery,
+          ]);
+          // Exact reconstruction commits before a later deposit can fail. The
+          // unchanged count now comes from a new trap, not claim rollback.
+          System::reset_events();
+          process_parent(retry(DepositAsset {
+            assets: AllCounted(1).into(),
+            beneficiary: Location::new(0, [GeneralIndex(7)]),
+          }), 2, false);
+          let events: Vec<_> = System::events().into_iter().filter_map(|r| match r.event {
+            RuntimeEvent::PolkadotXcm(event) => Some(event),
+            _ => None,
+          }).collect();
+          assert!(matches!(events.as_slice(), [
+            pallet_xcm::Event::AssetsClaimed { hash: claimed, .. },
+            pallet_xcm::Event::ProcessXcmError { error: XcmError::FailedToTransactAsset(_), .. },
+            pallet_xcm::Event::AssetsTrapped { hash: trapped, .. },
+          ] if claimed == trapped));
+          assert_eq!((count(100), count(99)), (1, 0));
+          process_parent(retry(deposit(absent.clone())), 3, true);
+          process_parent(retry(deposit(absent.clone())), 4, false);
+          assert_eq!((count(100), count(99)), (0, 0));
+          assert_eq!(Assets::balance(id, &absent), 100);
+          assert_eq!(Assets::balance(id, &BOB), 101);
+          assert_eq!(Assets::total_issuance(id), Balance::MAX - 100);
+        }
       });
     }
   }
