@@ -157,9 +157,9 @@ impl pallet_assets::Config for Runtime {
   type Balance = Balance;
   #[cfg(feature = "runtime-benchmarks")]
   type BenchmarkHelper = ();
-  // Push architecture via polling: pallet-assets lacks per-transfer callbacks,
-  // only lifecycle (created/destroyed) hooks. Liquidity actors use pending-intake
-  // storage to decouple scanning (on_initialize) from execution (on_idle).
+  #[cfg(all(test, not(feature = "runtime-benchmarks")))]
+  type CallbackHandle = crate::tests::asset_registry_integration_tests::guard::Callback;
+  #[cfg(any(not(test), feature = "runtime-benchmarks"))]
   type CallbackHandle = ();
   type AssetIdAllocator = ();
   type CreateOrigin = AssetsCreateOrigin;

@@ -3981,7 +3981,9 @@ fn genesis_storage_for_para_id(para_id: u32) -> Storage {
   storage
 }
 
-fn preset_genesis_config(id: &polkadot_sdk::sp_genesis_builder::PresetId) -> RuntimeGenesisConfig {
+pub(super) fn preset_genesis_config(
+  id: &polkadot_sdk::sp_genesis_builder::PresetId,
+) -> RuntimeGenesisConfig {
   let preset = crate::genesis_config_presets::get_preset(id)
     .expect("requested preset is declared by the runtime");
   let mut config = serde_json::to_value(RuntimeGenesisConfig::default())

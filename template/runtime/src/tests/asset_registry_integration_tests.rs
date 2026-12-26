@@ -8,6 +8,9 @@ use primitives::assets::{CurrencyMetadata, TYPE_FOREIGN};
 use std::sync::Arc;
 use xcm::latest::{Junction::Parachain, Junctions, Location};
 
+#[cfg(not(feature = "runtime-benchmarks"))]
+pub mod guard;
+
 fn sample_location(para_id: u32) -> Location {
   Location::new(1, Junctions::X1(Arc::new([Parachain(para_id)])))
 }
@@ -1208,6 +1211,15 @@ fn destruction_prefix_successors_stay_inside_assets_at_reference_genesis() {
   }
 }
 
+fn destroy_unlinked_class(id: u32) {
+  assert_eq!(AssetRegistry::asset_to_location(id), None);
+  assert_ok!(Assets::start_destroy(RuntimeOrigin::root(), id));
+  assert_ok!(Assets::destroy_accounts(RuntimeOrigin::signed(ALICE), id));
+  assert_ok!(Assets::destroy_approvals(RuntimeOrigin::signed(ALICE), id));
+  assert_ok!(Assets::finish_destroy(RuntimeOrigin::signed(ALICE), id));
+  assert!(!Assets::asset_exists(id));
+}
+
 #[test]
 fn destruction_prefix_falls_back_to_registry_version_after_last_class() {
   use crate::Runtime;
@@ -1217,6 +1229,7 @@ fn destruction_prefix_falls_back_to_registry_version_after_last_class() {
       traits::{PalletsInfoAccess, StorageInfoTrait, StorageVersion},
     },
     sp_io::{TestExternalities, storage},
+    sp_runtime::BuildStorage,
     sp_state_machine::Backend,
   };
   let registry = StorageVersion::storage_key::<AssetRegistry>().to_vec();
@@ -1241,17 +1254,16 @@ fn destruction_prefix_falls_back_to_registry_version_after_last_class() {
       .all(|i| i.prefix > registry)
   );
   for preset in crate::genesis_config_presets::preset_names() {
-    let parent = super::production_block_replay::preset_genesis_storage(&[], &preset);
-    let mut ext = TestExternalities::new(parent);
+    // Only an unlinked-only host can remove its last class under the registry guard.
+    let mut config = super::production_block_replay::preset_genesis_config(&preset);
+    config.asset_registry.registrations.clear();
+    let mut ext = TestExternalities::new(config.build_storage().unwrap());
     let first = ext.backend.next_storage_key(&end).unwrap().unwrap();
     assert!(first.starts_with(&asset));
     let id = ext.execute_with(|| {
       let ids: Vec<_> = pallet_assets::Asset::<Runtime>::iter_keys().collect();
       for &id in &ids {
-        assert_ok!(Assets::start_destroy(RuntimeOrigin::root(), id));
-        assert_ok!(Assets::destroy_accounts(RuntimeOrigin::signed(ALICE), id));
-        assert_ok!(Assets::destroy_approvals(RuntimeOrigin::signed(ALICE), id));
-        assert_ok!(Assets::finish_destroy(RuntimeOrigin::signed(ALICE), id));
+        destroy_unlinked_class(id);
       }
       assert_eq!(storage::next_key(&end), Some(registry.clone()));
       ids[0]
@@ -1762,6 +1774,10 @@ fn foreign_destruction_start_currently_ignores_linkage_across_ledger_entrypoints
 
 #[test]
 fn unlinked_foreign_destruction_batches_release_sponsor_and_owner_deposits() {
+  check_unlinked_batch_refunds();
+}
+
+fn check_unlinked_batch_refunds() {
   use crate::{AccountId, Balances, EXISTENTIAL_DEPOSIT as ED, Runtime};
   use pallet_assets::{Account, Approvals, Asset, Error, Metadata};
   use polkadot_sdk::frame_support::traits::Get;
