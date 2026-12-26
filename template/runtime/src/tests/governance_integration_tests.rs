@@ -11588,65 +11588,157 @@ fn protection_normalization_cap_boundary_separates_floor_loss_from_zero_ballot()
 
 // At supply 2C, 100 and 101 both normalize to 50. A second proposal can bring
 // aggregate custody to 101 without changing the first proposal's frozen ballot.
+fn prepare_normalization_collision(early: bool) -> crate::Hash {
+  use pallet_governance::ProposalVoteKind;
+  let supply = 2 * u128::from(u64::MAX / 7);
+  let asset = primitives::ecosystem::protocol_tokens::VETO_ASSET_ID;
+  let domain = PROTOCOL_GOVERNANCE_DOMAIN;
+  let code_hash = prepare_veto_holder_runtime_upgrade_proposal(135);
+  submit_root_action_proposal(136, crate::Hash::repeat_byte(27));
+  assert_ok!(<Assets as FungiblesMutate<_>>::mint_into(
+    asset,
+    &BOB,
+    supply - 101,
+  ));
+  assert_ok!(<Assets as FungiblesMutate<_>>::mint_into(
+    asset, &CHARLIE, 1
+  ));
+  let transfer = || {
+    assert_ok!(<Assets as FungiblesMutate<_>>::transfer(
+      asset,
+      &CHARLIE,
+      &ALICE,
+      1,
+      Preservation::Expendable,
+    ));
+  };
+  if early {
+    transfer();
+  }
+  let pass = |item| {
+    assert_ok!(Governance::cast_vote(
+      RuntimeOrigin::signed(ALICE),
+      domain,
+      item,
+      ProposalVoteKind::Pass,
+    ));
+  };
+  pass(135);
+  let frozen = Governance::vote_power_custody(ALICE, asset).unwrap().amount;
+  if !early {
+    transfer();
+  }
+  pass(136);
+  let position = Governance::vote_power_custody(ALICE, asset).unwrap();
+  assert_eq!(position.amount, 101);
+  assert_eq!(Assets::balance(asset, &ALICE), 0);
+  assert_eq!(
+    <Assets as FungiblesInspect<_>>::total_issuance(asset),
+    supply
+  );
+  assert_eq!(frozen + Assets::balance(asset, &BOB) == supply, early);
+  code_hash
+}
+
 #[test]
 fn protection_normalization_cap_boundary_custody_cannot_recover_frozen_backing() {
-  use pallet_governance::ProposalVoteKind;
-
-  let supply = 2 * u128::from(u64::MAX / 7);
   let history = |early: bool| {
     new_test_ext().execute_with(|| {
+      prepare_normalization_collision(early);
       let asset = primitives::ecosystem::protocol_tokens::VETO_ASSET_ID;
-      let domain = PROTOCOL_GOVERNANCE_DOMAIN;
-      prepare_veto_holder_runtime_upgrade_proposal(135);
-      submit_root_action_proposal(136, crate::Hash::repeat_byte(27));
-      assert_ok!(<Assets as FungiblesMutate<_>>::mint_into(
-        asset,
-        &BOB,
-        supply - 101,
-      ));
-      assert_ok!(<Assets as FungiblesMutate<_>>::mint_into(
-        asset, &CHARLIE, 1
-      ));
-      let transfer = || {
-        assert_ok!(<Assets as FungiblesMutate<_>>::transfer(
-          asset,
-          &CHARLIE,
-          &ALICE,
-          1,
-          Preservation::Expendable,
-        ));
-      };
-      if early {
-        transfer();
-      }
-      let pass = |item| {
-        assert_ok!(Governance::cast_vote(
-          RuntimeOrigin::signed(ALICE),
-          domain,
-          item,
-          ProposalVoteKind::Pass,
-        ));
-      };
-      pass(135);
-      let frozen = Governance::vote_power_custody(ALICE, asset).unwrap().amount;
-      if !early {
-        transfer();
-      }
-      pass(136);
       let position = Governance::vote_power_custody(ALICE, asset).unwrap();
-      assert_eq!(position.amount, 101);
-      assert_eq!(Assets::balance(asset, &ALICE), 0);
-      assert_eq!(
-        <Assets as FungiblesInspect<_>>::total_issuance(asset),
-        supply
-      );
-      assert_eq!(frozen + Assets::balance(asset, &BOB) == supply, early);
-      let ballot = Governance::proposal_votes(domain, 135).unwrap().passes[0].clone();
+      let ballot = Governance::proposal_votes(PROTOCOL_GOVERNANCE_DOMAIN, 135)
+        .unwrap()
+        .passes[0]
+        .clone();
       assert_eq!(ballot.raw_power, 50u64);
+      assert_eq!(ballot.exact_backing, None);
       (ballot, position)
     })
   };
   assert_eq!(history(true), history(false));
+}
+
+#[test]
+fn exact_pass_normalization_cap_collision_requires_replacement_to_refresh_backing() {
+  use crate::configs::governance_config::{
+    governance_vote_power_custody_account, with_exact_unanimity,
+  };
+  use pallet_governance::{Event, ProposalVoteKind, U256};
+  let domain = PROTOCOL_GOVERNANCE_DOMAIN;
+  let asset = primitives::ecosystem::protocol_tokens::VETO_ASSET_ID;
+  let custody = governance_vote_power_custody_account();
+  with_exact_unanimity(|| {
+    for early in [true, false] {
+      new_test_ext().execute_with(|| {
+        let code_hash = prepare_normalization_collision(early);
+        let supply = <Assets as FungiblesInspect<_>>::total_issuance(asset);
+        let position = Governance::vote_power_custody(ALICE, asset).unwrap();
+        let other = Governance::proposal_votes(domain, 136).unwrap();
+        assert_eq!(other.passes[0].exact_backing, Some(U256::from(101)));
+        let first = Governance::proposal_votes(domain, 135).unwrap().passes[0].clone();
+        assert_eq!(first.raw_power, 50);
+        assert_eq!(
+          first.exact_backing,
+          Some(U256::from(if early { 101 } else { 100 }))
+        );
+        let vote = |who, kind| Governance::cast_vote(RuntimeOrigin::signed(who), domain, 135, kind);
+        assert_ok!(vote(BOB, ProposalVoteKind::Pass));
+        assert_eq!(Assets::balance(asset, &custody), supply);
+        if !early {
+          // All issuance is in custody, but one unit backs only the second proposal.
+          let votes = Governance::proposal_votes(domain, 135).unwrap();
+          assert_eq!(votes.passes[0], first);
+          assert_eq!(
+            votes.passes[1].exact_backing,
+            Some(U256::from(supply - 101))
+          );
+          assert_eq!(Governance::proposal_urgent_authorized_at(domain, 135), None);
+          assert_eq!(Governance::authorized_runtime_upgrade(), None);
+          assert_noop!(
+            vote(ALICE, ProposalVoteKind::Pass),
+            pallet_governance::Error::<Runtime>::ProposalVoteAlreadyCast
+          );
+          assert_ok!(vote(ALICE, ProposalVoteKind::Veto));
+          let replaced = Governance::proposal_votes(domain, 135).unwrap();
+          assert_eq!(replaced.passes.as_slice(), &votes.passes[1..]);
+          assert_eq!(replaced.vetoes.len(), 1);
+          assert_eq!(replaced.vetoes[0].account, ALICE);
+          assert_eq!(replaced.vetoes[0].exact_backing, None);
+          assert_eq!(Governance::authorized_runtime_upgrade(), None);
+          assert_ok!(vote(ALICE, ProposalVoteKind::Pass));
+        }
+        assert_eq!(Governance::vote_power_custody(ALICE, asset), Some(position));
+        assert_eq!(Assets::balance(asset, &custody), supply);
+        assert_eq!(
+          Governance::proposal_votes(domain, 136).unwrap().encode(),
+          other.encode()
+        );
+        assert!(Governance::proposal_votes(domain, 135).is_none());
+        assert_eq!(
+          Governance::authorized_runtime_upgrade(),
+          Some(pallet_governance::AuthorizedRuntimeUpgrade {
+            code_hash,
+            check_version: true
+          })
+        );
+        let authorization = RuntimeEvent::Governance(Event::ProposalExactUrgentAuthorized {
+          domain,
+          item_id: 135,
+          authorization_epoch: 1,
+          exact_pass_backing: U256::from(supply),
+          exact_eligible_supply: U256::from(supply),
+        });
+        assert_eq!(
+          System::events()
+            .iter()
+            .filter(|e| e.event == authorization)
+            .count(),
+          1
+        );
+      });
+    }
+  });
 }
 
 // Synthetic issuance growth between signed Pass ballots exposes the gap between stored
