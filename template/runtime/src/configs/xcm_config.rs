@@ -2861,6 +2861,95 @@ mod tests {
 
   #[cfg(not(feature = "runtime-benchmarks"))]
   #[test]
+  fn parent_queue_commits_fresh_reserve_and_short_claim_in_one_payload() {
+    use crate::{
+      MessageQueue, System,
+      tests::common::{ALICE, BOB, new_test_ext},
+    };
+    use polkadot_sdk::{
+      cumulus_primitives_core::AggregateMessageOrigin,
+      frame_support::{
+        storage::{TransactionOutcome, with_transaction},
+        traits::{
+          EnqueueMessage, ProcessMessage, QueueFootprintQuery, ServiceQueues,
+          fungibles::{Inspect, Mutate},
+        },
+        weights::WeightMeter,
+      },
+      pallet_message_queue::Event as QueueEvent,
+      sp_io::{hashing::blake2_256, storage},
+    };
+
+    for complete in [false, true] {
+      new_test_ext().execute_with(|| {
+        let id = register_relay_asset_with_minimum(100);
+        let funding = Balance::MAX - 300;
+        assert_eq!(Assets::mint_into(id, &ALICE, funding), Ok(funding));
+        assert_eq!(Assets::mint_into(id, &BOB, 100), Ok(100));
+        let relay = Location::parent();
+        let assets = |n: Balance| xcm::latest::Assets::from((relay.clone(), n));
+        let count = |n| {
+          let key = (relay.clone(), xcm::VersionedAssets::from(assets(n)));
+          PolkadotXcm::asset_trap(&blake2_256(&key.encode()).into())
+        };
+        let unpaid = UnpaidExecution { weight_limit: Unlimited, check_origin: Some(relay.clone()) };
+        process_parent(Xcm(vec![unpaid.clone(), ReserveAssetDeposited(assets(100)), Trap(0)]), 1, false);
+        assert_eq!((count(100), count(99)), (1, 0));
+        assert_eq!(Assets::total_issuance(id), Balance::MAX - 100);
+
+        // The reserve deposit succeeds first. Only 99 units of issuance headroom
+        // remain for reconstructing the old claim. Vary only its destination.
+        let absent = AccountId::new([77; 32]);
+        let deposit = |who: AccountId| DepositAsset {
+          assets: AllCounted(1).into(),
+          beneficiary: Location::new(0, [AccountId32 { network: None, id: who.into() }]),
+        };
+        let payload = VersionedXcm::<RuntimeCall>::from(Xcm(vec![
+          unpaid, ReserveAssetDeposited(assets(1)), deposit(BOB),
+          ClaimAsset { assets: assets(100), ticket: Location::here() },
+          deposit(if complete { ALICE } else { absent.clone() }),
+        ])).encode();
+        let origin = AggregateMessageOrigin::Parent;
+        let limit = crate::configs::MessageQueueServiceWeight::get();
+        let check_effects = || {
+          assert_eq!(Assets::total_issuance(id), Balance::MAX - 99);
+          assert_eq!(Assets::balance(id, &BOB), 101);
+          assert_eq!(Assets::balance(id, &ALICE), funding + if complete { 99 } else { 0 });
+          assert_eq!(Assets::balance(id, &absent), 0);
+          assert_eq!((count(100), count(99)), (0, u32::from(!complete)));
+        };
+        System::reset_events();
+        MessageQueue::enqueue_message(payload.as_slice().try_into().unwrap(), origin.clone());
+        // Counterfactual: discard the entire processor result, not the queue item.
+        let root = storage::root(crate::VERSION.state_version());
+        let rollback: Result<(), DispatchError> = with_transaction(|| {
+          let mut message_id = blake2_256(&payload);
+          let outcome = <Runtime as pallet_message_queue::Config>::MessageProcessor::process_message(
+            &payload, origin.clone(), &mut WeightMeter::with_limit(limit), &mut message_id,
+          );
+          assert_eq!(outcome, Ok(complete));
+          check_effects();
+          TransactionOutcome::Rollback(Ok(()))
+        });
+        rollback.unwrap();
+        assert_eq!(storage::root(crate::VERSION.state_version()), root);
+        assert_eq!(count(100), 1);
+        assert_eq!(Assets::balance(id, &BOB), 100);
+
+        MessageQueue::service_queues(limit);
+        check_effects();
+        assert_eq!(MessageQueue::footprint(origin), Default::default());
+        assert!(System::events().iter().any(|r| matches!(
+          &r.event,
+          RuntimeEvent::MessageQueue(QueueEvent::Processed { origin: AggregateMessageOrigin::Parent, success, .. })
+          if *success == complete
+        )));
+      });
+    }
+  }
+
+  #[cfg(not(feature = "runtime-benchmarks"))]
+  #[test]
   fn direct_signed_claim_requires_matching_claimer_and_version() {
     check_direct_claim(None);
   }
