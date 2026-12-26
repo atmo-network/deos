@@ -8004,6 +8004,15 @@ fn signed_governance_vote_retains_declared_weight_through_transaction_extensions
 
 #[test]
 fn signed_exact_pass_validates_and_authorizes_with_declared_charge() {
+  check_signed_exact_pass(false);
+}
+
+#[test]
+fn signed_exact_pass_terminal_refusal_retains_transaction_charge_only() {
+  check_signed_exact_pass(true);
+}
+
+fn check_signed_exact_pass(full_expiry: bool) {
   use crate::configs::governance_config::{
     exact_supply_calls, governance_vote_power_custody_account, with_exact_unanimity,
   };
@@ -8037,6 +8046,11 @@ fn signed_exact_pass_validates_and_authorizes_with_declared_charge() {
         item_id,
         ProposalVoteKind::Pass
       ));
+      let expiry =
+        2 + <Runtime as pallet_governance::Config>::FinalizedProposalOutcomeRetentionEpochs::get();
+      if full_expiry {
+        fill_terminal_expiry(expiry, 3_000);
+      }
       let call = RuntimeCall::Governance(pallet_governance::Call::cast_vote {
         domain,
         item_id,
@@ -8087,7 +8101,39 @@ fn signed_exact_pass_validates_and_authorizes_with_declared_charge() {
       assert_eq!(Governance::authorized_runtime_upgrade(), None);
       assert_eq!(Assets::balance(asset, &custody), PROTECTION_CAP);
       assert_eq!(Assets::balance(asset, &signer), 1);
-      assert_eq!(Executive::apply_extrinsic(xt.clone()), Ok(Ok(())));
+      // Compare only dispatch-owned state: the outer transaction must not roll back.
+      let ordinary = Governance::proposal_scheduled_maturity_epoch(domain, item_id).unwrap();
+      let urgent = 2 + crate::configs::governance_config::ProposalUrgentVotingPeriod::get();
+      let dispatch_state = || {
+        (
+          Governance::active_proposal(domain, item_id),
+          Governance::proposal_votes(domain, item_id),
+          Governance::proposal_scheduled_maturity_epoch(domain, item_id),
+          Governance::proposal_maturity_bucket(ordinary),
+          Governance::proposal_maturity_bucket(urgent),
+          Governance::proposal_urgent_authorized_at(domain, item_id),
+          Governance::governance_lock(&signer),
+          Governance::vote_power_custody(&signer, asset),
+          Governance::vote_power_custody(ALICE, asset),
+          Governance::govxp_counters(domain, signer.clone()),
+          pallet_governance::FinalizedProposalOutcomeExpiryBuckets::<Runtime>::get(expiry),
+          Governance::finalized_proposal_outcome(domain, item_id),
+          Governance::proposal_execution_detail(domain, item_id),
+          Governance::authorized_runtime_upgrade(),
+        )
+          .encode()
+      };
+      let before = full_expiry.then(dispatch_state);
+      let event_start = System::events().len();
+      let result = Executive::apply_extrinsic(xt.clone()).expect("valid signed extrinsic");
+      if full_expiry {
+        assert_eq!(
+          result,
+          Err(pallet_governance::Error::<Runtime>::FinalizedProposalOutcomeExpiryBucketFull.into())
+        );
+      } else {
+        assert_ok!(result);
+      }
       assert_eq!(System::account_nonce(&signer), 1);
       assert_eq!(
         validate(crate::Hash::repeat_byte(2)),
@@ -8113,6 +8159,23 @@ fn signed_exact_pass_validates_and_authorizes_with_declared_charge() {
       assert_eq!(exact_supply_calls(), Some(2));
       let supply = PROTECTION_CAP + 1;
       assert_eq!(Assets::total_issuance(asset), supply);
+      if let Some(before) = before {
+        assert_eq!(dispatch_state(), before);
+        assert_eq!(Assets::balance(asset, &custody), PROTECTION_CAP);
+        assert_eq!(Assets::balance(asset, &signer), 1);
+        let events = System::events();
+        let emitted = &events[event_start..];
+        assert!(
+          !emitted
+            .iter()
+            .any(|e| matches!(e.event, RuntimeEvent::Governance(_)))
+        );
+        assert!(emitted.iter().any(|e| matches!(
+          e.event,
+          RuntimeEvent::System(frame_system::Event::ExtrinsicFailed { .. })
+        )));
+        return;
+      }
       assert_eq!(Assets::balance(asset, &custody), supply);
       assert_eq!(Assets::balance(asset, &signer), 0);
       assert_eq!(
@@ -8143,6 +8206,28 @@ fn signed_exact_pass_validates_and_authorizes_with_declared_charge() {
       assert!(Governance::proposal_votes(domain, item_id).is_none());
     });
   });
+}
+
+// Direct occupancy exercises refusal; it is not a public scheduling history.
+fn fill_terminal_expiry(expiry: u32, base: u32) {
+  use pallet_governance::{FinalizedProposalOutcomeExpiryBuckets, FinalizedProposalTouch};
+  let capacity =
+    <Runtime as pallet_governance::Config>::MaxFinalizedProposalOutcomesPerEpoch::get();
+  assert!(FinalizedProposalOutcomeExpiryBuckets::<Runtime>::get(expiry).is_empty());
+  let saturated = polkadot_sdk::frame_support::BoundedVec::try_from(
+    (0..capacity)
+      .map(|offset| FinalizedProposalTouch {
+        domain: 8,
+        item_id: base + offset,
+      })
+      .collect::<Vec<_>>(),
+  )
+  .expect("terminal expiry bucket saturation fits the configured bound");
+  FinalizedProposalOutcomeExpiryBuckets::<Runtime>::insert(expiry, &saturated);
+  assert_eq!(
+    FinalizedProposalOutcomeExpiryBuckets::<Runtime>::get(expiry),
+    saturated
+  );
 }
 
 #[test]
@@ -10501,16 +10586,8 @@ fn check_terminal_pass_recovery(
     assert_eq!(expiry, 17);
     let saturation_domain = 8u32;
     let saturation_base = 1000u32;
-    let saturated = polkadot_sdk::frame_support::BoundedVec::try_from(
-      (0..capacity)
-        .map(|offset| FinalizedProposalTouch {
-          domain: saturation_domain,
-          item_id: saturation_base + offset,
-        })
-        .collect::<Vec<_>>(),
-    )
-    .expect("terminal expiry bucket saturation fits the configured bound");
-    FinalizedProposalOutcomeExpiryBuckets::<Runtime>::insert(expiry, &saturated);
+    fill_terminal_expiry(expiry, saturation_base);
+    let saturated = FinalizedProposalOutcomeExpiryBuckets::<Runtime>::get(expiry);
     assert!(
       pallet_governance::FinalizedProposals::<Runtime>::get(saturation_domain, saturation_base)
         .is_none()
@@ -12345,8 +12422,8 @@ fn check_immediate_veto_recovery(policy: PassPolicy) {
     exact_supply_calls, governance_vote_power_custody_account,
   };
   use pallet_governance::{
-    Event, FinalizedProposalOutcome, FinalizedProposalOutcomeExpiryBuckets, FinalizedProposalTouch,
-    ProposalVoteKind, U256, VetoCancellationMode,
+    Event, FinalizedProposalOutcome, FinalizedProposalOutcomeExpiryBuckets, ProposalVoteKind, U256,
+    VetoCancellationMode,
   };
   use polkadot_sdk::sp_core::storage::StateVersion;
 
@@ -12387,23 +12464,13 @@ fn check_immediate_veto_recovery(policy: PassPolicy) {
       prior.as_ref().map(|position| position.amount),
       (pass > 0).then_some(pass)
     );
-    let capacity =
-      <Runtime as pallet_governance::Config>::MaxFinalizedProposalOutcomesPerEpoch::get();
     let retention =
       <Runtime as pallet_governance::Config>::FinalizedProposalOutcomeRetentionEpochs::get();
     let now = System::block_number();
     assert_eq!(now, 1);
     let expiry = now + retention;
-    let saturated = polkadot_sdk::frame_support::BoundedVec::try_from(
-      (0..capacity)
-        .map(|offset| FinalizedProposalTouch {
-          domain: 8u32,
-          item_id: 2_000 + offset,
-        })
-        .collect::<Vec<_>>(),
-    )
-    .expect("terminal expiry bucket saturation fits the configured bound");
-    FinalizedProposalOutcomeExpiryBuckets::<Runtime>::insert(expiry, &saturated);
+    fill_terminal_expiry(expiry, 2_000);
+    let saturated = FinalizedProposalOutcomeExpiryBuckets::<Runtime>::get(expiry);
 
     let root_before = polkadot_sdk::sp_io::storage::root(StateVersion::V1);
     let events_before = System::events();
