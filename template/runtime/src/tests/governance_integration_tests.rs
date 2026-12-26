@@ -12,6 +12,7 @@ use crate::{
 };
 use codec::{Decode, Encode, MaxEncodedLen};
 use pallet_governance::{ProposalPayloadExecutor, ProposalPayloadPreimageProvider};
+use polkadot_sdk::frame_support::__private::metadata::v16::RuntimeMetadataV16;
 use polkadot_sdk::frame_support::traits::{
   fungibles::{Inspect as FungiblesInspect, Mutate as FungiblesMutate},
   tokens::Preservation,
@@ -11488,6 +11489,157 @@ fn prepare_veto_holder_runtime_upgrade_proposal(item_id: u32) -> crate::Hash {
   code_hash
 }
 
+fn governance_metadata_v16() -> RuntimeMetadataV16 {
+  use codec::DecodeAll;
+  use polkadot_sdk::frame_support::__private::metadata::{
+    RuntimeMetadata, RuntimeMetadataPrefixed,
+  };
+  let bytes = Runtime::metadata_at_version(16).expect("native v16 metadata");
+  let RuntimeMetadataPrefixed(_, RuntimeMetadata::V16(metadata)) =
+    RuntimeMetadataPrefixed::decode_all(&mut &bytes[..]).unwrap()
+  else {
+    panic!("expected runtime metadata v16")
+  };
+  metadata
+}
+
+fn assert_protection_views_v16(domain: u32, item: u32, account: crate::AccountId) {
+  use codec::DecodeAll;
+  use polkadot_sdk::frame_support::view_functions::ViewFunctionId;
+  let metadata = governance_metadata_v16();
+  let pallet = metadata
+    .pallets
+    .iter()
+    .find(|p| p.name == "Governance")
+    .unwrap();
+  for (name, args, expected) in [
+    (
+      "account_governance_power_view",
+      (domain, item, &account).encode(),
+      Governance::account_governance_power_view(domain, item, account).encode(),
+    ),
+    (
+      "proposal_vote_tally",
+      (domain, item).encode(),
+      Governance::proposal_vote_tally(domain, item).encode(),
+    ),
+    (
+      "proposal_urgent_eligibility",
+      (domain, item).encode(),
+      Governance::proposal_urgent_eligibility(domain, item).encode(),
+    ),
+  ] {
+    let view = pallet
+      .view_functions
+      .iter()
+      .find(|v| v.name == name)
+      .expect(name);
+    let id = ViewFunctionId::decode_all(&mut &view.id[..]).unwrap();
+    assert_eq!(
+      Runtime::execute_view_function(id, args).expect(name),
+      expected,
+      "{name}"
+    );
+  }
+}
+
+// A normalized and an exact authorization have the same SCALE payload shape.
+// Resolve the emitted indices in metadata before interpreting either pair.
+fn assert_single_urgency_v16(expected: RuntimeEvent) {
+  use pallet_governance::Event;
+  use polkadot_sdk::frame_support::__private::scale_info::TypeDef;
+  let events = urgency_decisions();
+  assert_eq!(events.as_slice(), std::slice::from_ref(&expected));
+  let wire = events[0].encode();
+  let metadata = governance_metadata_v16();
+  let pallet = metadata
+    .pallets
+    .iter()
+    .find(|p| p.index == wire[0])
+    .unwrap();
+  assert_eq!(pallet.name, "Governance");
+  let ty = metadata
+    .types
+    .resolve(pallet.event.as_ref().unwrap().ty.id)
+    .unwrap();
+  let TypeDef::Variant(variants) = &ty.type_def else {
+    panic!("Governance event enum")
+  };
+  let variant = variants
+    .variants
+    .iter()
+    .find(|v| v.index == wire[1])
+    .unwrap();
+  let (name, fields, payload): (_, &[&str], _) = match expected {
+    RuntimeEvent::Governance(Event::ProposalUrgentAuthorized {
+      domain,
+      item_id,
+      authorization_epoch,
+      pass_weight,
+      total_protection_supply,
+    }) => (
+      "ProposalUrgentAuthorized",
+      &[
+        "domain",
+        "item_id",
+        "authorization_epoch",
+        "pass_weight",
+        "total_protection_supply",
+      ],
+      (
+        domain,
+        item_id,
+        authorization_epoch,
+        pass_weight,
+        total_protection_supply,
+      )
+        .encode(),
+    ),
+    RuntimeEvent::Governance(Event::ProposalExactUrgentAuthorized {
+      domain,
+      item_id,
+      authorization_epoch,
+      exact_pass_backing,
+      exact_eligible_supply,
+    }) => (
+      "ProposalExactUrgentAuthorized",
+      &[
+        "domain",
+        "item_id",
+        "authorization_epoch",
+        "exact_pass_backing",
+        "exact_eligible_supply",
+      ],
+      (
+        domain,
+        item_id,
+        authorization_epoch,
+        exact_pass_backing,
+        exact_eligible_supply,
+      )
+        .encode(),
+    ),
+    RuntimeEvent::Governance(Event::ProposalExactUrgencyUnavailable {
+      domain,
+      item_id,
+      reason,
+    }) => (
+      "ProposalExactUrgencyUnavailable",
+      &["domain", "item_id", "reason"],
+      (domain, item_id, reason).encode(),
+    ),
+    _ => panic!("expected an urgency decision"),
+  };
+  assert_eq!(variant.name, name);
+  let names: Vec<_> = variant
+    .fields
+    .iter()
+    .map(|f| f.name.as_deref().unwrap())
+    .collect();
+  assert_eq!(names, fields, "{name}");
+  assert_eq!(&wire[2..], payload);
+}
+
 fn urgency_decisions() -> Vec<RuntimeEvent> {
   use pallet_governance::Event;
 
@@ -12145,6 +12297,7 @@ fn exact_pass_normalization_cap_collision_requires_replacement_to_refresh_backin
           Some(true)
         );
         assert!(urgency_decisions().is_empty());
+        assert_protection_views_v16(domain, 135, ALICE);
         let vote = |who, kind| Governance::cast_vote(RuntimeOrigin::signed(who), domain, 135, kind);
         assert_ok!(vote(BOB, ProposalVoteKind::Pass));
         assert_eq!(Assets::balance(asset, &custody), supply);
@@ -12169,6 +12322,7 @@ fn exact_pass_normalization_cap_collision_requires_replacement_to_refresh_backin
           assert_eq!(replaced.vetoes[0].account, ALICE);
           assert_eq!(replaced.vetoes[0].exact_backing, None);
           assert_eq!(Governance::authorized_runtime_upgrade(), None);
+          assert!(urgency_decisions().is_empty());
           assert_ok!(vote(ALICE, ProposalVoteKind::Pass));
         }
         assert_eq!(Governance::vote_power_custody(ALICE, asset), Some(position));
@@ -12192,7 +12346,13 @@ fn exact_pass_normalization_cap_collision_requires_replacement_to_refresh_backin
           exact_pass_backing: U256::from(supply),
           exact_eligible_supply: U256::from(supply),
         });
-        assert_eq!(urgency_decisions(), vec![authorization]);
+        assert_single_urgency_v16(authorization);
+        // Eligibility follows retained metadata, not active ballots or an outstanding decision.
+        assert_eq!(
+          Governance::proposal_urgent_eligibility(domain, 135),
+          Some(true)
+        );
+        assert_protection_views_v16(domain, 135, ALICE);
         assert!(Governance::proposal_vote_tally(domain, 135).is_none());
         assert!(Governance::account_governance_power_view(domain, 135, ALICE).is_none());
       });
@@ -12389,18 +12549,15 @@ fn protection_normalization_cap_boundary_accepts_unvoted_holder_after_issuance_g
     );
     assert!(Governance::proposal_votes(domain, item_id).is_none());
     assert!(!pallet_governance::ActiveProposals::<Runtime>::contains_key(domain, item_id));
-    assert_eq!(
-      urgency_decisions(),
-      vec![RuntimeEvent::Governance(
-        pallet_governance::Event::ProposalUrgentAuthorized {
-          domain,
-          item_id,
-          authorization_epoch: now,
-          pass_weight: U256::from(cap),
-          total_protection_supply: U256::from(cap),
-        }
-      )]
-    );
+    assert_single_urgency_v16(RuntimeEvent::Governance(
+      pallet_governance::Event::ProposalUrgentAuthorized {
+        domain,
+        item_id,
+        authorization_epoch: now,
+        pass_weight: U256::from(cap),
+        total_protection_supply: U256::from(cap),
+      },
+    ));
     let events = System::events();
     assert!(events.iter().any(|record| {
       record.event
@@ -12813,7 +12970,7 @@ fn exact_supply_unavailable_commits_unanimous_pass_until_eligible_replacement() 
         item_id,
         reason: ExactUrgencyUnavailable::Supply,
       });
-      assert_eq!(urgency_decisions(), vec![unavailable.clone()]);
+      assert_single_urgency_v16(unavailable.clone());
 
       // A duplicate is not an evaluation point. A minority Veto leaves 100/140.
       assert_noop!(
