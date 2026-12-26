@@ -434,6 +434,22 @@ These are narrow in-memory diagnostics, not `constructionBasis` or acceptance ev
 
 The [distribution support table](../../../../docs/deos/framework-distribution.en.md) owns the public limits of the signed diagnostic Wasm and secure Assets PVF result. The finite receipt binds the exact guest and Host ELF, two matched complete results and six typed negative results, verified startup and teardown, and synthetic unauthenticated ancestry. It does not promote either artifact or prove producer provenance.
 
+#### Builder23 staged provider sources
+
+The [selected Linux graph](#builder23-published-and-staged-graphs) uses three path providers. All 197 staged files matched the corresponding tracked paths, bytes and non-executable modes at `5c6f3162`. Recomputing the sorted per-provider inventories reproduced [the materializer’s pin](../../../../scripts/inputs/builder23-candidate.mjs) `fc24c43a…`. Compare complete package trees, including dotfiles, against fresh extracts of the published lock’s checksum-bound archives. For roots, first advance to the separate [0.25.4 base](../../../../template/vendor/webpki-roots/SECURITY-BACKPORT.md) (`5f20c57d…`); the Builder lock starts at 0.25.2 (`14247bb5…`).
+
+| Published base → local | Files | Changed / added / omitted | Production source delta |
+| --- | ---: | ---: | --- |
+| [Hickory 0.24.4](../../../../template/vendor/hickory-proto/SECURITY-BACKPORT.md) | 172 → 174 | 5 / 2 / 0 | `message.rs`: initial reservations capped at eight, shared question reader. `name.rs` and `encoder.rs`: 120 compression attempts and 64 candidates |
+| [LRU 0.12.3](../../../../template/vendor/lru-0.12.3/SECURITY-BACKPORT.md) | 9 → 8 | 1 / 3 / 4 | `lib.rs`: detach before reclaiming the node in `pop`, shared key references in both mutable iterator directions |
+| Roots 0.25.4 | 15 → 15 | 3 / 2 / 2 | `lib.rs`: remove only emSign ECC Root CA - G3 |
+
+**Packaging.** All three include a backport note, standalone lock and regression coverage. Hickory changes its lock and manifest (workspace, test target, duplicate OpenSSL dev dependency removed). LRU keeps the manifest and omits VCS metadata, CI workflow, ignore file and changelog. Roots omits two GitHub files, tracks its lock and disables automatic integration tests while removing dev dependencies. Its original manifest and upstream tests remain. None of these standalone locks selects Builder dependencies.
+
+**Upstream trust data versus local removal.** Recompute SHA-256 over each embedded certificate’s decoded DER and match the comment fingerprint, then compare the ordered Rust `TrustAnchor` literals separately. The upstream 0.25.2 → 0.25.4 update changes the generator input from mkcert.org to Mozilla’s CCADB report (`tests/codegen.rs`, not run) and takes 141 certificates to 147. It adds eight (four CommScope, two Telekom Security, two TrustAsia) and drops Security Communication Root CA and one Firmaprofesional certificate (`04048028…`). The latter shares its exact anchor literal with the retained `57de0583…` certificate. The distinct literals therefore change by eight additions and just one removal (140 → 147). All 139 common certificates retain order and identical literals.
+
+Removing just the 27-line emSign entry from 0.25.4 reproduces the staged source through the end of the 146-entry list byte-for-byte; only a test follows. The selected `libp2p-websocket 0.44.0` (`888b2ff2…`) maps each subject, key and constraints into `client_root_store` in `src/tls.rs`. Relative to published Builder23 the staged list gains eight distinct literals and loses two. Review the upstream changes separately from the local deletion. This comparison establishes the source inputs, not certificate policy approval, invocation by the named-preset CLI, upstream patch equivalence, compilation or an independent construction verdict.
+
 ## 5. Invoice CID Source-Graph Review
 
 The 2026-10-16 offline subset review covers the new direct `deos-runtime -> cid =0.11.3` edge, not a fresh whole-release dependency pass. `Cargo.lock` changes only the runtime dependency row; the selected registry package versions/checksums were already locked. Pinned Cargo/Rust 1.94.1 resolves the `wasm32v1-none` normal/build graph with only `cid/alloc`; native defaults additionally activate `cid/std`. Graph labels are not emitted-Wasm reachability or code-generation proof.
