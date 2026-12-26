@@ -8030,7 +8030,7 @@ fn check_signed_exact_pass(full_expiry: bool) {
   use crate::configs::governance_config::{
     exact_supply_calls, governance_vote_power_custody_account, with_exact_unanimity,
   };
-  use pallet_governance::{Event, ProposalVoteKind, U256, WeightInfo};
+  use pallet_governance::{Event, PendingEnactments, ProposalVoteKind, U256, WeightInfo};
   use polkadot_sdk::sp_io::storage;
 
   with_exact_unanimity(|| {
@@ -8137,6 +8137,9 @@ fn check_signed_exact_pass(full_expiry: bool) {
         )
           .encode()
       };
+      // Immediate execution skips pending admission, not successful release.
+      // Unlike get(), decode_len distinguishes absence from a stored empty vector.
+      assert_eq!(PendingEnactments::<Runtime>::decode_len(), None);
       let before = full_expiry.then(dispatch_state);
       let event_start = System::events().len();
       let result = Executive::apply_extrinsic(xt.clone()).expect("valid signed extrinsic");
@@ -8173,6 +8176,10 @@ fn check_signed_exact_pass(full_expiry: bool) {
       assert_eq!(exact_supply_calls(), Some(2));
       let supply = PROTECTION_CAP + 1;
       assert_eq!(Assets::total_issuance(asset), supply);
+      assert_eq!(
+        PendingEnactments::<Runtime>::decode_len(),
+        (!full_expiry).then_some(0)
+      );
       if let Some(before) = before {
         assert_eq!(dispatch_state(), before);
         assert_eq!(Assets::balance(asset, &custody), PROTECTION_CAP);

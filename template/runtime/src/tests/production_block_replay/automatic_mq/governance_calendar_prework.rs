@@ -1998,7 +1998,10 @@ fn stock_immediate_urgent_pass_bypasses_pending_enactments_while_due_cursor_skip
       );
     }
 
-    // 1) Immediate unanimous Pass on Protocol + L1RootAction skips PendingEnactments -> succeeds even at 128/128!
+    // Immediate Pass skips pending admission, but release still visits the full vector.
+    let pending_before = PendingEnactments::<Runtime>::get();
+    assert_eq!(pending_before.len(), 128);
+    let cursor_before = PendingEnactmentCursor::<Runtime>::get();
     System::set_block_number(200_010);
     let upgrade_bytes = StrategicRuntimeUpgradePayload {
       code_hash: crate::Hash::repeat_byte(66),
@@ -2035,7 +2038,15 @@ fn stock_immediate_urgent_pass_bypasses_pending_enactments_while_due_cursor_skip
       FinalizedProposals::<Runtime>::get(DOMAIN, 130).map(|r| r.outcome),
       Some(FinalizedProposalOutcome::Approved { .. })
     ));
-    assert_eq!(PendingEnactments::<Runtime>::get().len(), 128);
+    assert_eq!(PendingEnactments::<Runtime>::get(), pending_before);
+    assert_eq!(PendingEnactmentCursor::<Runtime>::get(), cursor_before);
+    assert_eq!(
+      Governance::authorized_runtime_upgrade(),
+      Some(pallet_governance::AuthorizedRuntimeUpgrade {
+        code_hash: crate::Hash::repeat_byte(66),
+        check_version: true,
+      })
+    );
 
     // 2) Predecessor item 1 is already due at 243_205, YET skipped by cursor ->
     //    Root resolve_proposal on item 129 fails with PendingEnactmentsFull until item 1 actually exits!
