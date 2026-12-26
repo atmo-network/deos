@@ -557,10 +557,35 @@ impl pallet_governance::ProposalPrimaryTrackFamilyProvider<AssetId>
   }
 }
 
+#[cfg(test)]
+std::thread_local! {
+  static EXACT_UNANIMITY: core::cell::Cell<bool> = const { core::cell::Cell::new(false) };
+}
+
+#[cfg(test)]
+pub(crate) fn with_exact_unanimity(test: impl FnOnce()) {
+  struct Restore(bool);
+  impl Drop for Restore {
+    fn drop(&mut self) {
+      EXACT_UNANIMITY.set(self.0);
+    }
+  }
+  let _restore = Restore(EXACT_UNANIMITY.replace(true));
+  test();
+}
+
 pub struct RuntimeProposalUrgentPolicyProvider;
 impl pallet_governance::ProposalUrgentPolicyProvider<AssetId>
   for RuntimeProposalUrgentPolicyProvider
 {
+  #[cfg(test)]
+  fn requires_exact_unanimity(
+    domain: AssetId,
+    payload_kind: pallet_governance::ProposalPayloadKind,
+  ) -> bool {
+    EXACT_UNANIMITY.get() && Self::is_expeditable(domain, payload_kind)
+  }
+
   fn is_expeditable(domain: AssetId, payload_kind: pallet_governance::ProposalPayloadKind) -> bool {
     domain == protocol_governance_domain()
       && payload_kind == pallet_governance::ProposalPayloadKind::L1RootAction
