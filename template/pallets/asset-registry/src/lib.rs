@@ -304,7 +304,7 @@ pub mod pallet {
     /// Link an existing asset to a foreign location.
     ///
     /// Useful if the asset was created manually via `force_create` and now needs XCM binding.
-    /// The AssetId must exist and have the correct FOREIGN mask.
+    /// The foreign class must exist and must not have entered destruction.
     #[pallet::call_index(2)]
     #[pallet::weight(<T as crate::pallet::Config>::WeightInfo::link_existing_asset())]
     #[transactional]
@@ -329,10 +329,11 @@ pub mod pallet {
         !ForeignAssetMapping::<T>::contains_key(&location),
         Error::<T>::AssetAlreadyRegistered
       );
-      // 3. Check existence in pallet-assets
+      // 3. Destruction retains the ledger row until cleanup finishes.
+      let class = pallet_assets::Asset::<T>::get(asset_id).ok_or(Error::<T>::AssetNotFound)?;
       ensure!(
-        pallet_assets::Pallet::<T>::asset_exists(asset_id),
-        Error::<T>::AssetNotFound
+        class.status != pallet_assets::AssetStatus::Destroying,
+        pallet_assets::Error::<T>::IncorrectStatus
       );
       // 4. Bijectivity guard: ensure asset_id is not already mapped to a different location
       ensure!(

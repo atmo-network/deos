@@ -344,6 +344,35 @@ fn failed_link_hook_rolls_back_both_identity_directions() {
 }
 
 #[test]
+fn link_existing_asset_refuses_destruction_but_accepts_frozen_class() {
+  new_test_ext().execute_with(|| {
+    frame_system::Pallet::<Test>::set_block_number(1);
+    let location = Location::new(1, Junctions::X1(Arc::new([Parachain(3002)])));
+    let destroying = TYPE_FOREIGN | 78;
+    let frozen = TYPE_FOREIGN | 79;
+    for id in [destroying, frozen] {
+      assert_ok!(Assets::force_create(RuntimeOrigin::root(), id, 1, true, 1));
+    }
+    assert_ok!(Assets::start_destroy(RuntimeOrigin::root(), destroying));
+    assert_noop!(
+      crate::Pallet::<Test>::link_existing_asset(
+        RuntimeOrigin::root(),
+        location.clone(),
+        destroying
+      ),
+      pallet_assets::Error::<Test>::IncorrectStatus
+    );
+    assert_ok!(Assets::finish_destroy(RuntimeOrigin::signed(1), destroying));
+    assert_ok!(Assets::freeze_asset(RuntimeOrigin::signed(1), frozen));
+    assert_ok!(crate::Pallet::<Test>::link_existing_asset(
+      RuntimeOrigin::root(),
+      location,
+      frozen
+    ));
+  });
+}
+
+#[test]
 fn link_existing_asset_emits_symbol() {
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);

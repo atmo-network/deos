@@ -117,7 +117,7 @@ Try-state proves the retained mapping is an exact live bijection: every Location
 
 `link_existing_asset(location, asset_id)`:
 
-- Links a pre-existing `pallet-assets` asset to one previously unused XCM Location and reverse identity
+- Reads the existing `Assets::Asset` row once instead of testing key presence. Missing rows return `AssetNotFound`; `Destroying` returns Assets `IncorrectStatus` before either mapping, hook or event. Live and frozen classes remain eligible. `link_existing_asset_refuses_destruction_but_accepts_frozen_class` checks rollback, completion of unlinked destruction and reuse of the Location for a frozen class. The same key count does not establish unchanged decoding cost.
 - Executes mapping, token-domain hook, and event atomically; hook rejection leaves both mapping directions unchanged
 - Use case: Retroactive registration after manual asset creation
 - Skips `force_create`, only stores mapping

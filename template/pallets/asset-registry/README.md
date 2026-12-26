@@ -29,6 +29,7 @@ Foreign assets are an identity/namespace surface, not a policy engine:
 
 - Registrations must land in the foreign namespace
 - Collisions against live ledger assets or retained reverse identities must be rejected or explicitly resolved by governance
+- Link only live or frozen classes. A class already in `Destroying` must not acquire a mapping, even while its ledger row still exists.
 - Mapping creation and token-domain notification must commit atomically
 - Location migration must preserve balances and identity
 - Economic activation remains downstream runtime policy
