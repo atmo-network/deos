@@ -343,6 +343,12 @@ impl
   fn prepare_vote_power_custody(
     _account: &AccountId,
   ) -> Result<(DomainId, u128), polkadot_sdk::sp_runtime::DispatchError> {
+    use polkadot_sdk::frame_support::traits::Currency;
+    // One transferable unit plus the custody account's KeepAlive floor.
+    drop(Balances::deposit_creating(
+      &PROTECTION_CUSTODY_ACCOUNT,
+      ExistentialDeposit::get() + 1,
+    ));
     Ok((42, 1))
   }
 }

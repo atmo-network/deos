@@ -4012,24 +4012,28 @@ fn maturity_benchmark_advertises_and_serves_the_reference_range() {
   verify(requeue, &[]);
   verify(refusal, &[]);
 
-  let urgent = b"cast_vote_urgent_upgrade";
-  assert!(!regular.iter().any(|entry| entry.name == urgent));
-  let extra = <Governance as Benchmarking>::benchmarks(true)
-    .into_iter()
-    .find(|entry| entry.name == urgent)
-    .unwrap();
-  assert_eq!(extra.components, vec![(BenchmarkParameter::c, 0, 1)]);
-  for c in 0..=1 {
-    let components = [(BenchmarkParameter::c, c)];
-    verify(urgent, &components);
-    // Both calendars still enact. The supply observation distinguishes exact from normalized.
-    crate::configs::governance_config::with_exact_unanimity(|| {
+  for urgent in [
+    b"cast_vote_urgent_upgrade".as_slice(),
+    b"cast_vote_urgent_expiry".as_slice(),
+  ] {
+    assert!(!regular.iter().any(|entry| entry.name == urgent));
+    let extra = <Governance as Benchmarking>::benchmarks(true)
+      .into_iter()
+      .find(|entry| entry.name == urgent)
+      .unwrap();
+    assert_eq!(extra.components, vec![(BenchmarkParameter::c, 0, 1)]);
+    for c in 0..=1 {
+      let components = [(BenchmarkParameter::c, c)];
       verify(urgent, &components);
-      assert_eq!(
-        crate::configs::governance_config::exact_supply_calls(),
-        Some(1)
-      );
-    });
+      // Even a reverted call must have evaluated exact supply once.
+      crate::configs::governance_config::with_exact_unanimity(|| {
+        verify(urgent, &components);
+        assert_eq!(
+          crate::configs::governance_config::exact_supply_calls(),
+          Some(1)
+        );
+      });
+    }
   }
 }
 

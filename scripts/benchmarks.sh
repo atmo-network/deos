@@ -7,7 +7,7 @@ readonly GOVERNANCE_DIAGNOSTICS=(
     service_pending_enactments_full_topology service_finalized_proposal_outcomes_diverse
     on_initialize_finalized_cleanup on_initialize_finalized_cleanup_diverse
     on_initialize_full_index_value_classes cast_vote_invoice
-    cast_vote_urgent_upgrade requeue_full_window_refusal
+    cast_vote_urgent_upgrade cast_vote_urgent_expiry requeue_full_window_refusal
 )
 
 WEIGHTS_DIR="$TEMPLATE_DIR/runtime/src/weights"
@@ -112,7 +112,8 @@ Options:
   mandatory_prepass_dependency_control is exact/raw-only, c=0 empty/1 member/2 completion
   scheduler_resource_pass_control is exact/raw-only, c=0 no-Action/1 zero/2 RefTime/3 ProofSize
                   cast_vote_invoice is exact/raw-only; c=0..4 selects Invoice paths
-                  cast_vote_urgent_upgrade (c=0 last slot, 1 full) and
+                  cast_vote_urgent_upgrade (urgent maturity), cast_vote_urgent_expiry
+                  (terminal expiry; both c=0 last slot, 1 full) and
                   requeue_full_window_refusal require exact --extra --raw-only --json-file
                   runtime_xcm_deposit is exact/raw-only; mixed_deposit_success or
                   mixed_deposit_retry_refusal measures a complete Parent processor call
@@ -1857,6 +1858,7 @@ EOF
         grep -Fxq -- 'pallet_governance::on_initialize_full_index_value_classes' "$fixture/raw-args" || return 1
         grep -Fxq -- 'pallet_governance::cast_vote_invoice' "$fixture/raw-args" || return 1
         grep -Fxq -- 'pallet_governance::cast_vote_urgent_upgrade' "$fixture/raw-args" || return 1
+        grep -Fxq -- 'pallet_governance::cast_vote_urgent_expiry' "$fixture/raw-args" || return 1
         grep -Fxq -- 'pallet_governance::requeue_full_window_refusal' "$fixture/raw-args" || return 1
         parse_args --skip-build --extra --raw-only --json-file "$fixture/governance.json" \
             --extrinsic cast_vote_invoice --low 4 --high 4 pallet_governance
@@ -1983,7 +1985,7 @@ EOF
     assert_route 2 '' --raw-only --json-file "$fixture/samples.json" pallet_deos_actors
     assert_route 0 benchmark --skip-build --raw-only --json-file "$fixture/samples.json" --extrinsic close_detach_user --low 2 --high 2 pallet_deos_actors
     local diagnostic
-    for diagnostic in cast_vote_urgent_upgrade requeue_full_window_refusal; do
+    for diagnostic in cast_vote_urgent_upgrade cast_vote_urgent_expiry requeue_full_window_refusal; do
         assert_route 2 '' --extra --extrinsic "$diagnostic" --output "$fixture/focused.rs" pallet_governance
         assert_route 2 '' --skip-build --raw-only --json-file "$fixture/samples.json" --extrinsic "$diagnostic" pallet_governance
         assert_route 0 benchmark --skip-build --extra --raw-only --json-file "$fixture/samples.json" --extrinsic "$diagnostic" pallet_governance

@@ -124,6 +124,7 @@ fn seed_proposal_votes<T: Config>(
   domain: T::DomainId,
   item_id: T::WinningVoteItemId,
   submitted_epoch: T::Epoch,
+  author_seed: u32,
   voter_seed: u32,
   ayes: u32,
   nays: u32,
@@ -135,7 +136,7 @@ fn seed_proposal_votes<T: Config>(
   ProposalAuthorsByItem::<T>::insert(
     domain,
     item_id,
-    account::<T::AccountId>("proposer", voter_seed, 0),
+    account::<T::AccountId>("proposer", author_seed, 0),
   );
   ProposalMetadataByItem::<T>::insert(
     domain,
@@ -194,7 +195,7 @@ fn seed_full_binary_resolution_votes<T: Config>(
 {
   let maximum = T::MaxWinningVoteAccountsPerCall::get();
   assert!(n > 0 && n <= maximum);
-  seed_proposal_votes::<T>(domain, item_id, submitted_epoch, 0, n, maximum);
+  seed_proposal_votes::<T>(domain, item_id, submitted_epoch, 0, 0, n, maximum);
   assert_eq!(
     Pallet::<T>::do_proposal_primary_track_family(domain, item_id),
     Some(ProposalPrimaryTrackFamily::Binary)
@@ -252,6 +253,12 @@ where
     .saturating_sub(voting_period)
     .saturating_sub(lead_in_period)
     .into();
+  // Keep full winner vectors. Only reuse accounts in the serviced prefix when
+  // distinct cohorts would exhaust the shared expiry arrival budget.
+  let winners = T::MaxWinningVoteAccountsPerCall::get();
+  let cohorts = T::MaxExpiringAccountsPerBlock::get() / winners;
+  assert!(cohorts > 0, "one full winner cohort must fit");
+  let serviced = n.min(T::MaxMaturingProposalsPerBlock::get());
   let mut bucket = BoundedVec::default();
   for index in 0..n {
     let item_id = benchmark_item_id::<T>(index.saturating_add(1));
@@ -259,12 +266,18 @@ where
     if push_result.is_err() {
       panic!("benchmark proposal maturity bucket must fit configured max")
     }
+    let voter_seed = if index < serviced {
+      index % cohorts
+    } else {
+      index
+    };
     seed_proposal_votes::<T>(
       domain,
       item_id,
       submitted_epoch,
       index,
-      T::MaxWinningVoteAccountsPerCall::get(),
+      voter_seed,
+      winners,
       0,
     );
   }
@@ -1099,6 +1112,83 @@ where
   )
 }
 
+fn prepare_urgent_upgrade<T: Config>(
+  voter: &T::AccountId,
+  item_id: T::WinningVoteItemId,
+  c: u32,
+) -> Result<(T::DomainId, impl FnOnce() + use<T>), BenchmarkError>
+where
+  T::WinningVoteItemId: From<u32>,
+  T::Epoch: From<u32>,
+  BlockNumberFor<T>: From<u32>,
+{
+  let kind = ProposalPayloadKind::L1RootAction;
+  if !T::ProposalPayloadExecutor::can_execute(kind) {
+    return Err(BenchmarkError::Skip);
+  }
+  frame_system::Pallet::<T>::set_block_number(1u32.into());
+  let now = T::EpochProvider::current_epoch();
+  let (domain, hash, _) = T::BenchmarkHelper::prepare_primary_eligible_submitter(voter)?;
+  assert_eq!(T::BenchmarkHelper::prepare_protection_voter(voter)?, domain);
+  let total = T::VetoVotePowerProvider::total_issuance(domain);
+  assert!(total > 0);
+  assert_eq!(
+    T::VetoVotePowerProvider::raw_vote_weight(domain, voter),
+    total
+  );
+  assert!(Pallet::<T>::authorized_runtime_upgrade().is_none());
+  Pallet::<T>::submit_proposal(
+    RawOrigin::Root.into(),
+    domain,
+    item_id,
+    voter.clone(),
+    ProposalCadenceMode::Ordinary,
+    kind,
+    hash,
+  )?;
+  let ordinary = ProposalMaturityReservedAt::<T>::get(domain, item_id).unwrap();
+  let urgent = Pallet::<T>::proposal_urgent_primary_close_epoch(now)?;
+  assert!(now < urgent && urgent < ordinary);
+  let capacity = T::MaxMaturingProposalsPerEpoch::get();
+  assert!(capacity > 0);
+  // Seed only occupancy. The last free slot permits a move; a full bucket
+  // refuses acceleration without rejecting the unanimous authorization.
+  for i in 0..(capacity - 1 + c) {
+    Pallet::<T>::schedule_proposal_maturity_at(urgent, domain, benchmark_item_id::<T>(i + 2))?;
+  }
+  let mut peers = ProposalMaturityBuckets::<T>::get(urgent);
+  assert_eq!(peers.len(), (capacity - 1 + c) as usize);
+
+  Ok((domain, move || {
+    assert!(!ActiveProposals::<T>::contains_key(domain, item_id));
+    assert!(!ProposalMaturityReservedAt::<T>::contains_key(
+      domain, item_id
+    ));
+    assert!(!ProposalPendingEnactmentAt::<T>::contains_key(
+      domain, item_id
+    ));
+    let stale = MaturingProposalTouch { domain, item_id };
+    if c == 0 {
+      peers.try_push(stale).unwrap();
+      assert!(ProposalMaturityBuckets::<T>::get(ordinary).is_empty());
+    } else {
+      assert_eq!(
+        ProposalMaturityBuckets::<T>::get(ordinary).as_slice(),
+        &[stale]
+      );
+    }
+    assert_eq!(ProposalMaturityBuckets::<T>::get(urgent), peers);
+    let authorization = Pallet::<T>::authorized_runtime_upgrade().unwrap();
+    assert!(authorization.check_version);
+    assert!(matches!(
+      Pallet::<T>::proposal_execution_detail(domain, item_id),
+      Some(ProposalExecutionDetail::Succeeded(
+        ProposalExecutionSuccessDetail::RuntimeUpgradeAuthorized { code_hash }
+      )) if code_hash == authorization.code_hash
+    ));
+  }))
+}
+
 // Synthetic calendar occupancy, not a signed submission history. Keep setup and
 // verification outside the recording boundary; only the dispatch may probe the window.
 fn prepare_requeue<T: Config>(
@@ -1457,47 +1547,9 @@ mod benches {
   // Categorical calendar controls, not a slope or a bound on all vote histories.
   #[benchmark(extra)]
   fn cast_vote_urgent_upgrade(c: Linear<0, 1>) -> Result<(), BenchmarkError> {
-    let kind = ProposalPayloadKind::L1RootAction;
-    if !T::ProposalPayloadExecutor::can_execute(kind) {
-      return Err(BenchmarkError::Skip);
-    }
     let voter: T::AccountId = whitelisted_caller();
-    frame_system::Pallet::<T>::set_block_number(1u32.into());
-    let now = T::EpochProvider::current_epoch();
-    let (domain, hash, _) = T::BenchmarkHelper::prepare_primary_eligible_submitter(&voter)?;
-    assert_eq!(
-      T::BenchmarkHelper::prepare_protection_voter(&voter)?,
-      domain
-    );
-    let total = T::VetoVotePowerProvider::total_issuance(domain);
-    assert!(total > 0);
-    assert_eq!(
-      T::VetoVotePowerProvider::raw_vote_weight(domain, &voter),
-      total
-    );
-    assert!(Pallet::<T>::authorized_runtime_upgrade().is_none());
     let item_id = benchmark_item_id::<T>(1);
-    Pallet::<T>::submit_proposal(
-      RawOrigin::Root.into(),
-      domain,
-      item_id,
-      voter.clone(),
-      ProposalCadenceMode::Ordinary,
-      kind,
-      hash,
-    )?;
-    let ordinary = ProposalMaturityReservedAt::<T>::get(domain, item_id).unwrap();
-    let urgent = Pallet::<T>::proposal_urgent_primary_close_epoch(now)?;
-    assert!(now < urgent && urgent < ordinary);
-    let capacity = T::MaxMaturingProposalsPerEpoch::get();
-    assert!(capacity > 0);
-    // Seed only occupancy. The last free slot permits a move; a full bucket
-    // refuses acceleration without rejecting the unanimous authorization.
-    for i in 0..(capacity - 1 + c) {
-      Pallet::<T>::schedule_proposal_maturity_at(urgent, domain, benchmark_item_id::<T>(i + 2))?;
-    }
-    let mut peers = ProposalMaturityBuckets::<T>::get(urgent);
-    assert_eq!(peers.len(), (capacity - 1 + c) as usize);
+    let (domain, verify_upgrade) = prepare_urgent_upgrade::<T>(&voter, item_id, c)?;
 
     #[extrinsic_call]
     cast_vote(
@@ -1507,32 +1559,68 @@ mod benches {
       ProposalVoteKind::Pass,
     );
 
-    assert!(!ActiveProposals::<T>::contains_key(domain, item_id));
-    assert!(!ProposalMaturityReservedAt::<T>::contains_key(
-      domain, item_id
-    ));
-    assert!(!ProposalPendingEnactmentAt::<T>::contains_key(
-      domain, item_id
-    ));
-    let stale = MaturingProposalTouch { domain, item_id };
-    if c == 0 {
-      peers.try_push(stale).unwrap();
-      assert!(ProposalMaturityBuckets::<T>::get(ordinary).is_empty());
-    } else {
-      assert_eq!(
-        ProposalMaturityBuckets::<T>::get(ordinary).as_slice(),
-        &[stale]
+    verify_upgrade();
+    Ok(())
+  }
+
+  // Hold the last urgent maturity slot open. Only terminal expiry occupancy varies.
+  #[benchmark(extra)]
+  fn cast_vote_urgent_expiry(c: Linear<0, 1>) -> Result<(), BenchmarkError> {
+    let voter: T::AccountId = whitelisted_caller();
+    let item_id = benchmark_item_id::<T>(1);
+    let (domain, verify_upgrade) = prepare_urgent_upgrade::<T>(&voter, item_id, 0)?;
+    let expiry = Pallet::<T>::add_epochs(
+      T::EpochProvider::current_epoch(),
+      T::FinalizedProposalOutcomeRetentionEpochs::get().into(),
+    )?;
+    let capacity = T::MaxFinalizedProposalOutcomesPerEpoch::get();
+    assert!(capacity > 0);
+    let first_peer = T::MaxMaturingProposalsPerEpoch::get()
+      .checked_add(1)
+      .expect("distinct expiry peers fit");
+    let mut peers = BoundedVec::default();
+    for index in 0..(capacity - 1 + c) {
+      peers
+        .try_push(FinalizedProposalTouch {
+          domain,
+          item_id: benchmark_item_id::<T>(index.checked_add(first_peer).expect("expiry peers fit")),
+        })
+        .expect("terminal peers fit");
+    }
+    FinalizedProposalOutcomeExpiryBuckets::<T>::insert(expiry, &peers);
+    let root_before =
+      polkadot_sdk::sp_io::storage::root(polkadot_sdk::sp_runtime::StateVersion::V1);
+    let result;
+    #[block]
+    {
+      result = Pallet::<T>::cast_vote(
+        RawOrigin::Signed(voter).into(),
+        domain,
+        item_id,
+        ProposalVoteKind::Pass,
       );
     }
-    assert_eq!(ProposalMaturityBuckets::<T>::get(urgent), peers);
-    let authorization = Pallet::<T>::authorized_runtime_upgrade().unwrap();
-    assert!(authorization.check_version);
-    assert!(matches!(
-      Pallet::<T>::proposal_execution_detail(domain, item_id),
-      Some(ProposalExecutionDetail::Succeeded(
-        ProposalExecutionSuccessDetail::RuntimeUpgradeAuthorized { code_hash }
-      )) if code_hash == authorization.code_hash
-    ));
+    if c == 0 {
+      result?;
+      verify_upgrade();
+      peers
+        .try_push(FinalizedProposalTouch { domain, item_id })
+        .unwrap();
+    } else {
+      assert_eq!(
+        result,
+        Err(Error::<T>::FinalizedProposalOutcomeExpiryBucketFull.into())
+      );
+      assert_eq!(
+        polkadot_sdk::sp_io::storage::root(polkadot_sdk::sp_runtime::StateVersion::V1),
+        root_before
+      );
+      assert!(Pallet::<T>::authorized_runtime_upgrade().is_none());
+    }
+    assert_eq!(
+      FinalizedProposalOutcomeExpiryBuckets::<T>::get(expiry),
+      peers
+    );
     Ok(())
   }
 
@@ -1758,7 +1846,7 @@ mod benches {
     assert_eq!(T::EpochProvider::current_epoch(), current_epoch);
     let maximum = T::MaxWinningVoteAccountsPerCall::get();
     assert!(n <= maximum);
-    seed_proposal_votes::<T>(domain, item_id, submitted_epoch, 0, maximum, maximum);
+    seed_proposal_votes::<T>(domain, item_id, submitted_epoch, 0, 0, maximum, maximum);
     assert_eq!(
       Pallet::<T>::do_proposal_primary_track_family(domain, item_id),
       Some(ProposalPrimaryTrackFamily::Binary),
