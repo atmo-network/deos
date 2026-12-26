@@ -186,6 +186,7 @@ pub struct RuntimeVotePowerCustody;
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub(crate) enum VotePowerCustodyFault {
   LockAfterTransfer,
+  ExactBackingUnavailable { expected_custody: Balance },
   UnlockAfterTransfer,
 }
 
@@ -304,6 +305,13 @@ impl pallet_governance::VotePowerCustody<AccountId, AssetId, AssetId, Balance>
     lock_id: AssetId,
     amount: Balance,
   ) -> Option<sp_core::U256> {
+    #[cfg(test)]
+    if let Some(VotePowerCustodyFault::ExactBackingUnavailable { expected_custody }) =
+      VOTE_POWER_CUSTODY_FAULT.get()
+    {
+      assert_eq!(Self::custodied_amount(lock_id), Some(expected_custody));
+      return None;
+    }
     (domain == protocol_governance_domain()
       && lock_id == primitives::ecosystem::protocol_tokens::VETO_ASSET_ID)
       .then(|| sp_core::U256::from(amount))

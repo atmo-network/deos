@@ -12346,6 +12346,92 @@ fn check_immediate_veto_recovery(policy: PassPolicy) {
 }
 
 #[test]
+fn exact_pass_capture_failure_restores_veto_and_incremental_custody_before_retry() {
+  use crate::configs::governance_config::{
+    VotePowerCustodyFault, exact_supply_calls, governance_vote_power_custody_account,
+    set_vote_power_custody_fault, with_exact_unanimity,
+  };
+  use pallet_governance::{ProposalVoteKind, U256};
+  use polkadot_sdk::sp_runtime::DispatchError;
+
+  new_test_ext().execute_with(|| {
+    with_exact_unanimity(|| {
+      let domain = PROTOCOL_GOVERNANCE_DOMAIN;
+      let item_id = 201;
+      let asset = primitives::ecosystem::protocol_tokens::VETO_ASSET_ID;
+      let custody = governance_vote_power_custody_account();
+      let mint = |who, amount| <Assets as FungiblesMutate<_>>::mint_into(asset, who, amount);
+      assert_ok!(mint(&ALICE, 40));
+      assert_ok!(mint(&BOB, 60));
+      submit_root_action_proposal(item_id, crate::Hash::repeat_byte(51));
+      let vote = |kind| Governance::cast_vote(RuntimeOrigin::signed(ALICE), domain, item_id, kind);
+      assert_ok!(vote(ProposalVoteKind::Veto));
+      assert_ok!(mint(&ALICE, 10));
+      let position = Governance::vote_power_custody(ALICE, asset).unwrap();
+      assert_eq!(position.amount, 40);
+      let before = Governance::proposal_votes(domain, item_id).unwrap();
+      assert_eq!(before.vetoes.len(), 1);
+      assert_eq!(before.vetoes[0].account, ALICE);
+      assert!(before.passes.is_empty());
+      let events = System::events();
+      assert_eq!(exact_supply_calls(), Some(0));
+
+      // Both failures follow the incremental transfer. Only the second reaches capture.
+      for (fault, error) in [
+        (
+          VotePowerCustodyFault::LockAfterTransfer,
+          DispatchError::Other("Forced custody lock failure after transfer"),
+        ),
+        (
+          VotePowerCustodyFault::ExactBackingUnavailable {
+            expected_custody: 50,
+          },
+          pallet_governance::Error::<Runtime>::ExactPassBackingUnavailable.into(),
+        ),
+      ] {
+        set_vote_power_custody_fault(Some(fault));
+        assert_noop!(vote(ProposalVoteKind::Pass), error);
+        set_vote_power_custody_fault(None);
+        assert_eq!(exact_supply_calls(), Some(0));
+        assert_eq!(System::events(), events);
+        assert_eq!(
+          Governance::proposal_votes(domain, item_id)
+            .unwrap()
+            .encode(),
+          before.encode()
+        );
+        assert_eq!(
+          Governance::vote_power_custody(ALICE, asset).as_ref(),
+          Some(&position)
+        );
+        assert_eq!(Assets::balance(asset, &ALICE), 10);
+        assert_eq!(Assets::balance(asset, &custody), 40);
+      }
+
+      assert_ok!(vote(ProposalVoteKind::Pass));
+      assert_eq!(exact_supply_calls(), Some(1));
+      let votes = Governance::proposal_votes(domain, item_id).unwrap();
+      assert!(votes.vetoes.is_empty());
+      assert_eq!(votes.passes.len(), 1);
+      assert_eq!(votes.passes[0].account, ALICE);
+      assert_eq!(votes.passes[0].exact_backing, Some(U256::from(50)));
+      assert_eq!(
+        Governance::vote_power_custody(ALICE, asset).unwrap().amount,
+        50
+      );
+      assert_eq!(Assets::balance(asset, &ALICE), 0);
+      assert_eq!(Assets::balance(asset, &custody), 50);
+      assert_eq!(Assets::total_issuance(asset), 110);
+      assert_eq!(
+        Governance::proposal_urgent_authorized_at(domain, item_id),
+        None
+      );
+      assert_eq!(Governance::authorized_runtime_upgrade(), None);
+    });
+  });
+}
+
+#[test]
 fn governance_custody_late_lock_and_unlock_failures_restore_exact_root() {
   new_test_ext().execute_with(|| {
     use crate::configs::governance_config::RuntimeVotePowerCustody;
