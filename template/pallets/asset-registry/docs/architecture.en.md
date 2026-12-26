@@ -17,7 +17,7 @@ It implements a `Hybrid Registry Pattern`: deterministic ID generation via BLAKE
 
 1. `Deterministic ID Generation`: BLAKE2 hash of XCM Location → 32-bit index with 0xF type prefix
 2. `Bidirectional Identity`: the live contract persists both `Location -> AssetId` and `AssetId -> Location`
-3. `XCM Version Resilience`: storage persistence survives Location encoding changes (v4 → v5)
+3. `Location Changes`: explicit remapping preserves the local ID, not arbitrary serialized keys or outstanding claims
 4. `Namespace Safety`: bitmask classification prevents foreign/local/LP/native collisions
 5. `Host Location Safety`: `ReservedLocations` prevents host-owned locations such as Native `Here` from entering the foreign bijection through registration, linking, or migration
 6. `Governance Control`: all registration requires `RegistryOrigin` (Root/Governance)
@@ -98,18 +98,7 @@ The `runtime-benchmarks` extras `destruction_guard_present` and `destruction_gua
 
 ### Why Hybrid (Not Pure Hashing)?
 
-`Problem with pure hashing`:
-
-- XCM v4 → v5 migration changes Location SCALE encoding
-- Same conceptual asset (e.g., `Parachain(2000)::PalletInstance(50)`) → different hash
-- Breaks all existing balances and approvals
-
-`Solution`:
-
-- Hash only at registration time
-- Store mapping in runtime storage
-- XCM converter does O(1) storage lookup (not re-hashing)
-- Migration: `migrate_location_key(old_loc, new_loc)` updates key, preserves AssetId
+Deriving the ID from every incoming `Location` would make identity depend on the current routing key and its encoding. Instead, automatic registration derives the ID once, and conversion looks up the retained mapping. [Location remapping](#location-remapping) changes that association without reassigning the ledger class.
 
 ### Manual Registration (Edge Cases)
 
@@ -309,40 +298,18 @@ Liquidity-provisioning actors can create liquidity pools with foreign assets:
 | Event | Description |
 | --- | --- |
 | `ForeignAssetRegistered { asset_id, location, symbol }` | New foreign asset registered or linked |
-| `MigrationApplied { asset_id, old_location, new_location }` | Location key migrated (XCM version upgrade) |
+| `MigrationApplied { asset_id, old_location, new_location }` | Location key changed for the same asset ID |
 
-## Migration Pattern (XCM Version Upgrades)
+## Location Remapping
 
-`Scenario`: XCM v4 → v5 changes Location encoding.
+`src/lib.rs::migrate_location_key` takes two `staging_xcm::latest::Location` values, not version-tagged locations. It requires `RegistryOrigin`, an existing source and a free, non-reserved destination. It removes the old forward key, writes the new forward and reverse entries for the same ID and emits `MigrationApplied`. It does not convert an incompatible storage encoding.
 
-`Without migration`:
-
-- Old Location key in storage → no longer matches incoming XCM messages
-- All foreign asset transfers fail
-
-`With `migrate_location_key``:
-
-```rust
-// Governance proposal
-migrate_location_key(
-    old_location: Location::V4(ParachainLocation),
-    new_location: Location::V5(ParachainLocation),
-)
-```
-
-`Result`:
-
-1. Remove `ForeignAssetMapping[old_location]`
-2. Insert `ForeignAssetMapping[new_location] = asset_id`
-3. Keep `ForeignAssetLocationByAssetId[asset_id] = new_location` in sync
-4. AssetId unchanged → all balances, approvals, pools preserved
-5. Emit `MigrationApplied` event
+The call neither rewrites balances and approvals nor translates messages or claim records keyed by the old location. A host that needs continuity for outstanding obligations cannot infer it from unchanged ledger identity.
 
 ## Implementation Status
 
 - `Mechanism`: Governance-triggered registration (no user extrinsics).
 - `Strategy`: Hybrid (deterministic generation + persistent storage).
 - `Security`: RegistryOrigin, generated/manual bitmask validation, live-ledger plus retained-reverse collision checks, and transactional hook composition.
-- `Migration Path`: `migrate_location_key` for XCM upgrades.
 - `Integration`: Full support in Router, Burn Actor, and liquidity-provisioning actors via `pallet-assets`.
 - `Domain Bootstrap Hook`: Host-supplied composition runs after mapping/ledger publication; no economic bootstrap is built into the registry.

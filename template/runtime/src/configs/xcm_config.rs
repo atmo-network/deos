@@ -1818,6 +1818,100 @@ mod tests {
 
   #[cfg(not(feature = "runtime-benchmarks"))]
   #[test]
+  fn parent_registry_and_class_do_not_identify_outstanding_foreign_traps() {
+    use crate::{pallet_assets::Asset as Class, tests::common::new_test_ext};
+    use polkadot_sdk::frame_support::{
+      assert_ok,
+      storage::{storage_prefix, unhashed::contains_prefixed_key},
+    };
+
+    let mut ext = new_test_ext();
+    let relay = Location::parent();
+    let recipient = AccountId::new([77; 32]);
+    let beneficiary = Location::new(
+      0,
+      [AccountId32 {
+        network: None,
+        id: recipient.clone().into(),
+      }],
+    );
+    let unpaid = || UnpaidExecution {
+      weight_limit: Limited(crate::configs::MessageQueueServiceWeight::get()),
+      check_origin: Some(relay.clone()),
+    };
+    let assets = |amount: u128| xcm::latest::Assets::from((relay.clone(), amount));
+    let count = |amount| {
+      let versioned = xcm::VersionedAssets::from(assets(amount));
+      let hash = polkadot_sdk::sp_io::hashing::blake2_256(&(relay.clone(), versioned).encode());
+      PolkadotXcm::asset_trap(&hash.into())
+    };
+    let any_trap = || contains_prefixed_key(&storage_prefix(b"PolkadotXcm", b"AssetTraps"));
+    let claim = |amount, nonce| {
+      process_parent(
+        Xcm(vec![
+          unpaid(),
+          ClaimAsset {
+            assets: assets(amount),
+            ticket: Location::here(),
+          },
+          DepositAsset {
+            assets: AllCounted(1).into(),
+            beneficiary: beneficiary.clone(),
+          },
+        ]),
+        nonce,
+        true,
+      );
+    };
+    let id = ext.execute_with(|| {
+      let id = register_relay_asset();
+      assert!(!any_trap());
+      for (nonce, amount) in [(1, 100), (2, 101)] {
+        process_parent(
+          Xcm(vec![
+            unpaid(),
+            ReserveAssetDeposited(assets(amount)),
+            Trap(0),
+          ]),
+          nonce,
+          false,
+        );
+        assert_eq!(count(amount), 1);
+      }
+      // Settle one ticket first so the final delivery does not create an account.
+      claim(100, 3);
+      assert_eq!(Assets::balance(id, &recipient), 100);
+      id
+    });
+    ext.commit_all().unwrap();
+    ext.execute_with(|| {
+      let registry_and_class = || {
+        (
+          AssetRegistry::location_to_asset(relay.clone()),
+          AssetRegistry::asset_to_location(id),
+          Class::<Runtime>::get(id).unwrap().encode(),
+        )
+      };
+      let before = registry_and_class();
+      assert_eq!(Class::<Runtime>::get(id).unwrap().supply, 201);
+      assert_eq!((count(100), count(101), any_trap()), (0, 1, true));
+      claim(101, 4);
+      assert_eq!((count(100), count(101), any_trap()), (0, 0, false));
+      assert_eq!(Assets::balance(id, &recipient), 201);
+      assert_eq!(registry_and_class(), before);
+      let moved = Location::new(1, [Parachain(7001)]);
+      assert_ok!(AssetRegistry::migrate_location_key(
+        RuntimeOrigin::root(),
+        relay.clone(),
+        moved.clone()
+      ));
+      assert_eq!(AssetRegistry::location_to_asset(moved), Some(id));
+      assert_eq!(Assets::balance(id, &recipient), 201);
+    });
+  }
+
+  #[cfg(not(feature = "runtime-benchmarks"))]
+  #[test]
   fn parent_foreign_trap_claim_restores_real_credit_once() {
     check_foreign_claim(None);
   }
