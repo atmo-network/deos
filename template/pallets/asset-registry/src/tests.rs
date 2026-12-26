@@ -344,6 +344,58 @@ fn failed_link_hook_rolls_back_both_identity_directions() {
 }
 
 #[test]
+fn reverse_mapping_guards_destruction_without_blocking_unlinked_cleanup() {
+  use polkadot_sdk::frame_support::traits::fungibles::Destroy;
+
+  new_test_ext().execute_with(|| {
+    System::set_block_number(1);
+    let location = Location::new(1, Junctions::X1(Arc::new([Parachain(3003)])));
+    let linked = TYPE_FOREIGN | 80;
+    let unlinked = TYPE_FOREIGN | 81;
+    for id in [linked, unlinked] {
+      assert_ok!(Assets::force_create(RuntimeOrigin::root(), id, 1, true, 1));
+    }
+    assert_ok!(AssetRegistry::link_existing_asset(
+      RuntimeOrigin::root(),
+      location.clone(),
+      linked
+    ));
+    let events = System::events();
+    assert_noop!(
+      Assets::start_destroy(RuntimeOrigin::signed(2), linked),
+      pallet_assets::Error::<Test>::NoPermission
+    );
+    for origin in [RuntimeOrigin::root(), RuntimeOrigin::signed(1)] {
+      assert_noop!(
+        Assets::start_destroy(origin, linked),
+        pallet_assets::Error::<Test>::CallbackFailed
+      );
+    }
+    assert_noop!(
+      <Assets as Destroy<u64>>::start_destroy(linked, None),
+      pallet_assets::Error::<Test>::CallbackFailed
+    );
+    assert_eq!(System::events(), events);
+    assert_ok!(Assets::mint(RuntimeOrigin::signed(1), linked, 2, 100));
+    assert_noop!(
+      <Assets as Destroy<u64>>::start_destroy(linked, Some(1)),
+      pallet_assets::Error::<Test>::CallbackFailed
+    );
+    assert_ok!(Assets::start_destroy(RuntimeOrigin::signed(1), unlinked));
+    assert_ok!(Assets::finish_destroy(RuntimeOrigin::signed(1), unlinked));
+    assert!(!Assets::asset_exists(unlinked));
+    assert_eq!(Assets::balance(linked, 2), 100);
+    assert_eq!(
+      AssetRegistry::location_to_asset(location.clone()),
+      Some(linked)
+    );
+    assert_eq!(AssetRegistry::asset_to_location(linked), Some(location));
+    #[cfg(feature = "try-runtime")]
+    assert_ok!(AssetRegistry::do_try_state());
+  });
+}
+
+#[test]
 fn link_existing_asset_refuses_destruction_but_accepts_frozen_class() {
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);

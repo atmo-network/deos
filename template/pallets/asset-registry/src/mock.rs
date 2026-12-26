@@ -2,6 +2,7 @@ use crate as pallet_asset_registry;
 use polkadot_sdk::frame_support::{
   construct_runtime,
   traits::{ConstU32, ConstU64, ConstU128, Contains},
+  weights::Weight,
 };
 use polkadot_sdk::frame_system::{EnsureRoot, EnsureSigned};
 use polkadot_sdk::sp_runtime::{
@@ -71,6 +72,17 @@ impl polkadot_sdk::pallet_balances::Config for Test {
   type DoneSlashHandler = ();
 }
 
+pub struct RegistryGuard;
+
+impl polkadot_sdk::pallet_assets::AssetsCallback<u32, AccountId, Balance> for RegistryGuard {
+  fn destruction_guard() -> (Weight, fn(&u32) -> bool) {
+    // Test-only sentinel, not a measured cost for a host runtime.
+    (Weight::from_parts(17, 23), |id| {
+      !crate::ForeignAssetLocationByAssetId::<Test>::contains_key(id)
+    })
+  }
+}
+
 impl polkadot_sdk::pallet_assets::Config for Test {
   type RuntimeEvent = RuntimeEvent;
   type Balance = Balance;
@@ -90,7 +102,7 @@ impl polkadot_sdk::pallet_assets::Config for Test {
   type ReserveData = ();
   type WeightInfo = ();
   type RemoveItemsLimit = ConstU32<1000>;
-  type CallbackHandle = ();
+  type CallbackHandle = RegistryGuard;
   type AssetIdAllocator = ();
   #[cfg(feature = "runtime-benchmarks")]
   type BenchmarkHelper = ();

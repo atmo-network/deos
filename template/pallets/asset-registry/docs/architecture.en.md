@@ -92,6 +92,8 @@ The [registration bodies](../src/lib.rs) publish both mappings before fallible l
 
 Try-state proves the retained mapping is an exact live bijection: every Location owns one unique foreign-namespaced `AssetId`, no Location is host-reserved, every forward identity resolves to the same reverse Location, forward/reverse cardinalities match, and every mapped ID still exists in `pallet-assets`. Corruption tests separately falsify missing, mismatched, orphan, duplicate, non-foreign, reserved-location, and deleted-ledger identities. The registry does not own `pallet-assets` destruction: a host composition must prevent a mapped ledger from being destroyed while its mapping is retained, or define an explicit atomic retirement lifecycle that preserves bijectivity. Without that host policy, generic owner or force destruction can leave an orphaned mapping that try-state rejects.
 
+The test host alone uses the workspace-patched Assets callback. `reverse_mapping_guards_destruction_without_blocking_unlinked_cleanup` checks one `ForeignAssetLocationByAssetId::contains_key` predicate against actual storage. Root, owner and direct destruction refuse a mapped class; an unlinked class of the same namespace and owner completes cleanup. The mock Weight is a sentinel, not a host price. Independent hosts must supply their own lifecycle enforcement; the registry does not install this callback.
+
 ### Why Hybrid (Not Pure Hashing)?
 
 `Problem with pure hashing`:
