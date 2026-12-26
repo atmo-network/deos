@@ -38,8 +38,8 @@ use polkadot_runtime_common::{
   BlockHashCount, SlowAdjustingFeeUpdate, xcm_sender::ExponentialPrice,
 };
 use polkadot_sdk::pallet_asset_conversion::PoolLocator;
+use polkadot_sdk::staging_xcm_builder as xcm_builder;
 use polkadot_sdk::{staging_parachain_info as parachain_info, staging_xcm as xcm, *};
-use polkadot_sdk::{staging_xcm_builder as xcm_builder, staging_xcm_executor as xcm_executor};
 use sp_consensus_aura::sr25519::AuthorityId as AuraId;
 use sp_runtime::traits::Zero;
 use sp_staking::SessionIndex;
@@ -295,7 +295,7 @@ parameter_types! {
 
 type RuntimeXcmProcessor = xcm_builder::ProcessXcmMessage<
   AggregateMessageOrigin,
-  xcm_executor::XcmExecutor<xcm_config::XcmConfig>,
+  xcm_config::RuntimeXcmExecutor,
   RuntimeCall,
 >;
 

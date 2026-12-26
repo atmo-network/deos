@@ -641,7 +641,7 @@ impl pallet_xcm::Config for Runtime {
   // ^ Disable dispatchable execute on the XCM pallet.
   // Needs to be `Everything` for local testing.
   type XcmExecuteFilter = Nothing;
-  type XcmExecutor = XcmExecutor<XcmConfig>;
+  type XcmExecutor = RuntimeXcmExecutor;
   type XcmReserveTransferFilter = ReserveAssetsFrom;
   type XcmRouter = XcmRouter;
   type XcmTeleportFilter = Nothing;
@@ -651,11 +651,19 @@ impl pallet_xcm::Config for Runtime {
 
 impl cumulus_pallet_xcm::Config for Runtime {
   type RuntimeEvent = RuntimeEvent;
-  type XcmExecutor = XcmExecutor<XcmConfig>;
+  type XcmExecutor = RuntimeXcmExecutor;
 }
+
+#[cfg(any(not(test), feature = "runtime-benchmarks"))]
+pub(super) type RuntimeXcmExecutor = XcmExecutor<XcmConfig>;
+#[cfg(all(test, not(feature = "runtime-benchmarks")))]
+pub(super) type RuntimeXcmExecutor = tests::terminal_capacity::ScopedExecutor;
 
 #[cfg(test)]
 mod tests {
+  #[cfg(not(feature = "runtime-benchmarks"))]
+  pub mod terminal_capacity;
+
   use super::*;
   use codec::Encode;
   use polkadot_sdk::{
@@ -2887,6 +2895,7 @@ mod tests {
 
     impl DropAssets for ClaimProbe {
       fn drop_assets(origin: &Location, assets: AssetsInHolding, context: &XcmContext) -> Weight {
+        super::terminal_capacity::observe_drop(context);
         <PolkadotXcm as DropAssets>::drop_assets(origin, assets, context)
       }
     }
