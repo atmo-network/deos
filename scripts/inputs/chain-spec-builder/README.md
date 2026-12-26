@@ -17,6 +17,10 @@ Keep exact vendor and tool paths for the first independent review. Moving a stag
 
 For the [source-only candidate](../builder23-candidate.mjs), Script 04's `create` arguments match the published 23.0.0 `src/lib.rs` declarations (`ChainSpecBuilder`, `CreateCmd` and `NamedPresetCmd`): Script 04 pairs `-t development` with `named-preset development` and `-t local` with `named-preset local_testnet`, and `-p 2000` is paired with `-c`. The default output is `./chain_spec.json`. With `--raw-storage`, the `(_, true)` arm calls `as_json(true)` regardless of `--verify`; this is one raw materialization, not a second independent genesis check. This comparison is static, not evidence that the CLI has run.
 
+In `sc-chain-spec 55.0.0`, one successful raw materialization makes **three GenesisBuilder requests through two callers**. `chain_spec.rs::GenesisSource::resolve` fetches the named preset as a patch. `ChainSpec::json_container` creates another `GenesisConfigBuilderRuntimeCaller`; its `get_storage_for_patch` fetches the default config via `get_preset(None)`, merges the patch, then calls `build_state` with the merged JSON. Each request starts with empty `BasicExternalities`. The host inserts the supplied Wasm as `:code` into the resulting storage. Builder adds relay and para metadata to the outer JSON afterward. This is not a count of all possible Wasm exports or compilations.
+
+Builder23’s `bin/main.rs` prints a returned `inner_main` error and returns normally. In particular, a failed `generate_chain_spec_for_runtime` can leave no output despite exit zero. Script04’s [fresh candidate check](#raw-output-publication) therefore matters independently of process status: it cannot substitute the old destination for a missing candidate.
+
 The current caller snapshot is `b012168bd941376b05d4f8dd60692bb4066b110b3cbc58445608ed3f01117345` using the following ordered GNU checksum stream from the project root. This is a review locator, not the verifier's `callerClosure` map or a construction digest. Recompute the map and bind the actual final inputs after any candidate pin or caller change.
 
 ```bash
