@@ -70,6 +70,9 @@ mod bare_accounting;
 mod signed_assets;
 
 #[cfg(not(feature = "runtime-benchmarks"))]
+mod parent_dmp;
+
+#[cfg(not(feature = "runtime-benchmarks"))]
 #[path = "production_block_replay/admitted_refusal.rs"]
 mod admitted_refusal;
 
@@ -2614,7 +2617,7 @@ fn parent_dmp_partial_withdrawal_preserves_native_issuance() {
 fn parent_dmp_incomplete_claim_commits_reduced_trap_through_native_replay() {
   use cumulus_primitives_parachain_inherent::MessageQueueChain;
   use polkadot_sdk::{
-    cumulus_primitives_core::{AggregateMessageOrigin, InboundDownwardMessage},
+    cumulus_primitives_core::AggregateMessageOrigin,
     frame_support::traits::fungibles::{Inspect, Mutate},
     pallet_message_queue::Event as QueueEvent,
     pallet_xcm::Event as XcmEvent,
@@ -2646,13 +2649,7 @@ fn parent_dmp_incomplete_claim_commits_reduced_trap_through_native_replay() {
   let mut parent = parent_header_for(storage.clone(), &[], 0);
   let mut dmq = MessageQueueChain::default();
   for number in 1u32..=5 {
-    let mut queued = None;
-    let mut data = inherent_data_for(&parent, number);
-    let mut context = data
-      .get_data::<ParachainInherentData>(&INHERENT_IDENTIFIER)
-      .unwrap()
-      .unwrap();
-    if number <= 3 {
+    let queued = (number <= 3).then(|| {
       let mut program = vec![UnpaidExecution {
         weight_limit: Unlimited,
         check_origin: None,
@@ -2682,25 +2679,9 @@ fn parent_dmp_incomplete_claim_commits_reduced_trap_through_native_replay() {
           },
         ]);
       }
-      let message = InboundDownwardMessage {
-        sent_at: number,
-        msg: VersionedXcm::from(Xcm::<RuntimeCall>(program)).encode(),
-      };
-      queued = Some(message.msg.clone());
-      dmq.extend_downward(&message);
-      context.downward_messages = vec![message];
-    }
-    let (root, proof) = RelayStateSproofBuilder {
-      para_id: crate::PARACHAIN_ID.into(),
-      current_slot: u64::from(number).into(),
-      included_para_head: Some(context.validation_data.parent_head.clone()),
-      dmq_mqc_head: Some(dmq.head()),
-      ..Default::default()
-    }
-    .into_state_root_and_proof();
-    context.validation_data.relay_parent_storage_root = root;
-    context.relay_chain_state = proof;
-    data.replace_data(INHERENT_IDENTIFIER, &context);
+      VersionedXcm::from(Xcm::<RuntimeCall>(program)).encode()
+    });
+    let data = parent_dmp::inherent(&parent, number, &mut dmq, queued.as_deref());
     let authored = author_complete_block_after_with_context(
       storage,
       &[],
@@ -4034,6 +4015,14 @@ pub(crate) fn preset_genesis_storage(
 #[test]
 #[ignore = "requires DEOS_DIAGNOSTIC_WASM and DEOS_DIAGNOSTIC_WASM_SHA256"]
 fn wasm_genesis_matches_native_presets() {
+  check_wasm_presets(&hash_bound_diagnostic_wasm(), |_, _| {});
+}
+
+#[cfg(all(
+  not(feature = "runtime-benchmarks"),
+  not(feature = "benchmark-authority-scaffolding")
+))]
+fn check_wasm_presets(wasm: &[u8], mut check: impl FnMut(&str, Storage)) {
   use codec::DecodeAll;
   use polkadot_sdk::{
     sp_core::traits::{CallContext, CodeExecutor, RuntimeCode, WrappedRuntimeCode},
@@ -4041,12 +4030,11 @@ fn wasm_genesis_matches_native_presets() {
     sp_state_machine::BasicExternalities,
   };
 
-  let wasm = hash_bound_diagnostic_wasm();
-  let fetcher = WrappedRuntimeCode(std::borrow::Cow::Borrowed(&wasm));
+  let fetcher = WrappedRuntimeCode(std::borrow::Cow::Borrowed(wasm));
   let code = RuntimeCode {
     code_fetcher: &fetcher,
     heap_pages: None,
-    hash: BlakeTwo256::hash(&wasm).encode(),
+    hash: BlakeTwo256::hash(wasm).encode(),
   };
   let executor =
     sc_executor::WasmExecutor::<polkadot_sdk::sp_io::SubstrateHostFunctions>::builder()
@@ -4100,12 +4088,12 @@ fn wasm_genesis_matches_native_presets() {
       .unwrap()
       .unwrap();
 
-    let native = preset_genesis_storage(&wasm, &id);
+    let native = preset_genesis_storage(wasm, &id);
     assert!(native.children_default.is_empty() && guest.children_default.is_empty());
     assert!(
       guest
         .top
-        .insert(well_known_keys::CODE.to_vec(), wasm.clone())
+        .insert(well_known_keys::CODE.to_vec(), wasm.to_vec())
         .is_none()
     );
     assert_eq!(guest.top.len(), native.top.len(), "{id}: TOP cardinality");
@@ -4116,15 +4104,16 @@ fn wasm_genesis_matches_native_presets() {
       );
     }
     let count = guest.top.len();
-    let mut ext = externalities_with_bound_code(guest);
+    let mut ext = externalities_with_bound_code(guest.clone());
     let root = *ext.backend.root();
     assert_eq!(root, *externalities_with_bound_code(native).backend.root());
     let parent =
       ext.execute_with(|| super::asset_registry_integration_tests::assert_preset_assets(&id));
     println!(
       "GenesisBuilder preset={id} code_hash={:?} keys={count} root={root:?} parent={parent:#010x} native_fallback=false",
-      BlakeTwo256::hash(&wasm)
+      BlakeTwo256::hash(wasm)
     );
+    check(&id, guest);
   }
 }
 

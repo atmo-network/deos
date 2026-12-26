@@ -21,7 +21,7 @@ fn sample_metadata() -> CurrencyMetadata {
 }
 
 #[cfg(not(feature = "runtime-benchmarks"))]
-fn assert_demo_collateral() {
+pub(super) fn assert_demo_collateral() {
   let demo = 0xF000_0001;
   assert_eq!(AssetRegistry::asset_to_location(demo), None);
   assert_eq!(Assets::total_issuance(demo), 1u128 << 60);

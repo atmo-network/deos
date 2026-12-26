@@ -35,6 +35,8 @@ DEOS_DIAGNOSTIC_WASM=/absolute/path/to/guest.wasm DEOS_DIAGNOSTIC_WASM_SHA256=HE
 
 This test executes the guest’s `GenesisBuilder` exports without native fallback, compares the default and named patches as JSON, then compares every TOP key and value including host-supplied `:code`, the state root and [Parent and demo collateral identities](../docs/deos/actors.integration.en.md#parent-identity-at-first-service). It rejects child storage. It does not run a ChainSpec builder, approve an artifact or test a live network.
 
+To continue from each verified guest TOP through [Parent DMP delivery and payment refusal](runtime/src/tests/production_block_replay/parent_dmp.rs), set `DEOS_TEST_TIMEOUT_MINUTES=60` on the same command and replace the filter with `--test-filter tests::production_block_replay::parent_dmp::first_parent_delivery_and_fee_refusal_wasm`. All eight block imports and their independent replays share the test-step deadline. Each block includes synthetic relay context and runs through native import, Wasm import and proof-only replay. No relay transfer or secure validation worker is involved.
+
 ## Controlled relay qualification
 
 The [independent tools index](tools/README.md) routes full-checkout users to the `deos-bounded-dmp` relay-side formation overlay and native conformance check. It applies to a separate fresh relay, not to the DEOS parachain Cargo workspace or the stock node binary. Its native results do not qualify a relay Wasm, ChainSpec or joint block.
