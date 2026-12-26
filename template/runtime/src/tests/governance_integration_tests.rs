@@ -4014,7 +4014,7 @@ fn maturity_benchmark_advertises_and_serves_the_reference_range() {
 
   for (urgent, high) in [
     (b"cast_vote_urgent_upgrade".as_slice(), 1),
-    (b"cast_vote_urgent_expiry".as_slice(), 3),
+    (b"cast_vote_urgent_expiry".as_slice(), 7),
   ] {
     assert!(!regular.iter().any(|entry| entry.name == urgent));
     let extra = <Governance as Benchmarking>::benchmarks(true)
@@ -4025,12 +4025,12 @@ fn maturity_benchmark_advertises_and_serves_the_reference_range() {
     for c in 0..=high {
       let components = [(BenchmarkParameter::c, c)];
       verify(urgent, &components);
-      // Even a reverted call must have evaluated exact supply once.
+      // Count all real prefix casts plus the final call, even when it rolls back.
       crate::configs::governance_config::with_exact_unanimity(|| {
         verify(urgent, &components);
         assert_eq!(
           crate::configs::governance_config::exact_supply_calls(),
-          Some(1)
+          Some(if c >= 4 { 256 } else { 1 })
         );
       });
     }

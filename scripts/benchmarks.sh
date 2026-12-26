@@ -113,8 +113,9 @@ Options:
   scheduler_resource_pass_control is exact/raw-only, c=0 no-Action/1 zero/2 RefTime/3 ProofSize
                   cast_vote_invoice is exact/raw-only; c=0..4 selects Invoice paths
                   cast_vote_urgent_upgrade (c=0 last urgent slot, 1 full),
-                  cast_vote_urgent_expiry (c=0/1 last urgent slot, 2/3 full;
-                  even=last expiry slot, odd=full expiry) and requeue_full_window_refusal
+                  cast_vote_urgent_expiry (c=0..3 one voter, 4..7 funded maximum;
+                  each group: last urgent slot then full, even=last expiry slot,
+                  odd=full expiry) and requeue_full_window_refusal
                   require exact --extra --raw-only --json-file
                   runtime_xcm_deposit is exact/raw-only; mixed_deposit_success or
                   mixed_deposit_retry_refusal measures a complete Parent processor call
@@ -1985,14 +1986,16 @@ EOF
     assert_route 2 '' --raw-only --json-file "$fixture/samples.json" --output "$fixture/weights.rs" --extrinsic close_detach_user pallet_deos_actors
     assert_route 2 '' --raw-only --json-file "$fixture/samples.json" pallet_deos_actors
     assert_route 0 benchmark --skip-build --raw-only --json-file "$fixture/samples.json" --extrinsic close_detach_user --low 2 --high 2 pallet_deos_actors
-    local diagnostic
+    local diagnostic endpoint
     for diagnostic in cast_vote_urgent_upgrade cast_vote_urgent_expiry requeue_full_window_refusal; do
         assert_route 2 '' --extra --extrinsic "$diagnostic" --output "$fixture/focused.rs" pallet_governance
         assert_route 2 '' --skip-build --raw-only --json-file "$fixture/samples.json" --extrinsic "$diagnostic" pallet_governance
         assert_route 0 benchmark --skip-build --extra --raw-only --json-file "$fixture/samples.json" --extrinsic "$diagnostic" pallet_governance
     done
     assert_route 2 '' --extrinsic cast_vote_invoice --output "$fixture/focused.rs" pallet_governance
-    assert_route 0 benchmark --skip-build --extra --raw-only --json-file "$fixture/samples.json" --extrinsic cast_vote_urgent_expiry --low 3 --high 3 pallet_governance
+    for endpoint in 3 7; do
+        assert_route 0 benchmark --skip-build --extra --raw-only --json-file "$fixture/samples.json" --extrinsic cast_vote_urgent_expiry --low "$endpoint" --high "$endpoint" pallet_governance
+    done
     assert_route 2 '' --extra --extrinsic cast_vote_invoice --output "$fixture/focused.rs" pallet_governance
     assert_route 2 '' --skip-build --raw-only --json-file "$fixture/samples.json" --extrinsic cast_vote_invoice pallet_governance
     assert_route 2 '' --extra --merge-candidate "$fixture/slice.rs" --base "$fixture/base.rs" --extrinsic cast_vote_invoice --output "$fixture/merged.rs" pallet_governance

@@ -1112,6 +1112,68 @@ where
   )
 }
 
+// Fund the entire electorate before casting so every prefix ballot observes the
+// same supply. No direct ballot or custody writes and no prefix work in the mark.
+fn prepare_funded_pass_prefix<T: Config>(
+  voter: &T::AccountId,
+  domain: T::DomainId,
+  item_id: T::WinningVoteItemId,
+) -> Result<impl FnOnce() + use<T>, BenchmarkError> {
+  let Some(lock_id) = T::VotePowerCustody::lock_id(domain, ProposalTrackFamily::Veto) else {
+    return Err(BenchmarkError::Skip);
+  };
+  let maximum = T::MaxWinningVoteAccountsPerCall::get();
+  assert!(maximum > 1);
+  let peers = (1..maximum)
+    .map(|i| account::<T::AccountId>("funded-pass", i, 0))
+    .collect::<Vec<_>>();
+  for peer in &peers {
+    assert_ne!(peer, voter);
+    assert_eq!(T::BenchmarkHelper::prepare_protection_voter(peer)?, domain);
+  }
+  for peer in &peers {
+    Pallet::<T>::cast_vote(
+      RawOrigin::Signed(peer.clone()).into(),
+      domain,
+      item_id,
+      ProposalVoteKind::Pass,
+    )?;
+  }
+  let votes =
+    ProposalVotesByItem::<T>::get(domain, item_id).expect("funded Pass prefix remains active");
+  assert_eq!(votes.passes.len(), peers.len());
+  let exact = T::ProposalUrgentPolicyProvider::requires_exact_unanimity(
+    domain,
+    ProposalPayloadKind::L1RootAction,
+  );
+  let mut locked = BalanceOf::<T>::zero();
+  for (ballot, peer) in votes.passes.iter().zip(&peers) {
+    assert_eq!(&ballot.account, peer);
+    let position = VotePowerCustodyByAccount::<T>::get(peer, lock_id).expect("funded position");
+    assert!(!position.amount.is_zero());
+    locked = locked.checked_add(&position.amount).expect("custody fits");
+    let backing = exact.then(|| {
+      T::VotePowerCustody::exact_protection_backing(domain, lock_id, position.amount)
+        .expect("exact position")
+    });
+    assert_eq!(ballot.exact_backing, backing);
+  }
+  assert_eq!(T::VotePowerCustody::custodied_amount(lock_id), Some(locked));
+  assert!(!VotePowerCustodyByAccount::<T>::contains_key(
+    voter, lock_id
+  ));
+  assert!(!ProposalUrgentAuthorizedAt::<T>::contains_key(
+    domain, item_id
+  ));
+  let last = voter.clone();
+  Ok(move || {
+    let position = VotePowerCustodyByAccount::<T>::get(last, lock_id).expect("final position");
+    assert!(!position.amount.is_zero());
+    let total = locked.checked_add(&position.amount).expect("custody fits");
+    assert_eq!(T::VotePowerCustody::custodied_amount(lock_id), Some(total));
+  })
+}
+
 fn prepare_urgent_upgrade<T: Config>(
   voter: &T::AccountId,
   item_id: T::WinningVoteItemId,
@@ -1563,14 +1625,19 @@ mod benches {
     Ok(())
   }
 
-  // Two categorical pairs: last urgent slot (0/1), full urgent destination (2/3).
+  // Repeat the one-voter calendar matrix (0..3) with a funded maximum (4..7).
   #[benchmark(extra)]
-  fn cast_vote_urgent_expiry(c: Linear<0, 3>) -> Result<(), BenchmarkError> {
+  fn cast_vote_urgent_expiry(c: Linear<0, 7>) -> Result<(), BenchmarkError> {
     let voter: T::AccountId = whitelisted_caller();
     let item_id = benchmark_item_id::<T>(1);
-    let full_urgent = c / 2;
+    let full_urgent = (c / 2) % 2;
     let full_expiry = c % 2;
     let (domain, verify_upgrade) = prepare_urgent_upgrade::<T>(&voter, item_id, full_urgent)?;
+    let verify_custody = if c >= 4 {
+      Some(prepare_funded_pass_prefix::<T>(&voter, domain, item_id)?)
+    } else {
+      None
+    };
     let expiry = Pallet::<T>::add_epochs(
       T::EpochProvider::current_epoch(),
       T::FinalizedProposalOutcomeRetentionEpochs::get().into(),
@@ -1606,6 +1673,9 @@ mod benches {
     if full_expiry == 0 {
       result?;
       verify_upgrade();
+      if let Some(verify) = verify_custody {
+        verify();
+      }
       peers
         .try_push(FinalizedProposalTouch { domain, item_id })
         .unwrap();
