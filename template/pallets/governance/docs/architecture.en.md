@@ -291,7 +291,7 @@ Active proposer identity is also chain-native today through the bounded `Proposa
 - `ProposalVotesByItem[(domain, item_id)]`: bounded primary/protection ballot sets with frozen weight/raw power
 - `GovernanceLocks[account]`: aggregate `lock_until` extended to the maximum touched enactment horizon
 - `VotePowerCustodyByAccount[(account, lock_id)]`: one aggregate transferable source position containing its locked amount and maximum ballot horizon
-- `ProposalUrgentAuthorizedAt[(domain, item_id)]`: written once when expeditable `Pass` crosses raw threshold
+- `ProposalUrgentAuthorizedAt[(domain, item_id)]`: authorization epoch for either urgency policy; neither a unit tag nor a retained authorization receipt
 - `ProposalPendingEnactmentAt[(domain, item_id)]`: original due epoch until a terminal result commits, including immediate work whose executor is unavailable
 - `PendingEnactments` and `PendingEnactmentCursor`: globally bounded membership and rotating per-block visits; no epoch-copy retry topology
 - `FinalizedProposalIdsByDomain[domain]`: bounded discovery authority for pending approvals and retained terminal records
@@ -476,7 +476,7 @@ So the coefficient is normalized against the runtime's own configured capacity, 
 - `current_urgent_authorization` decides after immediate `Veto` cancellation. Non-opted-in pairs use one normalized `Pass` tally and supply observation. For exact opt-in, capture the committed per-source custody amount in the accepted `Pass` ballot and compare one checked bounded sum to the positive current exact supply. Unavailable exact evaluation produces a typed diagnostic without authorizing urgency or undoing an otherwise valid vote. The normalized and exact authorization events use distinct fields and units.
 - `schedule_urgent_maturity` attempts to move the ordinary reservation to the urgent close, no earlier than the next epoch and strictly before ordinary maturity. `epoch_service.rs::move_proposal_maturity` reserves the destination, updates `ProposalMaturityReservedAt`, then removes the ordinary touch. A full destination leaves the vote and ordinary reservation intact; `ProposalUrgentAccelerationRefused` reports the retained epoch. `full_urgent_close_bucket_leaves_the_vote_and_ordinary_maturity_intact` verifies ordinary-time finalization without enactment delay, custody reconciliation and one signed release. Authorization shortens the ballot window even when acceleration fails.
 - Ballot insertion, governance-lock extension, GovXP participation, urgent authorization, and immediate terminal resolution share one transaction; terminal failure restores exact pre-vote state. The unanimous-`Pass` mock prepares a full terminal-history bucket, verifies the typed refusal before executor invocation and unchanged custody and maturity schedules, then retries in the next epoch and enacts once. This is a finite source regression, not a runtime or physical maximum.
-- Ballots, frozen/current power views, tallies, derived Invoice positive/leading weights and retained outcome weight fields use `U256`; checked accumulation exposes malformed overflow as `ProposalVoteTallyOverflow`, never saturation. Legal host power fits the embedding contract, including aggregates beyond `u128`.
+- Primary ballots, frozen/current power views, tallies, derived Invoice positive/leading weights and retained outcome weight fields use `U256`; checked accumulation exposes malformed overflow as `ProposalVoteTallyOverflow`, never saturation. Legal host power fits the embedding contract, including aggregates beyond `u128`.
 - `proposal_resolution::primary_approval` computes the exact floor-rounded Perbill ratio in `U256`; resolution retains configured approval/turnout, binary tie rejection and lowest-scalar Invoice ties. Package tests `primary_tally_accepts_aggregate_beyond_u128` and `vote_tally_and_derived_invoice_arithmetic_cover_u128_max_without_saturation` falsify narrowing.
 - Veto and fast-track threshold cross-products use `U256` with the exact Perbill denominator. The protection provider's normalized `u64` power and supply are widened only at the pallet boundary; its normalization and strict/inclusive threshold policies are unchanged.
 - The later maturity-time protection gate only becomes active once raw `Veto` turnout reaches the runtime dust floor against that same protection supply
@@ -635,7 +635,9 @@ The related state distinction is also important:
 - `ProposalSubmitted`: active proposal creation, proposer identity, payload metadata, active-count pressure
 - `ProposalVoteCast`: bounded ballot ingress with vote epoch, replacement state, and stored track counts
 - `GovernanceLockExtended`: account-level lock horizon extension after an accepted ballot
-- `ProposalUrgentAuthorized`: expeditable `Pass` threshold crossed, with epoch and raw pass/supply context
+- `ProposalUrgentAuthorized`: `pass_weight` sums widened normalized raw powers (not time-weighted votes); `total_protection_supply` widens the normalized supply to `U256`
+- `ProposalExactUrgentAuthorized`: `exact_pass_backing` and `exact_eligible_supply` in the same backing-source base units. Select by event variant, not the shared pair of `U256` field types
+- `ProposalExactUrgencyUnavailable`: evaluation lacked supply or backing, or the checked sum overflowed; neither an authorization nor a rejected ballot
 - `ProposalResolved`: proposal closure and winner count credited into reward memory
 - `ProposalEnactmentScheduled`: approval moved into bounded pending-enactment servicing
 - `ProposalExecuted`: executable payload handling succeeded and names the successful payload kind
@@ -645,7 +647,7 @@ The related state distinction is also important:
 - `ProposalExecutionFailed`: bounded enactment attempted but failed, with payload kind and failure category
 - `ProposalAdvisoryFinalized`: non-dispatch advisory finalization as `Intent` or `L2SignalToL1`
 - `ProposalRejected`: proposal closure and explicit rejection reason
-- `ProposalVetoCancelled`: separate protection track cancelled the proposal without reward credit
+- `ProposalVetoCancelled`: separate protection track cancelled the proposal without reward credit; `veto_weight` and `pass_weight` report weighted tallies, not the raw threshold operands
 - `ProposalAutoFinalizationDeferred`: maturity servicing did not finish cleanly and may need requeue
 - `ProposalAutoFinalizationRequeued`: manual recovery of deferred maturity scheduling
 - `WinningVoteRecorded`: reward-memory credit for one winner account
@@ -656,6 +658,7 @@ The related state distinction is also important:
 - `ProposalAlreadyActive` / `ProposalNotActive`: active-state identity guard
 - `ProposalVotingWindowStillOpen`: vote-derived resolution attempted before maturity
 - `ProposalVoteAlreadyCast` / `ProposalVoteSetFull` / `ProposalProtectionTrackClosed`: bounded ballot and protection-window guards
+- `ExactPassBackingUnavailable`: the opted-in ballot could not capture its position; unlike an evaluation diagnostic, this rejects the dispatch
 - `ProposalWinnerSetEmpty`: manual resolution cannot inject an empty winner set
 - `ActiveProposalCapReached`: domain-local active proposal budget exhausted
 - `ProposalMaturityBucketFull`: auto-finalization scheduling cap hit for one epoch
@@ -749,23 +752,7 @@ Staking::stake_value(domain, account)
 
 and the runtime provider transforms raw base units through the piecewise ballot-time Declining Power curve using bounded proposal-time context (`item_id`, `current_epoch`, `submitted_epoch`, `maturity_epoch`, `vote_epoch`). Its `U256` result has no narrow clamp, eligibility cap or supply normalization; only the final rational division floors. The primary provider remains infallible over legal `u128` backing. The production-provider regressions live in `runtime/src/tests/governance_integration_tests.rs` under `production_primary_power`, excluded from benchmark-authority builds; they cover fractional/split power, decay boundaries, custody reuse and normal/urgent/Invoice resolution above `u128` aggregate power.
 
-For the live protection track, the base surface is domain-specific:
-
-```text
-protocol / network governance => Assets::balance(VETO_ASSET_ID, account)
-$BLDR tactical governance => Staking::stake_value(NTVE_ASSET_ID, account)
-```
-
-and the runtime applies the same shipped piecewise ballot-time Declining Power rule to the stored protection-track ballot epoch in both cases.
-
-Immediate-threshold cancellation compares frozen raw protection power from recorded protection ballots against total eligible protection supply:
-
-```text
-protocol / network governance => Assets::total_issuance(VETO_ASSET_ID)
-$BLDR tactical governance => Staking::pool(native_asset_id).accounted_balance
-```
-
-using a strict `>` comparison against the runtime threshold, while the end-of-window protection gate first requires raw `Veto` turnout to reach the runtime `1%` dust floor and then compares decline-weighted `Veto` vs decline-weighted `Pass` tallies.
+For protection, `VetoVotePowerProvider` supplies normalized raw power, ballot-time weight and normalized eligible supply. Immediate cancellation uses a strict threshold on frozen raw `Veto` power relative to that supply. The final gate checks the raw turnout floor before comparing weighted `Veto` and `Pass` tallies.
 
 `ProtectionBallot` stores both normalized powers as `u64` and optional exact backing as `Option<U256>`. Only opted-in Pass fills that field. Normalized tallies widen the stored powers to `U256`. Values above the exact `u64` envelope retain one common proportional normalization for account power and total supply, capped at `u64::MAX / 7` so every ordinary Declining Power result remains representable. Independent account/supply saturation is forbidden because it can turn a minority holder into an apparent 100% holder. This separate protection policy does not apply to primary power.
 
@@ -818,8 +805,8 @@ Runtime regressions independently prove transfer rejection, concurrent reuse, re
 The current pallet does not keep a precomputed weighted tally per proposal.
 Instead:
 
-- `ProposalVotesByItem[(domain, item_id)]` now stores bounded ballot sets for primary-track `Aye`, `Nay`, `Amplify`, `Approve`, `Reduce` plus protection-track `Veto`, `Pass`, with each ballot carrying the account, vote-time epoch, frozen computed weight, and frozen raw protection power
-- `cast_vote(...)` computes ordinary ballot weight through `ProposalVoteWeightProvider` and protection-track ballot weight/raw power through `VetoVotePowerProvider` exactly once at vote time; `proposal_vote_tally(...)` and resolution then sum the stored ballot weights rather than re-reading live balances
+- `cast_vote` freezes primary weight through `ProposalVoteWeightProvider` and requests protection weight and raw power separately through `VetoVotePowerProvider`. `proposal_vote_tally` sums stored weights, not current balances or exact backing. For a live proposal, `account_governance_power_view` widens both current and frozen normalized protection measures to `U256`; the frozen projection does not expose `ProtectionBallot::exact_backing`.
+- `proposal_urgent_eligibility` reports only `is_expeditable` for the stored metadata. It neither selects the unit of a tally nor attests unanimity. Interpret authorization by [event variant](#events-that-form-the-live-operational-surface), not by the width of a power field.
 - `cast_vote(...)` extends `GovernanceLocks[account].lock_until` to the maximum of its current value and the proposal's effective primary-close horizon, which is the urgent close alone once urgent authorization exists and the ordinary close plus enactment delay otherwise, since urgent resolution never waits out that delay. A ballot cast before urgent authorization keeps the longer ordinary horizon, so the horizon never releases power before the primary close; regression tests `urgent_ballots_lock_only_until_the_urgent_close_without_the_enactment_delay` and its early-ballot and ordinary-path controls cover this. Runtime staking integration uses that horizon to refuse collator-LP, standalone-governance-LP, `$NTVE`, and `stNTVE` unlock requests while the locked position is still custody-backing frozen `NativeVotePower`
 - The urgent horizon never shortens a live custody position: aggregate `VotePowerCustodyByAccount` keeps the maximum horizon it has ever accepted, so a post-authorization urgent ballot cannot release an earlier ballot's power before the urgent close runtime staking integration uses that horizon to refuse collator-LP, standalone-governance-LP, `$NTVE`, and `stNTVE` unlock requests while the locked position is still custody-backing frozen `NativeVotePower`
 - After ballot admission, `cast_vote(...)` transactionally moves newly exposed transferable `$VETO` or staking receipts into aggregate source custody and extends that source horizon; a transfer failure rolls back the ballot and participation effects
@@ -859,7 +846,8 @@ This subsystem follows the project-wide [`read-model.contract.en.md`](../../../.
 The current pallet already provides chain-native reads for known `(domain, item_id)` identities through:
 
 - `active_proposal(domain, item_id)`
-- `proposal_votes(domain, item_id)` as low-level ballot storage
+- `proposal_votes(domain, item_id)` as low-level active ballot storage, including optional exact Pass backing
+- `account_governance_power_view(domain, item_id, account)` for current and frozen power while active
 - `proposal_vote_tally(domain, item_id)`
 - `proposal_resolution_state(domain, item_id)`
 - `active_proposal_ids(domain)`
@@ -1045,7 +1033,7 @@ The policy includes a raw-supply immediate-cancellation gate and a raw `1%` veto
 
 **2. Epochs are block numbers today.**
 
-The launch line runs the public ordinary timing policy directly: `ProposalLeadInPeriod = 3 days`, `ProposalVotingPeriod = 7 days`, `ProposalProtectionPeriod = 7 days`, and `ProposalEnactmentDelay = 3 days`. Urgent handling remains tightly scoped: only protocol `L1RootAction` is opted in, using unanimous raw protection-track `Pass` as the live acceleration path.
+The launch line runs the public ordinary timing policy directly: `ProposalLeadInPeriod = 3 days`, `ProposalVotingPeriod = 7 days`, `ProposalProtectionPeriod = 7 days`, and `ProposalEnactmentDelay = 3 days`. Expedited eligibility and exact unanimity are separate host decisions; the [reference binding](../../../../docs/deos/actors.integration.en.md#governance-power-representation-and-binding-boundary) distinguishes them.
 
 **3. Auto-finalization is bucket-bounded.**
 

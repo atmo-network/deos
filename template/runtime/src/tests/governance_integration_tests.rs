@@ -12128,6 +12128,23 @@ fn exact_pass_normalization_cap_collision_requires_replacement_to_refresh_backin
           first.exact_backing,
           Some(U256::from(if early { 101 } else { 100 }))
         );
+        // Both histories project the same normalized raw and time-weighted power.
+        // Neither the widened fields nor eligibility disclose the exact decision.
+        let power = Governance::account_governance_power_view(domain, 135, ALICE).unwrap();
+        let frozen = power.frozen_protection_ballot.unwrap();
+        assert_eq!(frozen.vote, ProposalVoteKind::Pass);
+        assert_eq!(frozen.raw_power, U256::from(50));
+        assert_eq!(frozen.weight, U256::from(350));
+        assert_eq!(power.current_protection_raw_power, frozen.raw_power);
+        assert_eq!(power.current_protection_weight, frozen.weight);
+        let tally = Governance::proposal_vote_tally(domain, 135).unwrap();
+        assert_eq!(tally.pass_weight, frozen.weight);
+        assert_eq!(tally.veto_turnout_weight, frozen.weight);
+        assert_eq!(
+          Governance::proposal_urgent_eligibility(domain, 135),
+          Some(true)
+        );
+        assert!(urgency_decisions().is_empty());
         let vote = |who, kind| Governance::cast_vote(RuntimeOrigin::signed(who), domain, 135, kind);
         assert_ok!(vote(BOB, ProposalVoteKind::Pass));
         assert_eq!(Assets::balance(asset, &custody), supply);
@@ -12175,13 +12192,9 @@ fn exact_pass_normalization_cap_collision_requires_replacement_to_refresh_backin
           exact_pass_backing: U256::from(supply),
           exact_eligible_supply: U256::from(supply),
         });
-        assert_eq!(
-          System::events()
-            .iter()
-            .filter(|e| e.event == authorization)
-            .count(),
-          1
-        );
+        assert_eq!(urgency_decisions(), vec![authorization]);
+        assert!(Governance::proposal_vote_tally(domain, 135).is_none());
+        assert!(Governance::account_governance_power_view(domain, 135, ALICE).is_none());
       });
     }
   });
@@ -12376,17 +12389,19 @@ fn protection_normalization_cap_boundary_accepts_unvoted_holder_after_issuance_g
     );
     assert!(Governance::proposal_votes(domain, item_id).is_none());
     assert!(!pallet_governance::ActiveProposals::<Runtime>::contains_key(domain, item_id));
-    let events = System::events();
-    assert!(events.iter().any(|record| {
-      record.event
-        == RuntimeEvent::Governance(pallet_governance::Event::ProposalUrgentAuthorized {
+    assert_eq!(
+      urgency_decisions(),
+      vec![RuntimeEvent::Governance(
+        pallet_governance::Event::ProposalUrgentAuthorized {
           domain,
           item_id,
           authorization_epoch: now,
           pass_weight: U256::from(cap),
           total_protection_supply: U256::from(cap),
-        })
-    }));
+        }
+      )]
+    );
+    let events = System::events();
     assert!(events.iter().any(|record| {
       record.event
         == RuntimeEvent::Governance(pallet_governance::Event::ProposalRuntimeUpgradeAuthorized {
