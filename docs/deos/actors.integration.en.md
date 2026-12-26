@@ -7807,6 +7807,20 @@ The test-only alternative in `configs/xcm_config/tests/terminal_capacity.rs` bin
 
 **Independent evidence.** The controlled 2611 relay guest (`deos-bounded-dmp`, `--slot` and `--recovery`) kept 33 messages through backing and the first availability vote, pruned two at inclusion and later refilled both slots. Its synthetic candidate proves no parachain execution. Separately, the [native Parent queue control](#parent-queue-and-direct-claim-transactions) ends with an empty queue and a 99-unit ticket on incomplete delivery. These are separate observations, not an end-to-end transfer or a measured saturation history.
 
+#### Parent settlement reports
+
+**Decision.** The relay can check who answered a query without establishing what the beneficiary received. In the [selected SDK](#sdk-dependency-line), Rococo maps UMP to the sending parachain (`rococo/src/lib.rs::MessageProcessor`). Its `AllowKnownQueryResponses<XcmPallet>` barrier can admit a lone expected response after stripping a trailing topic. For a pending query, `pallet-xcm` checks the query ID, responder and any required querier, then stores a ready response or attempts notification (`OnResponse`, lines 4030–4211). These checks do not establish DEOS beneficiary credit. No selected callback turns those reports into Parent custody releases.
+
+| Instruction | What the executor reports | Missing settlement fact |
+| --- | --- | --- |
+| `ReportError` | `ExecutionResult` from the current error register, which `ClearError` can reset | Actual amount delivered, including short delivery without error |
+| `ReportHolding` | `Assets` from the filtered holding before the report’s delivery fee; assets that fail reanchoring are omitted | How much left holding for which beneficiary and which occurrence |
+| `ReportTransactStatus` | `DispatchResult` from the Transact status register | `DepositAsset` does not set it; DEOS also binds `SafeCallFilter = Nothing` |
+
+**Discriminator.** In `parent_foreign_supply_separates_issue_deposit_and_claim_headroom`, a pre-existing 100-unit ticket with 100 or 99 units of headroom yields the same successful processor result, original 100-unit claim event and consumed ticket. The recipient receives 100 or 99 respectively. In both cases `AllCounted(1)` takes the whole singleton holding. Thus even a no-error register and an empty post-deposit holding together cannot distinguish the two credits. This is a source inference from the native control, not a run with added reports. An `ExpectAsset` before deposit tests containment, not provenance or delivery; failure after `ClaimAsset` does not itself roll that instruction back.
+
+**Ordering and admission.** `staging-xcm-executor` processes handlers and appendices before final refunds and trapping (`src/lib.rs:306–322,406–431,1221–1244,1471–1488,1706–1715`). `pallet-xcm`’s `report_outcome` and `report_outcome_notify` prepend `SetAppendix(ReportError)`. If that remains the first instruction on arrival, DEOS's ordinary queue supplies zero initial weight credit (`ProcessXcmMessage`) and neither its paid nor explicit unpaid barrier accepts that prefix. This does not exclude a report after an admitted prefix. Sending to Parent still requires `ParentAsUmp` validation, delivery fee handling and upward enqueue; it is not an atomic settlement acknowledgment. A missing reply proves neither delivery nor refusal.
+
 #### Parent queue and direct claim transactions
 
 `configs/mod.rs::RuntimeXcmProcessor` selects `staging-xcm-builder 32.0.0::ProcessXcmMessage`. In ordinary tests `close_binding/execution.rs` forwards untagged traffic with notice mode off. The benchmark queue uses a no-op. Within the real processor, `staging-xcm-executor 30.0.0` runs reserve minting, claim and deposit in separate instruction transactions. A failed deposit can restore its input holding, not the original ticket. `post_process` traps what remains before returning the outcome.
