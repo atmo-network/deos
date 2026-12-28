@@ -4,6 +4,10 @@
 >
 > Each release keeps at most 8 outcome records of at most 512 characters.
 
+## Unreleased
+
+- `Distribution / Source checkpoint`: Bound the published 0.7.30 Framework archive and 896 file records to the merged tree and its passing CI. Distinguished that source result from the deferred Root dependency review and network qualification.
+
 ## 0.7.30: Stable SDK Line
 
 - `Runtime / SDK Line`: SDK 2611: `RuntimeFreezeReason`, no XCMP inbound page storage. PVF Host and trace API reviewed at `ab6dc252…`. Archived caller reproduced Omni’s 1,138-package graph offline. Seven-root verifier binds stage, active Omni, compiler and external sources. Omni, relay and workers pass `cargo check` on one lock. Downloader checks five Linux binaries, isolates 2609 and rejects Omni conflicts. Secure PVF passed genesis and signed Assets on both presets; 8 genesis cases traced. Q-B open.
