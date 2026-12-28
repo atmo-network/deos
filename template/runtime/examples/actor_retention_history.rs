@@ -233,11 +233,8 @@ fn signed_caller_inputs() {
       assert_eq!(info.pays_fee, Pays::Yes);
       total = total.checked_add(&info.total_weight()).unwrap();
       let length = transaction.encoded_size();
-      let charge = frame_system::calculate_consumed_extrinsic_weight::<RuntimeCall>(
-        &block_weights,
-        &info,
-        length,
-      );
+      let charge =
+        frame_system::extrinsic_pre_dispatch_weight::<Runtime>(&block_weights, &info, length);
       charged = charged.checked_add(&charge).unwrap();
       bytes += length;
       inputs.push(serde_json::json!({"call": pair(info.call_weight), "extension": pair(info.extension_weight), "total": pair(info.total_weight()), "length": length, "frameCharge": pair(charge)}));

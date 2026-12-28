@@ -14,6 +14,7 @@ use polkadot_sdk::{
     },
     weights::Weight,
   },
+  sp_io::hashing::blake2_256,
   sp_runtime::DispatchError,
 };
 
@@ -43,7 +44,7 @@ impl Split {
     assert_eq!(Assets::total_issuance(class), 0);
     assert_eq!(
       parent_split::split(RELAY_SPLIT_PAYLOAD),
-      Some((OFFER, PRINCIPAL))
+      Some((OFFER, PRINCIPAL, AccountId::new([9; 32])))
     );
     assert_eq!(parent_split::split(ROOT_FEE_RETRY_PAYLOAD), None);
     let recipient = AccountId::new([9; 32]);
@@ -118,10 +119,13 @@ impl Split {
       Assets::total_issuance(self.class),
       self.initial + n * (OFFER + PRINCIPAL)
     );
-    for value in [OFFER, PRINCIPAL] {
-      let asset = polkadot_sdk::staging_xcm::latest::Assets::from((Location::parent(), value));
-      let key = blake2_256(&(Location::parent(), VersionedAssets::from(asset)).encode());
-      assert_eq!(PolkadotXcm::asset_trap(&H256::from(key)), 0);
-    }
+    assert_eq!(
+      PolkadotXcm::held_asset_trap(&Location::parent(), &AssetId(Location::parent())),
+      0
+    );
+    assert_eq!(
+      Assets::balance(self.class, crate::configs::fixture_trap_account()),
+      0
+    );
   }
 }

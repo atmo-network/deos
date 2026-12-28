@@ -191,3 +191,6 @@
 {"timestamp":"2026-11-21T07:37:05Z","severity":"FATAL","rule":"Unowned Runtime Panic Surface","files":"template/pallets/governance/src/lib.rs"}
 {"timestamp":"2026-12-27T04:11:04Z","severity":"FATAL","rule":"Unowned Reference Runtime Panic Surface","files":"template/runtime/src/configs/xcm_config.rs"}
 {"timestamp":"2026-12-27T04:11:04Z","severity":"FATAL","rule":"Unowned Runtime Panic Surface","files":"template/runtime/src/configs/xcm_config.rs"}
+{"timestamp":"2026-12-28T11:59:21Z","severity":"FATAL","rule":"Sudo Root Policy Anti-Pattern","files":"template/tools/deos-bounded-dmp/signed_sender.rs"}
+{"timestamp":"2026-12-28T11:59:24Z","severity":"FATAL","rule":"Unowned Reference Runtime Panic Surface","files":"template/runtime/src/configs/resource_meter.rs,template/runtime/src/configs/xcm_config.rs,template/runtime/src/configs/xcm_deposit.rs,template/runtime/src/configs/xcm_deposit/split.rs,template/runtime/src/genesis_config_presets.rs"}
+{"timestamp":"2026-12-28T11:59:26Z","severity":"FATAL","rule":"Unowned Runtime Panic Surface","files":"template/runtime/src/configs/resource_meter.rs,template/runtime/src/configs/xcm_config.rs,template/runtime/src/configs/xcm_deposit.rs,template/runtime/src/configs/xcm_deposit/split.rs,template/tools/deos-bounded-dmp/signed_sender.rs,template/tools/pvf-validation/src/proof_input_budget.rs"}

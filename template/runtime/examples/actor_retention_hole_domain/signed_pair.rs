@@ -2,6 +2,7 @@
 //! Source-call selection is reviewed separately from these codec arithmetic inputs.
 use super::{ACTOR_ID_END, CAP, actor_suffix_owner, branch_union, curve, runtime_namespace_stems};
 use crate::actor_retention_corpus::{INPUT_SHA256, PAGES, WATCHES, digest};
+use crate::typed_keys::FOREIGN_NODE;
 use codec::Encode;
 use deos_runtime::Runtime;
 use pallet_deos_actors::*;
@@ -66,12 +67,12 @@ fn row(
         + branches
         + added_terminal_bytes
         + queries * (suffix_bytes + 37 + value_blob)
-        + 1284
+        + FOREIGN_NODE
         + 5,
       // Joined 48-byte roles retain permanent rows in every source. Deletion
       // therefore collapses only inside that source's 24-byte suffix, where the
       // qualified 558-byte sibling allowance applies; no entire source is removed.
-      deletions * 558 + usize::from(deletions > 0) * 1284,
+      deletions * 558 + usize::from(deletions > 0) * FOREIGN_NODE,
       "finite_equal_width_suffix_image",
     )
   } else {
@@ -85,9 +86,9 @@ fn row(
     // unchanged longer-key guard. No future Block hash image is enumerated.
     (
       (global_nodes + source_nodes + 2 * queries * suffix_bytes) * 650
-        + queries * (1284 + value_blob)
+        + queries * (FOREIGN_NODE + value_blob)
         + 5,
-      deletions * 1284,
+      deletions * FOREIGN_NODE,
       "guarded_selected_key_typed_prefix",
     )
   };

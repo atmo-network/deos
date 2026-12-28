@@ -9,7 +9,7 @@ edition = "2024"
 [workspace]
 default-members = ["pallets/router", "runtime"]
 members = ["pallets/actors", "pallets/actors/embedding-runtime", "pallets/asset-registry", "pallets/router", "pallets/router/embedding-runtime", "pallets/governance", "pallets/oracle", "pallets/oracle/embedding-runtime", "pallets/session-rotation", "pallets/staking", "pallets/tmc", "primitives", "runtime"]
-exclude = ["tools/pvf-validation", "vendor/pallet-assets"]
+exclude = ["tools/pvf-validation", "vendor/pallet-assets", "vendor/cumulus-pallet-xcmp-queue"]
 resolver = "2"
 
 [workspace.lints.rust]
@@ -64,13 +64,13 @@ pallet-session-rotation = { package = "pallet-deos-session-rotation", path = "./
 pallet-staking = { package = "pallet-deos-staking", path = "./pallets/staking", default-features = false }
 pallet-tmc = { package = "pallet-deos-tmc", path = "./pallets/tmc", default-features = false }
 
-# Polkadot SDK polkadot-stable2611 umbrella crate
-polkadot-sdk = { version = "=2611.0.0", default-features = false }
+# Polkadot SDK polkadot-stable2612 umbrella crate
+polkadot-sdk = { version = "=2612.0.0", default-features = false }
 
 # Polkadot SDK individual crates
-frame = { package = "polkadot-sdk-frame", version = "0.20.0", default-features = false }
-cumulus-pallet-parachain-system = { version = "=0.33.0", default-features = false }
-substrate-wasm-builder = "=36.0.0"
+frame = { package = "polkadot-sdk-frame", version = "0.21.0", default-features = false }
+cumulus-pallet-parachain-system = { version = "=0.34.0", default-features = false }
+substrate-wasm-builder = "=37.0.0"
 
 # External crates
 cid = { version = "=0.11.3", default-features = false, features = ["alloc"] }
@@ -83,12 +83,12 @@ scale-info = { version = "2.11", default-features = false, features = ["derive"]
 serde = { version = "1.0", default-features = false }
 serde_json = { version = "1.0", default-features = false, features = ["alloc"] }
 smallvec = "1.11"
-sp-api = { version = "45.0.0", default-features = false }
+sp-api = { version = "46.0.0", default-features = false }
 sp-arithmetic = { version = "29.0.0", default-features = false }
 
 [patch.crates-io]
 # Preserve the selected SDK Assets version; use existing-token provenance for transfer credit.
-# Re-vendored at 55.0.0 for polkadot-stable2611; see the vendor index.
+# See the vendor index for the SDK corrections and their regression suites.
 pallet-assets = { path = "vendor/pallet-assets" }
 cumulus-pallet-xcmp-queue = { path = "vendor/cumulus-pallet-xcmp-queue" }
 # API-compatible upstream security backports; see each vendor package SECURITY-BACKPORT.md.

@@ -1,5 +1,6 @@
 //! Currency/FRAME inputs for the fixed signed pair after Executive initialization.
 //! Overlay authority, fresh balance logic and funded accounts are recipe premises.
+use crate::typed_keys::{FOREIGN_NODE, MAX_TYPED_KEY};
 use codec::{Encode, MaxEncodedLen};
 use deos_runtime::{AccountId, Balance, Runtime};
 use polkadot_sdk::{
@@ -175,7 +176,7 @@ pub fn session_successor_interval(stems: &BTreeSet<Vec<u8>>) -> Value {
     .map(|row| row["maxKeyBytes"].as_u64().unwrap() as usize)
     .max()
     .unwrap();
-  assert!(maximum_key <= 712);
+  assert!(maximum_key <= MAX_TYPED_KEY);
   let session = session_input(stems);
   let tombstones = session["preIteratorDeletionSuperset"].as_array().unwrap();
   // Twelve declared pre-iterator tombstones.
@@ -232,8 +233,8 @@ pub fn session_successor_interval(stems: &BTreeSet<Vec<u8>>) -> Value {
     "guard": hex(&guard), "guardKeyBytes": guard.len(), "interval": interval,
     "maximumSuccessorKeyBytes": maximum_key, "maximumOverlaySkips": 0,
     "maximumBackendSearches": 1, "cursorBytes": cursor_bytes,
-    "maximumPathNodesPerSearch": path_nodes, "encodedNodeCeilingBytes": 1284,
-    "readInputBytes": path_nodes * 1284 + 5, "externalValueBlobAllowanceBytes": 0,
+    "maximumPathNodesPerSearch": path_nodes, "encodedNodeCeilingBytes": FOREIGN_NODE,
+    "readInputBytes": path_nodes * FOREIGN_NODE + 5, "externalValueBlobAllowanceBytes": 0,
     "genesisWitnesses": genesis, "preIteratorDeletionSuperset": tombstones,
     "premises": ["Asset(0) stays present in the initial backend and is never deleted by pre-Session work",
       "Ordinary coherent namespace inventory and original empty-security closed-recipe conditions",
@@ -296,7 +297,7 @@ fn row(info: &StorageInfo, stems: &BTreeSet<Vec<u8>>, role: Role) -> Value {
   } = role;
   // A queried ordinary node has <= key_bytes partial bytes, 528 reference bytes,
   // and <=7 header/bitmap/framing bytes. The existing 650 guard covers keys <=115;
-  // a mismatching longer foreign node retains the separate 1284 allowance.
+  // a mismatching longer foreign node retains the separate FOREIGN_NODE allowance.
   assert!((32..=115).contains(&key_bytes));
   assert!(queries <= 63 && deletions <= queries);
   let (value_bytes, model) = match payload {
@@ -350,14 +351,14 @@ fn row(info: &StorageInfo, stems: &BTreeSet<Vec<u8>>, role: Role) -> Value {
   };
   let global_nodes = ancestors(&info.prefix, stems);
   let suffix_nodes = 2 * queries * (key_bytes - 32);
-  let read = (global_nodes + suffix_nodes) * 650 + queries * (1284 + blob) + 5;
+  let read = (global_nodes + suffix_nodes) * 650 + queries * (FOREIGN_NODE + blob) + 5;
   json!({"owner": format!("{}::{}", String::from_utf8(info.pallet_name.clone()).unwrap(),
       String::from_utf8(info.storage_name.clone()).unwrap()),
     "keyBytes": key_bytes, "queries": queries, "deletions": deletions,
     "payloadModel": model, "valueAllowanceBytes": value_bytes, "valueBlobAllowanceBytes": blob,
     "namespacePrefix": info.prefix.iter().map(|byte| format!("{byte:02x}")).collect::<String>(), // deos-bypass: bounded-iter -- fixed 32-byte namespace prefix
     "globalAncestorNodes": global_nodes, "querySuffixNodes": suffix_nodes,
-    "readInputBytes": read, "readAndNetDeleteInputBytes": read + deletions * 1284})
+    "readInputBytes": read, "readAndNetDeleteInputBytes": read + deletions * FOREIGN_NODE})
 }
 
 pub fn economic_effect_input(stems: &BTreeSet<Vec<u8>>) -> Value {
@@ -475,14 +476,14 @@ pub fn economic_effect_input(stems: &BTreeSet<Vec<u8>>) -> Value {
   owner!("System", "Number", 32, 1, Payload::Typed);
   let raw = polkadot_sdk::frame_support::storage::transactional::TRANSACTION_LEVEL_KEY;
   let global_nodes = ancestors(raw, stems);
-  let raw_read = global_nodes * 650 + 1284 + 5 + 5;
+  let raw_read = global_nodes * 650 + FOREIGN_NODE + 5 + 5;
   rows.push(
     json!({"owner": "Raw::TransactionLevel", "keyBytes": raw.len(),
       "queries": 1, "deletions": 1, "payloadModel": "raw_u32", "valueAllowanceBytes": 4,
       "valueBlobAllowanceBytes": 5,
       "namespacePrefix": raw.iter().map(|byte| format!("{byte:02x}")).collect::<String>(), // deos-bypass: bounded-iter -- fixed nineteen-byte transaction-level key
       "globalAncestorNodes": global_nodes, "querySuffixNodes": 0,
-      "readInputBytes": raw_read, "readAndNetDeleteInputBytes": raw_read + 1284}),
+      "readInputBytes": raw_read, "readAndNetDeleteInputBytes": raw_read + FOREIGN_NODE}),
   );
   assert_eq!(rows.len(), 22);
   let read = rows
@@ -496,7 +497,7 @@ pub fn economic_effect_input(stems: &BTreeSet<Vec<u8>>) -> Value {
   json!({"scope": "conditional_post_bootstrap_economic_effect_input",
     "typedAndRawPrefixRoles": rows, "readInputBytes": read,
     "readAndNetDeleteInputBytes": net_delete,
-    "queryNodeBytes": 650, "foreignOrCollapseNodeBytes": 1284,
+    "queryNodeBytes": 650, "foreignOrCollapseNodeBytes": FOREIGN_NODE,
     "participants": {"lpProducers": 4, "nativeAccounts": 7, "assetDefinitions": 5,
       "assetAccounts": 9, "ingressRecipients": 3, "dormantRecipientActors": 1,
       "activeScanningSources": 4},
@@ -660,13 +661,13 @@ pub fn session_input(stems: &BTreeSet<Vec<u8>>) -> Value {
   owner!("System", "Number", 32, 1, 0, Payload::Typed);
   let raw = polkadot_sdk::frame_support::storage::transactional::TRANSACTION_LEVEL_KEY;
   let global_nodes = ancestors(raw, stems);
-  let raw_read = global_nodes * 650 + 1284 + 5 + 5;
+  let raw_read = global_nodes * 650 + FOREIGN_NODE + 5 + 5;
   rows.push(
     json!({"owner": "Raw::TransactionLevel", "keyBytes": raw.len(),
     "queries": 1, "deletions": 1, "payloadModel": "raw_u32", "valueAllowanceBytes": 4,
     "valueBlobAllowanceBytes": 5, "namespacePrefix": raw.iter().map(|byte| format!("{byte:02x}")).collect::<String>(), // deos-bypass: bounded-iter -- fixed nineteen-byte transaction-level key
     "globalAncestorNodes": global_nodes, "querySuffixNodes": 0,
-    "readInputBytes": raw_read, "readAndNetDeleteInputBytes": raw_read + 1284}),
+    "readInputBytes": raw_read, "readAndNetDeleteInputBytes": raw_read + FOREIGN_NODE}),
   );
   assert_eq!(rows.len(), 16);
   let reward_prefix = &infos
@@ -713,7 +714,7 @@ pub fn session_input(stems: &BTreeSet<Vec<u8>>) -> Value {
   let cursor_bytes = 33usize;
   let foreign_key_bytes = 712usize;
   let path_nodes = 2 * cursor_bytes + 1 + 2 * foreign_key_bytes + 1;
-  let per_search = path_nodes * 1284 + 5;
+  let per_search = path_nodes * FOREIGN_NODE + 5;
   let searches = 1 + skip_bound;
   let successor_read = searches * per_search;
   let sum = |field: &str| {
@@ -728,7 +729,7 @@ pub fn session_input(stems: &BTreeSet<Vec<u8>>) -> Value {
     "emptyRewardSuccessorInput": {"rewardPrefix": reward_prefix.iter().map(|byte| format!("{byte:02x}")).collect::<String>(), // deos-bypass: bounded-iter -- fixed 32-byte reward-map prefix
       "maximumOverlaySkips": skip_bound, "maximumBackendSearches": searches,
       "cursorBytes": cursor_bytes, "ordinaryKeyCeilingBytes": foreign_key_bytes,
-      "maximumPathNodesPerSearch": path_nodes, "encodedNodeCeilingBytes": 1284,
+      "maximumPathNodesPerSearch": path_nodes, "encodedNodeCeilingBytes": FOREIGN_NODE,
       "perSearchReadInputBytes": per_search, "readInputBytes": successor_read,
       "externalValueBlobAllowanceBytes": 0, "netDeletedRewardKeys": 0},
     "readInputBytes": sum("readInputBytes") + successor_read as u64,
@@ -765,7 +766,7 @@ pub fn session_successor_witness(stems: &BTreeSet<Vec<u8>>) -> Value {
     .iter() // deos-bypass: bounded-iter -- at most 512 guarded namespace stems
     .find(|stem| stem.as_slice() > prefix.as_slice())
     .unwrap();
-  let prefix_only_bound = (ancestors(prefix, stems) * 650 + 1284 + 5) as u64;
+  let prefix_only_bound = (ancestors(prefix, stems) * 650 + FOREIGN_NODE + 5) as u64;
   let mut points = Vec::new();
   for spine in [0usize, 64] {
     let mut rows = Vec::new();
@@ -779,7 +780,7 @@ pub fn session_successor_witness(stems: &BTreeSet<Vec<u8>>) -> Value {
       rows.push((key, vec![19; 200]));
     }
     let mut successor = neighbor.clone();
-    successor.resize(712, 0);
+    successor.resize(MAX_TYPED_KEY, 0);
     rows.push((successor.clone(), vec![29; 4096]));
     for digit in 0..spine {
       let mut key = successor.clone();
@@ -911,7 +912,7 @@ fn overwrite_namespace_witness(prefix: &[u8], stems: &BTreeSet<Vec<u8>>, bound: 
       assert!(records.iter().all(|record| record.data != old_value)); // deos-bypass: bounded-iter -- at most 128 guarded old-path records
       let proof = StorageProof::new(records.into_iter().map(|record| record.data));
       let bytes = proof.encoded_size();
-      let allowance = bound + if delete { 1284 } else { 0 };
+      let allowance = bound + if delete { FOREIGN_NODE as u64 } else { 0 };
       assert!(bytes as u64 <= allowance);
       let mut replay = proof.into_memory_db::<Blake2Hasher>();
       let mut replay_root = root;
@@ -1260,6 +1261,12 @@ pub fn parachain_input(stems: &BTreeSet<Vec<u8>>) -> Value {
   owner!("ParachainSystem", "PendingUpwardMessages", 0, empty());
   owner!(
     "ParachainSystem",
+    "PendingUpwardMessagesSize",
+    0,
+    scalar(u64::max_encoded_len())
+  );
+  owner!(
+    "ParachainSystem",
     "PreviousCoreCount",
     0,
     Payload::ClosedValue {
@@ -1282,13 +1289,13 @@ pub fn parachain_input(stems: &BTreeSet<Vec<u8>>) -> Value {
     0,
     scalar(2 * u32::max_encoded_len())
   );
-  assert_eq!(rows.len(), 35);
+  assert_eq!(rows.len(), 36);
   let overwrite_info = infos
     .iter() // deos-bypass: bounded-iter -- at most 128 guarded storage entries
     .find(|info| info.pallet_name == b"ParachainSystem" && info.storage_name == b"RelayStateProof")
     .unwrap();
   let overwrite_bound = rows
-    .iter() // deos-bypass: bounded-iter -- thirty-five selected Parachain query roles
+    .iter() // deos-bypass: bounded-iter -- thirty-six selected Parachain query roles
     .find(|item| item["owner"] == "ParachainSystem::RelayStateProof")
     .unwrap()["readInputBytes"]
     .as_u64()
@@ -1296,7 +1303,7 @@ pub fn parachain_input(stems: &BTreeSet<Vec<u8>>) -> Value {
   let witnesses = overwrite_namespace_witness(&overwrite_info.prefix, stems, overwrite_bound);
   let sum = |field: &str| {
     rows
-      .iter() // deos-bypass: bounded-iter -- thirty-five selected Parachain query roles
+      .iter() // deos-bypass: bounded-iter -- thirty-six selected Parachain query roles
       .map(|item| item[field].as_u64().unwrap())
       .sum::<u64>()
   };
@@ -1857,14 +1864,14 @@ pub fn frame_kernel_input(stems: &BTreeSet<Vec<u8>>) -> Value {
   ] {
     let global_nodes = ancestors(key, stems);
     let blob = value + codec::Compact(value as u32).encoded_size();
-    let read = global_nodes * 650 + 1284 + blob + 5;
+    let read = global_nodes * 650 + FOREIGN_NODE + blob + 5;
     rows.push(
       json!({"owner": owner, "keyBytes": key.len(), "queries": 1, "deletions": 1,
       "payloadModel": "raw_fixed_width", "valueAllowanceBytes": value,
       "valueBlobAllowanceBytes": blob,
       "namespacePrefix": key.iter().map(|byte| format!("{byte:02x}")).collect::<String>(), // deos-bypass: bounded-iter -- at most 32-byte guarded raw key
       "globalAncestorNodes": global_nodes, "querySuffixNodes": 0,
-      "readInputBytes": read, "readAndNetDeleteInputBytes": read + 1284}),
+      "readInputBytes": read, "readAndNetDeleteInputBytes": read + FOREIGN_NODE}),
     );
   }
   assert_eq!(rows.len(), 18);
@@ -1991,13 +1998,13 @@ pub fn input(stems: &BTreeSet<Vec<u8>>) -> Value {
   ] {
     let global_nodes = ancestors(key, stems);
     let blob = 4 + codec::Compact(4u32).encoded_size();
-    let read = global_nodes * 650 + 1284 + blob + 5;
+    let read = global_nodes * 650 + FOREIGN_NODE + blob + 5;
     rows.push(
       json!({"owner": owner, "keyBytes": key.len(), "queries": 1, "deletions": 1,
       "payloadModel": "raw_u32", "valueAllowanceBytes": 4, "valueBlobAllowanceBytes": blob,
       "namespacePrefix": key.iter().map(|byte| format!("{byte:02x}")).collect::<String>(), // deos-bypass: bounded-iter -- at most 32-byte guarded raw key
       "globalAncestorNodes": global_nodes, "querySuffixNodes": 0,
-      "readInputBytes": read, "readAndNetDeleteInputBytes": read + 1284}),
+      "readInputBytes": read, "readAndNetDeleteInputBytes": read + FOREIGN_NODE}),
     );
   }
   assert_eq!(rows.len(), 20);
@@ -2009,7 +2016,7 @@ pub fn input(stems: &BTreeSet<Vec<u8>>) -> Value {
   };
   json!({"scope": "conditional_signed_pair_currency_frame_input", "typedAndRawPrefixRoles": rows,
     "readInputBytes": sum("readInputBytes"), "readAndNetDeleteInputBytes": sum("readAndNetDeleteInputBytes"),
-    "queryNodeBytes": 650, "foreignOrCollapseNodeBytes": 1284,
+    "queryNodeBytes": 650, "foreignOrCollapseNodeBytes": FOREIGN_NODE,
     "accountPremises": ["Alice/Bob and Fee Sink only", "fresh balance flags", "native floors/provider/holds retained", "no dust/reaping/new-account callbacks"],
     "framePremises": ["real Executive initialization and Events reset", "consensus inherents applied before the pair", "prior finalized ExtrinsicData empty", "plain unindexed events", "Immortal Era / BlockHash(0)", "zero tip and metadata hash disabled", "Actor lifecycle calls not tracked by ingress extension", "unit migrator/default callbacks; no upgrade"],
     "excluded": ["complete block system/finalization input", "host commit/rollback context", "CPU/physical Weight", "tariff", "public chronology/repetition", "production binding"]})

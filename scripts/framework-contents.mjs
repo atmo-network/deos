@@ -12,6 +12,10 @@ const REQUIRED_INPUTS = [
   { path: 'template/Cargo.toml' },
   { path: 'template/Cargo.lock' },
   { path: 'template/rust-toolchain.toml' },
+  { path: 'template/vendor/cumulus-pallet-xcmp-queue/Cargo.lock' },
+  { path: 'template/vendor/cumulus-pallet-xcmp-queue/src/tests.rs' },
+  { path: 'template/vendor/pallet-assets/Cargo.lock' },
+  { path: 'template/vendor/pallet-assets/src/tests.rs' },
   { path: 'template/vendor/pallet-assets/LICENSE-APACHE' },
   { path: 'template/vendor/str0m-openssl/LICENSE-MIT.txt' },
   { path: 'template/vendor/str0m-openssl-0.7.0/LICENSE-MIT.txt' },
@@ -31,7 +35,7 @@ const REQUIRED_INPUTS = [
   { path: 'scripts/inputs/chain-spec-builder/maintenance.lock' },
   { path: 'scripts/inputs/chain-spec-builder/provenance.mjs' },
   { path: 'scripts/inputs/chain-spec-builder/source.json' },
-  { path: 'scripts/inputs/omni-2611-shared-vendor.patch' },
+  { path: 'scripts/inputs/omni-2612-shared-vendor.patch' },
   { path: 'scripts/inputs/wasmtime-36.0.24.toml' },
   { path: 'scripts/inputs/builder23-candidate.mjs' },
   { path: 'scripts/inputs/builder23-hickory.patch' },
@@ -149,7 +153,7 @@ function selfTest() {
     }, `Release input ${path} must be recorded as ${mode}, found 100644`);
   }
 
-  const patch = readFileSync(new URL('./inputs/omni-2611-shared-vendor.patch', import.meta.url), 'utf8');
+  const patch = readFileSync(new URL('./inputs/omni-2612-shared-vendor.patch', import.meta.url), 'utf8');
   const dirs = ['str0m-openssl-0.7.0', 'webpki-roots', 'crypto-bigint', 'hickory-proto',
     'lru-0.7.8', 'lru-0.12.3', 'memmap2-0.5.10'];
   const manifestPaths = new Set(dirs.map(dir => `template/vendor/${dir}/Cargo.toml`));
@@ -238,7 +242,7 @@ function main() {
   walk('');
   const paths = verifyRequiredInputs(files);
   verifySharedVendorComposition(
-    readFileSync(join(root, 'scripts/inputs/omni-2611-shared-vendor.patch'), 'utf8'), paths);
+    readFileSync(join(root, 'scripts/inputs/omni-2612-shared-vendor.patch'), 'utf8'), paths);
   console.log(JSON.stringify({ schema: 1, version, profile: 'framework-source', source: { commit, tree }, files }, null, 2));
 }
 

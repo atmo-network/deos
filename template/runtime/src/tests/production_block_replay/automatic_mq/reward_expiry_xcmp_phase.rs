@@ -200,9 +200,7 @@ pub(super) fn capture(
   assert_no_auxiliary_block_overlay(&ext);
   // Drain a detached copy after observing the finalization proof. It keeps exact SDK
   // mutations (including same-value puts); no TOP diff or partial delta stands in for it.
-  let changes = ext
-    .overlayed_changes()
-    .clone()
+  let changes = crate::tests::common::detached_top_overlay(&ext)
     .drain_storage_changes(&ext.backend, version)
     .unwrap();
   assert!(changes.child_storage_changes.is_empty());

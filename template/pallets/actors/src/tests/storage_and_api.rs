@@ -828,6 +828,10 @@ fn parked_balance_system_pause_and_resume_rearm_from_current_custody() {
   }
 }
 
+// Synthetic host domain. The embedding separately checks its own typed maximum.
+const FOREIGN_KEY_BYTES: usize = 1_320;
+const FOREIGN_NODE_BYTES: usize = 1_897;
+
 #[test]
 fn parked_dependency_last_source_read_proof_uses_bounded_complete_subtrees() {
   use polkadot_sdk::{
@@ -840,26 +844,22 @@ fn parked_dependency_last_source_read_proof_uses_bounded_complete_subtrees() {
   type Layout = LayoutV1<Blake2Hasher>;
   assert!(!Layout::USE_EXTENSION);
   assert_eq!(Layout::MAX_INLINE_VALUE, Some(33));
-  let partial = vec![0x11; 81];
-  let mut fanout = vec![(partial.clone(), vec![0x22; 32])];
-  for child in 0..16u8 {
-    let mut key = partial.clone();
-    key.extend_from_slice(&[child << 4, 0]);
-    fanout.push((key, vec![0x33; 32]));
+  // Saturate the branch partial, bitmap, inline value and all sixteen references.
+  // Include the prior, narrower host boundary to check the extended header.
+  for (bytes, encoded) in [
+    (81, 648),
+    (712, 1_284),
+    (FOREIGN_KEY_BYTES, FOREIGN_NODE_BYTES),
+  ] {
+    let partial = vec![0x11; bytes];
+    let mut fanout = vec![(partial.clone(), vec![0x22; 32])];
+    for child in 0..16u8 {
+      let mut key = partial.clone();
+      key.extend_from_slice(&[child << 4, 0]);
+      fanout.push((key, vec![0x33; 32]));
+    }
+    assert_eq!(Layout::trie_root_unhashed(fanout).encoded_size(), encoded);
   }
-  // This reaches the header, partial, bitmap, inline value and sixteen hashed child maxima.
-  assert_eq!(Layout::trie_root_unhashed(fanout).len(), 646);
-
-  // The reference runtime separately checks this foreign-key width from its native key schema.
-  let maximum_foreign_key_bytes = 712;
-  let partial = vec![0x11; maximum_foreign_key_bytes];
-  let mut fanout = vec![(partial.clone(), vec![0x22; 32])];
-  for child in 0..16u8 {
-    let mut key = partial.clone();
-    key.extend_from_slice(&[child << 4, 0]);
-    fanout.push((key, vec![0x33; 32]));
-  }
-  assert_eq!(Layout::trie_root_unhashed(fanout).len(), 1282);
 
   let maximum_sources =
     <<Test as crate::Config>::MaxParkedBalanceWatches as Get<u32>>::get() as usize;
@@ -934,7 +934,7 @@ fn parked_dependency_last_source_read_proof_uses_bounded_complete_subtrees() {
       if holes == 0 {
         let mut foreign_key = source_prefix.clone();
         foreign_key[55] ^= 1;
-        foreign_key.resize(maximum_foreign_key_bytes, 0x66);
+        foreign_key.resize(FOREIGN_KEY_BYTES, 0x66);
         pairs.insert(foreign_key, vec![0x77; 32]);
       }
       source_prefixes.push(source_prefix);
@@ -968,7 +968,7 @@ fn parked_dependency_last_source_read_proof_uses_bounded_complete_subtrees() {
     if holes == 0 {
       // Absence reaches the divergent foreign leaf rather than a populated source subtree.
       assert!(proof.iter_nodes().any(|node| node.len() > 650));
-      assert!(proof.encoded_size() <= 113 * 650 + 1284 + 5);
+      assert!(proof.encoded_size() <= 113 * 650 + FOREIGN_NODE_BYTES + 5);
     }
     let complete_subtree_nodes = 2 * 32 - 1;
     let shared_ancestor_nodes = 2 * 32 + 1;
@@ -1019,7 +1019,7 @@ fn parked_dependency_last_source_deletion_proof_includes_collapsed_sibling() {
     let source_prefix = &source_pairs[0].0[..56];
     let mut foreign_key = source_prefix.to_vec();
     foreign_key[55] ^= 1;
-    foreign_key.resize(if branch_sibling { 710 } else { 712 }, 0x66);
+    foreign_key.resize(FOREIGN_KEY_BYTES - if branch_sibling { 2 } else { 0 }, 0x66);
     for sibling_value_bytes in [32, 8 * 1024] {
       let mut foreign_pairs = vec![(foreign_key.clone(), vec![0x77; sibling_value_bytes])];
       if branch_sibling {
@@ -1030,7 +1030,11 @@ fn parked_dependency_last_source_deletion_proof_includes_collapsed_sibling() {
           foreign_pairs.push((key, vec![0x88; 32]));
         }
       }
-      assert!(foreign_pairs.iter().all(|(key, _)| key.len() <= 712));
+      assert!(
+        foreign_pairs
+          .iter()
+          .all(|(key, _)| key.len() <= FOREIGN_KEY_BYTES)
+      );
       assert!(
         foreign_pairs
           .iter()
@@ -1096,9 +1100,9 @@ fn parked_dependency_last_source_deletion_proof_includes_collapsed_sibling() {
       let extra = mutation_nodes.difference(&read_nodes).collect::<Vec<_>>();
       assert_eq!(extra.len(), 1);
       assert!(extra[0].encoded_size() > 650);
-      assert!(extra[0].encoded_size() <= 1284);
+      assert!(extra[0].encoded_size() <= FOREIGN_NODE_BYTES);
       let complete_proof = StorageProof::new(read_nodes.into_iter().chain(mutation_nodes));
-      assert!(complete_proof.encoded_size() <= read_proof.encoded_size() + 1284 + 5);
+      assert!(complete_proof.encoded_size() <= read_proof.encoded_size() + FOREIGN_NODE_BYTES + 5);
       let mut complete_database = complete_proof.into_memory_db::<Blake2Hasher>();
       assert_eq!(
         delta_trie_root::<Layout, _, _, _, _, _>(&mut complete_database, root, delta, None, None,)

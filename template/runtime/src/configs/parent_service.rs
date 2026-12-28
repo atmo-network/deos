@@ -4,7 +4,7 @@ use polkadot_sdk::{
   pallet_message_queue::WeightInfo,
 };
 
-/// The five charges before the first processor call in pallet-message-queue 54.
+/// The five charges before the first processor call in pallet-message-queue 55.
 pub fn single_head_control<W: WeightInfo>() -> Weight {
   W::bump_service_head()
     .saturating_add(W::service_queue_base())

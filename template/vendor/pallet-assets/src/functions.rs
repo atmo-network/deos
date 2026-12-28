@@ -505,7 +505,32 @@ impl<T: Config<I>, I: 'static> Pallet<T, I> {
 		Self::credit_balance(id, beneficiary, amount, true, check)
 	}
 
-	/// Credit an account; only a transfer of already-issued funds passes `false`.
+	/// Resolve an existing credit and its fallible consequence in one storage layer.
+	/// Unlike a bare deposit, this cannot increase supply. Only consume the credit
+	/// after both the ledger and the consequence commit. Errors return it intact.
+	pub fn resolve_credit_with(
+		who: &T::AccountId,
+		mut credit: fungibles::Credit<T::AccountId, Self>,
+		after_deposit: impl FnOnce() -> DispatchResult,
+	) -> Result<(), (fungibles::Credit<T::AccountId, Self>, DispatchError)> {
+		use frame_support::traits::tokens::imbalance::UnsafeConstructorDestructor;
+		let id = credit.asset();
+		let amount = credit.peek();
+		let result = frame_support::storage::with_storage_layer(|| {
+			Self::credit_balance(id.clone(), who, amount, false, |_| Ok(()))?;
+			<Self as fungibles::Balanced<_>>::done_deposit(id, who, amount);
+			after_deposit()
+		});
+		if let Err(error) = result {
+			return Err((credit, error));
+		}
+		// The entire credit is now in the beneficiary's account. Dropping a
+		// nonzero imbalance here would burn the already resolved amount.
+		credit.forget_imbalance();
+		Ok(())
+	}
+
+	/// Credit an account. Only previously issued funds pass `false`.
 	pub(super) fn credit_balance(
 		id: T::AssetId,
 		beneficiary: &T::AccountId,

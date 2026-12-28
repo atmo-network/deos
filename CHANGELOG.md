@@ -6,6 +6,13 @@
 
 ## Unreleased
 
+- `SDK / Runtime`: Moved the reference workspace and test dependencies to Polkadot stable2612. Reproduced the Assets 56 and XCMP 0.37 regressions against published code and added both corrected package suites to Framework validation.
+- `XCM / Custody`: Seeded the SDK trap account in both named presets, resolved issued foreign credits at full issuance and made mismatched claim withdrawals roll back together. Native delivery, refusal and retry checks now inspect held balances and custody backing.
+- `Runtime / Accounting`: Reserved terminal trap work before queue execution and included SDK decoding charges in extrinsic admission and refunds. Native controls cover shortfalls on both Weight axes.
+- `Tools / SDK`: Rebound the isolated PVF Host, corrected Omni source projection and controlled relay profiles to 2612. Verified the stock Linux bundle separately and retained explicit historical comparisons. Runtime staging now excludes nested build outputs.
+- `XCM / Queue`: Retained full Parent splits when payment fails before principal intake. Short reserve credits and failed terminal deposits keep the original message for retry. The native trader still cannot pay for a split in Parent currency.
+- `Governance / Benchmarks`: Added Veto-to-Pass replacement at selectable source positions, with existing custody, additional funding, maturity and expiry outcomes and full-target refusal. Production urgency remains normalized.
+- `Tests / Runtime`: Consolidated repeated parent proof, storage, asset setup and channel-close checks. Kept native block replay and historical relay-linked controls separate.
 - `Distribution / Source checkpoint`: Bound the published 0.7.30 Framework archive and 896 file records to the merged tree and its passing CI. Distinguished that source result from the deferred Root dependency review and network qualification.
 
 ## 0.7.30: Stable SDK Line

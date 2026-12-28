@@ -12,18 +12,11 @@ use polkadot_sdk::{
   },
   pallet_message_queue::Event as QueueEvent,
 };
-use std::cell::Cell;
+use std::cell::RefCell;
 use xcm_executor::traits::{FeeManager, FeeReason, XcmAssetTransfers};
 
 type Stock = XcmExecutor<XcmConfig>;
 pub struct ScopedExecutor;
-
-impl ScopedExecutor {
-  // Keep the same policy for block construction and independent Executive import.
-  pub(crate) fn with_exact_claim<T>(run: impl FnOnce() -> T) -> T {
-    claim_probe::with_exact_claim(run)
-  }
-}
 
 impl XcmAssetTransfers for ScopedExecutor {
   type IsReserve = <Stock as XcmAssetTransfers>::IsReserve;
@@ -40,24 +33,36 @@ impl FeeManager for ScopedExecutor {
   }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Singleton {
+  origin: Location,
+  amount: Balance,
+}
+
+impl Singleton {
+  fn outstanding(&self) -> Balance {
+    held(&self.origin, Location::parent())
+  }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 enum Slot {
   Free,
   Reserved,
   Retained,
   // The fixture supplies one real, outstanding singleton; storage owns its lifetime.
-  Recoverable(sp_core::H256),
+  Recoverable(Singleton),
 }
 
 fn current_slot() -> Option<Slot> {
-  match SLOT.get() {
-    Some(Slot::Recoverable(hash)) if PolkadotXcm::asset_trap(&hash) == 0 => Some(Slot::Free),
+  match SLOT.with_borrow(Clone::clone) {
+    Some(Slot::Recoverable(ticket)) if ticket.outstanding() == 0 => Some(Slot::Free),
     other => other,
   }
 }
 
 thread_local! {
-  static SLOT: Cell<Option<Slot>> = const { Cell::new(None) };
+  static SLOT: RefCell<Option<Slot>> = const { RefCell::new(None) };
 }
 
 const FULL: InstructionError = InstructionError {
@@ -80,6 +85,11 @@ impl PreparedMessage for Prepared {
 fn recovery_amount(message: &Xcm<RuntimeCall>) -> Option<Balance> {
   let body = match message.inner() {
     [UnpaidExecution { .. }, body @ ..] => body,
+    body => body,
+  };
+  // A single final topic identifies a retry, but cannot change its entitlement.
+  let body = match body {
+    [body @ .., SetTopic(_)] => body,
     body => body,
   };
   let [
@@ -138,36 +148,36 @@ impl ExecuteXcm<RuntimeCall> for ScopedExecutor {
       }
       None => return Stock::execute(origin, pre.stock, id, credit),
       Some(Slot::Free) => SLOT.set(Some(Slot::Reserved)),
-      Some(Slot::Recoverable(hash)) => {
+      Some(Slot::Recoverable(ticket)) => {
         let origin = origin.into();
-        if pre.claim.map(|n| ticket_key(origin.clone(), n)) != Some(hash)
-          || PolkadotXcm::asset_trap(&hash) != 1
+        if origin != ticket.origin
+          || pre.claim != Some(ticket.amount)
+          || ticket.outstanding() != ticket.amount
         {
           return Outcome::Error(FULL);
         }
         // Exclude re-entry even after the provisional decrement. Only this
         // closed program has no independent ingress to undo on refusal.
         use frame_support::storage::{TransactionOutcome, with_transaction};
-        SLOT.set(Some(Slot::Reserved));
+        SLOT.replace(Some(Slot::Reserved));
         let result: Result<Outcome, DispatchError> = with_transaction(|| {
-          let outcome =
-            claim_probe::with_exact_claim(|| Stock::execute(origin, pre.stock, id, credit));
+          let outcome = Stock::execute(origin, pre.stock, id, credit);
           if matches!(outcome, Outcome::Complete { .. }) {
-            assert_eq!(SLOT.get(), Some(Slot::Reserved));
-            assert_eq!(PolkadotXcm::asset_trap(&hash), 0);
+            assert_eq!(SLOT.with_borrow(Clone::clone), Some(Slot::Reserved));
+            assert_eq!(ticket.outstanding(), 0);
             TransactionOutcome::Commit(Ok(outcome))
           } else {
             TransactionOutcome::Rollback(Ok(outcome))
           }
         });
-        SLOT.set(Some(Slot::Recoverable(hash)));
+        SLOT.replace(Some(Slot::Recoverable(ticket.clone())));
         return result.unwrap();
       }
       Some(_) => return Outcome::Error(FULL),
     }
     let outcome = Stock::execute(origin, pre.stock, id, credit);
-    if SLOT.get() == Some(Slot::Reserved) {
-      SLOT.set(Some(Slot::Free));
+    if SLOT.with_borrow(Clone::clone) == Some(Slot::Reserved) {
+      SLOT.replace(Some(Slot::Free));
     }
     outcome
   }
@@ -177,11 +187,11 @@ impl ExecuteXcm<RuntimeCall> for ScopedExecutor {
   }
 }
 
-pub(super) fn observe_drop(context: &XcmContext) {
-  if SLOT.get().is_none() {
+pub(in crate::configs::xcm_config) fn observe_drop(context: &XcmContext) {
+  if SLOT.with_borrow(Clone::clone).is_none() {
     return;
   }
-  assert_eq!(SLOT.get(), Some(Slot::Reserved));
+  assert_eq!(SLOT.with_borrow(Clone::clone), Some(Slot::Reserved));
   // Synthetic re-entry through the Cumulus binding, deliberately reusing the outer ID.
   type Nested = <Runtime as cumulus_pallet_xcm::Config>::XcmExecutor;
   let mut id = context.message_id;
@@ -202,7 +212,7 @@ fn with_one_slot(test: impl FnOnce()) {
   struct Reset;
   impl Drop for Reset {
     fn drop(&mut self) {
-      SLOT.set(None);
+      SLOT.replace(None);
     }
   }
   let _reset = Reset;
@@ -235,10 +245,10 @@ fn blanket_terminal_slot_covers_empty_and_nested_exits_but_blocks_recovery() {
       amount: 100,
     }));
     assert_eq!(Assets::total_issuance(id), 0);
-    assert_eq!(SLOT.get(), Some(Slot::Free));
+    assert_eq!(SLOT.with_borrow(Clone::clone), Some(Slot::Free));
 
-    let ticket = xcm::VersionedAssets::from(assets);
-    let hash = trap_one(local(ALICE));
+    let request = xcm::VersionedAssets::from(assets);
+    let ticket = trap_one(local(ALICE));
 
     // Refusal before the VM is not a request to keep the inbound item for later.
     System::reset_events();
@@ -260,7 +270,7 @@ fn blanket_terminal_slot_covers_empty_and_nested_exits_but_blocks_recovery() {
     let claim = || {
       PolkadotXcm::claim_assets(
         RuntimeOrigin::signed(ALICE),
-        Box::new(ticket.clone()),
+        Box::new(request.clone()),
         Box::new(xcm::VersionedLocation::from(local(BOB))),
       )
     };
@@ -271,14 +281,14 @@ fn blanket_terminal_slot_covers_empty_and_nested_exits_but_blocks_recovery() {
         error: FULL.error.into(),
       }
     );
-    assert_eq!(PolkadotXcm::asset_trap(&hash), 1);
+    assert_eq!(ticket.outstanding(), ticket.amount);
     assert_eq!(Assets::balance(id, &BOB), 0);
     // Supply synthetic headroom only: the existing ticket and request are unchanged.
     assert_eq!(SLOT.replace(Some(Slot::Free)), Some(Slot::Retained));
     assert_eq!(claim(), Ok(()));
-    assert_eq!(PolkadotXcm::asset_trap(&hash), 0);
+    assert_eq!(ticket.outstanding(), 0);
     assert_eq!(Assets::balance(id, &BOB), 100);
-    assert_eq!(SLOT.get(), Some(Slot::Free));
+    assert_eq!(SLOT.with_borrow(Clone::clone), Some(Slot::Free));
   });
 }
 
@@ -299,7 +309,7 @@ pub(super) fn unpaid() -> Instruction<RuntimeCall> {
   }
 }
 
-fn trap_one(claimer: Location) -> sp_core::H256 {
+fn trap_one(claimer: Location) -> Singleton {
   process_parent(
     Xcm(vec![
       unpaid(),
@@ -316,23 +326,26 @@ fn trap_one(claimer: Location) -> sp_core::H256 {
     2,
     false,
   );
-  let hash = ticket_key(claimer, 100);
-  assert_eq!(PolkadotXcm::asset_trap(&hash), 1);
-  assert_eq!(SLOT.get(), Some(Slot::Retained));
-  hash
+  let ticket = Singleton {
+    origin: claimer,
+    amount: 100,
+  };
+  assert_eq!(ticket.outstanding(), ticket.amount);
+  assert_eq!(SLOT.with_borrow(Clone::clone), Some(Slot::Retained));
+  ticket
 }
 
-fn retain_one(claimer: Location) -> (u32, sp_core::H256) {
+fn retain_one(claimer: Location) -> (u32, Singleton) {
   let id = register_relay_asset();
-  let hash = trap_one(claimer);
-  bind_singleton(hash);
-  (id, hash)
+  let ticket = trap_one(claimer);
+  bind_singleton(ticket.clone());
+  (id, ticket)
 }
 
-fn bind_singleton(hash: sp_core::H256) {
-  assert_eq!(PolkadotXcm::asset_trap(&hash), 1);
+fn bind_singleton(ticket: Singleton) {
+  assert_eq!(ticket.outstanding(), ticket.amount);
   assert_eq!(
-    SLOT.replace(Some(Slot::Recoverable(hash))),
+    SLOT.replace(Some(Slot::Recoverable(ticket))),
     Some(Slot::Retained)
   );
 }
@@ -363,9 +376,9 @@ fn rollback_service(run: impl FnOnce()) -> Vec<u8> {
 }
 
 #[test]
-fn root_fee_retry_topic_distinguishes_singleton_recognition_from_admission() {
+fn root_fee_retry_accepts_one_trailing_topic_with_or_without_spare_capacity() {
   use crate::tests::production_block_replay::parent_dmp::{
-    RELAY_SPLIT_PAYLOAD, ROOT_FEE_RETRY_PAYLOAD, SPLIT_FEE, assert_split_custody,
+    ROOT_FEE_RETRY_PAYLOAD, SPLIT_FEE, assert_fee_custody, fee_only_payment,
   };
   use sp_io::hashing::blake2_256;
 
@@ -374,30 +387,33 @@ fn root_fee_retry_topic_distinguishes_singleton_recognition_from_admission() {
   let wire = VersionedXcm::<RuntimeCall>::decode_all_with_mem_and_depth_limit(&mut input).unwrap();
   assert_eq!(wire.encode(), tagged);
   let mut program = Xcm::<RuntimeCall>::try_from(wire).unwrap();
-  assert_eq!(recovery_amount(&program), None);
+  assert_eq!(recovery_amount(&program), Some(SPLIT_FEE));
   let topic = [42; 32];
   assert_eq!(program.0.pop(), Some(SetTopic(topic)));
   assert_eq!(recovery_amount(&program), Some(SPLIT_FEE));
   let plain = VersionedXcm::from(program).encode();
   assert_eq!((tagged.len(), plain.len()), (93, 60));
 
-  let hash = ticket_key(Location::parent(), SPLIT_FEE);
+  let ticket = Singleton {
+    origin: Location::parent(),
+    amount: SPLIT_FEE,
+  };
   for (payload, tail) in [(tagged, Some(topic)), (plain.as_slice(), None)] {
     let check = |at_capacity: bool| {
       assert_eq!(current_slot(), at_capacity.then_some(Slot::Free));
       let id = register_relay_asset();
-      assert_split_custody(id, 0, 0);
-      enqueue_parent(RELAY_SPLIT_PAYLOAD);
+      assert_fee_custody(id, 0, 0);
+      enqueue_parent(&fee_only_payment());
       service_parent();
       if at_capacity {
-        bind_singleton(hash);
+        bind_singleton(ticket.clone());
       }
       let retained = || {
         assert_eq!(
           current_slot(),
-          at_capacity.then_some(Slot::Recoverable(hash))
+          at_capacity.then_some(Slot::Recoverable(ticket.clone()))
         );
-        assert_split_custody(id, 1, 0);
+        assert_fee_custody(id, 1, 0);
       };
       retained();
       enqueue_parent(payload);
@@ -412,7 +428,6 @@ fn root_fee_retry_topic_distinguishes_singleton_recognition_from_admission() {
             _ => (),
           }
         }
-        let delivered = !at_capacity || tail.is_none();
         let raw_id = blake2_256(payload);
         let [outcome]: [_; 1] = queue.try_into().unwrap();
         match outcome {
@@ -421,27 +436,18 @@ fn root_fee_retry_topic_distinguishes_singleton_recognition_from_admission() {
             id,
             success: true,
             ..
-          } if delivered => assert_eq!(id.0, tail.unwrap_or(raw_id)),
-          QueueEvent::ProcessingFailed {
-            origin: AggregateMessageOrigin::Parent,
-            id,
-            error: ProcessMessageError::Unsupported,
-          } if !delivered => assert_eq!(id.0, raw_id),
+          } => assert_eq!(id.0, tail.unwrap_or(raw_id)),
           other => panic!("unexpected Parent retry: {other:?}"),
         }
         let assets = xcm::latest::Assets::from((Location::parent(), SPLIT_FEE));
-        let claim = delivered.then(|| pallet_xcm::Event::AssetsClaimed {
-          hash,
+        let claim = pallet_xcm::Event::AssetsClaimed {
+          hash: ticket_key(Location::parent(), SPLIT_FEE),
           origin: Location::parent(),
           assets: xcm::VersionedAssets::from(assets),
-        });
-        assert_eq!(xcm.as_slice(), claim.as_slice());
-        if delivered {
-          assert_eq!(current_slot(), at_capacity.then_some(Slot::Free));
-          assert_split_custody(id, 1, 1);
-        } else {
-          retained();
-        }
+        };
+        assert_eq!(xcm, [claim]);
+        assert_eq!(current_slot(), at_capacity.then_some(Slot::Free));
+        assert_fee_custody(id, 1, 1);
       };
       let queued_root = rollback_service(retry);
       retained();
@@ -449,7 +455,7 @@ fn root_fee_retry_topic_distinguishes_singleton_recognition_from_admission() {
       queued_root
     };
     // Same queued state, different test-only admission. No beneficiary authorization is inferred.
-    let ordinary = new_test_ext().execute_with(|| claim_probe::with_exact_claim(|| check(false)));
+    let ordinary = new_test_ext().execute_with(|| check(false));
     with_one_slot(|| assert_eq!(check(true), ordinary));
   }
 }
@@ -457,7 +463,7 @@ fn root_fee_retry_topic_distinguishes_singleton_recognition_from_admission() {
 #[test]
 fn parent_queue_reuses_only_its_singleton_and_restores_it_on_refusal_and_outer_rollback() {
   with_one_slot(|| {
-    let (id, hash) = retain_one(Location::parent());
+    let (id, ticket) = retain_one(Location::parent());
     let claim = |n: Balance| ClaimAsset {
       assets: (Location::parent(), n).into(),
       ticket: Location::here(),
@@ -469,8 +475,8 @@ fn parent_queue_reuses_only_its_singleton_and_restores_it_on_refusal_and_outer_r
     let enqueue =
       |program| enqueue_parent(&VersionedXcm::<RuntimeCall>::from(Xcm(program)).encode());
     let retained = || {
-      assert_eq!(current_slot(), Some(Slot::Recoverable(hash)));
-      assert_eq!(PolkadotXcm::asset_trap(&hash), 1);
+      assert_eq!(current_slot(), Some(Slot::Recoverable(ticket.clone())));
+      assert_eq!(ticket.outstanding(), ticket.amount);
       assert_eq!(Assets::balance(id, &BOB), 0);
       assert_eq!(Assets::total_issuance(id), 100);
       assert!(!System::events().iter().any(|r| matches!(
@@ -483,6 +489,14 @@ fn parent_queue_reuses_only_its_singleton_and_restores_it_on_refusal_and_outer_r
     let fresh = ReserveAssetDeposited((Location::parent(), 1u128).into());
     for program in [
       vec![unpaid(), claim(99), deposit(local(BOB))],
+      vec![
+        unpaid(),
+        claim(100),
+        deposit(local(BOB)),
+        SetTopic([1; 32]),
+        SetTopic([2; 32]),
+      ],
+      vec![unpaid(), claim(100), SetTopic([1; 32]), deposit(local(BOB))],
       vec![unpaid(), fresh.clone(), claim(100), deposit(local(BOB))],
       vec![unpaid(), claim(100), deposit(local(BOB)), fresh.clone()],
       vec![
@@ -531,7 +545,7 @@ fn parent_queue_reuses_only_its_singleton_and_restores_it_on_refusal_and_outer_r
         RuntimeEvent::MessageQueue(QueueEvent::Processed { success: true, .. })
       )));
       assert_eq!(current_slot(), Some(Slot::Free));
-      assert_eq!(PolkadotXcm::asset_trap(&hash), 0);
+      assert_eq!(ticket.outstanding(), 0);
       assert_eq!(Assets::balance(id, &BOB), 100);
       assert_eq!(Assets::total_issuance(id), 100);
     };
@@ -544,7 +558,7 @@ fn parent_queue_reuses_only_its_singleton_and_restores_it_on_refusal_and_outer_r
 #[test]
 fn direct_claim_reuses_only_the_claimers_ticket_without_signed_admission() {
   with_one_slot(|| {
-    let (id, hash) = retain_one(local(ALICE));
+    let (id, ticket) = retain_one(local(ALICE));
     let claim = |who, destination| {
       PolkadotXcm::claim_assets(
         RuntimeOrigin::signed(who),
@@ -565,33 +579,16 @@ fn direct_claim_reuses_only_the_claimers_ticket_without_signed_admission() {
       claim(ALICE, Location::new(0, [GeneralIndex(7)])),
       error(1, XcmError::FailedToTransactAsset(""))
     );
-    assert_eq!(current_slot(), Some(Slot::Recoverable(hash)));
-    assert_eq!(PolkadotXcm::asset_trap(&hash), 1);
-    // A valid destination must not turn a 99-unit credit into a 100-unit settlement.
-    use frame_support::traits::{
-      fungibles::Mutate,
-      tokens::{Fortitude, Preservation},
-    };
-    let funding = Balance::MAX - 199;
+    assert_eq!(current_slot(), Some(Slot::Recoverable(ticket.clone())));
+    assert_eq!(ticket.outstanding(), ticket.amount);
+    // The trap already holds the credit. Retrying needs no issuance headroom.
+    use frame_support::traits::fungibles::Mutate;
+    let funding = Balance::MAX - 100;
     assert_eq!(Assets::mint_into(id, &ALICE, funding), Ok(funding));
-    assert_noop!(claim(ALICE, local(BOB)), error(0, XcmError::UnknownClaim));
-    assert_eq!(PolkadotXcm::asset_trap(&hash), 1);
-    assert_eq!(current_slot(), Some(Slot::Recoverable(hash)));
-    assert_eq!(Assets::balance(id, &BOB), 0);
-    assert_eq!(
-      Assets::burn_from(
-        id,
-        &ALICE,
-        1,
-        Preservation::Preserve,
-        Precision::Exact,
-        Fortitude::Polite
-      ),
-      Ok(1)
-    );
     assert_eq!(claim(ALICE, local(BOB)), Ok(()));
+    assert_eq!(Assets::total_issuance(id), Balance::MAX);
     assert_eq!(current_slot(), Some(Slot::Free));
-    assert_eq!(PolkadotXcm::asset_trap(&hash), 0);
+    assert_eq!(ticket.outstanding(), 0);
     assert_eq!(Assets::balance(id, &BOB), 100);
     assert_noop!(claim(ALICE, local(BOB)), error(0, XcmError::UnknownClaim));
   });

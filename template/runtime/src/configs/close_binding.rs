@@ -143,7 +143,7 @@ impl OnSystemEvent for CloseBinding {
           let before = pending.len();
           pending.retain(|message| !retired.contains(message));
           if pending.len() != before {
-            PendingUpwardMessages::<Runtime>::put(pending);
+            crate::tests::common::put_pending_upward(pending);
           }
         }
       }

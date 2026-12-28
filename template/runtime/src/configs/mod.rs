@@ -14,6 +14,11 @@ pub mod staking_config;
 pub(crate) mod tmc_config;
 pub mod unsigned;
 mod xcm_config;
+
+#[cfg(any(test, feature = "runtime-benchmarks"))]
+pub(crate) fn fixture_trap_account() -> AccountId {
+  crate::PolkadotXcm::trap_account().expect("XCM fixture requires AccountId32 trap location") // deos-bypass: panic-owner — only tests and benchmark verification use this runtime binding.
+}
 #[cfg(feature = "runtime-benchmarks")]
 pub(crate) mod xcm_deposit;
 
@@ -40,7 +45,6 @@ use polkadot_runtime_common::{
   BlockHashCount, SlowAdjustingFeeUpdate, xcm_sender::ExponentialPrice,
 };
 use polkadot_sdk::pallet_asset_conversion::PoolLocator;
-use polkadot_sdk::staging_xcm_builder as xcm_builder;
 use polkadot_sdk::{staging_parachain_info as parachain_info, staging_xcm as xcm, *};
 use sp_consensus_aura::sr25519::AuthorityId as AuraId;
 use sp_runtime::traits::Zero;
@@ -279,6 +283,8 @@ impl cumulus_pallet_parachain_system::Config for Runtime {
   type OutboundXcmpMessageSource = close_binding::CloseBinding;
   type RelayParentOffset = ConstU32<0>;
   type SchedulingSignatureVerifier = ();
+  // Neither preset participates in speculative messaging.
+  type ConsumptionRecordSource = ();
   #[cfg(not(test))]
   type DmpQueue = frame_support::traits::EnqueueWithOrigin<MessageQueue, RelayOrigin>;
   #[cfg(test)]
@@ -297,11 +303,7 @@ parameter_types! {
     pub const MessageQueueServiceWeight: Weight = Weight::from_parts(350_000_000_000, 875_000);
 }
 
-type RuntimeXcmProcessor = xcm_builder::ProcessXcmMessage<
-  AggregateMessageOrigin,
-  xcm_config::RuntimeXcmExecutor,
-  RuntimeCall,
->;
+type RuntimeXcmProcessor = xcm_config::queue::Processor;
 
 impl pallet_message_queue::Config for Runtime {
   type RuntimeEvent = RuntimeEvent;

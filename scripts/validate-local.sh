@@ -17,7 +17,8 @@ Usage: validate-local.sh <framework|client|wiki|--self-test>
 Scopes (independent results):
   framework  Pinned Rust and Node setup, tool checks, TMCTOL tests, workspace
              format/Clippy/tests/docs/check, the feature-enabled runtime
-             invariant reconciliation and no-std checks. Host-free in checkout
+             invariant reconciliation, no-std checks and standalone Assets
+             and XCMP regressions. Host-free in checkout
              and payload: no PVF Host route, npm dependencies, browser
              workspace, Skills or Git checkout.
   client     Optional browser setup and smoke/build checks; does not run framework checks.
@@ -121,8 +122,10 @@ run_framework_checks() {
             run_script_step "$crate guest no-std" "ci-local.sh" \
             --only check --package "$crate" --no-default-features --target wasm32v1-none
     done
-    run_shell_step "Selected Assets vendor regressions" "${DEOS_TEST_TIMEOUT_MINUTES:-15}" \
-        "cd '$TEMPLATE_DIR/vendor/pallet-assets' && SKIP_WASM_BUILD=1 cargo test --locked --release"
+    for crate in pallet-assets cumulus-pallet-xcmp-queue; do
+        SKIP_WASM_BUILD=1 run_script_step "Selected $crate vendor regressions" "ci-local.sh" \
+            --only tests --package "$crate" --manifest-path "$TEMPLATE_DIR/vendor/$crate/Cargo.toml" --release
+    done
 }
 
 run_wiki_checks() {
@@ -205,6 +208,10 @@ self_test() (
     local crate
     for crate in deos-runtime pallet-deos-actors-embedding-fixture pallet-deos-router-embedding-fixture pallet-oracle-embedding-fixture; do
         [[ " ${routed[*]} " == *" ci-local.sh --only check --package $crate --no-default-features --target wasm32v1-none "* ]] || return 1
+    done
+    for crate in pallet-assets cumulus-pallet-xcmp-queue; do
+        [[ " ${routed[*]} " == *" ci-local.sh --only tests --package $crate --manifest-path $TEMPLATE_DIR/vendor/$crate/Cargo.toml --release "* ]] || {
+            log_error "Missing independent $crate regression suite"; return 1; }
     done
     test_client_free_tools || return 1
     local -a wiki_steps=()

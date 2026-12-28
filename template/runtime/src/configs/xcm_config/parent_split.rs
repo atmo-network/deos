@@ -12,46 +12,17 @@ use xcm_executor::traits::WeightTrader;
 
 pub(crate) type QueueWeights = <Runtime as pallet_message_queue::Config>::WeightInfo;
 
-fn amount(asset: &Asset) -> Option<Balance> {
-  match asset.fun {
-    Fungible(n) if n > 0 && asset.id.0 == Location::parent() => Some(n),
-    _ => None,
-  }
-}
-
-// Neither the topic nor the destination is proof of a recovery entitlement.
-pub(crate) fn split(body: &[u8]) -> Option<(Balance, Balance)> {
+// The quoted six-instruction benchmark profile requires the relay's trailing topic.
+pub(crate) fn split(body: &[u8]) -> Option<(Balance, Balance, AccountId)> {
   let VersionedXcm::V5(message) =
     VersionedXcm::<()>::decode_all_with_mem_and_depth_limit(&mut &body[..]).ok()?
   else {
     return None;
   };
-  let [
-    ReserveAssetDeposited(fees),
-    PayFees { asset },
-    ReserveAssetDeposited(principal),
-    ClearOrigin,
-    DepositAsset {
-      assets: Wild(AllCounted(1)),
-      beneficiary,
-    },
-    SetTopic(_),
-  ] = message.inner()
-  else {
-    return None;
-  };
-  let [leg] = principal.inner().as_slice() else {
-    return None;
-  };
-  if fees.inner().as_slice() != core::slice::from_ref(asset)
-    || !matches!(
-      beneficiary.unpack(),
-      (0, [AccountId32 { network: None, .. }])
-    )
-  {
+  if message.inner().len() != 6 {
     return None;
   }
-  Some((amount(asset)?, amount(leg)?))
+  queue::parent_split(&message)
 }
 
 // PayFees runs before the principal reserve instruction. Resolve only that actual credit,
@@ -69,28 +40,28 @@ impl<Quote: Get<Balance>> WeightTrader for Collect<Quote> {
     context: &XcmContext,
   ) -> Result<AssetsInHolding, (AssetsInHolding, XcmError)> {
     let price = Quote::get();
-    let offered = payment.assets_iter().next().and_then(|a| amount(&a));
+    let offered = payment
+      .assets_iter()
+      .next()
+      .and_then(|a| queue::parent_amount(&a));
     let Some(offer) = offered.filter(|_| {
       payment.len() == 1
-        && weight == execution()
+        && weight == instructions()
         && context.origin == Some(Location::parent())
         && price > 0
     }) else {
       return Err((payment, XcmError::TooExpensive));
     };
-    let charge: Asset = (Location::parent(), offer.min(price)).into();
+    let Some(class) = AssetRegistry::location_to_asset(Location::parent()) else {
+      return Err((payment, XcmError::AssetNotFound));
+    };
+    let id = AssetId(Location::parent());
+    let charge: Asset = (id.clone(), offer.min(price)).into();
     let Ok(credit) = payment.try_take(charge.into()) else {
       return Err((payment, XcmError::NotHoldingFees));
     };
-    let destination = Location::new(
-      0,
-      [AccountId32 {
-        network: None,
-        id: sink().into(),
-      }],
-    );
     if let Err((unspent, error)) =
-      ForeignAssetsTransactor::deposit_asset(credit, &destination, Some(context))
+      ActorAwareAssetTransactor::resolve_foreign(credit, id, class, &sink(), || Ok(()))
     {
       payment.subsume_assets(unspent);
       return Err((payment, error));
@@ -103,8 +74,14 @@ pub(crate) fn sink() -> AccountId {
   <Runtime as pallet_deos_actors::Config>::FeeSink::get()
 }
 
-pub(crate) fn execution() -> Weight {
+fn instructions() -> Weight {
   UnitWeightCost::get().saturating_mul(6)
+}
+
+pub(crate) fn execution() -> Weight {
+  // The closed program only holds Parent. Surplus and principal merge before
+  // the terminal deposit, including on refusal of either credit.
+  instructions().saturating_add(queue::trap_bound(1))
 }
 
 // Synthetic admission units exercise both axes without asserting physical sufficiency.
@@ -149,7 +126,7 @@ pub(crate) fn process<Quote: Get<Balance>>(
   if meter.try_consume(CHECK).is_err() {
     return Decision::NoRecognitionBudget;
   }
-  let Some((offer, principal)) = split(body) else {
+  let Some((offer, principal, _)) = split(body) else {
     return Decision::Unmatched;
   };
   let price = Quote::get();
@@ -171,7 +148,7 @@ pub(crate) fn process<Quote: Get<Balance>>(
     meter.consume(COLLECTION);
     None
   };
-  let complete = has_room(offer, principal, price)
+  let complete = has_room(offer, principal)
     && matches!(
       xcm_builder::ProcessXcmMessage::<
         AggregateMessageOrigin,
@@ -183,15 +160,13 @@ pub(crate) fn process<Quote: Get<Balance>>(
   Decision::Attempted { covered, complete }
 }
 
-fn has_room(offer: Balance, principal: Balance, price: Balance) -> bool {
+fn has_room(offer: Balance, principal: Balance) -> bool {
   let Some(class) = AssetRegistry::location_to_asset(Location::parent()) else {
     return false;
   };
-  // Issue saturates; Balanced::deposit also checks supply + the credit being resolved.
-  // Excess fee stays issued through the principal deposit. No second mint occurs.
-  let room = Balance::MAX - Assets::total_issuance(class);
-  let Some(after_offer) = room.checked_sub(offer) else {
-    return false;
-  };
-  after_offer >= offer.min(price) && after_offer / 2 >= principal
+  // Both reserve credits are issued exactly once. Fee surplus stays issued.
+  offer
+    .checked_add(principal)
+    .and_then(|amount| Assets::total_issuance(class).checked_add(amount))
+    .is_some()
 }

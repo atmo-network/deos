@@ -67,6 +67,8 @@ pub mod tmctol_integration_tests;
 #[cfg(test)]
 pub mod tmctol_invariants;
 #[cfg(test)]
+pub(crate) mod typed_keys;
+#[cfg(test)]
 mod wasm_replay;
 #[cfg(all(
   test,

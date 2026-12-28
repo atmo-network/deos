@@ -36,6 +36,7 @@ readonly RAW_ONLY_PALLET_EXTRAS=(
     pallet_governance::cast_vote_invoice
     pallet_governance::cast_vote_urgent_upgrade
     pallet_governance::cast_vote_urgent_expiry
+    pallet_governance::cast_vote_urgent_replacement
     pallet_governance::requeue_full_window_refusal
 )
 
@@ -149,7 +150,9 @@ Options:
                   cast_vote_urgent_expiry (c=0..3 one voter, 4..7 funded maximum,
                   8..11 also full Binary companions; each group: last urgent slot
                   then full, even=last expiry slot, odd=full expiry; c=12 full
-                  Pass target) and requeue_full_window_refusal
+                  Pass target), cast_vote_urgent_replacement (pin i,c for the
+                  Veto source index and outcomes c=0..4 matching expiry 8..12)
+                  and requeue_full_window_refusal
                   require exact --extra --raw-only --json-file
                   runtime_xcm_deposit is exact/raw-only; mixed deposit, exact claim
                   and covered Parent split processor cases (see --list)
@@ -1121,6 +1124,8 @@ run_ordinary_self_test() (
     export TMPDIR="$fixture/native-logs"
     export HOME="$fixture/home" CARGO_HOME="$fixture/home/.cargo"
     PROJECT_ROOT="$fixture/repo"
+    # The real admission check walks ancestors of PWD as well as TEMPLATE_DIR.
+    cd -- "$PROJECT_ROOT" || return 1
     TEMPLATE_DIR="$PROJECT_ROOT/template"
     PRODUCTION_RUNTIME_WASM="$fixture/production.wasm"
     SCRIPT_DIR="$fixture/tools"
@@ -1963,6 +1968,7 @@ EOF
         grep -Fxq -- 'pallet_governance::cast_vote_invoice' "$fixture/raw-args" || return 1
         grep -Fxq -- 'pallet_governance::cast_vote_urgent_upgrade' "$fixture/raw-args" || return 1
         grep -Fxq -- 'pallet_governance::cast_vote_urgent_expiry' "$fixture/raw-args" || return 1
+        grep -Fxq -- 'pallet_governance::cast_vote_urgent_replacement' "$fixture/raw-args" || return 1
         grep -Fxq -- 'pallet_governance::requeue_full_window_refusal' "$fixture/raw-args" || return 1
         parse_args --skip-build --extra --raw-only --json-file "$fixture/governance.json" \
             --extrinsic cast_vote_invoice --low 4 --high 4 pallet_governance
@@ -2115,12 +2121,15 @@ EOF
     assert_route 0 benchmark --skip-build --extra pallet_asset_registry
     assert_route 0 benchmark --skip-build --extrinsic link_existing_asset --output "$fixture/focused.rs" pallet_asset_registry
     assert_route 0 merge --merge-candidate "$fixture/slice.rs" --base "$fixture/base.rs" --extrinsic link_existing_asset --output "$fixture/merged.rs" pallet_asset_registry
-    for diagnostic in cast_vote_urgent_upgrade cast_vote_urgent_expiry requeue_full_window_refusal; do
+    for diagnostic in cast_vote_urgent_upgrade cast_vote_urgent_expiry cast_vote_urgent_replacement requeue_full_window_refusal; do
         assert_route 2 '' --extra --extrinsic "$diagnostic" --output "$fixture/focused.rs" pallet_governance
         assert_route 2 '' --skip-build --raw-only --json-file "$fixture/samples.json" --extrinsic "$diagnostic" pallet_governance
         assert_route 0 benchmark --skip-build --extra --raw-only --json-file "$fixture/samples.json" --extrinsic "$diagnostic" pallet_governance
     done
     assert_route 2 '' --extrinsic cast_vote_invoice --output "$fixture/focused.rs" pallet_governance
+    for endpoint in 0,0 127,3 255,4; do
+        assert_route 0 benchmark --skip-build --extra --raw-only --json-file "$fixture/samples.json" --extrinsic cast_vote_urgent_replacement --low "$endpoint" --high "$endpoint" pallet_governance
+    done
     for endpoint in 3 7 11 12; do
         assert_route 0 benchmark --skip-build --extra --raw-only --json-file "$fixture/samples.json" --extrinsic cast_vote_urgent_expiry --low "$endpoint" --high "$endpoint" pallet_governance
     done

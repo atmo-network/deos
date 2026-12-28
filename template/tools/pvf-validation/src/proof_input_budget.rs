@@ -2,11 +2,21 @@ use codec::Encode;
 use polkadot_sdk::{
   sp_core::{Blake2Hasher, H256},
   sp_trie::{
-    LayoutV1, NodeCodec, StorageProof, Trie, TrieDBBuilder,
+    LayoutV1, NodeCodec, StorageProof, Trie, TrieCache, TrieDBBuilder,
     cache::{CacheSize, SharedTrieCache},
   },
 };
 use std::collections::{BTreeMap, BTreeSet};
+
+// Inspect through a fresh local cache so only a published shared entry can satisfy this read.
+pub(super) fn cached_root(cache: &SharedTrieCache<Blake2Hasher>, root: H256) -> Vec<u8> {
+  cache
+    .local_cache_untrusted()
+    .as_trie_db_cache(root)
+    .get_node(&root)
+    .expect("warm root must survive fixture cache") // deos-bypass: panic-owner — test-only read after publishing the root to this cache.
+    .to_encoded::<NodeCodec<Blake2Hasher>>()
+}
 
 fn hash(bytes: &[u8]) -> H256 {
   H256::from(polkadot_sdk::sp_io::hashing::blake2_256(bytes))
@@ -116,10 +126,7 @@ fn normalized_nodes_keep_the_original_hash_budget() {
       .build();
     assert_eq!(trie.get(&key).unwrap(), Some(vec![7; 31]));
   }
-  let normalized = cache
-    .peek_node(&owner)
-    .unwrap()
-    .to_encoded::<NodeCodec<Blake2Hasher>>();
+  let normalized = cached_root(&cache, owner);
   assert_eq!(normalized, canonical);
   let budget = InputBudget::from_proof(&input).unwrap();
   assert_ne!(owner, hash(&normalized));

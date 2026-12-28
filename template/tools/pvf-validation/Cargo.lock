@@ -89,6 +89,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ee2b2e91eb5db869ce567ad25f44ac14e1e3d1017d9866214b4314c108909860"
 dependencies = [
  "cfg-if",
+ "getrandom 0.3.4",
  "getrandom 0.4.4",
  "once_cell",
  "serde",
@@ -1345,40 +1346,9 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9b34d609dfbaf33d6889b2b7106d3ca345eacad44200913df5ba02bfd31d2ba9"
 
 [[package]]
-name = "asset-test-utils"
-version = "45.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
-dependencies = [
- "assets-common",
- "cumulus-pallet-parachain-system",
- "cumulus-pallet-xcmp-queue",
- "cumulus-primitives-core",
- "frame-support",
- "frame-system",
- "pallet-asset-conversion",
- "pallet-assets",
- "pallet-balances",
- "pallet-collator-selection",
- "pallet-session",
- "pallet-timestamp",
- "pallet-xcm",
- "pallet-xcm-bridge-hub-router",
- "parachains-common",
- "parachains-runtimes-test-utils",
- "parity-scale-codec",
- "sp-io",
- "sp-runtime",
- "staging-parachain-info",
- "staging-xcm",
- "staging-xcm-builder",
- "staging-xcm-executor",
- "xcm-runtime-apis",
-]
-
-[[package]]
 name = "assets-common"
-version = "0.43.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "0.45.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "cumulus-primitives-core",
  "ethereum-standards",
@@ -1577,6 +1547,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a8ab6b55fe97976e46f91ddbed8d147d966475dc29b2032757ba47e02376fbc3"
 
 [[package]]
+name = "atomic-traits"
+version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "707f750b93bd1b739cf9ddf85f8fe7c97a4a62c60ccf8b6f232514bd9103bedc"
+dependencies = [
+ "cfg-if",
+ "rustc_version 0.4.1",
+]
+
+[[package]]
 name = "atomic-waker"
 version = "1.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1701,8 +1681,8 @@ checksum = "2af50177e190e07a26ab74f8b1efbfe2ef87da2116221318cb1c2e82baf7de06"
 
 [[package]]
 name = "binary-merkle-tree"
-version = "13.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "17.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "hash-db",
  "log",
@@ -1954,8 +1934,8 @@ dependencies = [
 
 [[package]]
 name = "bp-header-chain"
-version = "0.30.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "0.31.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "bp-runtime",
  "finality-grandpa",
@@ -1971,8 +1951,8 @@ dependencies = [
 
 [[package]]
 name = "bp-messages"
-version = "0.30.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "0.31.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "bp-header-chain",
  "bp-runtime",
@@ -1987,8 +1967,8 @@ dependencies = [
 
 [[package]]
 name = "bp-parachains"
-version = "0.30.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "0.31.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "bp-header-chain",
  "bp-polkadot-core",
@@ -2004,8 +1984,8 @@ dependencies = [
 
 [[package]]
 name = "bp-polkadot-core"
-version = "0.30.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "0.31.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "bp-messages",
  "bp-runtime",
@@ -2021,8 +2001,8 @@ dependencies = [
 
 [[package]]
 name = "bp-relayers"
-version = "0.31.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "0.32.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "bp-header-chain",
  "bp-messages",
@@ -2039,8 +2019,8 @@ dependencies = [
 
 [[package]]
 name = "bp-runtime"
-version = "0.30.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "0.31.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "frame-support",
  "frame-system",
@@ -2062,8 +2042,8 @@ dependencies = [
 
 [[package]]
 name = "bp-test-utils"
-version = "0.30.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "0.31.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "bp-header-chain",
  "bp-parachains",
@@ -2082,8 +2062,8 @@ dependencies = [
 
 [[package]]
 name = "bp-xcm-bridge-hub"
-version = "0.16.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "0.17.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "bp-messages",
  "bp-runtime",
@@ -2099,8 +2079,8 @@ dependencies = [
 
 [[package]]
 name = "bp-xcm-bridge-hub-router"
-version = "0.27.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "0.28.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "parity-scale-codec",
  "scale-info",
@@ -2111,8 +2091,8 @@ dependencies = [
 
 [[package]]
 name = "bridge-hub-common"
-version = "0.25.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "0.26.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "cumulus-primitives-core",
  "frame-support",
@@ -2129,51 +2109,9 @@ dependencies = [
 ]
 
 [[package]]
-name = "bridge-hub-test-utils"
-version = "0.44.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
-dependencies = [
- "asset-test-utils",
- "bp-header-chain",
- "bp-messages",
- "bp-parachains",
- "bp-polkadot-core",
- "bp-relayers",
- "bp-runtime",
- "bp-test-utils",
- "cumulus-pallet-parachain-system",
- "cumulus-pallet-xcmp-queue",
- "frame-support",
- "frame-system",
- "impl-trait-for-tuples",
- "pallet-balances",
- "pallet-bridge-grandpa",
- "pallet-bridge-messages",
- "pallet-bridge-parachains",
- "pallet-bridge-relayers",
- "pallet-timestamp",
- "pallet-utility",
- "pallet-xcm",
- "pallet-xcm-bridge-hub",
- "parachains-common",
- "parachains-runtimes-test-utils",
- "parity-scale-codec",
- "sp-core",
- "sp-io",
- "sp-keyring",
- "sp-runtime",
- "sp-std",
- "sp-tracing",
- "staging-xcm",
- "staging-xcm-builder",
- "staging-xcm-executor",
- "tracing",
-]
-
-[[package]]
 name = "bridge-runtime-common"
-version = "0.32.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "0.33.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "bp-header-chain",
  "bp-messages",
@@ -2209,6 +2147,31 @@ checksum = "bf88ba1141d185c399bee5288d850d63b8369520c1eafc32a0430b5b6c287bf4"
 dependencies = [
  "sha2 0.10.9",
  "tinyvec",
+]
+
+[[package]]
+name = "bulletin-pallets-common"
+version = "0.16.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
+dependencies = [
+ "pallet-utility",
+ "parity-scale-codec",
+ "polkadot-sdk-frame",
+ "scale-info",
+]
+
+[[package]]
+name = "bulletin-transaction-storage-primitives"
+version = "0.16.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
+dependencies = [
+ "cid",
+ "parity-scale-codec",
+ "scale-info",
+ "sp-io",
+ "sp-runtime",
+ "sp-transaction-storage-proof",
+ "tracing",
 ]
 
 [[package]]
@@ -2743,36 +2706,36 @@ dependencies = [
 
 [[package]]
 name = "cranelift-assembler-x64"
-version = "0.123.24"
+version = "0.123.25"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8b08739c0f04a8abf8476889b15b3182a4b361613818fa5abe09cfc23df764cf"
+checksum = "0f4962cd93c0895f0b2264349030490f1f13e75f081fa8cc3c14ce87bd90177e"
 dependencies = [
  "cranelift-assembler-x64-meta",
 ]
 
 [[package]]
 name = "cranelift-assembler-x64-meta"
-version = "0.123.24"
+version = "0.123.25"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "22cd7823f040c1c2cc054a82cd904cdf7fa0d7f08bbac88ba7271d10960d9538"
+checksum = "504fd50d95541c53f68aa8d362971b5820e127e743ee88ef17d0db34cb3b89e2"
 dependencies = [
  "cranelift-srcgen",
 ]
 
 [[package]]
 name = "cranelift-bforest"
-version = "0.123.24"
+version = "0.123.25"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "732ac7753ea4425afd7e6520637eed5fc59ab59dd7e61db1b07ec22e0e72d18b"
+checksum = "5f75d82566cbb8ef37c9275e71dc8a12549ae9313189e81a62337b14572b6c5f"
 dependencies = [
  "cranelift-entity",
 ]
 
 [[package]]
 name = "cranelift-bitset"
-version = "0.123.24"
+version = "0.123.25"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d50efbbde7ddc7eae13b325f783d06308fb653ed2b91fb431ce266988d5e0d6f"
+checksum = "7e956520eb25217e8ef33d2cfce54cb66e455092c27dc966d11c860d377cbd8b"
 dependencies = [
  "serde",
  "serde_derive",
@@ -2780,9 +2743,9 @@ dependencies = [
 
 [[package]]
 name = "cranelift-codegen"
-version = "0.123.24"
+version = "0.123.25"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c35cea5163b5f70bc1c6fc74fe9caf9f5acb2a5d8f096c1e8073de532ad5697f"
+checksum = "70dd4dd47cd8761bfbf432919f2d805b6cc2e9396c57d4eabbb12ac5118578c8"
 dependencies = [
  "bumpalo",
  "cranelift-assembler-x64",
@@ -2807,9 +2770,9 @@ dependencies = [
 
 [[package]]
 name = "cranelift-codegen-meta"
-version = "0.123.24"
+version = "0.123.25"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "205b0f7d5ee6f4f2c6ad5d1c0b8d0a222ce31da73f1c6ce47f4b8e4fa015b76f"
+checksum = "ae916ce34f7cb1f5e686073fc3cf66c2d21647c5610f30267e4154f7185cc8d4"
 dependencies = [
  "cranelift-assembler-x64-meta",
  "cranelift-codegen-shared",
@@ -2820,24 +2783,24 @@ dependencies = [
 
 [[package]]
 name = "cranelift-codegen-shared"
-version = "0.123.24"
+version = "0.123.25"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "63ec81f00c3dcc5044537510e101904f541e0ac504f5443e3e3fe38451f6c38c"
+checksum = "e712567a1795e1cf84005718af629a1eb9ca366088150c5f6a151109c4316d84"
 
 [[package]]
 name = "cranelift-control"
-version = "0.123.24"
+version = "0.123.25"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "edd52868d57ba85974991dd0526ff08f74b9b67c86c5f1884e96b0c3e733e5c7"
+checksum = "c5e4a8a1a607fe4a2d8c31a888437ce04253ef5b1f61dc20c71a301ccaf0af15"
 dependencies = [
  "arbitrary",
 ]
 
 [[package]]
 name = "cranelift-entity"
-version = "0.123.24"
+version = "0.123.25"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "946d714d5a862a40dab3a71de2e498b5348172409c8b19df58ec4db68827c980"
+checksum = "52cc4756a9287e6f0347fb3bddb2aa4b79b0c66529af0bcdbaa4974fdb84d9dc"
 dependencies = [
  "cranelift-bitset",
  "serde",
@@ -2846,9 +2809,9 @@ dependencies = [
 
 [[package]]
 name = "cranelift-frontend"
-version = "0.123.24"
+version = "0.123.25"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ae3c92f9bc431e149cc5b2260c3c85324c79d7100e27994215589f458e2ce255"
+checksum = "fa154eb26ead0d8981b9693710b18bd4ff1b39ec67fb51349c28b7b8ec1fe13f"
 dependencies = [
  "cranelift-codegen",
  "log",
@@ -2858,15 +2821,15 @@ dependencies = [
 
 [[package]]
 name = "cranelift-isle"
-version = "0.123.24"
+version = "0.123.25"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "792a60262b064eceef7e8db2e28bbe1c159554a9036efd22b5e36a7f7cbb4ae4"
+checksum = "6755c35042de9d417cec58c2f435e3d778537d713fae6aee957ae28cc5f7f9ff"
 
 [[package]]
 name = "cranelift-native"
-version = "0.123.24"
+version = "0.123.25"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b78adee6dac5adafca33dd1921e968906c8364dde897071b42b6eec8ddeb1296"
+checksum = "77ce490aaedd84425541fa263ed5d42249273a66681599f6bb931d055aa1ddbf"
 dependencies = [
  "cranelift-codegen",
  "libc",
@@ -2875,9 +2838,9 @@ dependencies = [
 
 [[package]]
 name = "cranelift-srcgen"
-version = "0.123.24"
+version = "0.123.25"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d82174c32fdb27e536426baa3d2cfd62fb0f7295ce07da3309988e80afcce1db"
+checksum = "5bafd582ee2897dd8455395fe2454912659fc61dccde0c8f54420fc1323ed7ee"
 
 [[package]]
 name = "crc"
@@ -3043,9 +3006,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "cumulus-aura-authorizer-utils"
+version = "0.2.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
+dependencies = [
+ "binary-merkle-tree",
+ "blake2b_simd",
+ "hash-db",
+ "hash256-std-hasher",
+ "jam-codec",
+ "jam-types",
+ "parity-scale-codec",
+ "polkadot-parachain-primitives",
+ "primitive-types 0.13.1",
+ "sp-crypto-hashing 0.1.0 (git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83)",
+]
+
+[[package]]
 name = "cumulus-pallet-aura-ext"
-version = "0.33.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "0.34.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "cumulus-pallet-parachain-system",
  "cumulus-primitives-core",
@@ -3063,8 +3043,8 @@ dependencies = [
 
 [[package]]
 name = "cumulus-pallet-parachain-system"
-version = "0.33.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "0.34.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "array-bytes",
  "bytes",
@@ -3072,13 +3052,14 @@ dependencies = [
  "cumulus-primitives-core",
  "cumulus-primitives-parachain-inherent",
  "cumulus-primitives-proof-size-hostfunction",
+ "cumulus-primitives-spec-messaging",
  "derive-where",
  "docify",
  "environmental",
  "frame-benchmarking",
  "frame-support",
  "frame-system",
- "hashbrown 0.15.5",
+ "hashbrown 0.17.2",
  "impl-trait-for-tuples",
  "log",
  "pallet-message-queue",
@@ -3090,7 +3071,7 @@ dependencies = [
  "sp-api",
  "sp-consensus-babe",
  "sp-core",
- "sp-crypto-hashing 0.1.0 (git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc)",
+ "sp-crypto-hashing 0.1.0 (git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83)",
  "sp-externalities",
  "sp-inherents",
  "sp-io",
@@ -3107,7 +3088,7 @@ dependencies = [
 [[package]]
 name = "cumulus-pallet-parachain-system-proc-macro"
 version = "0.6.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "proc-macro-crate",
  "proc-macro2",
@@ -3117,8 +3098,8 @@ dependencies = [
 
 [[package]]
 name = "cumulus-pallet-session-benchmarking"
-version = "32.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "33.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "frame-benchmarking",
  "frame-support",
@@ -3130,8 +3111,8 @@ dependencies = [
 
 [[package]]
 name = "cumulus-pallet-solo-to-para"
-version = "0.33.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "0.34.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "cumulus-pallet-parachain-system",
  "frame-support",
@@ -3145,8 +3126,8 @@ dependencies = [
 
 [[package]]
 name = "cumulus-pallet-weight-reclaim"
-version = "0.13.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "0.14.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "cumulus-primitives-storage-weight-reclaim",
  "derive-where",
@@ -3164,8 +3145,8 @@ dependencies = [
 
 [[package]]
 name = "cumulus-pallet-xcm"
-version = "0.29.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "0.30.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "cumulus-primitives-core",
  "frame-support",
@@ -3179,8 +3160,8 @@ dependencies = [
 
 [[package]]
 name = "cumulus-pallet-xcmp-queue"
-version = "0.36.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "0.37.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "approx",
  "bitflags 1.3.2",
@@ -3206,8 +3187,8 @@ dependencies = [
 
 [[package]]
 name = "cumulus-ping"
-version = "0.30.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "0.31.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "cumulus-pallet-xcm",
  "cumulus-primitives-core",
@@ -3221,8 +3202,8 @@ dependencies = [
 
 [[package]]
 name = "cumulus-primitives-aura"
-version = "0.26.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "0.27.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "sp-api",
  "sp-consensus-aura",
@@ -3230,9 +3211,10 @@ dependencies = [
 
 [[package]]
 name = "cumulus-primitives-core"
-version = "0.28.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "0.29.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
+ "cumulus-primitives-spec-messaging",
  "parity-scale-codec",
  "polkadot-core-primitives",
  "polkadot-parachain-primitives",
@@ -3247,8 +3229,8 @@ dependencies = [
 
 [[package]]
 name = "cumulus-primitives-parachain-inherent"
-version = "0.28.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "0.29.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "async-trait",
  "cumulus-primitives-core",
@@ -3261,9 +3243,10 @@ dependencies = [
 
 [[package]]
 name = "cumulus-primitives-proof-size-hostfunction"
-version = "0.22.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "0.23.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
+ "sp-core",
  "sp-externalities",
  "sp-runtime-interface",
  "sp-trie",
@@ -3271,10 +3254,9 @@ dependencies = [
 
 [[package]]
 name = "cumulus-primitives-spec-messaging"
-version = "0.2.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "0.3.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
- "async-trait",
  "parity-scale-codec",
  "polkadot-ckb-merkle-mountain-range",
  "polkadot-core-primitives",
@@ -3282,14 +3264,29 @@ dependencies = [
  "polkadot-primitives",
  "scale-info",
  "sp-core",
+ "sp-runtime",
+]
+
+[[package]]
+name = "cumulus-primitives-spec-messaging-protocol"
+version = "0.2.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
+dependencies = [
+ "async-trait",
+ "cumulus-primitives-spec-messaging",
+ "parity-scale-codec",
+ "polkadot-parachain-primitives",
+ "scale-info",
+ "sp-api",
+ "sp-core",
  "sp-inherents",
  "sp-runtime",
 ]
 
 [[package]]
 name = "cumulus-primitives-storage-weight-reclaim"
-version = "22.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "23.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "cumulus-primitives-core",
  "cumulus-primitives-proof-size-hostfunction",
@@ -3300,8 +3297,8 @@ dependencies = [
 
 [[package]]
 name = "cumulus-primitives-timestamp"
-version = "0.29.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "0.30.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "cumulus-primitives-core",
  "sp-inherents",
@@ -3310,8 +3307,8 @@ dependencies = [
 
 [[package]]
 name = "cumulus-primitives-utility"
-version = "0.36.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "0.37.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "cumulus-primitives-core",
  "frame-support",
@@ -3327,8 +3324,8 @@ dependencies = [
 
 [[package]]
 name = "cumulus-test-relay-sproof-builder"
-version = "0.29.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "0.30.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "cumulus-primitives-core",
  "parity-scale-codec",
@@ -3524,7 +3521,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c54e03a951783e8b327515db3f2a2fd0e3bed362a96b066f341ce66ed49b4ead"
 dependencies = [
  "data-encoding",
- "syn 3.0.10",
+ "syn 1.0.109",
 ]
 
 [[package]]
@@ -4008,52 +4005,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "edd0f118536f44f5ccd48bcb8b111bdc3de888b58c74639dfb034a357d0f206d"
 
 [[package]]
-name = "emulated-integration-tests-common"
-version = "44.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
-dependencies = [
- "asset-test-utils",
- "bp-messages",
- "bp-xcm-bridge-hub",
- "cumulus-pallet-parachain-system",
- "cumulus-pallet-xcmp-queue",
- "cumulus-primitives-core",
- "frame-support",
- "frame-system",
- "hex-literal",
- "pallet-accumulate-and-forward",
- "pallet-asset-conversion",
- "pallet-assets",
- "pallet-balances",
- "pallet-bridge-messages",
- "pallet-dap",
- "pallet-message-queue",
- "pallet-whitelist",
- "pallet-xcm",
- "pallet-xcm-bridge-hub",
- "parachains-common",
- "parity-scale-codec",
- "paste",
- "polkadot-parachain-primitives",
- "polkadot-primitives",
- "polkadot-runtime-parachains",
- "sc-consensus-grandpa",
- "sp-authority-discovery",
- "sp-consensus-babe",
- "sp-consensus-beefy",
- "sp-core",
- "sp-dap",
- "sp-keyring",
- "sp-runtime",
- "staging-xcm",
- "staging-xcm-builder",
- "staging-xcm-executor",
- "xcm-emulator",
- "xcm-runtime-apis",
- "xcm-simulator",
-]
-
-[[package]]
 name = "encode_unicode"
 version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4163,7 +4114,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -4184,7 +4135,7 @@ dependencies = [
 [[package]]
 name = "ethereum-standards"
 version = "0.1.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "alloy-core",
 ]
@@ -4464,8 +4415,8 @@ checksum = "00b0228411908ca8685dba7fc2cdd70ec9990a6e753e89b6ac91a84c40fbaf4b"
 
 [[package]]
 name = "fork-tree"
-version = "12.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "14.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "parity-scale-codec",
 ]
@@ -4491,8 +4442,8 @@ dependencies = [
 
 [[package]]
 name = "fp-coretime"
-version = "0.3.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "0.4.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "parity-scale-codec",
  "scale-info",
@@ -4511,8 +4462,8 @@ dependencies = [
 
 [[package]]
 name = "frame-benchmarking"
-version = "51.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "52.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "anyhow",
  "frame-support",
@@ -4536,8 +4487,8 @@ dependencies = [
 
 [[package]]
 name = "frame-benchmarking-pallet-pov"
-version = "41.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "42.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "frame-benchmarking",
  "frame-support",
@@ -4568,8 +4519,8 @@ dependencies = [
 
 [[package]]
 name = "frame-election-provider-solution-type"
-version = "16.1.2"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "13.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "proc-macro-crate",
  "proc-macro2",
@@ -4579,8 +4530,8 @@ dependencies = [
 
 [[package]]
 name = "frame-election-provider-support"
-version = "50.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "51.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "frame-election-provider-solution-type",
  "frame-support",
@@ -4595,8 +4546,8 @@ dependencies = [
 
 [[package]]
 name = "frame-executive"
-version = "50.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "51.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "aquamarine",
  "frame-support",
@@ -4625,8 +4576,8 @@ dependencies = [
 
 [[package]]
 name = "frame-metadata-hash-extension"
-version = "0.18.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "0.19.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "array-bytes",
  "const-hex",
@@ -4641,8 +4592,8 @@ dependencies = [
 
 [[package]]
 name = "frame-support"
-version = "50.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "51.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "aquamarine",
  "array-bytes",
@@ -4657,6 +4608,7 @@ dependencies = [
  "k256",
  "log",
  "macro_magic",
+ "once_cell",
  "parity-scale-codec",
  "paste",
  "scale-info",
@@ -4679,12 +4631,13 @@ dependencies = [
  "sp-trie",
  "sp-weights",
  "tt-call",
+ "typeid",
 ]
 
 [[package]]
 name = "frame-support-procedural"
-version = "42.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "42.1.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "Inflector",
  "derive-syn-parse",
@@ -4696,14 +4649,14 @@ dependencies = [
  "proc-macro-warning",
  "proc-macro2",
  "quote",
- "sp-crypto-hashing 0.1.0 (git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc)",
+ "sp-crypto-hashing 0.1.0 (git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83)",
  "syn 2.0.119",
 ]
 
 [[package]]
 name = "frame-support-procedural-tools"
 version = "10.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "frame-support-procedural-tools-derive",
  "proc-macro-crate",
@@ -4715,7 +4668,7 @@ dependencies = [
 [[package]]
 name = "frame-support-procedural-tools-derive"
 version = "11.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -4724,8 +4677,8 @@ dependencies = [
 
 [[package]]
 name = "frame-system"
-version = "50.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "51.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "cfg-if",
  "docify",
@@ -4743,8 +4696,8 @@ dependencies = [
 
 [[package]]
 name = "frame-system-benchmarking"
-version = "51.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "52.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "frame-benchmarking",
  "frame-support",
@@ -4757,8 +4710,8 @@ dependencies = [
 
 [[package]]
 name = "frame-system-rpc-runtime-api"
-version = "45.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "46.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "docify",
  "parity-scale-codec",
@@ -4767,8 +4720,8 @@ dependencies = [
 
 [[package]]
 name = "frame-try-runtime"
-version = "0.56.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "0.57.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "frame-support",
  "parity-scale-codec",
@@ -5144,9 +5097,9 @@ dependencies = [
 
 [[package]]
 name = "hash-db"
-version = "0.16.0"
+version = "0.17.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8e7d7786361d7425ae2fe4f9e407eb0efaa0840f5212d109cc018c40c35c6ab4"
+checksum = "b8f310bc3dffea73a56cd6d9e0cf9dab130e6f117d47903f382b962eb96886da"
 
 [[package]]
 name = "hash256-std-hasher"
@@ -5217,6 +5170,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "735eaa21a6a5ffb2e84362faaeb90c05ba8e19797ca30428478cb6ea3a4921bc"
 dependencies = [
  "allocator-api2",
+ "equivalent",
  "foldhash 0.2.0",
  "serde",
  "serde_core",
@@ -5849,12 +5803,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "indexmap-nostd"
-version = "0.4.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8e04e2fd2b8188ea827b32ef11de88377086d690286ab35747ef7f9bf3ccb590"
-
-[[package]]
 name = "inout"
 version = "0.1.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5930,7 +5878,7 @@ checksum = "3640c1c38b8e4e43584d8df18be5fc6b0aa314ce6ebf51b53313d4306cca8e46"
 dependencies = [
  "hermit-abi",
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -6028,6 +5976,7 @@ dependencies = [
  "arrayvec 0.7.9",
  "bitvec",
  "byte-slice-cast",
+ "bytes",
  "const_format",
  "impl-trait-for-tuples",
  "jam-codec-derive",
@@ -6045,6 +5994,19 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.119",
+]
+
+[[package]]
+name = "jam-types"
+version = "0.1.29"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3786d33c67f2a29311a5d21781f828de51a1fbb34dc6362f4039dea11786bab9"
+dependencies = [
+ "atomic-traits",
+ "bounded-collections",
+ "bytes",
+ "jam-codec",
+ "macro_rules_attribute",
 ]
 
 [[package]]
@@ -6248,28 +6210,18 @@ dependencies = [
 
 [[package]]
 name = "jsonrpsee"
-version = "0.24.11"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "72c4b1f204b655b36b24dc4939af20366c649431d4711863bbbae5c495f3eeb4"
-dependencies = [
- "jsonrpsee-core 0.24.11",
- "jsonrpsee-proc-macros",
- "jsonrpsee-server",
- "jsonrpsee-types 0.24.11",
- "tokio",
- "tracing",
-]
-
-[[package]]
-name = "jsonrpsee"
 version = "0.26.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3769133682899672859b79e20d975ce26a5dd04cf945162de29c094eef217ea2"
 dependencies = [
  "jsonrpsee-client-transport",
- "jsonrpsee-core 0.26.2",
- "jsonrpsee-types 0.26.2",
+ "jsonrpsee-core",
+ "jsonrpsee-proc-macros",
+ "jsonrpsee-server",
+ "jsonrpsee-types",
  "jsonrpsee-ws-client",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]
@@ -6281,7 +6233,7 @@ dependencies = [
  "base64 0.22.1",
  "futures-util",
  "http 1.6.0",
- "jsonrpsee-core 0.26.2",
+ "jsonrpsee-core",
  "pin-project",
  "rustls",
  "rustls-pki-types",
@@ -6297,54 +6249,36 @@ dependencies = [
 
 [[package]]
 name = "jsonrpsee-core"
-version = "0.24.11"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f49bfa9334963e1c85866b39dff3ffcc81f1c286eb23334267c5cb97677543a4"
-dependencies = [
- "async-trait",
- "bytes",
- "futures-util",
- "http 1.6.0",
- "http-body 1.1.0",
- "http-body-util",
- "jsonrpsee-types 0.24.11",
- "parking_lot 0.12.5",
- "rand 0.8.8",
- "rustc-hash 2.1.4",
- "serde",
- "serde_json",
- "thiserror 1.0.69",
- "tokio",
- "tracing",
-]
-
-[[package]]
-name = "jsonrpsee-core"
 version = "0.26.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8c49b1d295df10c352966ec9840127498707171fe59904d0bfaf0f3809737099"
 dependencies = [
  "async-trait",
+ "bytes",
  "futures-timer",
  "futures-util",
  "http 1.6.0",
- "jsonrpsee-types 0.26.2",
+ "http-body 1.1.0",
+ "http-body-util",
+ "jsonrpsee-types",
+ "parking_lot 0.12.5",
  "pin-project",
+ "rand 0.9.5",
  "rustc-hash 2.1.4",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
  "tokio",
  "tokio-stream",
- "tower 0.5.3",
+ "tower",
  "tracing",
 ]
 
 [[package]]
 name = "jsonrpsee-proc-macros"
-version = "0.24.11"
+version = "0.26.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f5248249c016692f1465a753057ae8347681995dd490c2cb65c48b14b46215a8"
+checksum = "1e64afffb9cb9c20c75cfe74259094c7262c4c812010f3a8651f8a5323d8fbfe"
 dependencies = [
  "heck",
  "proc-macro-crate",
@@ -6355,9 +6289,9 @@ dependencies = [
 
 [[package]]
 name = "jsonrpsee-server"
-version = "0.24.11"
+version = "0.26.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c625c78b8d545478370b6e7a2a191b0d921f831a9eef38dc1e7efb57e7a5472f"
+checksum = "7d48af0e99382cba624723fb432ea4baea43330287013c22ebb06c2b881a076a"
 dependencies = [
  "futures-util",
  "http 1.6.0",
@@ -6365,31 +6299,19 @@ dependencies = [
  "http-body-util",
  "hyper 1.13.1",
  "hyper-util",
- "jsonrpsee-core 0.24.11",
- "jsonrpsee-types 0.24.11",
+ "jsonrpsee-core",
+ "jsonrpsee-types",
  "pin-project",
  "route-recognizer",
  "serde",
  "serde_json",
  "soketto",
- "thiserror 1.0.69",
+ "thiserror 2.0.21",
  "tokio",
  "tokio-stream",
  "tokio-util",
- "tower 0.4.13",
+ "tower",
  "tracing",
-]
-
-[[package]]
-name = "jsonrpsee-types"
-version = "0.24.11"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "41d86fc943f81dab0ecdd6c0240b6e0f55ad57a2ea9ad8ad7efe8456fb9cc7a4"
-dependencies = [
- "http 1.6.0",
- "serde",
- "serde_json",
- "thiserror 1.0.69",
 ]
 
 [[package]]
@@ -6412,9 +6334,9 @@ checksum = "18458bb6f13042c6cd91d6d49950be7967a06a54a7f4975701dae9f059e5a5cb"
 dependencies = [
  "http 1.6.0",
  "jsonrpsee-client-transport",
- "jsonrpsee-core 0.26.2",
- "jsonrpsee-types 0.26.2",
- "tower 0.5.3",
+ "jsonrpsee-core",
+ "jsonrpsee-types",
+ "tower",
  "url",
 ]
 
@@ -7087,9 +7009,9 @@ checksum = "47d9d19d1d6efa0109d2f65ff4c85cddd50bd572e5a00127ab10987290bcefae"
 
 [[package]]
 name = "litep2p"
-version = "0.17.0"
+version = "0.18.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "afdc06c6cc978c1cf3d0793cebf2d99bd104ae0dd000d64f6f9c22b7ca1e9f34"
+checksum = "398894708481cfebe3e7df02e63ec92b9b253f4fea7aba845dfb7ddc1862e383"
 dependencies = [
  "async-trait",
  "bs58",
@@ -7280,6 +7202,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "macro_rules_attribute"
+version = "0.2.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b3ae8f6d608c795738406608304d30a2dfbdc8e58e44f7ba43236da5208ded3c"
+dependencies = [
+ "macro_rules_attribute-proc_macro",
+ "pastey",
+]
+
+[[package]]
+name = "macro_rules_attribute-proc_macro"
+version = "0.2.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fc04a4c58212d57930a24bf47d3fa87485264a3a054e9c10e042eb373573ad3c"
+
+[[package]]
 name = "match-lookup"
 version = "0.1.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7342,11 +7280,11 @@ dependencies = [
 
 [[package]]
 name = "memory-db"
-version = "0.34.0"
+version = "0.35.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7e300c54e3239a86f9c61cc63ab0f03862eb40b1c6e065dc6fd6ceaeff6da93d"
+checksum = "69736002c0e8dab5d44bcdc06144ebc0160ac56316eb6546670de562d4e02b93"
 dependencies = [
- "foldhash 0.1.5",
+ "foldhash 0.2.0",
  "hash-db",
  "hashbrown 0.15.5",
 ]
@@ -7771,7 +7709,7 @@ version = "0.50.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7957b9740744892f114936ab4a57b3f487491bbeafaf8083688b16841a4240e5"
 dependencies = [
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -7812,17 +7750,6 @@ name = "num-conv"
 version = "0.2.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "521739c6d2bac4aa25192232afe6841231376b2b26d4d9fae5ecf8ca5772e441"
-
-[[package]]
-name = "num-derive"
-version = "0.4.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ed3955f1a9c7c0c15e092f9c887db08b1fc683305fdf6eb6684f22555355e202"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 2.0.119",
-]
 
 [[package]]
 name = "num-format"
@@ -8111,8 +8038,8 @@ dependencies = [
 
 [[package]]
 name = "pallet-accumulate-and-forward"
-version = "0.6.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "0.7.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "frame-benchmarking",
  "frame-support",
@@ -8125,8 +8052,8 @@ dependencies = [
 
 [[package]]
 name = "pallet-alliance"
-version = "50.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "51.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "frame-benchmarking",
  "frame-support",
@@ -8137,15 +8064,15 @@ dependencies = [
  "parity-scale-codec",
  "scale-info",
  "sp-core",
- "sp-crypto-hashing 0.1.0 (git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc)",
+ "sp-crypto-hashing 0.1.0 (git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83)",
  "sp-io",
  "sp-runtime",
 ]
 
 [[package]]
 name = "pallet-asset-conversion"
-version = "34.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "35.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "frame-benchmarking",
  "frame-support",
@@ -8162,8 +8089,8 @@ dependencies = [
 
 [[package]]
 name = "pallet-asset-conversion-ops"
-version = "0.20.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "0.21.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "frame-benchmarking",
  "frame-support",
@@ -8180,8 +8107,8 @@ dependencies = [
 
 [[package]]
 name = "pallet-asset-conversion-precompiles"
-version = "0.10.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "0.12.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "frame-support",
  "frame-system",
@@ -8195,8 +8122,8 @@ dependencies = [
 
 [[package]]
 name = "pallet-asset-conversion-tx-payment"
-version = "34.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "35.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "frame-benchmarking",
  "frame-support",
@@ -8210,8 +8137,8 @@ dependencies = [
 
 [[package]]
 name = "pallet-asset-rate"
-version = "30.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "31.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "frame-benchmarking",
  "frame-support",
@@ -8224,8 +8151,8 @@ dependencies = [
 
 [[package]]
 name = "pallet-asset-rewards"
-version = "0.13.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "0.14.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "frame-benchmarking",
  "frame-support",
@@ -8237,13 +8164,12 @@ dependencies = [
  "sp-core",
  "sp-io",
  "sp-runtime",
- "sp-std",
 ]
 
 [[package]]
 name = "pallet-asset-tx-payment"
-version = "51.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "52.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "frame-benchmarking",
  "frame-support",
@@ -8258,8 +8184,8 @@ dependencies = [
 
 [[package]]
 name = "pallet-assets"
-version = "55.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "56.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "frame-benchmarking",
  "frame-support",
@@ -8274,8 +8200,8 @@ dependencies = [
 
 [[package]]
 name = "pallet-assets-freezer"
-version = "0.20.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "0.21.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "log",
  "pallet-assets",
@@ -8286,8 +8212,8 @@ dependencies = [
 
 [[package]]
 name = "pallet-assets-holder"
-version = "0.15.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "0.16.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "frame-benchmarking",
  "frame-support",
@@ -8301,8 +8227,8 @@ dependencies = [
 
 [[package]]
 name = "pallet-assets-precompiles"
-version = "0.15.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "0.17.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "const-crypto",
  "ethereum-standards",
@@ -8323,8 +8249,8 @@ dependencies = [
 
 [[package]]
 name = "pallet-atomic-swap"
-version = "51.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "52.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "parity-scale-codec",
  "polkadot-sdk-frame",
@@ -8333,8 +8259,8 @@ dependencies = [
 
 [[package]]
 name = "pallet-aura"
-version = "50.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "51.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "frame-support",
  "frame-system",
@@ -8349,8 +8275,8 @@ dependencies = [
 
 [[package]]
 name = "pallet-authority-discovery"
-version = "51.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "52.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "frame-support",
  "frame-system",
@@ -8364,8 +8290,8 @@ dependencies = [
 
 [[package]]
 name = "pallet-authorship"
-version = "50.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "51.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "frame-support",
  "frame-system",
@@ -8377,8 +8303,8 @@ dependencies = [
 
 [[package]]
 name = "pallet-babe"
-version = "51.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "52.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "frame-benchmarking",
  "frame-support",
@@ -8400,8 +8326,8 @@ dependencies = [
 
 [[package]]
 name = "pallet-bags-list"
-version = "50.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "51.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "aquamarine",
  "docify",
@@ -8421,8 +8347,8 @@ dependencies = [
 
 [[package]]
 name = "pallet-balances"
-version = "52.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "53.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "docify",
  "frame-benchmarking",
@@ -8437,8 +8363,8 @@ dependencies = [
 
 [[package]]
 name = "pallet-beefy"
-version = "52.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "53.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "frame-support",
  "frame-system",
@@ -8456,8 +8382,8 @@ dependencies = [
 
 [[package]]
 name = "pallet-beefy-mmr"
-version = "52.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "53.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "array-bytes",
  "binary-merkle-tree",
@@ -8481,8 +8407,8 @@ dependencies = [
 
 [[package]]
 name = "pallet-bounties"
-version = "51.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "53.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "frame-benchmarking",
  "frame-support",
@@ -8498,8 +8424,8 @@ dependencies = [
 
 [[package]]
 name = "pallet-bridge-grandpa"
-version = "0.31.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "0.32.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "bp-header-chain",
  "bp-runtime",
@@ -8517,8 +8443,8 @@ dependencies = [
 
 [[package]]
 name = "pallet-bridge-messages"
-version = "0.31.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "0.32.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "bp-header-chain",
  "bp-messages",
@@ -8536,8 +8462,8 @@ dependencies = [
 
 [[package]]
 name = "pallet-bridge-parachains"
-version = "0.31.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "0.32.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "bp-header-chain",
  "bp-parachains",
@@ -8556,8 +8482,8 @@ dependencies = [
 
 [[package]]
 name = "pallet-bridge-relayers"
-version = "0.31.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "0.32.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "bp-header-chain",
  "bp-messages",
@@ -8579,8 +8505,8 @@ dependencies = [
 
 [[package]]
 name = "pallet-broker"
-version = "0.31.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "0.32.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "fp-coretime",
  "frame-benchmarking",
@@ -8596,9 +8522,61 @@ dependencies = [
 ]
 
 [[package]]
+name = "pallet-bulletin-data-renewal"
+version = "0.16.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
+dependencies = [
+ "bulletin-transaction-storage-primitives",
+ "pallet-bulletin-transaction-storage",
+ "parity-scale-codec",
+ "polkadot-sdk-frame",
+ "scale-info",
+ "tracing",
+]
+
+[[package]]
+name = "pallet-bulletin-hop-promotion"
+version = "0.16.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
+dependencies = [
+ "bulletin-transaction-storage-primitives",
+ "pallet-bulletin-transaction-storage",
+ "pallet-timestamp",
+ "parity-scale-codec",
+ "polkadot-sdk-frame",
+ "scale-info",
+]
+
+[[package]]
+name = "pallet-bulletin-transaction-storage"
+version = "0.16.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
+dependencies = [
+ "bulletin-transaction-storage-primitives",
+ "impl-trait-for-tuples",
+ "pallet-bulletin-transaction-storage-runtime-api",
+ "parity-scale-codec",
+ "polkadot-sdk-frame",
+ "scale-info",
+ "sp-transaction-storage-proof",
+ "tracing",
+]
+
+[[package]]
+name = "pallet-bulletin-transaction-storage-runtime-api"
+version = "0.16.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
+dependencies = [
+ "bulletin-transaction-storage-primitives",
+ "parity-scale-codec",
+ "scale-info",
+ "sp-api",
+]
+
+[[package]]
 name = "pallet-child-bounties"
-version = "51.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "53.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "frame-benchmarking",
  "frame-support",
@@ -8615,8 +8593,8 @@ dependencies = [
 
 [[package]]
 name = "pallet-collator-selection"
-version = "32.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "33.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "cumulus-pallet-session-benchmarking",
  "frame-benchmarking",
@@ -8635,8 +8613,8 @@ dependencies = [
 
 [[package]]
 name = "pallet-collective"
-version = "51.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "52.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "docify",
  "frame-benchmarking",
@@ -8652,8 +8630,8 @@ dependencies = [
 
 [[package]]
 name = "pallet-collective-content"
-version = "0.29.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "0.30.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "frame-benchmarking",
  "frame-support",
@@ -8662,94 +8640,12 @@ dependencies = [
  "scale-info",
  "sp-core",
  "sp-runtime",
-]
-
-[[package]]
-name = "pallet-contracts"
-version = "52.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
-dependencies = [
- "environmental",
- "frame-benchmarking",
- "frame-support",
- "frame-system",
- "impl-trait-for-tuples",
- "log",
- "pallet-balances",
- "pallet-contracts-proc-macro",
- "pallet-contracts-uapi",
- "parity-scale-codec",
- "paste",
- "rand 0.8.8",
- "scale-info",
- "serde",
- "smallvec",
- "sp-api",
- "sp-core",
- "sp-io",
- "sp-runtime",
- "staging-xcm",
- "staging-xcm-builder",
- "wasm-instrument",
- "wasmi 0.32.3",
-]
-
-[[package]]
-name = "pallet-contracts-mock-network"
-version = "32.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
-dependencies = [
- "frame-support",
- "frame-system",
- "pallet-assets",
- "pallet-balances",
- "pallet-contracts",
- "pallet-contracts-uapi",
- "pallet-message-queue",
- "pallet-timestamp",
- "pallet-xcm",
- "parity-scale-codec",
- "polkadot-parachain-primitives",
- "polkadot-primitives",
- "polkadot-runtime-parachains",
- "scale-info",
- "sp-api",
- "sp-core",
- "sp-io",
- "sp-keystore",
- "sp-runtime",
- "sp-tracing",
- "staging-xcm",
- "staging-xcm-builder",
- "staging-xcm-executor",
- "xcm-simulator",
-]
-
-[[package]]
-name = "pallet-contracts-proc-macro"
-version = "18.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 2.0.119",
-]
-
-[[package]]
-name = "pallet-contracts-uapi"
-version = "5.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
-dependencies = [
- "bitflags 1.3.2",
- "parity-scale-codec",
- "paste",
- "scale-info",
 ]
 
 [[package]]
 name = "pallet-conviction-voting"
-version = "51.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "52.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "assert_matches",
  "frame-benchmarking",
@@ -8764,8 +8660,8 @@ dependencies = [
 
 [[package]]
 name = "pallet-core-fellowship"
-version = "35.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "36.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "frame-benchmarking",
  "frame-support",
@@ -8782,8 +8678,8 @@ dependencies = [
 
 [[package]]
 name = "pallet-dap"
-version = "0.8.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "0.9.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "frame-benchmarking",
  "frame-support",
@@ -8799,8 +8695,8 @@ dependencies = [
 
 [[package]]
 name = "pallet-delegated-staking"
-version = "17.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "18.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "frame-support",
  "frame-system",
@@ -8814,8 +8710,8 @@ dependencies = [
 
 [[package]]
 name = "pallet-democracy"
-version = "51.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "52.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "frame-benchmarking",
  "frame-support",
@@ -8831,8 +8727,8 @@ dependencies = [
 
 [[package]]
 name = "pallet-derivatives"
-version = "0.10.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "0.11.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "frame-benchmarking",
  "frame-support",
@@ -8843,7 +8739,6 @@ dependencies = [
  "sp-core",
  "sp-io",
  "sp-runtime",
- "sp-std",
  "staging-xcm",
  "staging-xcm-builder",
  "staging-xcm-executor",
@@ -8851,8 +8746,8 @@ dependencies = [
 
 [[package]]
 name = "pallet-dev-mode"
-version = "33.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "34.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "frame-support",
  "frame-system",
@@ -8866,8 +8761,8 @@ dependencies = [
 
 [[package]]
 name = "pallet-election-provider-multi-block"
-version = "0.14.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "0.16.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "frame-benchmarking",
  "frame-election-provider-support",
@@ -8886,8 +8781,8 @@ dependencies = [
 
 [[package]]
 name = "pallet-election-provider-multi-phase"
-version = "53.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "54.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "frame-benchmarking",
  "frame-election-provider-support",
@@ -8899,7 +8794,7 @@ dependencies = [
  "scale-info",
  "sp-arithmetic",
  "sp-core",
- "sp-crypto-hashing 0.1.0 (git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc)",
+ "sp-crypto-hashing 0.1.0 (git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83)",
  "sp-io",
  "sp-npos-elections",
  "sp-runtime",
@@ -8908,8 +8803,8 @@ dependencies = [
 
 [[package]]
 name = "pallet-election-provider-support-benchmarking"
-version = "50.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "51.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "frame-benchmarking",
  "frame-election-provider-support",
@@ -8921,8 +8816,8 @@ dependencies = [
 
 [[package]]
 name = "pallet-elections-phragmen"
-version = "52.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "53.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "frame-benchmarking",
  "frame-support",
@@ -8939,8 +8834,8 @@ dependencies = [
 
 [[package]]
 name = "pallet-fast-unstake"
-version = "50.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "51.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "docify",
  "frame-benchmarking",
@@ -8957,8 +8852,8 @@ dependencies = [
 
 [[package]]
 name = "pallet-glutton"
-version = "37.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "38.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "blake2 0.10.6",
  "frame-benchmarking",
@@ -8975,8 +8870,8 @@ dependencies = [
 
 [[package]]
 name = "pallet-grandpa"
-version = "51.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "52.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "frame-benchmarking",
  "frame-support",
@@ -8997,8 +8892,8 @@ dependencies = [
 
 [[package]]
 name = "pallet-identity"
-version = "51.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "52.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "enumflags2",
  "frame-benchmarking",
@@ -9013,8 +8908,8 @@ dependencies = [
 
 [[package]]
 name = "pallet-im-online"
-version = "50.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "51.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "frame-benchmarking",
  "frame-support",
@@ -9032,8 +8927,8 @@ dependencies = [
 
 [[package]]
 name = "pallet-indices"
-version = "51.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "52.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "frame-benchmarking",
  "frame-support",
@@ -9047,8 +8942,8 @@ dependencies = [
 
 [[package]]
 name = "pallet-insecure-randomness-collective-flip"
-version = "39.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "40.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "parity-scale-codec",
  "polkadot-sdk-frame",
@@ -9058,8 +8953,8 @@ dependencies = [
 
 [[package]]
 name = "pallet-lottery"
-version = "51.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "52.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "frame-benchmarking",
  "frame-support",
@@ -9071,8 +8966,8 @@ dependencies = [
 
 [[package]]
 name = "pallet-membership"
-version = "51.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "52.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "frame-benchmarking",
  "frame-support",
@@ -9087,8 +8982,8 @@ dependencies = [
 
 [[package]]
 name = "pallet-message-queue"
-version = "54.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "55.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "environmental",
  "frame-benchmarking",
@@ -9106,8 +9001,8 @@ dependencies = [
 
 [[package]]
 name = "pallet-meta-tx"
-version = "0.13.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "0.14.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "docify",
  "frame-benchmarking",
@@ -9119,13 +9014,12 @@ dependencies = [
  "sp-core",
  "sp-io",
  "sp-runtime",
- "sp-std",
 ]
 
 [[package]]
 name = "pallet-migrations"
-version = "21.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "22.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "docify",
  "frame-benchmarking",
@@ -9137,15 +9031,15 @@ dependencies = [
  "polkadot-sdk-frame",
  "scale-info",
  "sp-core",
- "sp-crypto-hashing 0.1.0 (git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc)",
+ "sp-crypto-hashing 0.1.0 (git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83)",
  "sp-io",
  "sp-runtime",
 ]
 
 [[package]]
 name = "pallet-mixnet"
-version = "0.27.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "0.28.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "log",
  "parity-scale-codec",
@@ -9158,8 +9052,8 @@ dependencies = [
 
 [[package]]
 name = "pallet-mmr"
-version = "51.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "52.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "log",
  "parity-scale-codec",
@@ -9170,8 +9064,8 @@ dependencies = [
 
 [[package]]
 name = "pallet-multi-asset-bounties"
-version = "0.9.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "0.10.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "docify",
  "frame-benchmarking",
@@ -9187,8 +9081,8 @@ dependencies = [
 
 [[package]]
 name = "pallet-multisig"
-version = "51.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "52.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "log",
  "parity-scale-codec",
@@ -9198,8 +9092,8 @@ dependencies = [
 
 [[package]]
 name = "pallet-nft-fractionalization"
-version = "37.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "38.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "log",
  "pallet-assets",
@@ -9211,8 +9105,8 @@ dependencies = [
 
 [[package]]
 name = "pallet-nfts"
-version = "46.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "47.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "enumflags2",
  "frame-benchmarking",
@@ -9228,8 +9122,8 @@ dependencies = [
 
 [[package]]
 name = "pallet-nfts-runtime-api"
-version = "35.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "36.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "parity-scale-codec",
  "sp-api",
@@ -9237,8 +9131,8 @@ dependencies = [
 
 [[package]]
 name = "pallet-nis"
-version = "51.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "52.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "parity-scale-codec",
  "polkadot-sdk-frame",
@@ -9247,8 +9141,8 @@ dependencies = [
 
 [[package]]
 name = "pallet-node-authorization"
-version = "51.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "52.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "log",
  "parity-scale-codec",
@@ -9258,8 +9152,8 @@ dependencies = [
 
 [[package]]
 name = "pallet-nomination-pools"
-version = "49.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "50.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "frame-support",
  "frame-system",
@@ -9276,8 +9170,8 @@ dependencies = [
 
 [[package]]
 name = "pallet-nomination-pools-benchmarking"
-version = "51.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "52.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "frame-benchmarking",
  "frame-election-provider-support",
@@ -9296,8 +9190,8 @@ dependencies = [
 
 [[package]]
 name = "pallet-nomination-pools-runtime-api"
-version = "47.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "48.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "pallet-nomination-pools",
  "parity-scale-codec",
@@ -9306,8 +9200,8 @@ dependencies = [
 
 [[package]]
 name = "pallet-offences"
-version = "49.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "50.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "frame-support",
  "frame-system",
@@ -9321,8 +9215,8 @@ dependencies = [
 
 [[package]]
 name = "pallet-offences-benchmarking"
-version = "51.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "52.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "frame-benchmarking",
  "frame-election-provider-support",
@@ -9345,8 +9239,8 @@ dependencies = [
 
 [[package]]
 name = "pallet-on-demand-para"
-version = "0.3.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "0.4.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "fp-coretime",
  "frame-benchmarking",
@@ -9361,37 +9255,9 @@ dependencies = [
 ]
 
 [[package]]
-name = "pallet-oracle"
-version = "0.8.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
-dependencies = [
- "frame-benchmarking",
- "frame-support",
- "frame-system",
- "impl-trait-for-tuples",
- "parity-scale-codec",
- "scale-info",
- "serde",
- "sp-application-crypto",
- "sp-io",
- "sp-runtime",
-]
-
-[[package]]
-name = "pallet-oracle-runtime-api"
-version = "0.7.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
-dependencies = [
- "parity-scale-codec",
- "scale-info",
- "sp-api",
- "sp-std",
-]
-
-[[package]]
 name = "pallet-paged-list"
-version = "0.29.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "0.30.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "docify",
  "parity-scale-codec",
@@ -9402,8 +9268,8 @@ dependencies = [
 
 [[package]]
 name = "pallet-parameters"
-version = "0.22.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "0.23.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "docify",
  "frame-benchmarking",
@@ -9419,8 +9285,8 @@ dependencies = [
 
 [[package]]
 name = "pallet-pgas-allowance"
-version = "0.6.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "0.7.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "frame-benchmarking",
  "frame-support",
@@ -9434,8 +9300,8 @@ dependencies = [
 
 [[package]]
 name = "pallet-preimage"
-version = "51.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "52.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "frame-benchmarking",
  "frame-support",
@@ -9450,8 +9316,8 @@ dependencies = [
 
 [[package]]
 name = "pallet-proxy"
-version = "51.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "52.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "parity-scale-codec",
  "polkadot-sdk-frame",
@@ -9460,8 +9326,8 @@ dependencies = [
 
 [[package]]
 name = "pallet-psm"
-version = "0.9.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "0.10.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "frame-benchmarking",
  "frame-support",
@@ -9475,8 +9341,8 @@ dependencies = [
 
 [[package]]
 name = "pallet-ranked-collective"
-version = "51.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "52.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "frame-benchmarking",
  "frame-support",
@@ -9493,8 +9359,8 @@ dependencies = [
 
 [[package]]
 name = "pallet-recovery"
-version = "51.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "52.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "frame-support",
  "frame-system",
@@ -9506,8 +9372,8 @@ dependencies = [
 
 [[package]]
 name = "pallet-referenda"
-version = "51.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "52.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "frame-benchmarking",
  "frame-support",
@@ -9523,8 +9389,8 @@ dependencies = [
 
 [[package]]
 name = "pallet-remark"
-version = "51.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "52.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "frame-benchmarking",
  "frame-support",
@@ -9539,8 +9405,8 @@ dependencies = [
 
 [[package]]
 name = "pallet-revive"
-version = "0.23.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "0.25.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "alloy-consensus",
  "alloy-core",
@@ -9581,7 +9447,7 @@ dependencies = [
  "sp-consensus-babe",
  "sp-consensus-slots",
  "sp-core",
- "sp-crypto-hashing 0.1.0 (git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc)",
+ "sp-crypto-hashing 0.1.0 (git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83)",
  "sp-io",
  "sp-runtime",
  "sp-version",
@@ -9591,8 +9457,8 @@ dependencies = [
 
 [[package]]
 name = "pallet-revive-fixtures"
-version = "0.18.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "0.20.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "alloy-core",
  "anyhow",
@@ -9608,8 +9474,8 @@ dependencies = [
 
 [[package]]
 name = "pallet-revive-proc-macro"
-version = "0.10.1"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "0.1.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -9618,8 +9484,8 @@ dependencies = [
 
 [[package]]
 name = "pallet-revive-types"
-version = "0.3.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "0.4.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "alloy-core",
  "derive_more 0.99.20",
@@ -9641,8 +9507,8 @@ dependencies = [
 
 [[package]]
 name = "pallet-revive-uapi"
-version = "0.15.8"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "0.16.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "alloy-core",
  "bitflags 1.3.2",
@@ -9656,8 +9522,8 @@ dependencies = [
 
 [[package]]
 name = "pallet-root-offences"
-version = "49.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "50.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "frame-support",
  "frame-system",
@@ -9672,8 +9538,8 @@ dependencies = [
 
 [[package]]
 name = "pallet-root-testing"
-version = "26.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "27.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "frame-support",
  "frame-system",
@@ -9685,8 +9551,8 @@ dependencies = [
 
 [[package]]
 name = "pallet-safe-mode"
-version = "32.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "33.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "docify",
  "pallet-balances",
@@ -9699,8 +9565,8 @@ dependencies = [
 
 [[package]]
 name = "pallet-salary"
-version = "36.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "37.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "log",
  "pallet-ranked-collective",
@@ -9711,8 +9577,8 @@ dependencies = [
 
 [[package]]
 name = "pallet-scheduler"
-version = "52.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "53.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "docify",
  "frame-benchmarking",
@@ -9728,8 +9594,8 @@ dependencies = [
 
 [[package]]
 name = "pallet-session"
-version = "51.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "52.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "frame-support",
  "frame-system",
@@ -9750,8 +9616,8 @@ dependencies = [
 
 [[package]]
 name = "pallet-session-benchmarking"
-version = "51.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "52.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "frame-benchmarking",
  "frame-support",
@@ -9766,8 +9632,8 @@ dependencies = [
 
 [[package]]
 name = "pallet-skip-feeless-payment"
-version = "25.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "26.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "frame-support",
  "frame-system",
@@ -9778,8 +9644,8 @@ dependencies = [
 
 [[package]]
 name = "pallet-society"
-version = "51.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "52.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "frame-benchmarking",
  "frame-support",
@@ -9795,8 +9661,8 @@ dependencies = [
 
 [[package]]
 name = "pallet-staking"
-version = "51.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "52.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "frame-benchmarking",
  "frame-election-provider-support",
@@ -9816,8 +9682,8 @@ dependencies = [
 
 [[package]]
 name = "pallet-staking-async"
-version = "0.18.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "0.19.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "frame-benchmarking",
  "frame-election-provider-support",
@@ -9833,7 +9699,7 @@ dependencies = [
  "sp-application-crypto",
  "sp-arithmetic",
  "sp-core",
- "sp-crypto-hashing 0.1.0 (git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc)",
+ "sp-crypto-hashing 0.1.0 (git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83)",
  "sp-io",
  "sp-npos-elections",
  "sp-runtime",
@@ -9842,8 +9708,8 @@ dependencies = [
 
 [[package]]
 name = "pallet-staking-async-ah-client"
-version = "0.14.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "0.15.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "frame-benchmarking",
  "frame-support",
@@ -9862,8 +9728,8 @@ dependencies = [
 
 [[package]]
 name = "pallet-staking-async-points-converter"
-version = "0.2.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "0.3.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "frame-benchmarking",
  "frame-support",
@@ -9876,8 +9742,8 @@ dependencies = [
 
 [[package]]
 name = "pallet-staking-async-rc-client"
-version = "0.14.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "0.15.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "frame-benchmarking",
  "frame-support",
@@ -9896,8 +9762,8 @@ dependencies = [
 
 [[package]]
 name = "pallet-staking-async-runtime-api"
-version = "0.10.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "0.11.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "parity-scale-codec",
  "sp-api",
@@ -9907,7 +9773,7 @@ dependencies = [
 [[package]]
 name = "pallet-staking-reward-fn"
 version = "19.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "log",
  "sp-arithmetic",
@@ -9915,8 +9781,8 @@ dependencies = [
 
 [[package]]
 name = "pallet-staking-runtime-api"
-version = "35.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "36.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "parity-scale-codec",
  "sp-api",
@@ -9925,8 +9791,8 @@ dependencies = [
 
 [[package]]
 name = "pallet-state-trie-migration"
-version = "59.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "60.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "frame-benchmarking",
  "frame-support",
@@ -9941,8 +9807,8 @@ dependencies = [
 
 [[package]]
 name = "pallet-statement"
-version = "33.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "34.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "frame-support",
  "frame-system",
@@ -9958,8 +9824,8 @@ dependencies = [
 
 [[package]]
 name = "pallet-sudo"
-version = "51.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "52.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "docify",
  "frame-benchmarking",
@@ -9973,8 +9839,8 @@ dependencies = [
 
 [[package]]
 name = "pallet-timestamp"
-version = "50.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "51.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "docify",
  "frame-benchmarking",
@@ -9991,8 +9857,8 @@ dependencies = [
 
 [[package]]
 name = "pallet-tips"
-version = "50.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "51.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "frame-benchmarking",
  "frame-support",
@@ -10009,8 +9875,8 @@ dependencies = [
 
 [[package]]
 name = "pallet-transaction-payment"
-version = "51.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "52.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "frame-benchmarking",
  "frame-support",
@@ -10025,8 +9891,8 @@ dependencies = [
 
 [[package]]
 name = "pallet-transaction-payment-rpc-runtime-api"
-version = "51.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "52.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "pallet-transaction-payment",
  "parity-scale-codec",
@@ -10037,8 +9903,8 @@ dependencies = [
 
 [[package]]
 name = "pallet-treasury"
-version = "50.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "51.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "docify",
  "frame-benchmarking",
@@ -10056,8 +9922,8 @@ dependencies = [
 
 [[package]]
 name = "pallet-tx-pause"
-version = "32.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "33.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "docify",
  "parity-scale-codec",
@@ -10067,8 +9933,8 @@ dependencies = [
 
 [[package]]
 name = "pallet-uniques"
-version = "52.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "53.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "frame-benchmarking",
  "frame-support",
@@ -10081,8 +9947,8 @@ dependencies = [
 
 [[package]]
 name = "pallet-utility"
-version = "51.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "52.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "frame-benchmarking",
  "frame-support",
@@ -10096,8 +9962,8 @@ dependencies = [
 
 [[package]]
 name = "pallet-validator-collators"
-version = "0.2.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "0.3.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "cumulus-pallet-parachain-system",
  "cumulus-primitives-core",
@@ -10118,8 +9984,8 @@ dependencies = [
 
 [[package]]
 name = "pallet-validator-set-announcer"
-version = "0.2.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "0.3.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "frame-benchmarking",
  "frame-support",
@@ -10133,8 +9999,8 @@ dependencies = [
 
 [[package]]
 name = "pallet-verify-signature"
-version = "0.14.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "0.15.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "frame-benchmarking",
  "frame-support",
@@ -10148,8 +10014,8 @@ dependencies = [
 
 [[package]]
 name = "pallet-vesting"
-version = "51.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "52.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "frame-benchmarking",
  "frame-support",
@@ -10162,8 +10028,8 @@ dependencies = [
 
 [[package]]
 name = "pallet-vesting-precompiles"
-version = "0.9.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "0.11.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "alloy-core",
  "frame-benchmarking",
@@ -10182,8 +10048,8 @@ dependencies = [
 
 [[package]]
 name = "pallet-whitelist"
-version = "50.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "51.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "parity-scale-codec",
  "polkadot-sdk-frame",
@@ -10192,8 +10058,8 @@ dependencies = [
 
 [[package]]
 name = "pallet-xcm"
-version = "32.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "33.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "bounded-collections",
  "frame-benchmarking",
@@ -10216,8 +10082,8 @@ dependencies = [
 
 [[package]]
 name = "pallet-xcm-benchmarks"
-version = "32.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "33.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "frame-benchmarking",
  "frame-support",
@@ -10233,8 +10099,8 @@ dependencies = [
 
 [[package]]
 name = "pallet-xcm-bridge-hub"
-version = "0.28.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "0.29.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "bp-messages",
  "bp-runtime",
@@ -10255,8 +10121,8 @@ dependencies = [
 
 [[package]]
 name = "pallet-xcm-bridge-hub-router"
-version = "0.31.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "0.32.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "bp-xcm-bridge-hub-router",
  "frame-benchmarking",
@@ -10275,8 +10141,8 @@ dependencies = [
 
 [[package]]
 name = "pallet-xcm-precompiles"
-version = "0.14.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "0.16.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "frame-support",
  "pallet-revive",
@@ -10289,8 +10155,8 @@ dependencies = [
 
 [[package]]
 name = "parachains-common"
-version = "40.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "41.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "cumulus-primitives-core",
  "cumulus-primitives-utility",
@@ -10324,43 +10190,12 @@ dependencies = [
 
 [[package]]
 name = "parachains-common-types"
-version = "0.6.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "0.7.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "sp-consensus-aura",
  "sp-core",
  "sp-runtime",
-]
-
-[[package]]
-name = "parachains-runtimes-test-utils"
-version = "41.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
-dependencies = [
- "cumulus-pallet-parachain-system",
- "cumulus-pallet-xcmp-queue",
- "cumulus-primitives-core",
- "cumulus-primitives-parachain-inherent",
- "cumulus-test-relay-sproof-builder",
- "frame-support",
- "frame-system",
- "pallet-balances",
- "pallet-collator-selection",
- "pallet-session",
- "pallet-timestamp",
- "pallet-xcm",
- "parachains-common",
- "parity-scale-codec",
- "polkadot-parachain-primitives",
- "sp-consensus-aura",
- "sp-core",
- "sp-io",
- "sp-runtime",
- "sp-tracing",
- "staging-parachain-info",
- "staging-xcm",
- "staging-xcm-executor",
- "xcm-runtime-apis",
 ]
 
 [[package]]
@@ -10495,6 +10330,12 @@ name = "paste"
 version = "1.0.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "57c0d7b74b563b49d38dae00a0c37d4d6de9b432382b2892f0574ddcae73fd0a"
+
+[[package]]
+name = "pastey"
+version = "0.2.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7a28d003a040eac4d70a6c40185593e79451f27a6e870dcdfb90b53fa7b2083b"
 
 [[package]]
 name = "pbkdf2"
@@ -10703,8 +10544,8 @@ dependencies = [
 
 [[package]]
 name = "polkadot-core-primitives"
-version = "26.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "27.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "parity-scale-codec",
  "scale-info",
@@ -10714,8 +10555,8 @@ dependencies = [
 
 [[package]]
 name = "polkadot-node-core-pvf"
-version = "37.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "38.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "always-assert",
  "array-bytes",
@@ -10742,13 +10583,14 @@ dependencies = [
 
 [[package]]
 name = "polkadot-node-core-pvf-common"
-version = "30.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "31.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "cpu-time",
  "futures",
  "landlock",
  "libc",
+ "log",
  "nix 0.29.0",
  "parity-scale-codec",
  "polkadot-node-primitives",
@@ -10760,9 +10602,10 @@ dependencies = [
  "seccompiler",
  "sp-core",
  "sp-crypto-ec-utils",
- "sp-crypto-hashing 0.1.0 (git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc)",
+ "sp-crypto-hashing 0.1.0 (git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83)",
  "sp-externalities",
  "sp-io",
+ "sp-runtime-interface",
  "sp-tracing",
  "thiserror 1.0.69",
  "tracing-gum",
@@ -10770,8 +10613,8 @@ dependencies = [
 
 [[package]]
 name = "polkadot-node-metrics"
-version = "36.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "37.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "bs58",
  "futures",
@@ -10787,8 +10630,8 @@ dependencies = [
 
 [[package]]
 name = "polkadot-node-network-protocol"
-version = "37.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "38.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "async-channel 1.9.0",
  "async-trait",
@@ -10812,8 +10655,8 @@ dependencies = [
 
 [[package]]
 name = "polkadot-node-primitives"
-version = "29.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "30.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "bitvec",
  "bounded-vec",
@@ -10837,8 +10680,8 @@ dependencies = [
 
 [[package]]
 name = "polkadot-node-subsystem"
-version = "37.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "38.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "polkadot-node-subsystem-types",
  "polkadot-overseer",
@@ -10846,8 +10689,8 @@ dependencies = [
 
 [[package]]
 name = "polkadot-node-subsystem-types"
-version = "37.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "38.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "async-trait",
  "derive_more 0.99.20",
@@ -10874,8 +10717,8 @@ dependencies = [
 
 [[package]]
 name = "polkadot-overseer"
-version = "37.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "38.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "async-trait",
  "futures",
@@ -10894,8 +10737,8 @@ dependencies = [
 
 [[package]]
 name = "polkadot-parachain-primitives"
-version = "25.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "26.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "array-bytes",
  "bounded-collections",
@@ -10911,8 +10754,8 @@ dependencies = [
 
 [[package]]
 name = "polkadot-primitives"
-version = "27.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "28.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "bitvec",
  "bounded-collections",
@@ -10940,8 +10783,8 @@ dependencies = [
 
 [[package]]
 name = "polkadot-runtime-common"
-version = "35.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "36.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "bitvec",
  "frame-benchmarking",
@@ -10990,8 +10833,8 @@ dependencies = [
 
 [[package]]
 name = "polkadot-runtime-metrics"
-version = "31.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "32.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "bs58",
  "frame-benchmarking",
@@ -11002,8 +10845,8 @@ dependencies = [
 
 [[package]]
 name = "polkadot-runtime-parachains"
-version = "31.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "32.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "bitflags 1.3.2",
  "bitvec",
@@ -11050,10 +10893,9 @@ dependencies = [
 
 [[package]]
 name = "polkadot-sdk"
-version = "2611.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "2612.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
- "asset-test-utils",
  "assets-common",
  "binary-merkle-tree",
  "bp-header-chain",
@@ -11066,8 +10908,10 @@ dependencies = [
  "bp-xcm-bridge-hub",
  "bp-xcm-bridge-hub-router",
  "bridge-hub-common",
- "bridge-hub-test-utils",
  "bridge-runtime-common",
+ "bulletin-pallets-common",
+ "bulletin-transaction-storage-primitives",
+ "cumulus-aura-authorizer-utils",
  "cumulus-pallet-aura-ext",
  "cumulus-pallet-parachain-system",
  "cumulus-pallet-parachain-system-proc-macro",
@@ -11082,11 +10926,11 @@ dependencies = [
  "cumulus-primitives-parachain-inherent",
  "cumulus-primitives-proof-size-hostfunction",
  "cumulus-primitives-spec-messaging",
+ "cumulus-primitives-spec-messaging-protocol",
  "cumulus-primitives-storage-weight-reclaim",
  "cumulus-primitives-timestamp",
  "cumulus-primitives-utility",
  "cumulus-test-relay-sproof-builder",
- "emulated-integration-tests-common",
  "fp-coretime",
  "frame-benchmarking",
  "frame-benchmarking-pallet-pov",
@@ -11127,12 +10971,14 @@ dependencies = [
  "pallet-bridge-parachains",
  "pallet-bridge-relayers",
  "pallet-broker",
+ "pallet-bulletin-data-renewal",
+ "pallet-bulletin-hop-promotion",
+ "pallet-bulletin-transaction-storage",
+ "pallet-bulletin-transaction-storage-runtime-api",
  "pallet-child-bounties",
  "pallet-collator-selection",
  "pallet-collective",
  "pallet-collective-content",
- "pallet-contracts",
- "pallet-contracts-mock-network",
  "pallet-conviction-voting",
  "pallet-core-fellowship",
  "pallet-dap",
@@ -11171,8 +11017,6 @@ dependencies = [
  "pallet-offences",
  "pallet-offences-benchmarking",
  "pallet-on-demand-para",
- "pallet-oracle",
- "pallet-oracle-runtime-api",
  "pallet-paged-list",
  "pallet-parameters",
  "pallet-pgas-allowance",
@@ -11226,7 +11070,6 @@ dependencies = [
  "pallet-xcm-precompiles",
  "parachains-common",
  "parachains-common-types",
- "parachains-runtimes-test-utils",
  "polkadot-core-primitives",
  "polkadot-node-core-pvf",
  "polkadot-node-core-pvf-common",
@@ -11255,7 +11098,7 @@ dependencies = [
  "sp-core",
  "sp-core-hashing",
  "sp-crypto-ec-utils",
- "sp-crypto-hashing 0.1.0 (git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc)",
+ "sp-crypto-hashing 0.1.0 (git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83)",
  "sp-dap",
  "sp-debug-derive",
  "sp-externalities",
@@ -11298,8 +11141,8 @@ dependencies = [
 
 [[package]]
 name = "polkadot-sdk-frame"
-version = "0.20.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "0.21.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "docify",
  "frame-benchmarking",
@@ -11333,8 +11176,8 @@ dependencies = [
 
 [[package]]
 name = "polkadot-statement-table"
-version = "28.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "29.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "parity-scale-codec",
  "polkadot-primitives",
@@ -11814,7 +11657,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "be769465445e8c1474e9c5dac2018218498557af32d9ed057325ec9a41ae81bf"
 dependencies = [
  "heck",
- "itertools 0.14.0",
+ "itertools 0.10.5",
  "log",
  "multimap",
  "once_cell",
@@ -11866,7 +11709,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8a56d757972c98b346a9b766e3f02746cde6dd1cd1d1d563472929fdd74bec4d"
 dependencies = [
  "anyhow",
- "itertools 0.14.0",
+ "itertools 0.10.5",
  "proc-macro2",
  "quote",
  "syn 2.0.119",
@@ -11915,9 +11758,9 @@ dependencies = [
 
 [[package]]
 name = "pulley-interpreter"
-version = "36.0.24"
+version = "36.0.25"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "92e526de26e21ab4f448d512644f62a9e1004dd6126a602147053791a60984f8"
+checksum = "7bec66840c4acdd14748acaa4e26f5d800515d3826f5e1e63b59a8ee7acf2d2b"
 dependencies = [
  "cranelift-bitset",
  "log",
@@ -11927,9 +11770,9 @@ dependencies = [
 
 [[package]]
 name = "pulley-macros"
-version = "36.0.24"
+version = "36.0.25"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d773925f575f76e2c5e1e461a1d52f46322cb270eb984c54f0b041c66608c9ea"
+checksum = "d40e4561f6209701cfe5432cf996841fe7a797e108c1e5dffa1f38afa24db102"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -12027,7 +11870,7 @@ dependencies = [
  "once_cell",
  "socket2 0.6.7",
  "tracing",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -12040,7 +11883,7 @@ dependencies = [
  "libc",
  "socket2 0.6.7",
  "tracing",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -12349,8 +12192,8 @@ checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
 
 [[package]]
 name = "registrar-primitives"
-version = "0.3.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "0.4.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "parity-scale-codec",
  "scale-info",
@@ -12624,8 +12467,8 @@ dependencies = [
 
 [[package]]
 name = "rococo-runtime-constants"
-version = "36.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "37.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "frame-support",
  "polkadot-primitives",
@@ -12801,7 +12644,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -12956,8 +12799,8 @@ dependencies = [
 
 [[package]]
 name = "sc-allocator"
-version = "40.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "41.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "log",
  "sp-core",
@@ -12967,13 +12810,12 @@ dependencies = [
 
 [[package]]
 name = "sc-authority-discovery"
-version = "0.63.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "0.64.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "async-trait",
  "futures",
  "futures-timer",
- "ip_network",
  "linked_hash_set",
  "log",
  "parity-scale-codec",
@@ -12999,8 +12841,8 @@ dependencies = [
 
 [[package]]
 name = "sc-block-builder"
-version = "0.53.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "0.54.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "parity-scale-codec",
  "sp-api",
@@ -13014,8 +12856,8 @@ dependencies = [
 
 [[package]]
 name = "sc-chain-spec"
-version = "55.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "56.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "array-bytes",
  "docify",
@@ -13030,7 +12872,7 @@ dependencies = [
  "serde_json",
  "sp-blockchain",
  "sp-core",
- "sp-crypto-hashing 0.1.0 (git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc)",
+ "sp-crypto-hashing 0.1.0 (git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83)",
  "sp-genesis-builder",
  "sp-io",
  "sp-runtime",
@@ -13041,7 +12883,7 @@ dependencies = [
 [[package]]
 name = "sc-chain-spec-derive"
 version = "11.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "proc-macro-crate",
  "proc-macro2",
@@ -13051,8 +12893,8 @@ dependencies = [
 
 [[package]]
 name = "sc-cli"
-version = "0.65.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "0.66.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "array-bytes",
  "bip39",
@@ -13093,8 +12935,8 @@ dependencies = [
 
 [[package]]
 name = "sc-client-api"
-version = "50.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "51.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "fnv",
  "futures",
@@ -13119,8 +12961,8 @@ dependencies = [
 
 [[package]]
 name = "sc-client-db"
-version = "0.57.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "0.58.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "hash-db",
  "kvdb",
@@ -13146,8 +12988,8 @@ dependencies = [
 
 [[package]]
 name = "sc-consensus"
-version = "0.61.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "0.62.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "async-trait",
  "futures",
@@ -13168,54 +13010,9 @@ dependencies = [
 ]
 
 [[package]]
-name = "sc-consensus-grandpa"
-version = "0.47.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
-dependencies = [
- "ahash 0.8.17",
- "array-bytes",
- "async-trait",
- "dyn-clone",
- "finality-grandpa",
- "fork-tree",
- "futures",
- "futures-timer",
- "log",
- "parity-scale-codec",
- "parking_lot 0.12.5",
- "rand 0.8.8",
- "sc-block-builder",
- "sc-chain-spec",
- "sc-client-api",
- "sc-client-db",
- "sc-consensus",
- "sc-network",
- "sc-network-common",
- "sc-network-gossip",
- "sc-network-sync",
- "sc-network-types",
- "sc-telemetry",
- "sc-transaction-pool-api",
- "sc-utils",
- "serde_json",
- "sp-api",
- "sp-application-crypto",
- "sp-arithmetic",
- "sp-blockchain",
- "sp-consensus",
- "sp-consensus-grandpa",
- "sp-core",
- "sp-crypto-hashing 0.1.0 (git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc)",
- "sp-keystore",
- "sp-runtime",
- "substrate-prometheus-endpoint",
- "thiserror 1.0.69",
-]
-
-[[package]]
 name = "sc-executor"
-version = "0.52.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "0.53.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "parity-scale-codec",
  "parking_lot 0.12.5",
@@ -13237,8 +13034,8 @@ dependencies = [
 
 [[package]]
 name = "sc-executor-common"
-version = "0.48.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "0.49.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "polkavm",
  "sc-allocator",
@@ -13250,8 +13047,8 @@ dependencies = [
 
 [[package]]
 name = "sc-executor-polkavm"
-version = "0.45.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "0.46.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "log",
  "polkavm",
@@ -13262,8 +13059,8 @@ dependencies = [
 
 [[package]]
 name = "sc-executor-wasmtime"
-version = "0.48.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "0.49.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "anyhow",
  "log",
@@ -13278,8 +13075,8 @@ dependencies = [
 
 [[package]]
 name = "sc-informant"
-version = "0.61.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "0.62.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "console",
  "futures",
@@ -13294,8 +13091,8 @@ dependencies = [
 
 [[package]]
 name = "sc-keystore"
-version = "44.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "45.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "array-bytes",
  "parking_lot 0.12.5",
@@ -13308,8 +13105,8 @@ dependencies = [
 
 [[package]]
 name = "sc-mixnet"
-version = "0.32.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "0.33.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "array-bytes",
  "arrayvec 0.7.9",
@@ -13336,8 +13133,8 @@ dependencies = [
 
 [[package]]
 name = "sc-network"
-version = "0.62.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "0.63.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "array-bytes",
  "async-channel 1.9.0",
@@ -13375,6 +13172,7 @@ dependencies = [
  "sp-arithmetic",
  "sp-blockchain",
  "sp-core",
+ "sp-panic-handler",
  "sp-runtime",
  "substrate-prometheus-endpoint",
  "thiserror 1.0.69",
@@ -13389,8 +13187,8 @@ dependencies = [
 
 [[package]]
 name = "sc-network-bitswap"
-version = "0.39.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "0.40.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "async-trait",
  "bytes",
@@ -13413,8 +13211,8 @@ dependencies = [
 
 [[package]]
 name = "sc-network-common"
-version = "0.57.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "0.58.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "bitflags 1.3.2",
  "parity-scale-codec",
@@ -13422,28 +13220,9 @@ dependencies = [
 ]
 
 [[package]]
-name = "sc-network-gossip"
-version = "0.62.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
-dependencies = [
- "ahash 0.8.17",
- "futures",
- "futures-timer",
- "log",
- "sc-network",
- "sc-network-common",
- "sc-network-sync",
- "sc-network-types",
- "schnellru",
- "sp-runtime",
- "substrate-prometheus-endpoint",
- "tracing",
-]
-
-[[package]]
 name = "sc-network-light"
-version = "0.61.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "0.62.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "array-bytes",
  "async-channel 1.9.0",
@@ -13464,8 +13243,8 @@ dependencies = [
 
 [[package]]
 name = "sc-network-statement"
-version = "0.45.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "0.46.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "array-bytes",
  "async-channel 1.9.0",
@@ -13481,7 +13260,7 @@ dependencies = [
  "sc-network-sync",
  "sc-network-types",
  "sp-consensus",
- "sp-crypto-hashing 0.1.0 (git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc)",
+ "sp-crypto-hashing 0.1.0 (git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83)",
  "sp-runtime",
  "sp-statement-store",
  "substrate-prometheus-endpoint",
@@ -13490,8 +13269,8 @@ dependencies = [
 
 [[package]]
 name = "sc-network-sync"
-version = "0.61.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "0.62.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "array-bytes",
  "async-channel 1.9.0",
@@ -13524,8 +13303,8 @@ dependencies = [
 
 [[package]]
 name = "sc-network-transactions"
-version = "0.61.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "0.62.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "array-bytes",
  "futures",
@@ -13543,8 +13322,8 @@ dependencies = [
 
 [[package]]
 name = "sc-network-types"
-version = "0.24.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "0.25.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "bs58",
  "bytes",
@@ -13564,12 +13343,12 @@ dependencies = [
 
 [[package]]
 name = "sc-rpc"
-version = "58.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "59.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "async-channel 1.9.0",
  "futures",
- "jsonrpsee 0.24.11",
+ "jsonrpsee",
  "log",
  "parity-scale-codec",
  "parking_lot 0.12.5",
@@ -13598,10 +13377,10 @@ dependencies = [
 
 [[package]]
 name = "sc-rpc-api"
-version = "0.62.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "0.63.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
- "jsonrpsee 0.24.11",
+ "jsonrpsee",
  "parity-scale-codec",
  "sc-chain-spec",
  "sc-mixnet",
@@ -13619,8 +13398,8 @@ dependencies = [
 
 [[package]]
 name = "sc-rpc-server"
-version = "35.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "36.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "dyn-clone",
  "forwarded-header-value",
@@ -13630,7 +13409,7 @@ dependencies = [
  "http-body-util",
  "hyper 1.13.1",
  "ip_network",
- "jsonrpsee 0.24.11",
+ "jsonrpsee",
  "log",
  "prometheus",
  "sc-rpc-api",
@@ -13640,14 +13419,14 @@ dependencies = [
  "sp-core",
  "substrate-prometheus-endpoint",
  "tokio",
- "tower 0.4.13",
+ "tower",
  "tower-http",
 ]
 
 [[package]]
 name = "sc-rpc-spec-v2"
-version = "0.63.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "0.64.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "array-bytes",
  "cid",
@@ -13655,7 +13434,7 @@ dependencies = [
  "futures-util",
  "hex",
  "itertools 0.11.0",
- "jsonrpsee 0.24.11",
+ "jsonrpsee",
  "log",
  "multihash-codetable",
  "parity-scale-codec",
@@ -13684,15 +13463,15 @@ dependencies = [
 
 [[package]]
 name = "sc-service"
-version = "0.64.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "0.65.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "async-trait",
  "directories",
  "exit-future",
  "futures",
  "futures-timer",
- "jsonrpsee 0.24.11",
+ "jsonrpsee",
  "log",
  "parity-scale-codec",
  "parking_lot 0.12.5",
@@ -13749,8 +13528,8 @@ dependencies = [
 
 [[package]]
 name = "sc-state-db"
-version = "0.46.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "0.47.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "log",
  "parity-scale-codec",
@@ -13760,8 +13539,8 @@ dependencies = [
 
 [[package]]
 name = "sc-statement-store"
-version = "34.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "35.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "async-channel 1.9.0",
  "futures",
@@ -13787,8 +13566,8 @@ dependencies = [
 
 [[package]]
 name = "sc-sysinfo"
-version = "52.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "53.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "derive_more 0.99.20",
  "futures",
@@ -13801,14 +13580,14 @@ dependencies = [
  "serde",
  "serde_json",
  "sp-core",
- "sp-crypto-hashing 0.1.0 (git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc)",
+ "sp-crypto-hashing 0.1.0 (git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83)",
  "sp-io",
 ]
 
 [[package]]
 name = "sc-telemetry"
 version = "15.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "chrono",
  "futures",
@@ -13826,8 +13605,8 @@ dependencies = [
 
 [[package]]
 name = "sc-tracing"
-version = "50.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "51.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "chrono",
  "console",
@@ -13855,7 +13634,7 @@ dependencies = [
 [[package]]
 name = "sc-tracing-proc-macro"
 version = "11.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "proc-macro-crate",
  "proc-macro2",
@@ -13865,8 +13644,8 @@ dependencies = [
 
 [[package]]
 name = "sc-transaction-pool"
-version = "50.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "51.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "async-trait",
  "futures",
@@ -13883,7 +13662,7 @@ dependencies = [
  "sp-api",
  "sp-blockchain",
  "sp-core",
- "sp-crypto-hashing 0.1.0 (git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc)",
+ "sp-crypto-hashing 0.1.0 (git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83)",
  "sp-runtime",
  "sp-tracing",
  "sp-transaction-pool",
@@ -13897,8 +13676,8 @@ dependencies = [
 
 [[package]]
 name = "sc-transaction-pool-api"
-version = "49.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "50.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "async-trait",
  "futures",
@@ -13916,7 +13695,7 @@ dependencies = [
 [[package]]
 name = "sc-utils"
 version = "14.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "async-channel 1.9.0",
  "futures",
@@ -14673,8 +14452,8 @@ checksum = "826167069c09b99d56f31e9ae5c99049e932a98c9dc2dac47645b08dbbf76ba7"
 
 [[package]]
 name = "slot-range-helper"
-version = "26.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "27.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "enumn",
  "parity-scale-codec",
@@ -14782,7 +14561,7 @@ dependencies = [
  "smallvec",
  "soketto",
  "twox-hash 2.1.5",
- "wasmi 0.40.0",
+ "wasmi",
  "x25519-dalek 2.0.1",
  "zeroize",
 ]
@@ -14848,8 +14627,8 @@ dependencies = [
 
 [[package]]
 name = "snowbridge-core"
-version = "0.25.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "0.26.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "bp-relayers",
  "frame-support",
@@ -14908,8 +14687,8 @@ dependencies = [
 
 [[package]]
 name = "sp-api"
-version = "45.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "46.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "docify",
  "hash-db",
@@ -14930,8 +14709,8 @@ dependencies = [
 
 [[package]]
 name = "sp-api-proc-macro"
-version = "29.0.1"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "29.0.2"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "Inflector",
  "blake2 0.10.6",
@@ -14944,8 +14723,8 @@ dependencies = [
 
 [[package]]
 name = "sp-application-crypto"
-version = "50.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "51.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "parity-scale-codec",
  "scale-info",
@@ -14957,7 +14736,7 @@ dependencies = [
 [[package]]
 name = "sp-arithmetic"
 version = "23.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "docify",
  "integer-sqrt",
@@ -14970,8 +14749,8 @@ dependencies = [
 
 [[package]]
 name = "sp-authority-discovery"
-version = "45.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "46.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "parity-scale-codec",
  "scale-info",
@@ -14982,8 +14761,8 @@ dependencies = [
 
 [[package]]
 name = "sp-block-builder"
-version = "45.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "46.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "parity-scale-codec",
  "sp-api",
@@ -14993,8 +14772,8 @@ dependencies = [
 
 [[package]]
 name = "sp-blockchain"
-version = "48.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "49.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "futures",
  "parity-scale-codec",
@@ -15012,8 +14791,8 @@ dependencies = [
 
 [[package]]
 name = "sp-consensus"
-version = "0.51.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "0.52.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "async-trait",
  "futures",
@@ -15029,8 +14808,8 @@ dependencies = [
 
 [[package]]
 name = "sp-consensus-aura"
-version = "0.51.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "0.52.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "async-trait",
  "parity-scale-codec",
@@ -15045,8 +14824,8 @@ dependencies = [
 
 [[package]]
 name = "sp-consensus-babe"
-version = "0.51.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "0.52.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "async-trait",
  "parity-scale-codec",
@@ -15063,8 +14842,8 @@ dependencies = [
 
 [[package]]
 name = "sp-consensus-beefy"
-version = "33.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "34.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "parity-scale-codec",
  "scale-info",
@@ -15072,7 +14851,7 @@ dependencies = [
  "sp-api",
  "sp-application-crypto",
  "sp-core",
- "sp-crypto-hashing 0.1.0 (git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc)",
+ "sp-crypto-hashing 0.1.0 (git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83)",
  "sp-io",
  "sp-keystore",
  "sp-mmr-primitives",
@@ -15083,8 +14862,8 @@ dependencies = [
 
 [[package]]
 name = "sp-consensus-grandpa"
-version = "32.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "33.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "finality-grandpa",
  "log",
@@ -15100,8 +14879,8 @@ dependencies = [
 
 [[package]]
 name = "sp-consensus-pow"
-version = "0.51.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "0.52.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "parity-scale-codec",
  "sp-api",
@@ -15111,8 +14890,8 @@ dependencies = [
 
 [[package]]
 name = "sp-consensus-slots"
-version = "0.51.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "0.52.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "parity-scale-codec",
  "scale-info",
@@ -15122,8 +14901,8 @@ dependencies = [
 
 [[package]]
 name = "sp-core"
-version = "44.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "45.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "ark-vrf",
  "array-bytes",
@@ -15153,7 +14932,7 @@ dependencies = [
  "secrecy 0.8.0",
  "serde",
  "sha2 0.10.9",
- "sp-crypto-hashing 0.1.0 (git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc)",
+ "sp-crypto-hashing 0.1.0 (git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83)",
  "sp-debug-derive",
  "sp-externalities",
  "sp-std",
@@ -15169,15 +14948,15 @@ dependencies = [
 [[package]]
 name = "sp-core-hashing"
 version = "15.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
- "sp-crypto-hashing 0.1.0 (git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc)",
+ "sp-crypto-hashing 0.1.0 (git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83)",
 ]
 
 [[package]]
 name = "sp-crypto-ec-utils"
-version = "0.25.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "0.26.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "ark-bls12-377 0.6.0",
  "ark-bls12-377-ext",
@@ -15216,7 +14995,7 @@ dependencies = [
 [[package]]
 name = "sp-crypto-hashing"
 version = "0.1.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "blake2b_simd",
  "byteorder",
@@ -15229,17 +15008,17 @@ dependencies = [
 [[package]]
 name = "sp-crypto-hashing-proc-macro"
 version = "0.1.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "quote",
- "sp-crypto-hashing 0.1.0 (git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc)",
+ "sp-crypto-hashing 0.1.0 (git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83)",
  "syn 2.0.119",
 ]
 
 [[package]]
 name = "sp-dap"
-version = "0.5.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "0.6.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "frame-support",
 ]
@@ -15247,7 +15026,7 @@ dependencies = [
 [[package]]
 name = "sp-database"
 version = "10.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "kvdb",
  "parking_lot 0.12.5",
@@ -15256,7 +15035,7 @@ dependencies = [
 [[package]]
 name = "sp-debug-derive"
 version = "14.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "proc-macro-warning",
  "proc-macro2",
@@ -15266,8 +15045,8 @@ dependencies = [
 
 [[package]]
 name = "sp-externalities"
-version = "0.35.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "0.36.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "environmental",
  "parity-scale-codec",
@@ -15276,8 +15055,8 @@ dependencies = [
 
 [[package]]
 name = "sp-genesis-builder"
-version = "0.26.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "0.27.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "parity-scale-codec",
  "scale-info",
@@ -15288,8 +15067,8 @@ dependencies = [
 
 [[package]]
 name = "sp-hop"
-version = "0.5.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "0.6.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "parity-scale-codec",
  "sp-api",
@@ -15298,8 +15077,8 @@ dependencies = [
 
 [[package]]
 name = "sp-inherents"
-version = "45.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "46.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "async-trait",
  "impl-trait-for-tuples",
@@ -15311,8 +15090,8 @@ dependencies = [
 
 [[package]]
 name = "sp-io"
-version = "50.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "51.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "bytes",
  "docify",
@@ -15324,7 +15103,7 @@ dependencies = [
  "rustversion",
  "secp256k1 0.28.2",
  "sp-core",
- "sp-crypto-hashing 0.1.0 (git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc)",
+ "sp-crypto-hashing 0.1.0 (git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83)",
  "sp-externalities",
  "sp-keystore",
  "sp-runtime-interface",
@@ -15337,8 +15116,8 @@ dependencies = [
 
 [[package]]
 name = "sp-keyring"
-version = "50.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "51.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "sp-core",
  "sp-runtime",
@@ -15347,8 +15126,8 @@ dependencies = [
 
 [[package]]
 name = "sp-keystore"
-version = "0.50.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "0.51.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "parity-scale-codec",
  "parking_lot 0.12.5",
@@ -15359,7 +15138,7 @@ dependencies = [
 [[package]]
 name = "sp-maybe-compressed-blob"
 version = "11.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "thiserror 1.0.69",
  "zstd 0.12.4",
@@ -15368,7 +15147,7 @@ dependencies = [
 [[package]]
 name = "sp-metadata-ir"
 version = "0.6.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "derive-where",
  "frame-metadata",
@@ -15378,8 +15157,8 @@ dependencies = [
 
 [[package]]
 name = "sp-mixnet"
-version = "0.23.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "0.24.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "parity-scale-codec",
  "scale-info",
@@ -15389,8 +15168,8 @@ dependencies = [
 
 [[package]]
 name = "sp-mmr-primitives"
-version = "45.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "46.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "log",
  "parity-scale-codec",
@@ -15406,8 +15185,8 @@ dependencies = [
 
 [[package]]
 name = "sp-npos-elections"
-version = "45.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "46.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "log",
  "parity-scale-codec",
@@ -15420,8 +15199,8 @@ dependencies = [
 
 [[package]]
 name = "sp-offchain"
-version = "45.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "46.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "sp-api",
  "sp-core",
@@ -15430,8 +15209,8 @@ dependencies = [
 
 [[package]]
 name = "sp-panic-handler"
-version = "13.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "13.1.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "backtrace",
  "regex",
@@ -15439,8 +15218,8 @@ dependencies = [
 
 [[package]]
 name = "sp-rpc"
-version = "42.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "43.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "rustc-hash 1.1.0",
  "serde",
@@ -15449,8 +15228,8 @@ dependencies = [
 
 [[package]]
 name = "sp-runtime"
-version = "50.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "51.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "binary-merkle-tree",
  "bytes",
@@ -15480,8 +15259,8 @@ dependencies = [
 
 [[package]]
 name = "sp-runtime-interface"
-version = "38.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "39.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "bytes",
  "impl-trait-for-tuples",
@@ -15498,7 +15277,7 @@ dependencies = [
 [[package]]
 name = "sp-runtime-interface-proc-macro"
 version = "17.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "Inflector",
  "expander",
@@ -15510,8 +15289,8 @@ dependencies = [
 
 [[package]]
 name = "sp-session"
-version = "47.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "48.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "parity-scale-codec",
  "scale-info",
@@ -15524,8 +15303,8 @@ dependencies = [
 
 [[package]]
 name = "sp-staking"
-version = "47.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "48.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "impl-trait-for-tuples",
  "parity-scale-codec",
@@ -15537,10 +15316,12 @@ dependencies = [
 
 [[package]]
 name = "sp-state-machine"
-version = "0.55.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "0.56.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
+ "foldhash 0.1.5",
  "hash-db",
+ "indexmap 2.15.0",
  "log",
  "parity-scale-codec",
  "parking_lot 0.12.5",
@@ -15557,8 +15338,8 @@ dependencies = [
 
 [[package]]
 name = "sp-statement-store"
-version = "30.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "31.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "aes-gcm",
  "array-bytes",
@@ -15574,7 +15355,7 @@ dependencies = [
  "sp-api",
  "sp-application-crypto",
  "sp-core",
- "sp-crypto-hashing 0.1.0 (git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc)",
+ "sp-crypto-hashing 0.1.0 (git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83)",
  "sp-externalities",
  "sp-runtime",
  "sp-runtime-interface",
@@ -15585,12 +15366,12 @@ dependencies = [
 [[package]]
 name = "sp-std"
 version = "14.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 
 [[package]]
 name = "sp-storage"
 version = "19.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "impl-serde",
  "parity-scale-codec",
@@ -15601,8 +15382,8 @@ dependencies = [
 
 [[package]]
 name = "sp-timestamp"
-version = "45.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "46.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "async-trait",
  "parity-scale-codec",
@@ -15614,7 +15395,7 @@ dependencies = [
 [[package]]
 name = "sp-tracing"
 version = "16.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "parity-scale-codec",
  "regex",
@@ -15625,8 +15406,8 @@ dependencies = [
 
 [[package]]
 name = "sp-transaction-pool"
-version = "45.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "46.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "sp-api",
  "sp-runtime",
@@ -15634,15 +15415,15 @@ dependencies = [
 
 [[package]]
 name = "sp-transaction-storage-proof"
-version = "45.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "46.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "async-trait",
  "parity-scale-codec",
  "scale-info",
  "sp-api",
  "sp-core",
- "sp-crypto-hashing 0.1.0 (git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc)",
+ "sp-crypto-hashing 0.1.0 (git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83)",
  "sp-inherents",
  "sp-runtime",
  "sp-trie",
@@ -15650,13 +15431,13 @@ dependencies = [
 
 [[package]]
 name = "sp-trie"
-version = "48.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "49.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "ahash 0.8.17",
  "foldhash 0.1.5",
  "hash-db",
- "hashbrown 0.15.5",
+ "hashbrown 0.17.2",
  "memory-db",
  "nohash-hasher",
  "parity-scale-codec",
@@ -15675,8 +15456,8 @@ dependencies = [
 
 [[package]]
 name = "sp-version"
-version = "48.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "49.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "impl-serde",
  "parity-scale-codec",
@@ -15694,7 +15475,7 @@ dependencies = [
 [[package]]
 name = "sp-version-proc-macro"
 version = "13.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "parity-scale-codec",
  "proc-macro-warning",
@@ -15705,8 +15486,8 @@ dependencies = [
 
 [[package]]
 name = "sp-virtualization"
-version = "0.5.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "0.6.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "log",
  "num_enum",
@@ -15720,7 +15501,7 @@ dependencies = [
 [[package]]
 name = "sp-wasm-interface"
 version = "20.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "anyhow",
  "impl-trait-for-tuples",
@@ -15731,8 +15512,8 @@ dependencies = [
 
 [[package]]
 name = "sp-weights"
-version = "37.1.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "27.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "bounded-collections",
  "parity-scale-codec",
@@ -15811,8 +15592,8 @@ dependencies = [
 
 [[package]]
 name = "staging-parachain-info"
-version = "0.30.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "0.31.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "cumulus-primitives-core",
  "frame-support",
@@ -15824,8 +15605,8 @@ dependencies = [
 
 [[package]]
 name = "staging-xcm"
-version = "26.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "27.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "array-bytes",
  "bounded-collections",
@@ -15845,8 +15626,8 @@ dependencies = [
 
 [[package]]
 name = "staging-xcm-builder"
-version = "32.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "33.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "environmental",
  "frame-support",
@@ -15870,8 +15651,8 @@ dependencies = [
 
 [[package]]
 name = "staging-xcm-executor"
-version = "30.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "31.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "environmental",
  "frame-benchmarking",
@@ -15970,17 +15751,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "string-interner"
-version = "0.17.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1c6a0d765f5807e98a091107bae0a56ea3799f66a5de47b2c84c94a39c09974e"
-dependencies = [
- "cfg-if",
- "hashbrown 0.14.5",
- "serde",
-]
-
-[[package]]
 name = "strsim"
 version = "0.11.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -16011,7 +15781,7 @@ dependencies = [
 [[package]]
 name = "substrate-bip39"
 version = "0.4.7"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "hmac 0.12.1",
  "pbkdf2",
@@ -16036,7 +15806,7 @@ dependencies = [
 [[package]]
 name = "substrate-prometheus-endpoint"
 version = "0.17.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "http-body-util",
  "hyper 1.13.1",
@@ -16177,7 +15947,7 @@ dependencies = [
  "futures",
  "hex",
  "impl-serde",
- "jsonrpsee 0.26.2",
+ "jsonrpsee",
  "parity-scale-codec",
  "primitive-types 0.13.1",
  "serde",
@@ -16291,6 +16061,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "sync_wrapper"
+version = "1.0.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "38e2e59f9899319b8392d162b49e5c1aa92bea310f46378de43eba6e47f5aebb"
+
+[[package]]
 name = "synstructure"
 version = "0.13.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -16384,10 +16160,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.4.4",
+ "getrandom 0.3.4",
  "once_cell",
  "rustix",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -16406,7 +16182,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "230a1b821ccbd75b185820a1f1ff7b14d21da1e442e22c0863ea5f08771a8874"
 dependencies = [
  "rustix",
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -16417,8 +16193,8 @@ checksum = "8f50febec83f5ee1df3015341d8bd429f2d1cc62bcba7ea2076759d315084683"
 
 [[package]]
 name = "testnet-parachains-constants"
-version = "29.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "30.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "cumulus-primitives-core",
  "frame-support",
@@ -16739,25 +16515,14 @@ checksum = "5d99f8c9a7727884afe522e9bd5edbfc91a3312b36a77b5fb8926e4c31a41801"
 
 [[package]]
 name = "tower"
-version = "0.4.13"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b8fa9be0de6cf49e536ce1851f987bd21a43b771b09473c3549a6c853db37c1c"
-dependencies = [
- "futures-core",
- "futures-util",
- "pin-project",
- "pin-project-lite",
- "tower-layer",
- "tower-service",
- "tracing",
-]
-
-[[package]]
-name = "tower"
 version = "0.5.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ebe5ef63511595f1344e2d5cfa636d973292adc0eec1f0ad45fae9f0851ab1d4"
 dependencies = [
+ "futures-core",
+ "futures-util",
+ "pin-project-lite",
+ "sync_wrapper",
  "tower-layer",
  "tower-service",
 ]
@@ -16834,8 +16599,8 @@ dependencies = [
 
 [[package]]
 name = "tracing-gum"
-version = "28.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "29.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "coarsetime",
  "polkadot-primitives",
@@ -16846,7 +16611,7 @@ dependencies = [
 [[package]]
 name = "tracing-gum-proc-macro"
 version = "5.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "expander",
  "proc-macro-crate",
@@ -16899,9 +16664,9 @@ dependencies = [
 
 [[package]]
 name = "trie-db"
-version = "0.32.0"
+version = "0.34.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "559b3902fbd74c14b64ea1690792be25bd5ccd3820f8b6b6228754e00fe3c1d6"
+checksum = "83024008e18236a464367834282e87016547494ac7794f7426d9f4652a31d2cb"
 dependencies = [
  "hash-db",
  "log",
@@ -16911,9 +16676,9 @@ dependencies = [
 
 [[package]]
 name = "trie-root"
-version = "0.18.0"
+version = "0.19.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d4ed310ef5ab98f5fa467900ed906cb9232dd5376597e00fd4cba2a449d06c0b"
+checksum = "6e7ec93f87fc5faa8299e06a0009a1ee286dfe6136f85665b11e1260874031da"
 dependencies = [
  "hash-db",
 ]
@@ -16972,6 +16737,12 @@ name = "twox-hash"
 version = "2.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "86a801b3cea342a06d468c8710662aa29e5e05e4f5c0d62f00bbb7f2ad7941c2"
+
+[[package]]
+name = "typeid"
+version = "1.0.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bc7d623258602320d5c55d1bc22793b57daff0ec7efc270ea7d55ce1d5f5471c"
 
 [[package]]
 name = "typenum"
@@ -17369,23 +17140,6 @@ dependencies = [
 
 [[package]]
 name = "wasmi"
-version = "0.32.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "50386c99b9c32bd2ed71a55b6dd4040af2580530fae8bdb9a6576571a80d0cca"
-dependencies = [
- "arrayvec 0.7.9",
- "multi-stash",
- "num-derive",
- "num-traits",
- "smallvec",
- "spin 0.9.9",
- "wasmi_collections 0.32.3",
- "wasmi_core 0.32.3",
- "wasmparser-nostd",
-]
-
-[[package]]
-name = "wasmi"
 version = "0.40.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a19af97fcb96045dd1d6b4d23e2b4abdbbe81723dbc5c9f016eb52145b320063"
@@ -17394,21 +17148,10 @@ dependencies = [
  "multi-stash",
  "smallvec",
  "spin 0.9.9",
- "wasmi_collections 0.40.0",
- "wasmi_core 0.40.0",
+ "wasmi_collections",
+ "wasmi_core",
  "wasmi_ir",
  "wasmparser 0.221.3",
-]
-
-[[package]]
-name = "wasmi_collections"
-version = "0.32.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9c128c039340ffd50d4195c3f8ce31aac357f06804cfc494c8b9508d4b30dca4"
-dependencies = [
- "ahash 0.8.17",
- "hashbrown 0.14.5",
- "string-interner",
 ]
 
 [[package]]
@@ -17416,18 +17159,6 @@ name = "wasmi_collections"
 version = "0.40.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e80d6b275b1c922021939d561574bf376613493ae2b61c6963b15db0e8813562"
-
-[[package]]
-name = "wasmi_core"
-version = "0.32.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a23b3a7f6c8c3ceeec6b83531ee61f0013c56e51cbf2b14b0f213548b23a4b41"
-dependencies = [
- "downcast-rs",
- "libm",
- "num-traits",
- "paste",
-]
 
 [[package]]
 name = "wasmi_core"
@@ -17445,7 +17176,7 @@ version = "0.40.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6e431a14c186db59212a88516788bd68ed51f87aa1e08d1df742522867b5289a"
 dependencies = [
- "wasmi_core 0.40.0",
+ "wasmi_core",
 ]
 
 [[package]]
@@ -17471,15 +17202,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "wasmparser-nostd"
-version = "0.100.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d5a015fe95f3504a94bb1462c717aae75253e39b9dd6c3fb1062c934535c64aa"
-dependencies = [
- "indexmap-nostd",
-]
-
-[[package]]
 name = "wasmprinter"
 version = "0.236.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -17492,9 +17214,9 @@ dependencies = [
 
 [[package]]
 name = "wasmtime"
-version = "36.0.24"
+version = "36.0.25"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ec8638a9e88139cd99368c2d92a594192c21a2d61dfd9458bc1d0fa2783c7e34"
+checksum = "c0c483ec9741f1979426ca1f5d8ba20b498e5d09f2c9339fc43fec3525f1c6aa"
 dependencies = [
  "addr2line 0.25.1",
  "anyhow",
@@ -17540,9 +17262,9 @@ dependencies = [
 
 [[package]]
 name = "wasmtime-environ"
-version = "36.0.24"
+version = "36.0.25"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a29dd7788ea2fc2f6bc0372fa6666fc7a6e37188a8923d1b3a8d4cf70850a7b4"
+checksum = "ce561dd1024b9c03817f62004558040f70a46dd1997b8294ed46b20f4ab15821"
 dependencies = [
  "anyhow",
  "cpp_demangle",
@@ -17565,18 +17287,18 @@ dependencies = [
 
 [[package]]
 name = "wasmtime-internal-asm-macros"
-version = "36.0.24"
+version = "36.0.25"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bba88ddf6dc8d5ed87f51169678d0415412c3d6e81c87f98079fddcc51a03487"
+checksum = "33760a5766ee7a553dbf4842ccb39e4c9bf0ae07996fded89fd5354894a85d76"
 dependencies = [
  "cfg-if",
 ]
 
 [[package]]
 name = "wasmtime-internal-cache"
-version = "36.0.24"
+version = "36.0.25"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "42b07ff99a0f031b093f3c5932f23054d3b530d84afbcca8fa51d227a9035580"
+checksum = "c0d3f33a9b116e8163736bccd8f62d8da5944d2633044d47deabaf05a1aad90d"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -17594,9 +17316,9 @@ dependencies = [
 
 [[package]]
 name = "wasmtime-internal-cranelift"
-version = "36.0.24"
+version = "36.0.25"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c49fadc934483c10585f1afb8d58c4bf3dc15201cd6eb53b7b76a8f9490534b2"
+checksum = "925246532fce007277d71fb871b23e5fcd6502e3a6ae772abaa4fcb7de792ab2"
 dependencies = [
  "anyhow",
  "cfg-if",
@@ -17621,9 +17343,9 @@ dependencies = [
 
 [[package]]
 name = "wasmtime-internal-fiber"
-version = "36.0.24"
+version = "36.0.25"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0cc03add9220e17040ca92ab80b1848d3979877bd78e07e9b35bb86301a82b93"
+checksum = "2abdf8d80bb7de6f398e9cdc3fb4b350127554ab7d7c5a5aaa612a19d8d0424d"
 dependencies = [
  "anyhow",
  "cc",
@@ -17637,9 +17359,9 @@ dependencies = [
 
 [[package]]
 name = "wasmtime-internal-jit-debug"
-version = "36.0.24"
+version = "36.0.25"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "869c90438715bfb31491ba4c7fac623b709bb0c547d8cd8ad88a0582a71734c8"
+checksum = "836e1012d7ae95a48da4db660ca4aa131e5b76351241287709ae0e143f2c6b13"
 dependencies = [
  "cc",
  "object 0.37.3",
@@ -17649,9 +17371,9 @@ dependencies = [
 
 [[package]]
 name = "wasmtime-internal-jit-icache-coherence"
-version = "36.0.24"
+version = "36.0.25"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "08c279f8d8d8a8948bd27baf78b6baf0da50595eb99b54d7d0c2663f9cca0bfb"
+checksum = "24bfb98bf7d92d88b2f093dcb57d3e74ccdb1dc0d44dd58e741d88539436183f"
 dependencies = [
  "anyhow",
  "cfg-if",
@@ -17661,24 +17383,24 @@ dependencies = [
 
 [[package]]
 name = "wasmtime-internal-math"
-version = "36.0.24"
+version = "36.0.25"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e1e9a353812b4ab021efb57721b011828440f1157992bbe5021ae1393247839d"
+checksum = "ca0f3f194ce0a5e1f534918225da7ad3227cce5c59627b5fe5f793ecdcbdd947"
 dependencies = [
  "libm",
 ]
 
 [[package]]
 name = "wasmtime-internal-slab"
-version = "36.0.24"
+version = "36.0.25"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "29dbc46600e67cf88b7090ea59c8d51ee719f3fdf307f2edf2bed9167fa47017"
+checksum = "552a8e8d7574cc18702258f843c492b2c86ce7152ad26d3904c6bae1ac25f8e8"
 
 [[package]]
 name = "wasmtime-internal-unwinder"
-version = "36.0.24"
+version = "36.0.25"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "31c155dc3aa5a8b5e56ea09af12a2aed16fcbc7e8cf7981487f525555dda344c"
+checksum = "da3e9276dfad98301d25600422c88dee391ec2b4e3d1f5f0c424f52cc4133111"
 dependencies = [
  "anyhow",
  "cfg-if",
@@ -17689,9 +17411,9 @@ dependencies = [
 
 [[package]]
 name = "wasmtime-internal-versioned-export-macros"
-version = "36.0.24"
+version = "36.0.25"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c28788a804dee400d0be9b55569d2a71123ca6a586f8005e2c6ef92b77a99d1b"
+checksum = "039ac1c274e574c3a302d8404b632a64cd477113fdc616966723be46957530ad"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -17700,9 +17422,9 @@ dependencies = [
 
 [[package]]
 name = "wasmtime-internal-winch"
-version = "36.0.24"
+version = "36.0.25"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a45fede7b7210174199a3cd3a82ece69f006373dab16c18dfde7443bc10a1e9e"
+checksum = "2e4419bf1ca9b93ca4d27772385e6c88cb3879a1fb8f8280cebba6764cee18a7"
 dependencies = [
  "anyhow",
  "cranelift-codegen",
@@ -17759,8 +17481,8 @@ version = "0.25.4"
 
 [[package]]
 name = "westend-runtime-constants"
-version = "36.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "37.0.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "frame-support",
  "polkadot-primitives",
@@ -17812,7 +17534,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.61.2",
+ "windows-sys 0.48.0",
 ]
 
 [[package]]
@@ -17823,9 +17545,9 @@ checksum = "712e227841d057c1ee1cd2fb22fa7e5a5461ae8e48fa2ca79ec42cfc1931183f"
 
 [[package]]
 name = "winch-codegen"
-version = "36.0.24"
+version = "36.0.25"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0e744234065bde271c2f46dde75e39bea9b12c3f586fb89e7b044c1d6ba59d15"
+checksum = "9e6eff3e02ab3bbe3779fd2a74444a2025a222c1a938508052753916c640f58c"
 dependencies = [
  "anyhow",
  "cranelift-assembler-x64",
@@ -18420,45 +18142,9 @@ dependencies = [
 ]
 
 [[package]]
-name = "xcm-emulator"
-version = "0.39.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
-dependencies = [
- "array-bytes",
- "cumulus-pallet-parachain-system",
- "cumulus-primitives-core",
- "cumulus-primitives-parachain-inherent",
- "cumulus-test-relay-sproof-builder",
- "frame-support",
- "frame-system",
- "impl-trait-for-tuples",
- "pallet-aura",
- "pallet-balances",
- "pallet-message-queue",
- "pallet-timestamp",
- "parachains-common",
- "parity-scale-codec",
- "paste",
- "polkadot-parachain-primitives",
- "polkadot-primitives",
- "polkadot-runtime-parachains",
- "sp-arithmetic",
- "sp-consensus-aura",
- "sp-core",
- "sp-crypto-hashing 0.1.0 (git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc)",
- "sp-io",
- "sp-runtime",
- "sp-tracing",
- "staging-xcm",
- "staging-xcm-executor",
- "tracing",
- "xcm-simulator",
-]
-
-[[package]]
 name = "xcm-procedural"
 version = "7.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "Inflector",
  "proc-macro2",
@@ -18468,8 +18154,8 @@ dependencies = [
 
 [[package]]
 name = "xcm-runtime-apis"
-version = "0.18.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
+version = "0.19.0"
+source = "git+https://github.com/paritytech/polkadot-sdk?rev=a0a6e984ba5698211e67ce7c4fd350f794737a83#a0a6e984ba5698211e67ce7c4fd350f794737a83"
 dependencies = [
  "frame-support",
  "parity-scale-codec",
@@ -18477,27 +18163,6 @@ dependencies = [
  "sp-api",
  "sp-weights",
  "staging-xcm",
- "staging-xcm-executor",
-]
-
-[[package]]
-name = "xcm-simulator"
-version = "33.0.0"
-source = "git+https://github.com/paritytech/polkadot-sdk?rev=ab6dc25243abd566abec27f3024e80b104759edc#ab6dc25243abd566abec27f3024e80b104759edc"
-dependencies = [
- "frame-support",
- "frame-system",
- "parity-scale-codec",
- "paste",
- "polkadot-core-primitives",
- "polkadot-parachain-primitives",
- "polkadot-primitives",
- "polkadot-runtime-parachains",
- "scale-info",
- "sp-io",
- "sp-runtime",
- "staging-xcm",
- "staging-xcm-builder",
  "staging-xcm-executor",
 ]
 

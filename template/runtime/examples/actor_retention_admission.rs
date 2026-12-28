@@ -606,7 +606,7 @@ fn execute_construction(preset: &PresetId, prepared: Prepared, call_footprint: b
           for key in after_keys.difference(&before_keys) {
             let owner = storage_owners.as_ref().unwrap().get(key.get(..32).unwrap_or(key))
               .cloned().unwrap_or_else(|| "raw_or_unclassified".to_owned());
-            new_keys.entry(owner).or_default().push(key.iter(/* deos-bypass: bounded-iter -- typed runtime keys are bounded by the 712-byte input contract. */).map(|byte| format!("{byte:02x}")).collect());
+            new_keys.entry(owner).or_default().push(key.iter(/* deos-bypass: bounded-iter -- typed runtime keys are bounded by the compiled key catalogue. */).map(|byte| format!("{byte:02x}")).collect());
           }
           println!("{}", serde_json::json!({
             "scope": "native_prepared_signed_call_backend_footprint", "preset": preset,

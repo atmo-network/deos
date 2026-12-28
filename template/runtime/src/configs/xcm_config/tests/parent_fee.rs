@@ -22,7 +22,7 @@ use polkadot_sdk::{
   sp_io::TestExternalities,
 };
 use std::cell::Cell;
-use terminal_capacity::{local, ticket_key};
+use terminal_capacity::local;
 use xcm_builder::{FixedRateOfFungible, TakeRevenue};
 use xcm_executor::traits::WeightTrader;
 
@@ -206,17 +206,10 @@ fn check_delivery(id: u32, price: Balance) {
   let parent = Location::parent();
   let expected = (trapped > 0).then(|| {
     let assets = xcm::VersionedAssets::from(xcm::latest::Assets::from((parent.clone(), trapped)));
-    assert_eq!(
-      PolkadotXcm::asset_trap(&ticket_key(parent.clone(), trapped)),
-      1
-    );
     (parent, assets)
   });
   assert_eq!(traps, expected.as_slice());
-  assert_eq!(
-    PolkadotXcm::asset_trap(&ticket_key(Location::parent(), PRINCIPAL)),
-    0
-  );
+  assert_parent_backing(id, trapped);
   assert_eq!(Assets::balance(id, &AccountId::new([9; 32])), delivered);
   assert_eq!(Assets::balance(id, &sink()), charged);
   assert_eq!(Assets::total_issuance(id), delivered + charged + trapped);
@@ -283,10 +276,7 @@ fn parent_split_price_boundary() {
             assert_eq!(page(), queued);
             assert_eq!(MessageQueue::footprint(parent.clone()).storage.count, 1);
             assert_eq!(Assets::total_issuance(id), 0);
-            assert_eq!(
-              PolkadotXcm::asset_trap(&ticket_key(Location::parent(), SPLIT_FEE)),
-              0
-            );
+            assert_parent_backing(id, 0);
             assert_eq!(System::events(), events);
           }
           // Change only the test quote. Yield cannot fund its own shortfall.

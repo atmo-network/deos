@@ -4,7 +4,10 @@ use crate::{System, tests::common::new_test_ext};
 use frame_support::{
   BoundedVec, assert_ok,
   storage::{TransactionOutcome, unhashed, with_transaction},
-  traits::fungibles::{Inspect, Mutate},
+  traits::{
+    Get,
+    fungibles::{Inspect, Mutate},
+  },
 };
 use sp_runtime::traits::MaybeEquivalence;
 use std::cell::Cell;
@@ -20,7 +23,9 @@ fn classes() -> Classes {
 }
 
 fn count() -> u32 {
-  PolkadotXcm::asset_trap(&ticket_key(Location::parent(), AMOUNT))
+  let total = held(&Location::parent(), Location::parent());
+  assert_eq!(total % AMOUNT, 0);
+  u32::try_from(total / AMOUNT).unwrap()
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -45,7 +50,7 @@ fn scoped<T>(scope: Scope, run: impl FnOnce() -> T) -> T {
   run()
 }
 
-// Both SDK mint and Actor-aware deposit must resolve the same class. Never rewrite the registry.
+// Both SDK withdrawal and Actor-aware deposit must resolve the same class. Never rewrite the registry.
 pub struct ForeignClassLookup;
 
 impl ForeignClassLookup {
@@ -91,7 +96,7 @@ pub(super) fn recover(
   }
   let id = pending.remove(0);
   let result: Result<Outcome, DispatchError> = with_transaction(|| {
-    let outcome = scoped(Scope::Bound(id), || claim_probe::with_exact_claim(run));
+    let outcome = scoped(Scope::Bound(id), run);
     if !matches!(outcome, Outcome::Complete { .. }) {
       // Includes an SDK re-trap after failed DepositAsset. Keep the original FIFO position.
       if matches!(
@@ -221,15 +226,19 @@ fn exact_amount_alone_credits_the_replacement_class() {
   new_test_ext().execute_with(|| {
     let ids = two_classes();
     let who = AccountId::new([77; 32]);
-    claim_probe::with_exact_claim(|| process_parent(recovery(local(who.clone())), 3, true));
+    process_parent(recovery(local(who.clone())), 3, true);
     assert_eq!(ids.map(|id| Assets::balance(id, &who)), [0, AMOUNT]);
     assert_eq!(count(), 1);
     // Never use an unrelated live mapping to guess which occurrence was consumed.
     assert_refused(Location::parent(), recovery(local(who.clone())));
-    // Neither FIFO nor LIFO can explain both credits landing in the second class.
-    claim_probe::with_exact_claim(|| process_parent(recovery(local(who.clone())), 4, true));
-    assert_eq!(count(), 0);
-    assert_eq!(ids.map(|id| Assets::balance(id, &who)), [0, 2 * AMOUNT]);
+    // The remaining class is still funded but no longer reachable through Parent.
+    process_parent(recovery(local(who.clone())), 4, false);
+    assert_eq!(count(), 1);
+    assert_eq!(ids.map(|id| Assets::balance(id, &who)), [0, AMOUNT]);
+    assert_eq!(
+      ids.map(|id| Assets::balance(id, crate::configs::fixture_trap_account())),
+      [AMOUNT, 0]
+    );
     assert_eq!(ids.map(Assets::total_issuance), [AMOUNT; 2]);
   });
 }
@@ -249,8 +258,8 @@ fn equal_parent_tickets_preserve_the_accepted_class() {
       claim(local(who.clone()), 3, true);
       assert!(System::events().iter().any(|record| matches!(
         record.event,
-        RuntimeEvent::Assets(crate::pallet_assets::Event::IssuedCredit { asset_id, amount: AMOUNT })
-          if asset_id == ids[0]
+        RuntimeEvent::Assets(crate::pallet_assets::Event::Withdrawn { asset_id, amount: AMOUNT, ref who })
+          if asset_id == ids[0] && who == &crate::configs::fixture_trap_account()
       )));
       assert_eq!(balances(&who), [AMOUNT, 0]);
       assert_eq!(count(), 1);
@@ -283,7 +292,7 @@ fn equal_parent_tickets_preserve_the_accepted_class() {
 }
 
 #[test]
-fn failed_delivery_and_short_reconstruction_keep_the_original_head() {
+fn failed_delivery_and_frozen_backing_keep_the_original_head() {
   new_test_ext().execute_with(|| {
     let ids = two_classes();
     let who = AccountId::new([77; 32]);
@@ -303,23 +312,17 @@ fn failed_delivery_and_short_reconstruction_keep_the_original_head() {
       assert_eq!(ids.map(|id| Assets::balance(id, &who)), [0; 2]);
     };
     refuse(Location::new(0, [GeneralIndex(7)]));
-    let funding = Balance::MAX - 2 * AMOUNT + 1;
+    let admin =
+      || RuntimeOrigin::signed(crate::configs::assets_config::AssetRegistryAccount::get());
+    let trap = crate::configs::fixture_trap_account();
+    assert_ok!(Assets::freeze(admin(), ids[0], trap.clone().into()));
+    refuse(local(who.clone()));
+    assert_ok!(Assets::thaw(admin(), ids[0], trap.into()));
+    let funding = Balance::MAX - AMOUNT;
     let holder = AccountId::new([79; 32]);
     assert_eq!(Assets::mint_into(ids[0], &holder, funding), Ok(funding));
-    refuse(local(who.clone()));
-    use frame_support::traits::tokens::{Fortitude, Preservation};
-    assert_eq!(
-      Assets::burn_from(
-        ids[0],
-        &holder,
-        funding,
-        Preservation::Expendable,
-        Precision::Exact,
-        Fortitude::Polite
-      ),
-      Ok(funding)
-    );
     claim(local(who.clone()), 4, true);
+    assert_eq!(Assets::total_issuance(ids[0]), Balance::MAX);
     assert_eq!(ids.map(|id| Assets::balance(id, &who)), [AMOUNT, 0]);
     assert_eq!(classes().as_slice(), &ids[1..]);
     assert_eq!(count(), 1);

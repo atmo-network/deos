@@ -1,4 +1,5 @@
 use super::*;
+use polkadot_sdk::sp_trie::TrieCache;
 use polkadot_sdk::polkadot_parachain_primitives::primitives::HeadData;
 
 fn expected() -> ValidationResult {
@@ -38,35 +39,17 @@ fn trace_contract_matches_locked_pvf_host() {
 }
 
 #[test]
-fn worker_version_guard_accepts_compiled_node_version() {
-  assert_eq!(NODE_VERSION, "1.26.0");
+fn worker_version_guard_checks_each_worker_against_the_compiled_node() {
+  assert_eq!(NODE_VERSION, "1.27.0");
   for name in [pvf::PREPARE_BINARY_NAME, pvf::EXECUTE_BINARY_NAME] {
     let path = Path::new(name);
     assert!(check_worker_version(path, NODE_VERSION).is_ok());
-  }
-}
-
-#[test]
-fn worker_version_guard_rejects_stale_sdk2611_worker() {
-  let path = Path::new(pvf::PREPARE_BINARY_NAME);
-  assert_eq!(
-    check_worker_version(path, "1.25.2").unwrap_err(),
-    format!(
-      "worker {} reports 1.25.2; SDK requires {NODE_VERSION}",
-      path.display()
-    )
-  );
-}
-
-#[test]
-fn worker_version_guard_rejects_prepare_and_execute_individually() {
-  for name in [pvf::PREPARE_BINARY_NAME, pvf::EXECUTE_BINARY_NAME] {
-    let path = Path::new(name);
-    assert!(check_worker_version(path, NODE_VERSION).is_ok());
-    assert_eq!(
-      check_worker_version(path, "1.25.2").unwrap_err(),
-      format!("worker {name} reports 1.25.2; SDK requires {NODE_VERSION}")
-    );
+    for stale in ["1.25.2", "1.26.0"] {
+      assert_eq!(
+        check_worker_version(path, stale).unwrap_err(),
+        format!("worker {name} reports {stale}; SDK requires {NODE_VERSION}")
+      );
+    }
   }
 }
 
@@ -367,7 +350,7 @@ fn proof_umbrella_cache_constructor_check(
   use polkadot_sdk::{
     sp_core::Blake2Hasher,
     sp_trie::{
-      LayoutV1, NodeCodec, StorageProof, Trie, TrieDBBuilder,
+      LayoutV1, StorageProof, Trie, TrieDBBuilder,
       cache::{CacheSize, SharedTrieCache},
       recorder::Recorder,
     },
@@ -406,10 +389,7 @@ fn proof_umbrella_cache_constructor_check(
     } else {
       expected_values = Some(warm_values.clone());
     }
-    let cached_root = cache
-      .peek_node(&root)
-      .expect("warm root must survive fixture cache");
-    let encoded_root = cached_root.to_encoded::<NodeCodec<Blake2Hasher>>();
+    let encoded_root = proof_input_budget::cached_root(&cache, root);
     assert!(universe.contains(&encoded_root));
     let recorder = Recorder::<Blake2Hasher>::default();
     assert_eq!(recorder.estimate_encoded_size(), 0);
@@ -856,7 +836,7 @@ fn proof_umbrella_decoder_normalization_uses_original_hash_owner_weight() {
   use polkadot_sdk::{
     sp_core::Blake2Hasher,
     sp_trie::{
-      LayoutV1, MemoryDB, NodeCodec, StorageProof, Trie, TrieDBBuilder, TrieDBMutBuilder, TrieMut,
+      LayoutV1, MemoryDB, StorageProof, Trie, TrieDBBuilder, TrieDBMutBuilder, TrieMut,
       cache::{CacheSize, SharedTrieCache},
       recorder::Recorder,
     },
@@ -914,10 +894,7 @@ fn proof_umbrella_decoder_normalization_uses_original_hash_owner_weight() {
         .build();
       assert_eq!(trie.get(&key).unwrap(), Some(value.clone()));
     }
-    let normalized = cache
-      .peek_node(&root)
-      .unwrap()
-      .to_encoded::<NodeCodec<Blake2Hasher>>();
+    let normalized = proof_input_budget::cached_root(&cache, root);
     assert_eq!(normalized, canonical);
     let normalized_weight = normalized.encoded_size();
     assert!(normalized_weight <= owner_weight);
@@ -1008,7 +985,20 @@ fn proof_umbrella_old_root_alias_can_charge_generated_payload() {
   plain_missing();
 
   let cache = SharedTrieCache::<Blake2Hasher>::new(CacheSize::new(64 * 1024), None);
-  assert!(cache.peek_node(&b_hash).is_none());
+  // Value blobs and encoded trie nodes have separate cache namespaces on SDK 2612.
+  let cached_blob = || {
+    cache
+      .local_cache_untrusted()
+      .as_trie_db_cache(root)
+      .get_or_insert_value(b_hash, &mut || {
+        Err(Box::new(
+          polkadot_sdk::sp_trie::TrieError::<LayoutV1<Blake2Hasher>>::IncompleteDatabase(b_hash),
+        ))
+      })
+      .ok()
+      .cloned()
+  };
+  assert!(cached_blob().is_none());
   let recorder = Recorder::<Blake2Hasher>::default();
   let changed_root;
   {
@@ -1032,13 +1022,7 @@ fn proof_umbrella_old_root_alias_can_charge_generated_payload() {
   }
   let after_root = recorder.estimate_encoded_size();
   assert!(after_root <= upper);
-  let generated = cache
-    .peek_node(&b_hash)
-    .expect("root commit must publish the generated blob");
-  assert_eq!(
-    generated.data().map(|data| data.as_ref()),
-    Some(b.as_slice())
-  );
+  assert_eq!(cached_blob().as_deref(), Some(b.as_slice()));
   plain_missing();
   {
     let backend = TrieBackendBuilder::<_, Blake2Hasher>::new(&proof_db, root)

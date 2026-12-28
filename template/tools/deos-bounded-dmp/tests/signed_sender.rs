@@ -1,4 +1,4 @@
-//! Pinned 2611 Rococo native funded-sender checks for Parent transfer and retry authority.
+//! Rococo native integration tests for Parent transfer and retry authority.
 use codec::{DecodeAll, Encode};
 use frame_support::{assert_ok, traits::BuildGenesisConfig};
 use polkadot_primitives::{AccountId, Id};

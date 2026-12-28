@@ -23,7 +23,7 @@ impl TransactionExtension<RuntimeCall> for BlockResourceMeterExtension {
   const IDENTIFIER: &'static str = "BlockResourceMeter";
   type Implicit = ();
   type Val = ();
-  type Pre = BlockResourceReservation;
+  type Pre = (BlockResourceReservation, Weight);
 
   fn weight(&self, _call: &RuntimeCall) -> Weight {
     #[cfg(all(test, not(feature = "runtime-benchmarks")))]
@@ -35,7 +35,7 @@ impl TransactionExtension<RuntimeCall> for BlockResourceMeterExtension {
     self,
     _val: Self::Val,
     _origin: &<RuntimeCall as polkadot_sdk::sp_runtime::traits::Dispatchable>::RuntimeOrigin,
-    _call: &RuntimeCall,
+    call: &RuntimeCall,
     info: &DispatchInfoOf<RuntimeCall>,
     len: usize,
   ) -> Result<Self::Pre, TransactionValidityError> {
@@ -46,6 +46,20 @@ impl TransactionExtension<RuntimeCall> for BlockResourceMeterExtension {
     state
       .ensure_block(System::block_number())
       .map_err(|_| InvalidTransaction::Custom(STALE_RESOURCE_STATE))?;
+    // Mirror CheckWeight. The authorized code blob is copied, so FRAME charges
+    // all encoded bytes to proof size but excludes the blob from decoding time.
+    let copied = match call {
+      RuntimeCall::System(frame_system::Call::apply_authorized_upgrade { code }) => {
+        code.len().min(len)
+      }
+      _ => 0,
+    };
+    let charged = frame_system::extrinsic_pre_dispatch_weight::<Runtime>(
+      &RuntimeBlockWeights::get(),
+      info,
+      len - copied,
+    )
+    .saturating_add_proof_size(copied as u64);
     let reservation = state
       .reserve(
         state
@@ -53,11 +67,7 @@ impl TransactionExtension<RuntimeCall> for BlockResourceMeterExtension {
           .map_err(|_| InvalidTransaction::Custom(RESOURCE_RESERVATION_REJECTED))?
           .limits(),
         BlockResourceDomain::UserDispatch,
-        frame_system::calculate_consumed_extrinsic_weight::<RuntimeCall>(
-          &RuntimeBlockWeights::get(),
-          info,
-          len,
-        ),
+        charged,
       )
       .map_err(|error| match error {
         pallet_deos_actors::BlockResourceError::LimitExceeded => {
@@ -66,29 +76,20 @@ impl TransactionExtension<RuntimeCall> for BlockResourceMeterExtension {
         _ => InvalidTransaction::Custom(RESOURCE_RESERVATION_REJECTED),
       })?;
     pallet_deos_actors::CurrentBlockResourceState::<Runtime>::put(state);
-    Ok(reservation)
+    Ok((reservation, charged))
   }
 
   fn post_dispatch_details(
-    mut pre: Self::Pre,
+    (mut pre, charged): Self::Pre,
     info: &DispatchInfoOf<RuntimeCall>,
     post_info: &PostDispatchInfoOf<RuntimeCall>,
-    len: usize,
+    _len: usize,
     _result: &DispatchResult,
   ) -> Result<Weight, TransactionValidityError> {
     #[cfg(all(test, not(feature = "runtime-benchmarks")))]
     let _span = crate::tests::production_block_replay::meter_attribution::span("post");
-    // FRAME reclaims dispatch work, not the base extrinsic or encoded bytes.
-    let actual_info = frame_support::dispatch::DispatchInfo {
-      call_weight: post_info.calc_actual_weight(info),
-      extension_weight: Weight::zero(),
-      ..*info
-    };
-    let actual = frame_system::calculate_consumed_extrinsic_weight::<RuntimeCall>(
-      &RuntimeBlockWeights::get(),
-      &actual_info,
-      len,
-    );
+    // Reclaim dispatch work once. Base, decoding and encoded bytes stay charged.
+    let actual = charged.saturating_sub(post_info.calc_unspent(info));
     let mut state = pallet_deos_actors::CurrentBlockResourceState::<Runtime>::get()
       .ok_or(InvalidTransaction::Custom(MISSING_RESOURCE_STATE))?;
     state
@@ -192,12 +193,59 @@ mod tests {
   }
 
   #[test]
+  fn admission_matches_check_weight_for_decoded_and_copied_bytes() {
+    for call in [
+      RuntimeCall::System(frame_system::Call::remark {
+        remark: vec![1; 4096],
+      }),
+      RuntimeCall::System(frame_system::Call::apply_authorized_upgrade {
+        code: vec![1; 4096],
+      }),
+    ] {
+      crate::tests::common::seeded_test_ext().execute_with(|| {
+        System::set_block_number(1);
+        pallet_deos_actors::CurrentBlockResourceState::<Runtime>::put(external_state(1));
+        // Isolate decoding from the upgrade's much larger execution weight.
+        let (_, info) = remark();
+        let origin = RuntimeOrigin::signed(crate::tests::common::ALICE);
+        let len = call.encoded_size() + 100;
+        let before = System::block_weight().total();
+        assert_eq!(
+          frame_system::CheckWeight::<Runtime>::new()
+            .prepare(len as u32, &origin, &call, &info, len),
+          Ok(())
+        );
+        let expected = System::block_weight().total().saturating_sub(before);
+        let pre = BlockResourceMeterExtension
+          .prepare((), &origin, &call, &info, len)
+          .expect("test remark fits the unfrozen remainder"); // deos-bypass: panic-owner — bounded remark fixture in the test ExternalPhase.
+        let usage = || {
+          pallet_deos_actors::CurrentBlockResourceState::<Runtime>::get()
+            .expect("test dispatch retains resource state") // deos-bypass: panic-owner — both test observations follow successful prepare.
+            .usage()
+            .user_dispatch_used()
+        };
+        assert_eq!(usage(), expected);
+        let post = PostDispatchInfoOf::<RuntimeCall> {
+          actual_weight: Some(Weight::zero()),
+          ..Default::default()
+        };
+        assert_eq!(
+          BlockResourceMeterExtension::post_dispatch_details(pre, &info, &post, len, &Ok(())),
+          Ok(Weight::zero())
+        );
+        assert_eq!(usage(), expected.saturating_sub(info.total_weight()));
+      });
+    }
+  }
+
+  #[test]
   fn admission_and_reclaim_preserve_frame_base_and_encoded_length() {
     crate::tests::common::seeded_test_ext().execute_with(|| {
       System::set_block_number(1);
       let (call, info) = remark();
       let len = 33usize;
-      let charged = frame_system::calculate_consumed_extrinsic_weight::<RuntimeCall>(
+      let charged = frame_system::extrinsic_pre_dispatch_weight::<Runtime>(
         &RuntimeBlockWeights::get(),
         &info,
         len,
@@ -205,6 +253,7 @@ mod tests {
       let overhead = RuntimeBlockWeights::get()
         .get(info.class)
         .base_extrinsic
+        .saturating_add(System::decode_extrinsic_weight(len))
         .saturating_add_proof_size(len as u64);
       for limit in [
         charged,
@@ -371,7 +420,7 @@ mod tests {
       assert_eq!(info.call_weight.proof_size(), 656_094);
       info.extension_weight = BlockResourceMeterExtension.weight(&call);
       let len = call.encoded_size();
-      let charged = frame_system::calculate_consumed_extrinsic_weight::<RuntimeCall>(
+      let charged = frame_system::extrinsic_pre_dispatch_weight::<Runtime>(
         &RuntimeBlockWeights::get(),
         &info,
         len,
@@ -449,7 +498,7 @@ mod tests {
       assert_eq!(reserved.outstanding_reservations(), 1);
       assert_eq!(
         reserved.usage().user_dispatch_used(),
-        frame_system::calculate_consumed_extrinsic_weight::<RuntimeCall>(
+        frame_system::extrinsic_pre_dispatch_weight::<Runtime>(
           &RuntimeBlockWeights::get(),
           &info,
           0,

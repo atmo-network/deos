@@ -102,7 +102,8 @@ impl Fixture {
     let proof = match &mut data {
       ParachainBlockData::V0 { proof, .. }
       | ParachainBlockData::V1 { proof, .. }
-      | ParachainBlockData::V2 { proof, .. } => proof,
+      | ParachainBlockData::V2 { proof, .. }
+      | ParachainBlockData::V3 { proof, .. } => proof,
     };
     let byte = proof
       .encoded_nodes
@@ -452,6 +453,7 @@ async fn main() -> Result<()> {
     1,
     1,
     1,
+    false, // Keep guest logging disabled independently of the host CPU trace.
   );
   let (mut host, task) = pvf::start(config, pvf::Metrics::default())
     .await

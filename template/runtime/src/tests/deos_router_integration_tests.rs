@@ -239,13 +239,7 @@ fn canonical_pool_creation_rolls_back_on_lp_identity_collision() {
     crate::configs::AssetConversionAdapter::ensure_lp_asset_namespace();
     let expected_lp = polkadot_sdk::pallet_asset_conversion::NextPoolAssetId::<Runtime>::get()
       .expect("LP namespace initialized");
-    assert_ok!(Assets::force_create(
-      RuntimeOrigin::root(),
-      expected_lp,
-      ALICE.into(),
-      true,
-      1,
-    ));
+    assert_ok!(crate::tests::common::create_test_asset(expected_lp, &ALICE));
     let root_before =
       polkadot_sdk::sp_io::storage::root(polkadot_sdk::sp_runtime::StateVersion::V1);
     assert!(DeosRouter::create_pool(RuntimeOrigin::signed(ALICE), pair.0, pair.1).is_err());
@@ -498,11 +492,8 @@ fn unrelated_non_sufficient_asset_does_not_change_quote() {
       false,
       1,
     ));
-    assert_ok!(Assets::mint(
-      RuntimeOrigin::signed(ALICE),
-      UNRELATED,
-      ALICE.into(),
-      1_000,
+    assert_ok!(crate::tests::common::mint_tokens(
+      UNRELATED, &ALICE, &ALICE, 1_000
     ));
     assert_ok!(Assets::transfer(
       RuntimeOrigin::signed(ALICE),
@@ -554,11 +545,7 @@ fn router_exact_output_swap_enforces_fee_conservation() {
 #[test]
 #[cfg(not(feature = "runtime-benchmarks"))]
 fn router_create_pool_authenticates_prior_pool_lp_pair_and_oracle_registry_absence() {
-  use polkadot_sdk::{
-    pallet_asset_conversion::Pools,
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
+  use polkadot_sdk::pallet_asset_conversion::Pools;
   let asset_id = 901_534u32;
   let asset = AssetKind::Local(asset_id);
   let pool_id = <Runtime as polkadot_sdk::pallet_asset_conversion::Config>::PoolLocator::pool_id(
@@ -568,16 +555,9 @@ fn router_create_pool_authenticates_prior_pool_lp_pair_and_oracle_registry_absen
   .expect("canonical pool id");
   let mut ext = seeded_test_ext();
   ext.execute_with(|| {
-    assert_ok!(Assets::force_create(
-      RuntimeOrigin::root(),
-      asset_id,
-      ALICE.into(),
-      true,
-      1
-    ));
+    assert_ok!(crate::tests::common::create_test_asset(asset_id, &ALICE));
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let pool_key = Pools::<Runtime>::hashed_key_for(pool_id);
   let lp_pair_key = pallet_deos_router::LpPairByTokenId::<Runtime>::hashed_key();
   let forward_feed = crate::configs::oracle_config::deos_router_pool_feed(pool_id.0, pool_id.1);
@@ -588,8 +568,7 @@ fn router_create_pool_authenticates_prior_pool_lp_pair_and_oracle_registry_absen
   let producer_ids_key = pallet_oracle::ProducerIds::<Runtime>::hashed_key();
   let producer = deos_router_account();
   let producer_feeds_key = pallet_oracle::ProducerFeeds::<Runtime>::hashed_key_for(&producer);
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_ok!(DeosRouter::create_pool(
       RuntimeOrigin::signed(ALICE),
       asset,
@@ -606,16 +585,13 @@ fn router_create_pool_authenticates_prior_pool_lp_pair_and_oracle_registry_absen
       2
     );
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  let read = |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None);
-  assert_eq!(read(&pool_key).unwrap(), None);
-  assert_eq!(read(&lp_pair_key).unwrap(), None);
-  assert_eq!(read(&forward_key).unwrap(), None);
-  assert_eq!(read(&reverse_key).unwrap(), None);
-  assert_eq!(read(&feed_ids_key).unwrap(), None);
-  assert_eq!(read(&producer_ids_key).unwrap(), None);
-  assert_eq!(read(&producer_feeds_key).unwrap(), None);
+  assert_eq!(parent_proof.value(&pool_key), None);
+  assert_eq!(parent_proof.value(&lp_pair_key), None);
+  assert_eq!(parent_proof.value(&forward_key), None);
+  assert_eq!(parent_proof.value(&reverse_key), None);
+  assert_eq!(parent_proof.value(&feed_ids_key), None);
+  assert_eq!(parent_proof.value(&producer_ids_key), None);
+  assert_eq!(parent_proof.value(&producer_feeds_key), None);
 }
 
 #[test]
@@ -673,11 +649,7 @@ fn test_deos_router_basic_swap_functionality() {
 fn router_swap_proves_original_pool_trader_and_fee_account_domains() {
   use crate::pallet_assets::Account as AssetAccount;
   use codec::Encode;
-  use polkadot_sdk::{
-    pallet_asset_conversion::Pools,
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
+  use polkadot_sdk::pallet_asset_conversion::Pools;
   let from = AssetKind::Local(ASSET_A);
   let to = AssetKind::Native;
   let mut ext = seeded_test_ext();
@@ -709,15 +681,13 @@ fn router_swap_proves_original_pool_trader_and_fee_account_domains() {
     )
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let alice_asset_key = AssetAccount::<Runtime>::hashed_key_for(ASSET_A, &ALICE);
   let pool_asset_key = AssetAccount::<Runtime>::hashed_key_for(ASSET_A, &pool_account);
   let burn_asset_key = AssetAccount::<Runtime>::hashed_key_for(ASSET_A, &burn_actor);
   let alice_native_key = polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(&ALICE);
   let pool_native_key =
     polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(&pool_account);
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_ok!(DeosRouter::swap(
       RuntimeOrigin::signed(ALICE),
       from,
@@ -744,14 +714,14 @@ fn router_swap_proves_original_pool_trader_and_fee_account_domains() {
     assert_ne!(System::account(&ALICE).encode(), old_alice_native);
     assert_ne!(System::account(&pool_account).encode(), old_pool_native);
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  let read = |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None);
-  assert_eq!(read(&alice_asset_key).unwrap(), old_alice_asset);
-  assert_eq!(read(&pool_asset_key).unwrap(), old_pool_asset);
-  assert_eq!(read(&burn_asset_key).unwrap(), old_burn_asset);
-  assert_eq!(read(&alice_native_key).unwrap(), Some(old_alice_native));
-  assert_eq!(read(&pool_native_key).unwrap(), Some(old_pool_native));
+  assert_eq!(parent_proof.value(&alice_asset_key), old_alice_asset);
+  assert_eq!(parent_proof.value(&pool_asset_key), old_pool_asset);
+  assert_eq!(parent_proof.value(&burn_asset_key), old_burn_asset);
+  assert_eq!(
+    parent_proof.value(&alice_native_key),
+    Some(old_alice_native)
+  );
+  assert_eq!(parent_proof.value(&pool_native_key), Some(old_pool_native));
 }
 
 #[test]
@@ -759,11 +729,7 @@ fn router_swap_proves_original_pool_trader_and_fee_account_domains() {
 fn router_exact_output_swap_proves_original_pool_trader_and_fee_account_domains() {
   use crate::pallet_assets::Account as AssetAccount;
   use codec::Encode;
-  use polkadot_sdk::{
-    pallet_asset_conversion::Pools,
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
+  use polkadot_sdk::pallet_asset_conversion::Pools;
   let from = AssetKind::Local(ASSET_A);
   let to = AssetKind::Native;
   let amount_out = SWAP_AMOUNT;
@@ -800,15 +766,13 @@ fn router_exact_output_swap_proves_original_pool_trader_and_fee_account_domains(
     )
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let alice_asset_key = AssetAccount::<Runtime>::hashed_key_for(ASSET_A, &ALICE);
   let pool_asset_key = AssetAccount::<Runtime>::hashed_key_for(ASSET_A, &pool_account);
   let burn_asset_key = AssetAccount::<Runtime>::hashed_key_for(ASSET_A, &burn_actor);
   let alice_native_key = polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(&ALICE);
   let pool_native_key =
     polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(&pool_account);
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_ok!(DeosRouter::swap_exact_output(
       RuntimeOrigin::signed(ALICE),
       from,
@@ -835,14 +799,14 @@ fn router_exact_output_swap_proves_original_pool_trader_and_fee_account_domains(
     assert_ne!(System::account(&ALICE).encode(), old_alice_native);
     assert_ne!(System::account(&pool_account).encode(), old_pool_native);
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  let read = |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None);
-  assert_eq!(read(&alice_asset_key).unwrap(), old_alice_asset);
-  assert_eq!(read(&pool_asset_key).unwrap(), old_pool_asset);
-  assert_eq!(read(&burn_asset_key).unwrap(), old_burn_asset);
-  assert_eq!(read(&alice_native_key).unwrap(), Some(old_alice_native));
-  assert_eq!(read(&pool_native_key).unwrap(), Some(old_pool_native));
+  assert_eq!(parent_proof.value(&alice_asset_key), old_alice_asset);
+  assert_eq!(parent_proof.value(&pool_asset_key), old_pool_asset);
+  assert_eq!(parent_proof.value(&burn_asset_key), old_burn_asset);
+  assert_eq!(
+    parent_proof.value(&alice_native_key),
+    Some(old_alice_native)
+  );
+  assert_eq!(parent_proof.value(&pool_native_key), Some(old_pool_native));
 }
 
 #[test]

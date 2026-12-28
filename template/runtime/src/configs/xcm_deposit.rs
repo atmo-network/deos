@@ -10,19 +10,9 @@ use polkadot_sdk::{
   frame_benchmarking::{BenchmarkError, v2::*},
   frame_support::{traits::ProcessMessage, weights::WeightMeter},
   frame_system,
-  sp_core::H256,
-  sp_io::hashing::blake2_256,
-  staging_xcm::{VersionedAssets, VersionedXcm, latest::prelude::*},
+  staging_xcm::{VersionedXcm, latest::prelude::*},
   staging_xcm_executor::traits::ConvertLocation,
 };
-
-type ExactClaimProcessor = polkadot_sdk::staging_xcm_builder::ProcessXcmMessage<
-  AggregateMessageOrigin,
-  polkadot_sdk::staging_xcm_executor::XcmExecutor<
-    super::xcm_config::ConfigWithTrap<super::xcm_config::ExactClaims>,
-  >,
-  RuntimeCall,
->;
 
 pub struct Pallet<T: Config>(core::marker::PhantomData<T>);
 pub trait Config: frame_system::Config {}
@@ -32,7 +22,7 @@ struct Fixture {
   body: Vec<u8>,
   recipient: AccountId,
   asset: u32,
-  trap: H256,
+  initial_trap_balance: u128,
   meter: WeightMeter,
 }
 
@@ -60,12 +50,17 @@ impl Fixture {
     assert!(!crate::System::account_exists(&recipient));
     let native: Asset = (Here, ed).into();
     let foreign: Asset = (parent.clone(), 100u128).into();
-    let both: polkadot_sdk::staging_xcm::latest::Assets =
-      vec![native.clone(), foreign.clone()].into();
-    let trap = H256::from(blake2_256(
-      &(parent.clone(), VersionedAssets::from(both)).encode(),
-    ));
-    assert_eq!(PolkadotXcm::asset_trap(&trap), 0);
+    // Keep the trap account live in both cases. Only the fresh beneficiary
+    // should exercise the class minimum during the measured refusal.
+    let trap = PolkadotXcm::trap_account().ok_or(BenchmarkError::Stop("missing trap account"))?;
+    let initial_trap_balance =
+      <Assets as polkadot_sdk::frame_support::traits::fungibles::Mutate<_>>::mint_into(
+        asset, &trap, minimum,
+      )?;
+    for location in [Location::here(), parent.clone()] {
+      assert_eq!(PolkadotXcm::held_asset_trap(&parent, &AssetId(location)), 0);
+    }
+    crate::System::reset_events();
     let cap = MessageQueueServiceWeight::get();
     let body = VersionedXcm::from(Xcm::<RuntimeCall>(vec![
       UnpaidExecution {
@@ -90,15 +85,13 @@ impl Fixture {
       body,
       recipient,
       asset,
-      trap,
+      initial_trap_balance,
       meter: WeightMeter::with_limit(cap),
     })
   }
 
-  fn process<P: ProcessMessage<Origin = AggregateMessageOrigin>>(
-    &mut self,
-  ) -> Result<bool, polkadot_sdk::frame_support::traits::ProcessMessageError> {
-    P::process_message(
+  fn process(&mut self) -> Result<bool, polkadot_sdk::frame_support::traits::ProcessMessageError> {
+    RuntimeXcmProcessor::process_message(
       &self.body,
       AggregateMessageOrigin::Parent,
       &mut self.meter,
@@ -108,7 +101,7 @@ impl Fixture {
 
   fn prepare_claim(missing: bool) -> Result<Self, BenchmarkError> {
     let mut fixture = Self::prepare(101)?;
-    assert_eq!(fixture.process::<RuntimeXcmProcessor>(), Ok(false));
+    assert_eq!(fixture.process(), Ok(false));
     fixture.verify(false);
     let parent = Location::parent();
     // Make delivery possible, then vary only the second leg's mapping.
@@ -175,7 +168,20 @@ impl Fixture {
       Assets::balance(self.asset, &self.recipient),
       if delivered { 100 } else { 0 }
     );
-    assert_eq!(PolkadotXcm::asset_trap(&self.trap), u32::from(!delivered));
+    let trap = crate::configs::fixture_trap_account();
+    let outstanding = u128::from(!delivered);
+    let ed = crate::EXISTENTIAL_DEPOSIT;
+    for (location, amount) in [(Location::here(), ed), (Location::parent(), 100)] {
+      assert_eq!(
+        PolkadotXcm::held_asset_trap(&Location::parent(), &AssetId(location)),
+        outstanding * amount
+      );
+    }
+    assert_eq!(Balances::free_balance(&trap), ed + outstanding * ed);
+    assert_eq!(
+      Assets::balance(self.asset, &trap),
+      self.initial_trap_balance + outstanding * 100
+    );
   }
 }
 
@@ -240,7 +246,7 @@ mod cases {
     let result;
     #[block]
     {
-      result = fixture.process::<ExactClaimProcessor>();
+      result = fixture.process();
     }
     assert_eq!(result, Ok(true));
     fixture.verify_custody(true);
@@ -253,7 +259,7 @@ mod cases {
     let result;
     #[block]
     {
-      result = fixture.process::<ExactClaimProcessor>();
+      result = fixture.process();
     }
     assert_eq!(result, Ok(false));
     fixture.verify_custody(false);
@@ -273,7 +279,7 @@ mod cases {
     let result;
     #[block]
     {
-      result = fixture.process::<RuntimeXcmProcessor>();
+      result = fixture.process();
     }
     assert_eq!(result, Ok(true));
     fixture.verify(true);
@@ -286,7 +292,7 @@ mod cases {
     let result;
     #[block]
     {
-      result = fixture.process::<RuntimeXcmProcessor>();
+      result = fixture.process();
     }
     assert_eq!(result, Ok(false));
     fixture.verify(false);
@@ -320,22 +326,6 @@ fn mixed_deposit_extras_verify_through_the_real_processor() {
         <Pallet<Runtime> as Benchmarking>::run_benchmark(name.as_bytes(), &[], &[], true, 1)
           .unwrap();
       assert_eq!(rows.len(), 1);
-    });
-  }
-  #[cfg(feature = "runtime-benchmarks")]
-  {
-    let preset = polkadot_sdk::sp_genesis_builder::DEV_RUNTIME_PRESET.into();
-    with_benchmarking_host(preset_genesis_storage(&[], &preset), |_| {
-      let mut fixture = Fixture::prepare_claim(true).unwrap();
-      assert_eq!(fixture.process::<RuntimeXcmProcessor>(), Ok(false));
-      fixture.verify_custody(false);
-      crate::System::assert_has_event(crate::RuntimeEvent::PolkadotXcm(
-        polkadot_sdk::pallet_xcm::Event::ProcessXcmError {
-          origin: Location::parent(),
-          error: XcmError::UnknownClaim,
-          message_id: [1; 32],
-        },
-      ));
     });
   }
 }

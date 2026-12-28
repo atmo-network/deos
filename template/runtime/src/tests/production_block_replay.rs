@@ -48,6 +48,16 @@ use polkadot_sdk::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 
+/// Retained FRAME cost for ordinary calls and inherents. Upgrade code has its own byte exception.
+fn frame_overhead(
+  class: polkadot_sdk::frame_support::dispatch::DispatchClass,
+  len: usize,
+) -> Weight {
+  System::base_extrinsic_weight(class, len)
+    .checked_add(&Weight::from_parts(0, len.try_into().unwrap()))
+    .unwrap()
+}
+
 #[cfg(not(feature = "runtime-benchmarks"))]
 use polkadot_sdk::frame_support::traits::Get;
 
@@ -175,8 +185,8 @@ const CONTROL_ATTRIBUTION_BLOCKS: u32 = 9;
 /// Exact-Wasm profiles fail closed on other bytes. This identity is not a certificate of
 /// complete Weight/resource, host or release acceptance.
 pub(super) const ACCEPTED_PRODUCTION_WASM_SHA256: [u8; 32] = [
-  0x2d, 0xf3, 0x08, 0x74, 0x94, 0x08, 0x94, 0x6a, 0x7b, 0x4a, 0xd6, 0xf9, 0x0b, 0x3d, 0x5a, 0xab,
-  0xca, 0x8d, 0xef, 0xe1, 0xfa, 0x03, 0xc7, 0xc1, 0x18, 0x06, 0xfa, 0xc4, 0x09, 0xcc, 0xb8, 0xd9,
+  0x48, 0x6e, 0xee, 0xb7, 0x98, 0x5c, 0x0b, 0xf5, 0x41, 0x63, 0x87, 0x98, 0x45, 0x8d, 0xa5, 0xf1,
+  0x3a, 0xde, 0x26, 0x55, 0xda, 0xe2, 0x8b, 0xd5, 0xec, 0xdb, 0x89, 0xfb, 0xc5, 0x65, 0x9a, 0x58,
 ];
 const REFERENCE_ACTIVE_SYSTEM_ACTORS: u32 = 3;
 const REFERENCE_SYSTEM_ACTOR_IDENTITIES: u32 = 15;
@@ -2614,7 +2624,7 @@ fn parent_dmp_partial_withdrawal_preserves_native_issuance() {
 
 #[test]
 #[cfg(not(feature = "runtime-benchmarks"))]
-fn parent_dmp_incomplete_claim_commits_reduced_trap_through_native_replay() {
+fn parent_dmp_partial_claim_preserves_the_full_trap_through_native_replay() {
   use cumulus_primitives_parachain_inherent::MessageQueueChain;
   use polkadot_sdk::{
     cumulus_primitives_core::AggregateMessageOrigin,
@@ -2625,8 +2635,8 @@ fn parent_dmp_incomplete_claim_commits_reduced_trap_through_native_replay() {
   };
   let relay = Location::parent();
   let funding = u128::MAX - 199;
-  // Raise the minimum only in this fixture: a short reconstruction of 99 cannot
-  // open an account. Retain the preset registration and exercise all traps via DMP.
+  // With a 100-unit minimum a 99-unit withdrawal would sweep the remaining unit.
+  // Retain the preset registration and exercise all traps via DMP.
   let mut config =
     preset_genesis_config(&polkadot_sdk::sp_genesis_builder::DEV_RUNTIME_PRESET.into());
   let (_, _, minimum, _) = config
@@ -2658,9 +2668,9 @@ fn parent_dmp_incomplete_claim_commits_reduced_trap_through_native_replay() {
         program.extend([ReserveAssetDeposited(assets(100)), Trap(0)]);
       } else {
         let (amount, who) = if number == 2 {
-          (100, absent.clone())
+          (99, absent.clone())
         } else {
-          (99, ALICE)
+          (100, ALICE)
         };
         program.extend([
           ClaimAsset {
@@ -2752,33 +2762,32 @@ fn parent_dmp_incomplete_claim_commits_reduced_trap_through_native_replay() {
           &record.event,
           RuntimeEvent::PolkadotXcm(XcmEvent::ProcessXcmError {
             origin,
-            error: polkadot_sdk::staging_xcm::latest::Error::FailedToTransactAsset(_),
+            error: polkadot_sdk::staging_xcm::latest::Error::UnknownClaim,
             ..
           }) if origin == &relay
         )));
+        assert!(!System::events().iter().any(|r| matches!(
+          &r.event,
+          RuntimeEvent::PolkadotXcm(
+            XcmEvent::AssetsClaimed { .. } | XcmEvent::AssetsTrapped { .. }
+          )
+        )));
+      }
+      if number == 4 {
         System::assert_has_event(RuntimeEvent::PolkadotXcm(XcmEvent::AssetsClaimed {
           hash: hash(100),
           origin: relay.clone(),
           assets: VersionedAssets::from(assets(100)),
         }));
-        System::assert_has_event(RuntimeEvent::PolkadotXcm(XcmEvent::AssetsTrapped {
-          hash: hash(99),
-          origin: relay.clone(),
-          assets: VersionedAssets::from(assets(99)),
-        }));
       }
-      assert_eq!(
-        crate::PolkadotXcm::asset_trap(&hash(100)),
-        u32::from(number == 2)
-      );
-      assert_eq!(
-        crate::PolkadotXcm::asset_trap(&hash(99)),
-        u32::from(number == 3)
+      crate::tests::common::assert_parent_backing(
+        id,
+        if matches!(number, 2 | 3) { 100 } else { 0 },
       );
       assert_eq!(crate::Assets::balance(id, &absent), 0);
       assert_eq!(
         crate::Assets::balance(id, &ALICE),
-        funding + if number >= 4 { 99 } else { 0 }
+        funding + if number >= 4 { 100 } else { 0 }
       );
       assert_eq!(
         crate::Assets::total_issuance(id),
@@ -3327,7 +3336,7 @@ fn parent_dmp_origin_rewrites_cannot_withdraw_fee_sink_anchor() {
     fallback_max_weight: None,
     call: call.encode().into(),
   };
-  let raw_key = vec![0xfe; 713];
+  let raw_key = vec![0xfe; crate::tests::typed_keys::MAX_TYPED_KEY + 1];
   for preset in crate::genesis_config_presets::preset_names() {
     let mut storage = preset_genesis_storage(&[], &preset);
     let sink = crate::configs::actor_config::ActorFeeRecipient::get();
@@ -5282,7 +5291,7 @@ fn assert_shared_refusal(xt: &crate::UncheckedExtrinsic) {
   storage::rollback_transaction();
   frame.expect("FRAME admits the next remark at this prefix");
   let mut state = Actors::block_resource_state().unwrap();
-  let charge = polkadot_sdk::frame_system::calculate_consumed_extrinsic_weight::<RuntimeCall>(
+  let charge = polkadot_sdk::frame_system::extrinsic_pre_dispatch_weight::<Runtime>(
     &crate::configs::RuntimeBlockWeights::get(),
     &info,
     len,
@@ -5314,7 +5323,7 @@ fn saturate_user_dispatch(
     });
     let extrinsic =
       actors_integration_tests::signed_extrinsic(signer, crate::Nonce::from(nonce), call);
-    let next_weight = polkadot_sdk::frame_system::calculate_consumed_extrinsic_weight::<RuntimeCall>(
+    let next_weight = polkadot_sdk::frame_system::extrinsic_pre_dispatch_weight::<Runtime>(
       &crate::configs::RuntimeBlockWeights::get(),
       &extrinsic.get_dispatch_info(),
       extrinsic.encoded_size(),
@@ -5382,7 +5391,7 @@ fn saturate_user_dispatch_with_router_swaps(
     });
     let extrinsic =
       actors_integration_tests::signed_extrinsic(signer, crate::Nonce::from(nonce), call);
-    let next_weight = polkadot_sdk::frame_system::calculate_consumed_extrinsic_weight::<RuntimeCall>(
+    let next_weight = polkadot_sdk::frame_system::extrinsic_pre_dispatch_weight::<Runtime>(
       &crate::configs::RuntimeBlockWeights::get(),
       &extrinsic.get_dispatch_info(),
       extrinsic.encoded_size(),
@@ -6243,8 +6252,7 @@ fn block_auxiliary_overlay_result(ext: &TestExternalities) -> Result<(), &'stati
   if !overlay.transaction_index_ops().is_empty() {
     return Err("block fixture cannot discard transaction index changes");
   }
-  // Inspect a copy so the diagnostic never consumes the import's offchain changes.
-  if overlay.clone().offchain_drain_committed().next().is_some() {
+  if !overlay.offchain().overlay().is_empty() {
     return Err("block fixture cannot discard offchain changes");
   }
   Ok(())
@@ -10320,9 +10328,7 @@ fn signed_l2_admission_preparation_imports_four_blocks_on_declared_presets() {
           );
           let info = extrinsic.get_dispatch_info();
           let length = u32::try_from(extrinsic.encode().len()).unwrap();
-          let base = crate::configs::RuntimeBlockWeights::get()
-            .get(info.class)
-            .base_extrinsic;
+          let base = System::base_extrinsic_weight(info.class, length as usize);
           let fee = crate::TransactionPayment::weight_to_fee(base)
             + crate::TransactionPayment::length_to_fee(length)
             + crate::TransactionPayment::weight_to_fee(info.total_weight());
@@ -12812,16 +12818,14 @@ fn retained_initial_signed_governance_dispatch_declarations() {
           let extrinsic =
             actors_integration_tests::signed_extrinsic(&signer, nonce as u32, call.clone());
           let info = extrinsic.get_dispatch_info();
-          let length = extrinsic.encode().len() as u64;
-          let base = crate::configs::RuntimeBlockWeights::get()
-            .get(info.class)
-            .base_extrinsic;
+          let length = extrinsic.encode().len();
+          let base = System::base_extrinsic_weight(info.class, length);
           serde_json::json!({
             "name": name, "nonce": nonce, "class": format!("{:?}", info.class),
             "call": weight(info.call_weight), "extension": weight(info.extension_weight),
             "total": weight(info.total_weight()), "base": weight(base),
             "length": length, "callLength": call.encode().len(),
-            "frameCharge": weight(info.total_weight().saturating_add(base).saturating_add(Weight::from_parts(0, length))),
+            "frameCharge": weight(info.total_weight().saturating_add(frame_overhead(info.class, length))),
           })
         })
       })
@@ -21188,10 +21192,7 @@ fn full_executive_prepass_prefix_excludes_its_provisional_reservation() {
         let info = extrinsic.get_dispatch_info();
         let encoded = extrinsic.encode();
         let len = encoded.len();
-        let base = crate::configs::RuntimeBlockWeights::get()
-          .get(info.class)
-          .base_extrinsic;
-        let overhead = base.saturating_add(Weight::from_parts(0, len as u64));
+        let overhead = frame_overhead(info.class, len);
         assert_eq!(info.extension_weight, Weight::zero());
         assert_eq!(
           info.call_weight,
@@ -21358,11 +21359,7 @@ fn full_executive_freeze_join_requires_authorship_finalize_owner() {
         let info = extrinsic.get_dispatch_info();
         assert_eq!(info.extension_weight, Weight::zero());
         assert_eq!(info.call_weight, BlockResourceBudgetValue::get().maximum_block());
-        let overhead = crate::configs::RuntimeBlockWeights::get()
-          .get(info.class)
-          .base_extrinsic
-          .checked_add(&Weight::from_parts(0, extrinsic.encode().len() as u64))
-          .expect("bare inherent overhead fits");
+        let overhead = frame_overhead(info.class, extrinsic.encode().len());
         prefix_at_freeze = Some(
           prefix
             .checked_add(&overhead)

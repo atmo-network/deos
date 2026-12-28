@@ -75,16 +75,16 @@ fn check_deposit_row(row: &BenchmarkResult, delivered: bool, verify: bool) {
   );
   assert_eq!(
     access(b"Assets", b"Account"),
-    Some((1, u32::from(delivered), false))
+    Some((if delivered && !verify { 1 } else { 2 }, 1, false))
   );
   // On success only the optional verifier reads the absent trap. On refusal the
   // processor itself must retain the pair, not just report a delivery error.
   let trap = match (delivered, verify) {
     (true, false) => None,
-    (true, true) => Some((1, 0, false)),
-    (false, _) => Some((1, 1, false)),
+    (true, true) => Some((2, 0, false)),
+    (false, _) => Some((2, 2, false)),
   };
-  assert_eq!(access(b"PolkadotXcm", b"AssetTraps"), trap);
+  assert_eq!(access(b"PolkadotXcm", b"HeldAssetTraps"), trap);
 }
 
 #[test]
@@ -130,14 +130,14 @@ fn mixed_deposits_match_native_and_wasm_apis() {
     }
   });
   for (name, delivered) in CASES {
-    guest.check_componentless(&parent, pallet, instance, name, |verify, row| {
+    guest.check_case(&parent, pallet, instance, name, &[], |verify, row| {
       check_deposit_row(row, delivered, verify);
     });
   }
   for name in CLAIMS {
-    guest.check_componentless(&parent, pallet, instance, name, |_, row| {
+    guest.check_case(&parent, pallet, instance, name, &[], |_, row| {
       assert!(row.proof_size > 0);
-      let trap = storage_prefix(b"PolkadotXcm", b"AssetTraps");
+      let trap = storage_prefix(b"PolkadotXcm", b"HeldAssetTraps");
       assert!(
         row
           .keys
@@ -147,7 +147,7 @@ fn mixed_deposits_match_native_and_wasm_apis() {
     });
   }
   for name in SPLITS {
-    guest.check_componentless(&parent, pallet, instance, name, |verify, row| {
+    guest.check_case(&parent, pallet, instance, name, &[], |verify, row| {
       check_split_row(name, verify, row);
     });
   }

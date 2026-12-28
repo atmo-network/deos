@@ -76,14 +76,11 @@ fn inherent_bytes_separate_frame_charges_from_header_and_digest_counters() {
           &info,
           usize::try_from(len).unwrap(),
         ));
-        let base = crate::configs::RuntimeBlockWeights::get()
-          .get(info.class)
-          .base_extrinsic;
+        let overhead = frame_overhead(info.class, len as usize);
         let expected = frame_before
           .total()
           .checked_add(&info.total_weight())
-          .and_then(|weight| weight.checked_add(&base))
-          .and_then(|weight| weight.checked_add(&Weight::from_parts(0, u64::from(len))))
+          .and_then(|weight| weight.checked_add(&overhead))
           .unwrap();
         assert_eq!(System::block_weight().total(), expected);
         assert_eq!(System::block_size(), size_before.checked_add(len).unwrap());
@@ -109,7 +106,7 @@ fn inherent_bytes_separate_frame_charges_from_header_and_digest_counters() {
           .total()
           .checked_sub(&frame_before.total())
           .unwrap();
-        assert!(retained.proof_size() >= base.proof_size() + u64::from(len));
+        assert!(retained.all_gte(overhead));
         for class in [DispatchClass::Normal, DispatchClass::Operational] {
           assert_eq!(System::block_weight().get(class), frame_before.get(class));
         }

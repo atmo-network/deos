@@ -4073,11 +4073,7 @@ fn pool_creation_owns_an_exact_lp_reverse_index() {
 fn asset_conversion_first_add_liquidity_authenticates_pool_and_lp_account_absence() {
   use crate::pallet_assets::{Account as AssetAccount, Asset};
   use codec::Encode;
-  use polkadot_sdk::{
-    pallet_asset_conversion::{PoolLocator, Pools},
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
+  use polkadot_sdk::pallet_asset_conversion::{PoolLocator, Pools};
   let local_id = 901_512u32;
   let pair = (AssetKind::Native, AssetKind::Local(local_id));
   let liquidity = 1_000_000_000_000_000u128;
@@ -4113,15 +4109,13 @@ fn asset_conversion_first_add_liquidity_authenticates_pool_and_lp_account_absenc
       )
     });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let pool_local_key = AssetAccount::<Runtime>::hashed_key_for(local_id, &pool_account);
   let alice_lp_key = AssetAccount::<Runtime>::hashed_key_for(lp_token, &ALICE);
   let class_key = Asset::<Runtime>::hashed_key_for(lp_token);
   let alice_account_key = polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(&ALICE);
   let pool_native_key =
     polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(&pool_account);
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_ok!(add_liquidity(
       RuntimeOrigin::signed(ALICE),
       pair.0,
@@ -4141,14 +4135,14 @@ fn asset_conversion_first_add_liquidity_authenticates_pool_and_lp_account_absenc
       old_class
     );
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  let read = |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None);
-  assert_eq!(read(&pool_local_key).unwrap(), None);
-  assert_eq!(read(&alice_lp_key).unwrap(), None);
-  assert_eq!(read(&class_key).unwrap(), Some(old_class));
-  assert_eq!(read(&alice_account_key).unwrap(), Some(old_alice_account));
-  assert_eq!(read(&pool_native_key).unwrap(), old_pool_native);
+  assert_eq!(parent_proof.value(&pool_local_key), None);
+  assert_eq!(parent_proof.value(&alice_lp_key), None);
+  assert_eq!(parent_proof.value(&class_key), Some(old_class));
+  assert_eq!(
+    parent_proof.value(&alice_account_key),
+    Some(old_alice_account)
+  );
+  assert_eq!(parent_proof.value(&pool_native_key), old_pool_native);
 }
 
 #[test]
@@ -4156,11 +4150,7 @@ fn asset_conversion_first_add_liquidity_authenticates_pool_and_lp_account_absenc
 fn asset_conversion_second_add_liquidity_proves_original_accounts_and_lp_class() {
   use crate::pallet_assets::{Account as AssetAccount, Asset};
   use codec::Encode;
-  use polkadot_sdk::{
-    pallet_asset_conversion::{PoolLocator, Pools},
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
+  use polkadot_sdk::pallet_asset_conversion::{PoolLocator, Pools};
   let local_id = 901_537u32;
   let pair = (AssetKind::Native, AssetKind::Local(local_id));
   let liquidity = 1_000_000_000_000_000u128;
@@ -4209,15 +4199,13 @@ fn asset_conversion_second_add_liquidity_proves_original_accounts_and_lp_class()
     )
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let class_key = Asset::<Runtime>::hashed_key_for(lp_token);
   let alice_lp_key = AssetAccount::<Runtime>::hashed_key_for(lp_token, &ALICE);
   let pool_local_key = AssetAccount::<Runtime>::hashed_key_for(local_id, &pool_account);
   let alice_account_key = polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(&ALICE);
   let pool_native_key =
     polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(&pool_account);
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_ok!(add_liquidity(
       RuntimeOrigin::signed(ALICE),
       pair.0,
@@ -4247,15 +4235,14 @@ fn asset_conversion_second_add_liquidity_proves_original_accounts_and_lp_class()
     assert_ne!(System::account(&ALICE).encode(), old_alice_native);
     assert_ne!(System::account(&pool_account).encode(), old_pool_native);
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  let read =
-    |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None).unwrap();
-  assert_eq!(read(&class_key), Some(old_class));
-  assert_eq!(read(&alice_lp_key), Some(old_alice_lp));
-  assert_eq!(read(&pool_local_key), Some(old_pool_local));
-  assert_eq!(read(&alice_account_key), Some(old_alice_native));
-  assert_eq!(read(&pool_native_key), Some(old_pool_native));
+  assert_eq!(parent_proof.value(&class_key), Some(old_class));
+  assert_eq!(parent_proof.value(&alice_lp_key), Some(old_alice_lp));
+  assert_eq!(parent_proof.value(&pool_local_key), Some(old_pool_local));
+  assert_eq!(
+    parent_proof.value(&alice_account_key),
+    Some(old_alice_native)
+  );
+  assert_eq!(parent_proof.value(&pool_native_key), Some(old_pool_native));
 }
 
 #[test]
@@ -4264,11 +4251,7 @@ fn asset_conversion_remove_liquidity_proves_original_accounts_and_lp_class() {
   use crate::AssetConversion;
   use crate::pallet_assets::{Account as AssetAccount, Asset};
   use codec::Encode;
-  use polkadot_sdk::{
-    pallet_asset_conversion::{PoolLocator, Pools},
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
+  use polkadot_sdk::pallet_asset_conversion::{PoolLocator, Pools};
   let local_id = 901_530u32;
   let pair = (AssetKind::Native, AssetKind::Local(local_id));
   let liquidity = 1_000_000_000_000_000u128;
@@ -4316,15 +4299,13 @@ fn asset_conversion_remove_liquidity_proves_original_accounts_and_lp_class() {
     )
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let class_key = Asset::<Runtime>::hashed_key_for(lp_token);
   let alice_lp_key = AssetAccount::<Runtime>::hashed_key_for(lp_token, &ALICE);
   let pool_local_key = AssetAccount::<Runtime>::hashed_key_for(local_id, &pool_account);
   let alice_native_key = polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(&ALICE);
   let pool_native_key =
     polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(&pool_account);
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_ok!(AssetConversion::remove_liquidity(
       RuntimeOrigin::signed(ALICE),
       Box::new(pair.0),
@@ -4356,14 +4337,14 @@ fn asset_conversion_remove_liquidity_proves_original_accounts_and_lp_class() {
     assert_ne!(System::account(&ALICE).encode(), old_alice_native);
     assert_ne!(System::account(&pool_account).encode(), old_pool_native);
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  let read = |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None);
-  assert_eq!(read(&class_key).unwrap(), Some(old_class));
-  assert_eq!(read(&alice_lp_key).unwrap(), Some(old_alice_lp));
-  assert_eq!(read(&pool_local_key).unwrap(), Some(old_pool_local));
-  assert_eq!(read(&alice_native_key).unwrap(), Some(old_alice_native));
-  assert_eq!(read(&pool_native_key).unwrap(), Some(old_pool_native));
+  assert_eq!(parent_proof.value(&class_key), Some(old_class));
+  assert_eq!(parent_proof.value(&alice_lp_key), Some(old_alice_lp));
+  assert_eq!(parent_proof.value(&pool_local_key), Some(old_pool_local));
+  assert_eq!(
+    parent_proof.value(&alice_native_key),
+    Some(old_alice_native)
+  );
+  assert_eq!(parent_proof.value(&pool_native_key), Some(old_pool_native));
 }
 
 #[test]
@@ -4372,11 +4353,7 @@ fn asset_conversion_near_full_remove_liquidity_proves_original_accounts_and_lp_c
   use crate::AssetConversion;
   use crate::pallet_assets::{Account as AssetAccount, Asset};
   use codec::Encode;
-  use polkadot_sdk::{
-    pallet_asset_conversion::{PoolLocator, Pools},
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
+  use polkadot_sdk::pallet_asset_conversion::{PoolLocator, Pools};
   let local_id = 901_544u32;
   let pair = (AssetKind::Native, AssetKind::Local(local_id));
   let liquidity = 1_000_000_000_000_000u128;
@@ -4418,13 +4395,11 @@ fn asset_conversion_near_full_remove_liquidity_proves_original_accounts_and_lp_c
       )
     });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let class_key = Asset::<Runtime>::hashed_key_for(lp_token);
   let alice_lp_key = AssetAccount::<Runtime>::hashed_key_for(lp_token, &ALICE);
   let pool_local_key = AssetAccount::<Runtime>::hashed_key_for(local_id, &pool_account);
   let alice_native_key = polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(&ALICE);
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_ok!(AssetConversion::remove_liquidity(
       RuntimeOrigin::signed(ALICE),
       Box::new(pair.0),
@@ -4455,13 +4430,13 @@ fn asset_conversion_near_full_remove_liquidity_proves_original_accounts_and_lp_c
     );
     assert_ne!(System::account(&ALICE).encode(), old_alice_native);
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  let read = |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None);
-  assert_eq!(read(&class_key).unwrap(), Some(old_class));
-  assert_eq!(read(&alice_lp_key).unwrap(), Some(old_alice_lp));
-  assert_eq!(read(&pool_local_key).unwrap(), Some(old_pool_local));
-  assert_eq!(read(&alice_native_key).unwrap(), Some(old_alice_native));
+  assert_eq!(parent_proof.value(&class_key), Some(old_class));
+  assert_eq!(parent_proof.value(&alice_lp_key), Some(old_alice_lp));
+  assert_eq!(parent_proof.value(&pool_local_key), Some(old_pool_local));
+  assert_eq!(
+    parent_proof.value(&alice_native_key),
+    Some(old_alice_native)
+  );
 }
 
 #[test]
@@ -4470,11 +4445,7 @@ fn asset_conversion_swap_proves_original_pool_and_trader_account_domains() {
   use crate::AssetConversion;
   use crate::pallet_assets::Account as AssetAccount;
   use codec::Encode;
-  use polkadot_sdk::{
-    pallet_asset_conversion::PoolLocator,
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
+  use polkadot_sdk::pallet_asset_conversion::PoolLocator;
   let local_id = 901_529u32;
   let pair = (AssetKind::Native, AssetKind::Local(local_id));
   let liquidity = 1_000_000_000_000_000u128;
@@ -4515,14 +4486,12 @@ fn asset_conversion_swap_proves_original_pool_and_trader_account_domains() {
       )
     });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let pool_local_key = AssetAccount::<Runtime>::hashed_key_for(local_id, &pool_account);
   let trader_local_key = AssetAccount::<Runtime>::hashed_key_for(local_id, &BOB);
   let pool_native_key =
     polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(&pool_account);
   let trader_native_key = polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(&BOB);
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     let before = Balances::free_balance(&BOB);
     assert_ok!(AssetConversion::swap_exact_tokens_for_tokens(
       RuntimeOrigin::signed(BOB),
@@ -4550,13 +4519,16 @@ fn asset_conversion_swap_proves_original_pool_and_trader_account_domains() {
     assert_ne!(System::account(&pool_account).encode(), old_pool_native);
     assert_ne!(System::account(&BOB).encode(), old_trader_native);
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  let read = |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None);
-  assert_eq!(read(&pool_local_key).unwrap(), Some(old_pool_local));
-  assert_eq!(read(&trader_local_key).unwrap(), Some(old_trader_local));
-  assert_eq!(read(&pool_native_key).unwrap(), Some(old_pool_native));
-  assert_eq!(read(&trader_native_key).unwrap(), Some(old_trader_native));
+  assert_eq!(parent_proof.value(&pool_local_key), Some(old_pool_local));
+  assert_eq!(
+    parent_proof.value(&trader_local_key),
+    Some(old_trader_local)
+  );
+  assert_eq!(parent_proof.value(&pool_native_key), Some(old_pool_native));
+  assert_eq!(
+    parent_proof.value(&trader_native_key),
+    Some(old_trader_native)
+  );
 }
 
 #[test]
@@ -4565,11 +4537,7 @@ fn asset_conversion_exact_output_swap_proves_original_pool_and_trader_accounts()
   use crate::AssetConversion;
   use crate::pallet_assets::Account as AssetAccount;
   use codec::Encode;
-  use polkadot_sdk::{
-    pallet_asset_conversion::PoolLocator,
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
+  use polkadot_sdk::pallet_asset_conversion::PoolLocator;
   let local_id = 901_538u32;
   let pair = (AssetKind::Native, AssetKind::Local(local_id));
   let liquidity = 1_000_000_000_000_000u128;
@@ -4611,14 +4579,12 @@ fn asset_conversion_exact_output_swap_proves_original_pool_and_trader_accounts()
       )
     });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let pool_local_key = AssetAccount::<Runtime>::hashed_key_for(local_id, &pool_account);
   let trader_local_key = AssetAccount::<Runtime>::hashed_key_for(local_id, &BOB);
   let pool_native_key =
     polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(&pool_account);
   let trader_native_key = polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(&BOB);
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     let before = Balances::free_balance(&BOB);
     assert_ok!(AssetConversion::swap_tokens_for_exact_tokens(
       RuntimeOrigin::signed(BOB),
@@ -4647,14 +4613,16 @@ fn asset_conversion_exact_output_swap_proves_original_pool_and_trader_accounts()
     assert_ne!(System::account(&pool_account).encode(), old_pool_native);
     assert_ne!(System::account(&BOB).encode(), old_trader_native);
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  let read =
-    |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None).unwrap();
-  assert_eq!(read(&pool_local_key), Some(old_pool_local));
-  assert_eq!(read(&trader_local_key), Some(old_trader_local));
-  assert_eq!(read(&pool_native_key), Some(old_pool_native));
-  assert_eq!(read(&trader_native_key), Some(old_trader_native));
+  assert_eq!(parent_proof.value(&pool_local_key), Some(old_pool_local));
+  assert_eq!(
+    parent_proof.value(&trader_local_key),
+    Some(old_trader_local)
+  );
+  assert_eq!(parent_proof.value(&pool_native_key), Some(old_pool_native));
+  assert_eq!(
+    parent_proof.value(&trader_native_key),
+    Some(old_trader_native)
+  );
 }
 
 #[test]
@@ -4663,11 +4631,7 @@ fn asset_conversion_reverse_swap_proves_original_pool_trader_and_absent_local_ac
   use crate::AssetConversion;
   use crate::pallet_assets::Account as AssetAccount;
   use codec::Encode;
-  use polkadot_sdk::{
-    pallet_asset_conversion::PoolLocator,
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
+  use polkadot_sdk::pallet_asset_conversion::PoolLocator;
   let local_id = 901_545u32;
   let pair = (AssetKind::Native, AssetKind::Local(local_id));
   let liquidity = 1_000_000_000_000_000u128;
@@ -4704,14 +4668,12 @@ fn asset_conversion_reverse_swap_proves_original_pool_trader_and_absent_local_ac
     )
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let pool_local_key = AssetAccount::<Runtime>::hashed_key_for(local_id, &pool_account);
   let pool_native_key =
     polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(&pool_account);
   let trader_native_key = polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(&BOB);
   let trader_local_key = AssetAccount::<Runtime>::hashed_key_for(local_id, &BOB);
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_ok!(AssetConversion::swap_exact_tokens_for_tokens(
       RuntimeOrigin::signed(BOB),
       vec![Box::new(pair.0), Box::new(pair.1)],
@@ -4733,31 +4695,26 @@ fn asset_conversion_reverse_swap_proves_original_pool_trader_and_absent_local_ac
     assert_ne!(System::account(&pool_account).encode(), old_pool_native);
     assert_ne!(System::account(&BOB).encode(), old_trader_native);
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  let read = |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None);
-  assert_eq!(read(&pool_local_key).unwrap(), Some(old_pool_local));
-  assert_eq!(read(&pool_native_key).unwrap(), Some(old_pool_native));
-  assert_eq!(read(&trader_native_key).unwrap(), Some(old_trader_native));
-  assert_eq!(read(&trader_local_key).unwrap(), None);
+  assert_eq!(parent_proof.value(&pool_local_key), Some(old_pool_local));
+  assert_eq!(parent_proof.value(&pool_native_key), Some(old_pool_native));
+  assert_eq!(
+    parent_proof.value(&trader_native_key),
+    Some(old_trader_native)
+  );
+  assert_eq!(parent_proof.value(&trader_local_key), None);
 }
 
 #[test]
 #[cfg(not(feature = "runtime-benchmarks"))]
 fn asset_conversion_first_pool_authenticates_prior_pool_and_next_id_absence() {
   use crate::pallet_assets::{Account as AssetAccount, Asset};
-  use polkadot_sdk::{
-    pallet_asset_conversion::{NextPoolAssetId, PoolLocator, Pools},
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
+  use polkadot_sdk::pallet_asset_conversion::{NextPoolAssetId, PoolLocator, Pools};
   let pair = (AssetKind::Native, AssetKind::Local(ASSET_A));
   let mut ext = seeded_test_ext();
   let old_next = ext
     .execute_with(|| NextPoolAssetId::<Runtime>::get())
     .map(|value| value.encode());
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let pool_id = <Runtime as polkadot_sdk::pallet_asset_conversion::Config>::PoolLocator::pool_id(
     &pair.0, &pair.1,
   )
@@ -4767,8 +4724,7 @@ fn asset_conversion_first_pool_authenticates_prior_pool_and_next_id_absence() {
       .expect("pool address");
   let pool_key = Pools::<Runtime>::hashed_key_for(pool_id);
   let next_key = NextPoolAssetId::<Runtime>::hashed_key();
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_ok!(create_pool(RuntimeOrigin::signed(ALICE), pair.0, pair.1));
   });
   let lp_asset_id = ext.execute_with(|| {
@@ -4783,24 +4739,10 @@ fn asset_conversion_first_pool_authenticates_prior_pool_and_next_id_absence() {
   });
   let lp_class_key = Asset::<Runtime>::hashed_key_for(lp_asset_id);
   let pool_lp_key = AssetAccount::<Runtime>::hashed_key_for(lp_asset_id, &pool_account);
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  assert_eq!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &pool_key, None, None).unwrap(),
-    None
-  );
-  assert_eq!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &next_key, None, None).unwrap(),
-    old_next
-  );
-  assert_eq!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &lp_class_key, None, None).unwrap(),
-    None
-  );
-  assert_eq!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &pool_lp_key, None, None).unwrap(),
-    None
-  );
+  assert_eq!(parent_proof.value(&pool_key), None);
+  assert_eq!(parent_proof.value(&next_key), old_next);
+  assert_eq!(parent_proof.value(&lp_class_key), None);
+  assert_eq!(parent_proof.value(&pool_lp_key), None);
 }
 
 #[test]
@@ -4808,11 +4750,7 @@ fn asset_conversion_first_pool_authenticates_prior_pool_and_next_id_absence() {
 fn asset_conversion_create_pool_nonsufficient_asset_proves_pool_account_creator_and_class_domains()
 {
   use crate::pallet_assets::{Account as AssetAccount, Asset};
-  use polkadot_sdk::{
-    pallet_asset_conversion::{PoolLocator, Pools},
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
+  use polkadot_sdk::pallet_asset_conversion::{PoolLocator, Pools};
   let id = 901_536u32;
   let asset = AssetKind::Local(id);
   let pair = (AssetKind::Native, asset);
@@ -4831,7 +4769,6 @@ fn asset_conversion_create_pool_nonsufficient_asset_proves_pool_account_creator_
     )
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let pool_id = <Runtime as polkadot_sdk::pallet_asset_conversion::Config>::PoolLocator::pool_id(
     &pair.0, &pair.1,
   )
@@ -4843,8 +4780,7 @@ fn asset_conversion_create_pool_nonsufficient_asset_proves_pool_account_creator_
   let pool_asset_key = AssetAccount::<Runtime>::hashed_key_for(id, &pool_account);
   let class_key = Asset::<Runtime>::hashed_key_for(id);
   let alice_key = polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(&ALICE);
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_ok!(create_pool(RuntimeOrigin::signed(ALICE), pair.0, pair.1));
   });
   ext.execute_with(|| {
@@ -4856,24 +4792,17 @@ fn asset_conversion_create_pool_nonsufficient_asset_proves_pool_account_creator_
       old_class
     );
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  let read = |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None);
-  assert_eq!(read(&pool_key).unwrap(), None);
-  assert_eq!(read(&pool_asset_key).unwrap(), None);
-  assert_eq!(read(&class_key).unwrap(), Some(old_class));
-  assert_eq!(read(&alice_key).unwrap(), Some(old_alice));
+  assert_eq!(parent_proof.value(&pool_key), None);
+  assert_eq!(parent_proof.value(&pool_asset_key), None);
+  assert_eq!(parent_proof.value(&class_key), Some(old_class));
+  assert_eq!(parent_proof.value(&alice_key), Some(old_alice));
 }
 
 #[test]
 #[cfg(not(feature = "runtime-benchmarks"))]
 fn asset_conversion_touch_proves_original_asset_and_lp_absence_and_conditional_touch_domains() {
   use crate::pallet_assets::{Account as AssetAccount, Asset};
-  use polkadot_sdk::{
-    pallet_asset_conversion::{PoolLocator, Pools},
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
+  use polkadot_sdk::pallet_asset_conversion::{PoolLocator, Pools};
   let asset_id = 901_537u32;
   let pair = (AssetKind::Native, AssetKind::Local(asset_id));
   let pool_id = <Runtime as polkadot_sdk::pallet_asset_conversion::Config>::PoolLocator::pool_id(
@@ -4929,15 +4858,13 @@ fn asset_conversion_touch_proves_original_asset_and_lp_absence_and_conditional_t
       )
     });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let asset_account_key = AssetAccount::<Runtime>::hashed_key_for(asset_id, &pool_account);
   let lp_account_key = AssetAccount::<Runtime>::hashed_key_for(lp_asset_id, &pool_account);
   let asset_class_key = Asset::<Runtime>::hashed_key_for(asset_id);
   let lp_class_key = Asset::<Runtime>::hashed_key_for(lp_asset_id);
   let pool_key = Pools::<Runtime>::hashed_key_for(pool_id);
   let bob_key = polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(&BOB);
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_ok!(crate::AssetConversion::touch(
       RuntimeOrigin::signed(BOB),
       Box::new(pair.0),
@@ -4973,23 +4900,18 @@ fn asset_conversion_touch_proves_original_asset_and_lp_absence_and_conditional_t
     );
     assert_ne!(System::account(&BOB).encode(), old_bob);
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  let read =
-    |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None).unwrap();
-  assert_eq!(read(&asset_account_key), None);
-  assert_eq!(read(&lp_account_key), None);
-  assert_eq!(read(&asset_class_key), Some(old_asset_class));
-  assert_eq!(read(&lp_class_key), Some(old_lp_class));
-  assert_eq!(read(&pool_key), Some(old_pool));
-  assert_eq!(read(&bob_key), Some(old_bob));
+  assert_eq!(parent_proof.value(&asset_account_key), None);
+  assert_eq!(parent_proof.value(&lp_account_key), None);
+  assert_eq!(parent_proof.value(&asset_class_key), Some(old_asset_class));
+  assert_eq!(parent_proof.value(&lp_class_key), Some(old_lp_class));
+  assert_eq!(parent_proof.value(&pool_key), Some(old_pool));
+  assert_eq!(parent_proof.value(&bob_key), Some(old_bob));
 }
 
 #[test]
 #[cfg(not(feature = "runtime-benchmarks"))]
 fn asset_conversion_next_pool_id_old_state_and_pool_domain_are_recorded() {
   use polkadot_sdk::{
-    frame_support::traits::StorageInfoTrait,
     pallet_asset_conversion::{NextPoolAssetId, PoolLocator, Pools},
     sp_core::{Blake2Hasher, H256},
     sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
@@ -5019,16 +4941,14 @@ fn asset_conversion_next_pool_id_old_state_and_pool_domain_are_recorded() {
   .unwrap();
   let next_key = NextPoolAssetId::<Runtime>::hashed_key();
   let pool_key = Pools::<Runtime>::hashed_key_for(pair2_id);
-  let info = <crate::AllPalletsWithSystem as StorageInfoTrait>::storage_info();
-  let max_size = |name: &[u8]| {
-    info
-      .iter()
-      .find(|info| info.pallet_name == b"AssetConversion" && info.storage_name == name)
-      .and_then(|info| info.max_size)
-  };
-  assert_eq!(max_size(b"Pools"), Some(30));
-  assert_eq!(max_size(b"NextPoolAssetId"), Some(4));
-  assert_eq!(max_size(b"PoolFees"), Some(30));
+  crate::tests::common::assert_storage_sizes(
+    "AssetConversion",
+    &[
+      ("Pools", Some(30)),
+      ("NextPoolAssetId", Some(4)),
+      ("PoolFees", Some(30)),
+    ],
+  );
   let recorder = Recorder::<Blake2Hasher>::default();
   ext.execute_with_recorder(recorder.clone(), || {
     assert_ok!(create_pool(RuntimeOrigin::signed(ALICE), pair2.0, pair2.1));
@@ -8713,11 +8633,7 @@ fn timestamp_first_set_authenticates_prior_now_and_did_update_absence() {
   use crate::Timestamp;
   use crate::pallet_timestamp::Now;
   use crate::tests::common::new_test_ext;
-  use polkadot_sdk::{
-    frame_support::storage::storage_prefix,
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
+  use polkadot_sdk::frame_support::storage::storage_prefix;
   let mut ext = new_test_ext();
   ext.execute_with(|| {
     System::set_block_number(1);
@@ -8727,11 +8643,9 @@ fn timestamp_first_set_authenticates_prior_now_and_did_update_absence() {
     );
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let now_key = storage_prefix(b"Timestamp", b"Now");
   let did_update_key = storage_prefix(b"Timestamp", b"DidUpdate");
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_ok!(Timestamp::set(RuntimeOrigin::none(), 1_000));
   });
   ext.execute_with(|| {
@@ -8742,11 +8656,8 @@ fn timestamp_first_set_authenticates_prior_now_and_did_update_absence() {
         .any(|info| info.pallet_name == b"Timestamp" && info.storage_name == b"DidUpdate")
     );
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  let read = |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None);
-  assert_eq!(read(&now_key).unwrap(), None);
-  assert_eq!(read(&did_update_key).unwrap(), None);
+  assert_eq!(parent_proof.value(&now_key), None);
+  assert_eq!(parent_proof.value(&did_update_key), None);
 }
 
 #[test]
@@ -8755,14 +8666,7 @@ fn timestamp_update_proves_original_now_and_did_update_domain() {
   use crate::Timestamp;
   use crate::pallet_timestamp::Now;
   use codec::Encode;
-  use polkadot_sdk::{
-    frame_support::{
-      storage::storage_prefix,
-      traits::{Hooks, StorageInfoTrait},
-    },
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
+  use polkadot_sdk::frame_support::{storage::storage_prefix, traits::Hooks};
   let mut ext = seeded_test_ext();
   ext.execute_with(|| {
     System::set_block_number(1);
@@ -8771,41 +8675,28 @@ fn timestamp_update_proves_original_now_and_did_update_domain() {
     <Timestamp as Hooks<u32>>::on_finalize(1);
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let now_key = storage_prefix(b"Timestamp", b"Now");
   let did_update_key = storage_prefix(b"Timestamp", b"DidUpdate");
-  let info = <crate::AllPalletsWithSystem as StorageInfoTrait>::storage_info();
-  let max_size = |name: &[u8]| {
-    info
-      .iter()
-      .find(|info| info.pallet_name == b"Timestamp" && info.storage_name == name)
-      .and_then(|info| info.max_size)
-  };
-  assert_eq!(max_size(b"Now"), Some(8));
-  assert_eq!(max_size(b"DidUpdate"), Some(1));
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  crate::tests::common::assert_storage_sizes(
+    "Timestamp",
+    &[("Now", Some(8)), ("DidUpdate", Some(1))],
+  );
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_ok!(Timestamp::set(RuntimeOrigin::none(), 2_000));
   });
   ext.execute_with(|| {
     assert_eq!(Now::<Runtime>::get(), 2_000);
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  let read =
-    |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None).unwrap();
-  assert_eq!(read(&now_key), Some(1_000u64.encode()));
-  assert_eq!(read(&did_update_key), None);
+  assert_eq!(parent_proof.value(&now_key), Some(1_000u64.encode()));
+  assert_eq!(parent_proof.value(&did_update_key), None);
 }
 
 #[test]
 #[cfg(not(feature = "runtime-benchmarks"))]
 fn system_first_weight_accrual_authenticates_prior_block_weight_absence() {
   use crate::tests::common::new_test_ext;
-  use polkadot_sdk::{
-    frame_support::{dispatch::DispatchClass, storage::storage_prefix, weights::Weight},
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
+  use polkadot_sdk::frame_support::{
+    dispatch::DispatchClass, storage::storage_prefix, weights::Weight,
   };
   let mut ext = new_test_ext();
   let key = storage_prefix(b"System", b"BlockWeight");
@@ -8813,9 +8704,7 @@ fn system_first_weight_accrual_authenticates_prior_block_weight_absence() {
     assert!(polkadot_sdk::sp_io::storage::get(&key).is_none());
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     System::register_extra_weight_unchecked(Weight::from_parts(100, 200), DispatchClass::Normal);
   });
   ext.execute_with(|| {
@@ -8828,12 +8717,7 @@ fn system_first_weight_accrual_authenticates_prior_block_weight_absence() {
       Weight::from_parts(0, 0)
     );
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  assert_eq!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &key, None, None).unwrap(),
-    None
-  );
+  assert_eq!(parent_proof.value(&key), None);
 }
 
 #[test]
@@ -8841,12 +8725,7 @@ fn system_first_weight_accrual_authenticates_prior_block_weight_absence() {
 fn system_first_extrinsic_data_blindly_inserts_payload() {
   use crate::tests::common::new_test_ext;
   use codec::Encode;
-  use polkadot_sdk::{
-    frame_support::storage::storage_prefix,
-    sp_core::{Blake2Hasher, H256},
-    sp_io::storage,
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
+  use polkadot_sdk::{frame_support::storage::storage_prefix, sp_io::storage};
   let mut ext = new_test_ext();
   let mut key = storage_prefix(b"System", b"ExtrinsicData").to_vec();
   key.extend_from_slice(&polkadot_sdk::sp_io::hashing::twox_64(&0u32.encode()));
@@ -8856,9 +8735,7 @@ fn system_first_extrinsic_data_blindly_inserts_payload() {
     assert!(!storage::exists(&key));
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     System::note_extrinsic(vec![0x77; 4]);
   });
   ext.execute_with(|| {
@@ -8867,48 +8744,33 @@ fn system_first_extrinsic_data_blindly_inserts_payload() {
       vec![16, 0x77, 0x77, 0x77, 0x77]
     );
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  assert!(read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &key, None, None).is_err());
+  assert!(parent_proof.read(&key).is_err());
 }
 
 #[test]
 #[cfg(not(feature = "runtime-benchmarks"))]
 fn system_first_inherents_applied_blindly_inserts_flag() {
   use crate::tests::common::new_test_ext;
-  use polkadot_sdk::{
-    frame_support::storage::storage_prefix,
-    sp_core::{Blake2Hasher, H256},
-    sp_io::storage,
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
+  use polkadot_sdk::{frame_support::storage::storage_prefix, sp_io::storage};
   let mut ext = new_test_ext();
   let key = storage_prefix(b"System", b"InherentsApplied");
   ext.execute_with(|| {
     assert!(!storage::exists(&key));
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     System::note_inherents_applied();
   });
   ext.execute_with(|| {
     assert!(System::inherents_applied());
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  assert!(read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &key, None, None).is_err());
+  assert!(parent_proof.read(&key).is_err());
 }
 
 #[test]
 #[cfg(not(feature = "runtime-benchmarks"))]
 fn system_first_finished_extrinsics_blindly_inserts_extrinsic_count() {
   use crate::tests::common::new_test_ext;
-  use polkadot_sdk::{
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
   let mut ext = new_test_ext();
   ext.execute_with(|| {
     assert!(!polkadot_sdk::sp_io::storage::exists(
@@ -8916,30 +8778,21 @@ fn system_first_finished_extrinsics_blindly_inserts_extrinsic_count() {
     ));
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let key = polkadot_sdk::frame_support::storage::storage_prefix(b"System", b"ExtrinsicCount");
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     System::note_finished_extrinsics();
   });
   ext.execute_with(|| {
     assert_eq!(System::extrinsic_count(), 0);
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  assert!(read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &key, None, None).is_err());
+  assert!(parent_proof.read(&key).is_err());
 }
 
 #[test]
 #[cfg(not(feature = "runtime-benchmarks"))]
 fn system_first_digest_authenticates_prior_digest_and_block_size_absence() {
   use crate::tests::common::new_test_ext;
-  use polkadot_sdk::{
-    frame_support::storage::storage_prefix,
-    sp_core::{Blake2Hasher, H256},
-    sp_runtime::DigestItem,
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
+  use polkadot_sdk::{frame_support::storage::storage_prefix, sp_runtime::DigestItem};
   let mut ext = new_test_ext();
   let absent = ext.execute_with(|| {
     let digest_absent =
@@ -8950,22 +8803,17 @@ fn system_first_digest_authenticates_prior_digest_and_block_size_absence() {
   });
   assert_eq!(absent, (true, true));
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let digest_key = storage_prefix(b"System", b"Digest");
   let size_key = storage_prefix(b"System", b"BlockSize");
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     System::deposit_log(DigestItem::Other(vec![3u8; 16]));
   });
   ext.execute_with(|| {
     assert_eq!(System::digest().logs.len(), 1);
     assert_eq!(System::block_size(), 18);
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  let read = |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None);
-  assert_eq!(read(&digest_key).unwrap(), None);
-  assert_eq!(read(&size_key).unwrap(), None);
+  assert_eq!(parent_proof.value(&digest_key), None);
+  assert_eq!(parent_proof.value(&size_key), None);
 }
 
 #[test]
@@ -8975,9 +8823,8 @@ fn system_set_heap_pages_recovers_raw_key_and_digest_domains() {
   use codec::Encode;
   use polkadot_sdk::{
     frame_support::{assert_ok, storage::storage_prefix},
-    sp_core::{Blake2Hasher, H256, storage::well_known_keys},
+    sp_core::storage::well_known_keys,
     sp_runtime::DigestItem,
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
   };
   let key = well_known_keys::HEAP_PAGES.to_vec();
   let old_pages = 3u64.encode();
@@ -8991,9 +8838,7 @@ fn system_set_heap_pages_recovers_raw_key_and_digest_domains() {
       .to_vec()
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_ok!(System::set_heap_pages(RuntimeOrigin::root(), 7));
   });
   ext.execute_with(|| {
@@ -9007,11 +8852,8 @@ fn system_set_heap_pages_recovers_raw_key_and_digest_domains() {
         .contains(&DigestItem::RuntimeEnvironmentUpdated)
     );
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  let read = |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None);
-  assert_eq!(read(&key).unwrap(), Some(old_pages));
-  assert_eq!(read(&digest_key).unwrap(), Some(old_digest));
+  assert_eq!(parent_proof.value(&key), Some(old_pages));
+  assert_eq!(parent_proof.value(&digest_key), Some(old_digest));
 }
 
 #[test]
@@ -9021,9 +8863,8 @@ fn system_set_heap_pages_first_insertion_authenticates_prior_absence() {
   use codec::Encode;
   use polkadot_sdk::{
     frame_support::{assert_ok, storage::storage_prefix},
-    sp_core::{Blake2Hasher, H256, storage::well_known_keys},
+    sp_core::storage::well_known_keys,
     sp_runtime::DigestItem,
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
   };
   let key = well_known_keys::HEAP_PAGES.to_vec();
   let digest_key = storage_prefix(b"System", b"Digest");
@@ -9033,9 +8874,7 @@ fn system_set_heap_pages_first_insertion_authenticates_prior_absence() {
     assert!(polkadot_sdk::sp_io::storage::get(&digest_key).is_none());
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_ok!(System::set_heap_pages(RuntimeOrigin::root(), 5));
   });
   ext.execute_with(|| {
@@ -9049,23 +8888,15 @@ fn system_set_heap_pages_first_insertion_authenticates_prior_absence() {
         .contains(&DigestItem::RuntimeEnvironmentUpdated)
     );
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  let read = |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None);
-  assert_eq!(read(&key).unwrap(), None);
-  assert_eq!(read(&digest_key).unwrap(), None);
+  assert_eq!(parent_proof.value(&key), None);
+  assert_eq!(parent_proof.value(&digest_key), None);
 }
 
 #[test]
 #[cfg(not(feature = "runtime-benchmarks"))]
 fn system_digest_update_proves_original_value_and_storage_domain() {
   use codec::Encode;
-  use polkadot_sdk::{
-    frame_support::{storage::storage_prefix, traits::StorageInfoTrait},
-    sp_core::{Blake2Hasher, H256},
-    sp_runtime::DigestItem,
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
+  use polkadot_sdk::{frame_support::storage::storage_prefix, sp_runtime::DigestItem};
   let mut ext = seeded_test_ext();
   let (old_digest, old_block_size) = ext.execute_with(|| {
     System::deposit_log(DigestItem::Other(vec![1u8; 96]));
@@ -9076,30 +8907,19 @@ fn system_digest_update_proves_original_value_and_storage_domain() {
     (digest, block_size)
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let key = storage_prefix(b"System", b"Digest");
   let block_size_key = storage_prefix(b"System", b"BlockSize");
   assert_eq!((key.len(), block_size_key.len()), (32, 32));
-  let info = <crate::AllPalletsWithSystem as StorageInfoTrait>::storage_info();
-  let block_size_info = info
-    .iter()
-    .find(|info| info.pallet_name == b"System" && info.storage_name == b"BlockSize")
-    .expect("System.BlockSize storage info is declared");
-  assert_eq!(block_size_info.max_size, Some(4));
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  crate::tests::common::assert_storage_sizes("System", &[("BlockSize", Some(4))]);
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     System::deposit_log(DigestItem::Other(vec![2u8; 64]));
   });
   ext.execute_with(|| {
     assert_ne!(System::digest().encode(), old_digest);
     assert_ne!(System::block_size().encode(), old_block_size);
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  let read =
-    |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None).unwrap();
-  assert_eq!(read(&key), Some(old_digest));
-  assert_eq!(read(&block_size_key), Some(old_block_size));
+  assert_eq!(parent_proof.value(&key), Some(old_digest));
+  assert_eq!(parent_proof.value(&block_size_key), Some(old_block_size));
 }
 
 #[test]
@@ -9107,10 +8927,6 @@ fn system_digest_update_proves_original_value_and_storage_domain() {
 fn system_existing_consumer_increment_proves_original_account_domain() {
   use crate::tests::common::new_test_ext;
   use codec::Encode;
-  use polkadot_sdk::{
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
   let who = AccountId::new([0x6b; 32]);
   let mut ext = new_test_ext();
   let old_account = ext.execute_with(|| {
@@ -9119,22 +8935,15 @@ fn system_existing_consumer_increment_proves_original_account_domain() {
     System::account(&who).encode()
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let key = polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(&who);
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     System::inc_consumers(&who).expect("second consumer backed by provider");
   });
   ext.execute_with(|| {
     assert_eq!(System::account(&who).consumers, 2);
     assert_ne!(System::account(&who).encode(), old_account);
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  assert_eq!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &key, None, None).unwrap(),
-    Some(old_account)
-  );
+  assert_eq!(parent_proof.value(&key), Some(old_account));
 }
 
 #[test]
@@ -9142,10 +8951,6 @@ fn system_existing_consumer_increment_proves_original_account_domain() {
 fn system_consumer_decrement_proves_original_account_domain() {
   use crate::tests::common::new_test_ext;
   use codec::Encode;
-  use polkadot_sdk::{
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
   let who = AccountId::new([0x60; 32]);
   let mut ext = new_test_ext();
   let old_account = ext.execute_with(|| {
@@ -9154,10 +8959,8 @@ fn system_consumer_decrement_proves_original_account_domain() {
     System::account(&who).encode()
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let key = polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(&who);
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     System::dec_consumers(&who);
   });
   ext.execute_with(|| {
@@ -9165,12 +8968,7 @@ fn system_consumer_decrement_proves_original_account_domain() {
     assert_eq!(System::account(&who).consumers, 0);
     assert_ne!(System::account(&who).encode(), old_account);
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  assert_eq!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &key, None, None).unwrap(),
-    Some(old_account)
-  );
+  assert_eq!(parent_proof.value(&key), Some(old_account));
 }
 
 #[test]
@@ -9178,10 +8976,6 @@ fn system_consumer_decrement_proves_original_account_domain() {
 fn system_consumer_increment_proves_original_account_domain() {
   use crate::tests::common::new_test_ext;
   use codec::Encode;
-  use polkadot_sdk::{
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
   let who = AccountId::new([0x5e; 32]);
   let mut ext = new_test_ext();
   let old_account = ext.execute_with(|| {
@@ -9189,10 +8983,8 @@ fn system_consumer_increment_proves_original_account_domain() {
     System::account(&who).encode()
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let key = polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(&who);
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     System::inc_consumers(&who).expect("provider-backed consumer increment succeeds");
   });
   ext.execute_with(|| {
@@ -9200,12 +8992,7 @@ fn system_consumer_increment_proves_original_account_domain() {
     assert_eq!(System::account(&who).consumers, 1);
     assert_ne!(System::account(&who).encode(), old_account);
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  assert_eq!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &key, None, None).unwrap(),
-    Some(old_account)
-  );
+  assert_eq!(parent_proof.value(&key), Some(old_account));
 }
 
 #[test]
@@ -9213,10 +9000,6 @@ fn system_consumer_increment_proves_original_account_domain() {
 fn system_nonlast_sufficient_decrement_proves_original_account_domain() {
   use crate::tests::common::new_test_ext;
   use codec::Encode;
-  use polkadot_sdk::{
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
   let who = AccountId::new([0x6a; 32]);
   let mut ext = new_test_ext();
   let old_account = ext.execute_with(|| {
@@ -9226,22 +9009,15 @@ fn system_nonlast_sufficient_decrement_proves_original_account_domain() {
     System::account(&who).encode()
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let key = polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(&who);
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     let _ = System::dec_sufficients(&who);
   });
   ext.execute_with(|| {
     assert_eq!(System::account(&who).sufficients, 1);
     assert_ne!(System::account(&who).encode(), old_account);
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  assert_eq!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &key, None, None).unwrap(),
-    Some(old_account)
-  );
+  assert_eq!(parent_proof.value(&key), Some(old_account));
 }
 
 #[test]
@@ -9249,10 +9025,6 @@ fn system_nonlast_sufficient_decrement_proves_original_account_domain() {
 fn system_last_sufficient_removal_proves_original_account_and_deletion() {
   use crate::tests::common::new_test_ext;
   use codec::Encode;
-  use polkadot_sdk::{
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
   let who = AccountId::new([0x61; 32]);
   let mut ext = new_test_ext();
   let old_account = ext.execute_with(|| {
@@ -9260,21 +9032,14 @@ fn system_last_sufficient_removal_proves_original_account_and_deletion() {
     System::account(&who).encode()
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let key = polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(&who);
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     let _ = System::dec_sufficients(&who);
   });
   ext.execute_with(|| {
     assert!(!System::account_exists(&who));
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  assert_eq!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &key, None, None).unwrap(),
-    Some(old_account)
-  );
+  assert_eq!(parent_proof.value(&key), Some(old_account));
 }
 
 #[test]
@@ -9282,10 +9047,6 @@ fn system_last_sufficient_removal_proves_original_account_and_deletion() {
 fn system_sufficient_decrement_with_provider_proves_retained_account() {
   use crate::tests::common::new_test_ext;
   use codec::Encode;
-  use polkadot_sdk::{
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
   let who = AccountId::new([0x65; 32]);
   let mut ext = new_test_ext();
   let old_account = ext.execute_with(|| {
@@ -9294,10 +9055,8 @@ fn system_sufficient_decrement_with_provider_proves_retained_account() {
     System::account(&who).encode()
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let key = polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(&who);
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     let _ = System::dec_sufficients(&who);
   });
   ext.execute_with(|| {
@@ -9306,12 +9065,7 @@ fn system_sufficient_decrement_with_provider_proves_retained_account() {
     assert!(System::account_exists(&who));
     assert_ne!(account.encode(), old_account);
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  assert_eq!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &key, None, None).unwrap(),
-    Some(old_account)
-  );
+  assert_eq!(parent_proof.value(&key), Some(old_account));
 }
 
 #[test]
@@ -9319,10 +9073,6 @@ fn system_sufficient_decrement_with_provider_proves_retained_account() {
 fn system_last_provider_with_sufficient_proves_retained_account_and_original_state() {
   use crate::tests::common::new_test_ext;
   use codec::Encode;
-  use polkadot_sdk::{
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
   let who = AccountId::new([0x64; 32]);
   let mut ext = new_test_ext();
   let old_account = ext.execute_with(|| {
@@ -9331,10 +9081,8 @@ fn system_last_provider_with_sufficient_proves_retained_account_and_original_sta
     System::account(&who).encode()
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let key = polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(&who);
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_ok!(System::dec_providers(&who));
   });
   ext.execute_with(|| {
@@ -9343,12 +9091,7 @@ fn system_last_provider_with_sufficient_proves_retained_account_and_original_sta
     assert!(System::account_exists(&who));
     assert_ne!(account.encode(), old_account);
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  assert_eq!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &key, None, None).unwrap(),
-    Some(old_account)
-  );
+  assert_eq!(parent_proof.value(&key), Some(old_account));
 }
 
 #[test]
@@ -9356,10 +9099,6 @@ fn system_last_provider_with_sufficient_proves_retained_account_and_original_sta
 fn system_consumer_decrement_with_sufficient_proves_original_account_domain() {
   use crate::tests::common::new_test_ext;
   use codec::Encode;
-  use polkadot_sdk::{
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
   let who = AccountId::new([0x6c; 32]);
   let mut ext = new_test_ext();
   let old_account = ext.execute_with(|| {
@@ -9369,10 +9108,8 @@ fn system_consumer_decrement_with_sufficient_proves_original_account_domain() {
     System::account(&who).encode()
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let key = polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(&who);
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     let _ = System::dec_consumers(&who);
   });
   ext.execute_with(|| {
@@ -9383,12 +9120,7 @@ fn system_consumer_decrement_with_sufficient_proves_original_account_domain() {
     );
     assert_ne!(account.encode(), old_account);
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  assert_eq!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &key, None, None).unwrap(),
-    Some(old_account)
-  );
+  assert_eq!(parent_proof.value(&key), Some(old_account));
 }
 
 #[test]
@@ -9396,10 +9128,6 @@ fn system_consumer_decrement_with_sufficient_proves_original_account_domain() {
 fn system_nonlast_provider_decrement_proves_original_account_domain() {
   use crate::tests::common::new_test_ext;
   use codec::Encode;
-  use polkadot_sdk::{
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
   let who = AccountId::new([0x63; 32]);
   let mut ext = new_test_ext();
   let old_account = ext.execute_with(|| {
@@ -9408,22 +9136,15 @@ fn system_nonlast_provider_decrement_proves_original_account_domain() {
     System::account(&who).encode()
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let key = polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(&who);
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_ok!(System::dec_providers(&who));
   });
   ext.execute_with(|| {
     assert_eq!(System::account(&who).providers, 1);
     assert_ne!(System::account(&who).encode(), old_account);
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  assert_eq!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &key, None, None).unwrap(),
-    Some(old_account)
-  );
+  assert_eq!(parent_proof.value(&key), Some(old_account));
 }
 
 #[test]
@@ -9431,11 +9152,7 @@ fn system_nonlast_provider_decrement_proves_original_account_domain() {
 fn system_last_provider_with_consumer_fails_and_recovers_original_account() {
   use crate::tests::common::new_test_ext;
   use codec::Encode;
-  use polkadot_sdk::{
-    sp_core::{Blake2Hasher, H256},
-    sp_runtime::DispatchError,
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
+  use polkadot_sdk::sp_runtime::DispatchError;
   let who = AccountId::new([0x66; 32]);
   let mut ext = new_test_ext();
   let old_account = ext.execute_with(|| {
@@ -9444,10 +9161,8 @@ fn system_last_provider_with_consumer_fails_and_recovers_original_account() {
     System::account(&who).encode()
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let key = polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(&who);
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert!(matches!(
       System::dec_providers(&who),
       Err(DispatchError::ConsumerRemaining)
@@ -9456,12 +9171,7 @@ fn system_last_provider_with_consumer_fails_and_recovers_original_account() {
   ext.execute_with(|| {
     assert_eq!(System::account(&who).encode(), old_account);
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  assert_eq!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &key, None, None).unwrap(),
-    Some(old_account)
-  );
+  assert_eq!(parent_proof.value(&key), Some(old_account));
 }
 
 #[test]
@@ -9469,10 +9179,6 @@ fn system_last_provider_with_consumer_fails_and_recovers_original_account() {
 fn system_last_provider_removal_proves_original_account_and_deletion() {
   use crate::tests::common::new_test_ext;
   use codec::Encode;
-  use polkadot_sdk::{
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
   let who = AccountId::new([0x5f; 32]);
   let mut ext = new_test_ext();
   let old_account = ext.execute_with(|| {
@@ -9480,31 +9186,20 @@ fn system_last_provider_removal_proves_original_account_and_deletion() {
     System::account(&who).encode()
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let key = polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(&who);
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_ok!(System::dec_providers(&who));
   });
   ext.execute_with(|| {
     assert!(!System::account_exists(&who));
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  assert_eq!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &key, None, None).unwrap(),
-    Some(old_account)
-  );
+  assert_eq!(parent_proof.value(&key), Some(old_account));
 }
 
 #[test]
 #[cfg(not(feature = "runtime-benchmarks"))]
 fn system_first_sufficient_creation_authenticates_prior_account_absence() {
   use crate::tests::common::new_test_ext;
-  use polkadot_sdk::{
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
   let who = AccountId::new([0x5d; 32]);
   let mut ext = new_test_ext();
   let key = polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(&who);
@@ -9512,9 +9207,7 @@ fn system_first_sufficient_creation_authenticates_prior_account_absence() {
     assert!(!System::account_exists(&who));
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     let _ = System::inc_sufficients(&who);
   });
   ext.execute_with(|| {
@@ -9522,12 +9215,7 @@ fn system_first_sufficient_creation_authenticates_prior_account_absence() {
     assert_eq!(System::account(&who).providers, 0);
     assert_eq!(System::account(&who).consumers, 0);
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  assert_eq!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &key, None, None).unwrap(),
-    None
-  );
+  assert_eq!(parent_proof.value(&key), None);
 }
 
 #[test]
@@ -9535,10 +9223,6 @@ fn system_first_sufficient_creation_authenticates_prior_account_absence() {
 fn system_sufficient_increment_proves_original_account_domain() {
   use crate::tests::common::new_test_ext;
   use codec::Encode;
-  use polkadot_sdk::{
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
   let who = AccountId::new([0x68; 32]);
   let mut ext = new_test_ext();
   let old_account = ext.execute_with(|| {
@@ -9546,22 +9230,15 @@ fn system_sufficient_increment_proves_original_account_domain() {
     System::account(&who).encode()
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let key = polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(&who);
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     let _ = System::inc_sufficients(&who);
   });
   ext.execute_with(|| {
     assert_eq!(System::account(&who).sufficients, 2);
     assert_ne!(System::account(&who).encode(), old_account);
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  assert_eq!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &key, None, None).unwrap(),
-    Some(old_account)
-  );
+  assert_eq!(parent_proof.value(&key), Some(old_account));
 }
 
 #[test]
@@ -9569,10 +9246,6 @@ fn system_sufficient_increment_proves_original_account_domain() {
 fn system_provider_increment_proves_original_account_domain() {
   use crate::tests::common::new_test_ext;
   use codec::Encode;
-  use polkadot_sdk::{
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
   let who = AccountId::new([0x67; 32]);
   let mut ext = new_test_ext();
   let old_account = ext.execute_with(|| {
@@ -9580,32 +9253,21 @@ fn system_provider_increment_proves_original_account_domain() {
     System::account(&who).encode()
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let key = polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(&who);
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     let _ = System::inc_providers(&who);
   });
   ext.execute_with(|| {
     assert_eq!(System::account(&who).providers, 2);
     assert_ne!(System::account(&who).encode(), old_account);
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  assert_eq!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &key, None, None).unwrap(),
-    Some(old_account)
-  );
+  assert_eq!(parent_proof.value(&key), Some(old_account));
 }
 
 #[test]
 #[cfg(not(feature = "runtime-benchmarks"))]
 fn system_first_provider_creation_authenticates_prior_account_absence() {
   use crate::tests::common::new_test_ext;
-  use polkadot_sdk::{
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
   let who = AccountId::new([0x5c; 32]);
   let mut ext = new_test_ext();
   let key = polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(&who);
@@ -9613,9 +9275,7 @@ fn system_first_provider_creation_authenticates_prior_account_absence() {
     assert!(!System::account_exists(&who));
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     let _ = System::inc_providers(&who);
   });
   ext.execute_with(|| {
@@ -9623,22 +9283,13 @@ fn system_first_provider_creation_authenticates_prior_account_absence() {
     assert_eq!(System::account(&who).consumers, 0);
     assert_eq!(System::account(&who).sufficients, 0);
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  assert_eq!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &key, None, None).unwrap(),
-    None
-  );
+  assert_eq!(parent_proof.value(&key), None);
 }
 
 #[test]
 #[cfg(not(feature = "runtime-benchmarks"))]
 fn system_first_nonce_update_authenticates_prior_account_absence() {
   use crate::tests::common::new_test_ext;
-  use polkadot_sdk::{
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
   let who = AccountId::new([0x5b; 32]);
   let mut ext = new_test_ext();
   let key = polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(&who);
@@ -9646,42 +9297,29 @@ fn system_first_nonce_update_authenticates_prior_account_absence() {
     assert!(!System::account_exists(&who));
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     System::inc_account_nonce(&who);
   });
   ext.execute_with(|| {
     assert_eq!(System::account(&who).nonce, 1);
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  assert_eq!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &key, None, None).unwrap(),
-    None
-  );
+  assert_eq!(parent_proof.value(&key), None);
 }
 
 #[test]
 #[cfg(not(feature = "runtime-benchmarks"))]
 fn system_account_first_transfer_authenticates_prior_destination_absence() {
   use crate::tests::common::new_test_ext;
-  use polkadot_sdk::{
-    sp_core::{Blake2Hasher, H256},
-    sp_runtime::MultiAddress,
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
+  use polkadot_sdk::sp_runtime::MultiAddress;
   let destination = AccountId::new([0x5a; 32]);
   let mut ext = new_test_ext();
   ext.execute_with(|| {
     assert!(!System::account_exists(&destination));
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let destination_key =
     polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(destination.clone());
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_ok!(Balances::transfer_keep_alive(
       RuntimeOrigin::signed(ALICE),
       MultiAddress::Id(destination.clone()),
@@ -9695,12 +9333,7 @@ fn system_account_first_transfer_authenticates_prior_destination_absence() {
       crate::EXISTENTIAL_DEPOSIT
     );
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  assert_eq!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &destination_key, None, None).unwrap(),
-    None
-  );
+  assert_eq!(parent_proof.value(&destination_key), None);
 }
 
 #[test]
@@ -9708,12 +9341,7 @@ fn system_account_first_transfer_authenticates_prior_destination_absence() {
 fn system_account_transfer_proves_original_accounts_and_domain() {
   use crate::tests::common::new_test_ext;
   use codec::Encode;
-  use polkadot_sdk::{
-    frame_support::traits::StorageInfoTrait,
-    sp_core::{Blake2Hasher, H256},
-    sp_runtime::MultiAddress,
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
+  use polkadot_sdk::sp_runtime::MultiAddress;
   let mut ext = new_test_ext();
   let (alice_before, bob_before) = ext.execute_with(|| {
     let alice = System::account(&ALICE).encode();
@@ -9721,18 +9349,11 @@ fn system_account_transfer_proves_original_accounts_and_domain() {
     (alice, bob)
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let alice_key = polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(ALICE);
   let bob_key = polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(BOB);
   assert_eq!((alice_key.len(), bob_key.len()), (80, 80));
-  let info = <crate::AllPalletsWithSystem as StorageInfoTrait>::storage_info();
-  let account_info = info
-    .iter()
-    .find(|info| info.pallet_name == b"System" && info.storage_name == b"Account")
-    .expect("System.Account storage info is declared");
-  assert_eq!(account_info.max_size, Some(128));
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  crate::tests::common::assert_storage_sizes("System", &[("Account", Some(128))]);
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_ok!(Balances::transfer_keep_alive(
       RuntimeOrigin::signed(ALICE),
       MultiAddress::Id(BOB),
@@ -9743,12 +9364,8 @@ fn system_account_transfer_proves_original_accounts_and_domain() {
     assert_ne!(System::account(&ALICE).encode(), alice_before);
     assert_ne!(System::account(&BOB).encode(), bob_before);
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  let read =
-    |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None).unwrap();
-  assert_eq!(read(&alice_key), Some(alice_before));
-  assert_eq!(read(&bob_key), Some(bob_before));
+  assert_eq!(parent_proof.value(&alice_key), Some(alice_before));
+  assert_eq!(parent_proof.value(&bob_key), Some(bob_before));
 }
 
 #[test]
@@ -9756,11 +9373,7 @@ fn system_account_transfer_proves_original_accounts_and_domain() {
 fn transaction_payment_first_finalize_authenticates_prior_multiplier_absence() {
   use crate::Runtime;
   use crate::tests::common::new_test_ext;
-  use polkadot_sdk::{
-    pallet_transaction_payment::NextFeeMultiplier,
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
+  use polkadot_sdk::pallet_transaction_payment::NextFeeMultiplier;
   let mut ext = new_test_ext();
   ext.execute_with(|| {
     System::set_block_number(1);
@@ -9770,18 +9383,11 @@ fn transaction_payment_first_finalize_authenticates_prior_multiplier_absence() {
     ));
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let key = NextFeeMultiplier::<Runtime>::hashed_key();
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     crate::TransactionPayment::on_finalize(1);
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  assert_eq!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &key, None, None).unwrap(),
-    None
-  );
+  assert_eq!(parent_proof.value(&key), None);
 }
 
 #[test]
@@ -9790,12 +9396,7 @@ fn transaction_payment_multiplier_update_proves_original_value_and_domain() {
   use crate::Runtime;
   use crate::tests::common::new_test_ext;
   use codec::Encode;
-  use polkadot_sdk::{
-    frame_support::traits::{Hooks, StorageInfoTrait},
-    pallet_transaction_payment::NextFeeMultiplier,
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
+  use polkadot_sdk::{frame_support::traits::Hooks, pallet_transaction_payment::NextFeeMultiplier};
   let mut ext = new_test_ext();
   let old_multiplier = ext.execute_with(|| {
     System::set_block_number(1);
@@ -9805,40 +9406,25 @@ fn transaction_payment_multiplier_update_proves_original_value_and_domain() {
     multiplier
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let key = NextFeeMultiplier::<Runtime>::hashed_key();
-  let info = <crate::AllPalletsWithSystem as StorageInfoTrait>::storage_info();
-  let multiplier_info = info
-    .iter()
-    .find(|info| {
-      info.pallet_name == b"TransactionPayment" && info.storage_name == b"NextFeeMultiplier"
-    })
-    .expect("TransactionPayment.NextFeeMultiplier storage info is declared");
-  assert_eq!(multiplier_info.max_size, Some(16));
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  crate::tests::common::assert_storage_sizes(
+    "TransactionPayment",
+    &[("NextFeeMultiplier", Some(16))],
+  );
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     crate::TransactionPayment::on_finalize(1);
   });
   ext.execute_with(|| {
     assert_ne!(NextFeeMultiplier::<Runtime>::get(), old_multiplier);
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  assert_eq!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &key, None, None).unwrap(),
-    Some(old_multiplier.encode())
-  );
+  assert_eq!(parent_proof.value(&key), Some(old_multiplier.encode()));
 }
 
 #[test]
 #[cfg(not(feature = "runtime-benchmarks"))]
 fn system_first_event_authenticates_prior_events_and_count_absence() {
   use crate::tests::common::new_test_ext;
-  use polkadot_sdk::{
-    frame_support::storage::storage_prefix,
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
+  use polkadot_sdk::{frame_support::storage::storage_prefix, sp_core::H256};
   let mut ext = new_test_ext();
   ext.execute_with(|| {
     System::set_block_number(1);
@@ -9846,11 +9432,9 @@ fn system_first_event_authenticates_prior_events_and_count_absence() {
     assert!(System::events().is_empty());
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let events_key = storage_prefix(b"System", b"Events");
   let count_key = storage_prefix(b"System", b"EventCount");
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     System::deposit_event(RuntimeEvent::System(
       polkadot_sdk::frame_system::Event::Remarked {
         sender: ALICE,
@@ -9862,11 +9446,8 @@ fn system_first_event_authenticates_prior_events_and_count_absence() {
     assert_eq!(System::event_count(), 1);
     assert_eq!(System::events().len(), 1);
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  let read = |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None);
-  assert_eq!(read(&events_key).unwrap(), None);
-  assert_eq!(read(&count_key).unwrap(), None);
+  assert_eq!(parent_proof.value(&events_key), None);
+  assert_eq!(parent_proof.value(&count_key), None);
 }
 
 #[test]
@@ -9874,11 +9455,7 @@ fn system_first_event_authenticates_prior_events_and_count_absence() {
 fn system_events_update_proves_original_events_and_count_domain() {
   use crate::tests::common::new_test_ext;
   use codec::Encode;
-  use polkadot_sdk::{
-    frame_support::storage::storage_prefix,
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
+  use polkadot_sdk::{frame_support::storage::storage_prefix, sp_core::H256};
   let mut ext = new_test_ext();
   let (old_events, old_count) = ext.execute_with(|| {
     System::set_block_number(1);
@@ -9892,11 +9469,9 @@ fn system_events_update_proves_original_events_and_count_domain() {
     (System::events().encode(), System::event_count().encode())
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let events_key = storage_prefix(b"System", b"Events");
   let count_key = storage_prefix(b"System", b"EventCount");
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     System::deposit_event(RuntimeEvent::System(
       polkadot_sdk::frame_system::Event::Remarked {
         sender: BOB,
@@ -9908,24 +9483,15 @@ fn system_events_update_proves_original_events_and_count_domain() {
     assert_eq!(System::event_count(), 2);
     assert_ne!(System::events().encode(), old_events);
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  let read =
-    |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None).unwrap();
-  assert_eq!(read(&events_key), Some(old_events));
-  assert_eq!(read(&count_key), Some(old_count));
+  assert_eq!(parent_proof.value(&events_key), Some(old_events));
+  assert_eq!(parent_proof.value(&count_key), Some(old_count));
 }
 
 #[test]
 #[cfg(not(feature = "runtime-benchmarks"))]
 fn system_reset_events_proves_original_events_count_and_topic_domains() {
   use crate::tests::common::new_test_ext;
-  use polkadot_sdk::{
-    frame_support::storage::storage_prefix,
-    sp_core::{Blake2Hasher, H256},
-    sp_io::storage,
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
+  use polkadot_sdk::{frame_support::storage::storage_prefix, sp_core::H256, sp_io::storage};
   let mut ext = new_test_ext();
   let events_key = storage_prefix(b"System", b"Events");
   let count_key = storage_prefix(b"System", b"EventCount");
@@ -9951,13 +9517,11 @@ fn system_reset_events_proves_original_events_count_and_topic_domains() {
       .to_vec()
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   assert_eq!(
     (events_key.len(), count_key.len(), topic_key.len()),
     (32, 32, 80)
   );
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     System::reset_events();
   });
   ext.execute_with(|| {
@@ -9965,10 +9529,7 @@ fn system_reset_events_proves_original_events_count_and_topic_domains() {
     assert!(storage::get(&count_key).is_none());
     assert!(storage::get(&topic_key).is_none());
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  let recover =
-    |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None);
+  let recover = |key: &[u8]| parent_proof.read(key);
   assert!(
     recover(&events_key).is_err(),
     "reset_events killed Events without proof coverage of its prior payload"
@@ -9989,11 +9550,8 @@ fn system_reset_events_proves_original_events_count_and_topic_domains() {
 fn system_note_finished_initialize_blindly_overwrites_execution_phase() {
   use crate::tests::common::new_test_ext;
   use polkadot_sdk::{
-    frame_support::storage::storage_prefix,
-    sp_core::{Blake2Hasher, H256},
-    sp_io::storage,
+    frame_support::storage::storage_prefix, sp_core::H256, sp_io::storage,
     sp_runtime::generic::Digest,
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
   };
   let key = storage_prefix(b"System", b"ExecutionPhase");
   let mut ext = new_test_ext();
@@ -10003,17 +9561,13 @@ fn system_note_finished_initialize_blindly_overwrites_execution_phase() {
     storage::get(&key).expect("execution phase stored").to_vec()
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     System::note_finished_initialize();
   });
   ext.execute_with(|| {
     assert_ne!(storage::get(&key).expect("phase"), old_value.as_slice());
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  let recovered = read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &key, None, None);
+  let recovered = parent_proof.read(&key);
   assert!(
     recovered.is_err(),
     "note_finished_initialize replaced ExecutionPhase without proof coverage of its prior value"
@@ -10025,11 +9579,7 @@ fn system_note_finished_initialize_blindly_overwrites_execution_phase() {
 fn system_initialize_block_hash_insert_blindly_overwrites_existing_key() {
   use crate::tests::common::new_test_ext;
   use polkadot_sdk::{
-    frame_system::BlockHash,
-    sp_core::{Blake2Hasher, H256},
-    sp_io::storage,
-    sp_runtime::generic::Digest,
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
+    frame_system::BlockHash, sp_core::H256, sp_io::storage, sp_runtime::generic::Digest,
   };
   let mut ext = new_test_ext();
   let old_hash = H256::repeat_byte(0x66);
@@ -10041,10 +9591,8 @@ fn system_initialize_block_hash_insert_blindly_overwrites_existing_key() {
       .to_vec()
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let key = BlockHash::<Runtime>::hashed_key_for(1);
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     let next = System::block_number().saturating_add(1);
     System::initialize(&next, &new_parent, &Digest::default());
   });
@@ -10055,9 +9603,7 @@ fn system_initialize_block_hash_insert_blindly_overwrites_existing_key() {
       old_value.as_slice()
     );
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  let recovered = read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &key, None, None);
+  let recovered = parent_proof.read(&key);
   assert!(
     recovered.is_err(),
     "initialize overwrote existing BlockHash without proof coverage of its differing prior value"
@@ -10068,12 +9614,7 @@ fn system_initialize_block_hash_insert_blindly_overwrites_existing_key() {
 #[cfg(not(feature = "runtime-benchmarks"))]
 fn system_finalize_prune_exposes_inline_original_block_hash() {
   use crate::tests::common::new_test_ext;
-  use polkadot_sdk::{
-    frame_system::BlockHash,
-    sp_core::{Blake2Hasher, H256},
-    sp_io::storage,
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
+  use polkadot_sdk::{frame_system::BlockHash, sp_core::H256, sp_io::storage};
   let count = <Runtime as polkadot_sdk::frame_system::Config>::BlockHashCount::get();
   let mut ext = new_test_ext();
   let (block_number, old_hash) = ext.execute_with(|| {
@@ -10088,21 +9629,16 @@ fn system_finalize_prune_exposes_inline_original_block_hash() {
     )
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let hash_key = BlockHash::<Runtime>::hashed_key_for(1);
   assert_eq!(block_number, count.saturating_add(2));
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     let _ = System::finalize();
   });
   ext.execute_with(|| {
     assert!(storage::get(&hash_key).is_none());
     assert_eq!(BlockHash::<Runtime>::get(1), H256::zero());
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  let recovered =
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &hash_key, None, None).unwrap();
+  let recovered = parent_proof.value(&hash_key);
   assert_eq!(
     recovered,
     Some(old_hash),
@@ -10113,19 +9649,13 @@ fn system_finalize_prune_exposes_inline_original_block_hash() {
 #[test]
 #[cfg(not(feature = "runtime-benchmarks"))]
 fn system_kill_storage_blindly_removes_existing_raw_key() {
-  use polkadot_sdk::{
-    frame_support::{assert_ok, storage::unhashed},
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
+  use polkadot_sdk::frame_support::{assert_ok, storage::unhashed};
   let key = b"deos:system-kill-storage-probe".to_vec();
   let old_value = vec![6u8, 5, 4];
   let mut ext = seeded_test_ext();
   ext.execute_with(|| unhashed::put_raw(&key, &old_value));
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_ok!(System::kill_storage(
       RuntimeOrigin::root(),
       vec![key.clone()]
@@ -10134,10 +9664,8 @@ fn system_kill_storage_blindly_removes_existing_raw_key() {
   ext.execute_with(|| {
     assert_eq!(unhashed::get_raw(&key), None);
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
   assert!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &key, None, None).is_err(),
+    parent_proof.read(&key).is_err(),
     "kill_storage removed the raw key without proving the prior value"
   );
 }
@@ -10145,11 +9673,7 @@ fn system_kill_storage_blindly_removes_existing_raw_key() {
 #[test]
 #[cfg(not(feature = "runtime-benchmarks"))]
 fn system_kill_prefix_proves_original_raw_prefixed_value() {
-  use polkadot_sdk::{
-    frame_support::{assert_ok, storage::unhashed},
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
+  use polkadot_sdk::frame_support::{assert_ok, storage::unhashed};
   let prefix = b"deos:system-kill-prefix-probe".to_vec();
   let key = [prefix.as_slice(), b"/key"].concat();
   let second_key = [prefix.as_slice(), b"/second"].concat();
@@ -10161,9 +9685,7 @@ fn system_kill_prefix_proves_original_raw_prefixed_value() {
     unhashed::put_raw(&second_key, &second_old_value);
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_ok!(System::kill_prefix(
       RuntimeOrigin::root(),
       prefix.clone(),
@@ -10174,24 +9696,17 @@ fn system_kill_prefix_proves_original_raw_prefixed_value() {
     assert_eq!(unhashed::get_raw(&key), None);
     assert_eq!(unhashed::get_raw(&second_key), None);
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  let read = |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None);
-  assert_eq!(read(&key).unwrap(), Some(old_value));
-  assert_eq!(read(&second_key).unwrap(), Some(second_old_value));
+  assert_eq!(parent_proof.value(&key), Some(old_value));
+  assert_eq!(parent_proof.value(&second_key), Some(second_old_value));
 }
 
 #[test]
 #[cfg(not(feature = "runtime-benchmarks"))]
 fn system_set_heap_pages_proves_original_raw_heap_pages() {
   use codec::Encode;
-  use polkadot_sdk::{
-    frame_support::{
-      assert_ok,
-      storage::{storage_prefix, unhashed},
-    },
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
+  use polkadot_sdk::frame_support::{
+    assert_ok,
+    storage::{storage_prefix, unhashed},
   };
   let key = b":heappages".to_vec();
   let old_value = 7u64.encode();
@@ -10202,11 +9717,9 @@ fn system_set_heap_pages_proves_original_raw_heap_pages() {
     (System::digest().encode(), System::block_size())
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let digest_key = storage_prefix(b"System", b"Digest");
   let block_size_key = storage_prefix(b"System", b"BlockSize");
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_ok!(System::set_heap_pages(RuntimeOrigin::root(), 9));
   });
   ext.execute_with(|| {
@@ -10214,31 +9727,22 @@ fn system_set_heap_pages_proves_original_raw_heap_pages() {
     assert_ne!(System::digest().encode(), old_digest);
     assert_ne!(System::block_size(), old_block_size);
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  let read = |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None);
-  assert_eq!(read(&key).unwrap(), Some(old_value));
-  assert_eq!(read(&digest_key).unwrap(), None);
-  assert_eq!(read(&block_size_key).unwrap(), None);
+  assert_eq!(parent_proof.value(&key), Some(old_value));
+  assert_eq!(parent_proof.value(&digest_key), None);
+  assert_eq!(parent_proof.value(&block_size_key), None);
 }
 
 #[test]
 #[cfg(not(feature = "runtime-benchmarks"))]
 fn system_set_storage_blindly_overwrites_existing_raw_value() {
-  use polkadot_sdk::{
-    frame_support::{assert_ok, storage::unhashed},
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
+  use polkadot_sdk::frame_support::{assert_ok, storage::unhashed};
   let key = b"deos:system-set-storage-probe".to_vec();
   let old_value = vec![9u8, 8, 7];
   let new_value = vec![1u8, 2, 3, 4];
   let mut ext = seeded_test_ext();
   ext.execute_with(|| unhashed::put_raw(&key, &old_value));
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_ok!(System::set_storage(
       RuntimeOrigin::root(),
       vec![(key.clone(), new_value.clone())]
@@ -10247,10 +9751,8 @@ fn system_set_storage_blindly_overwrites_existing_raw_value() {
   ext.execute_with(|| {
     assert_eq!(unhashed::get_raw(&key), Some(new_value));
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
   assert!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &key, None, None).is_err(),
+    parent_proof.read(&key).is_err(),
     "set_storage overwrote the raw key without proving the prior value"
   );
 }
@@ -10260,11 +9762,7 @@ fn system_set_storage_blindly_overwrites_existing_raw_value() {
 fn system_authorize_upgrade_blindly_overwrites_authorization() {
   use crate::tests::common::new_test_ext;
   use codec::Encode;
-  use polkadot_sdk::{
-    frame_support::storage::storage_prefix,
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
+  use polkadot_sdk::{frame_support::storage::storage_prefix, sp_core::H256};
   let mut ext = new_test_ext();
   let old_auth = ext.execute_with(|| {
     System::initialize(&2u32, &H256::zero(), &Default::default());
@@ -10274,18 +9772,14 @@ fn system_authorize_upgrade_blindly_overwrites_authorization() {
       .encode()
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let key = storage_prefix(b"System", b"AuthorizedUpgrade");
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     System::do_authorize_upgrade(H256::repeat_byte(2), true);
   });
   ext.execute_with(|| {
     assert_ne!(System::authorized_upgrade().unwrap().encode(), old_auth);
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  let read = read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &key, None, None);
+  let read = parent_proof.read(&key);
   assert!(read.is_err());
 }
 
@@ -10294,52 +9788,35 @@ fn system_authorize_upgrade_blindly_overwrites_authorization() {
 fn system_inc_sufficients_existing_account_proves_original_account_reference_domain() {
   use crate::tests::common::{ALICE, seeded_test_ext};
   use codec::Encode;
-  use polkadot_sdk::{
-    frame_system::IncRefStatus,
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
+  use polkadot_sdk::frame_system::IncRefStatus;
   let mut ext = seeded_test_ext();
   let (old_account, old_sufficients) = ext.execute_with(|| {
     let account = System::account(&ALICE);
     (account.encode(), account.sufficients)
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let key = polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(&ALICE);
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_eq!(System::inc_sufficients(&ALICE), IncRefStatus::Existed);
   });
   ext.execute_with(|| {
     assert_eq!(System::account(&ALICE).sufficients, old_sufficients + 1);
     assert_ne!(System::account(&ALICE).encode(), old_account);
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  assert_eq!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &key, None, None).unwrap(),
-    Some(old_account)
-  );
+  assert_eq!(parent_proof.value(&key), Some(old_account));
 }
 
 #[test]
 #[cfg(not(feature = "runtime-benchmarks"))]
 fn system_inc_sufficients_creating_account_authenticates_prior_absence() {
   use crate::tests::common::seeded_test_ext;
-  use polkadot_sdk::{
-    frame_system::IncRefStatus,
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
+  use polkadot_sdk::frame_system::IncRefStatus;
   let fresh = crate::AccountId::new([0x78; 32]);
   let mut ext = seeded_test_ext();
   assert!(!ext.execute_with(|| System::account_exists(&fresh)));
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let key = polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(&fresh);
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_eq!(System::inc_sufficients(&fresh), IncRefStatus::Created);
   });
   ext.execute_with(|| {
@@ -10348,12 +9825,7 @@ fn system_inc_sufficients_creating_account_authenticates_prior_absence() {
     assert_eq!(account.consumers, 0);
     assert_eq!(account.sufficients, 1);
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  assert_eq!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &key, None, None).unwrap(),
-    None
-  );
+  assert_eq!(parent_proof.value(&key), None);
 }
 
 #[test]
@@ -10361,52 +9833,35 @@ fn system_inc_sufficients_creating_account_authenticates_prior_absence() {
 fn system_inc_providers_existing_account_proves_original_account_reference_domain() {
   use crate::tests::common::{ALICE, seeded_test_ext};
   use codec::Encode;
-  use polkadot_sdk::{
-    frame_system::IncRefStatus,
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
+  use polkadot_sdk::frame_system::IncRefStatus;
   let mut ext = seeded_test_ext();
   let (old_account, old_providers) = ext.execute_with(|| {
     let account = System::account(&ALICE);
     (account.encode(), account.providers)
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let key = polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(&ALICE);
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_eq!(System::inc_providers(&ALICE), IncRefStatus::Existed);
   });
   ext.execute_with(|| {
     assert_eq!(System::account(&ALICE).providers, old_providers + 1);
     assert_ne!(System::account(&ALICE).encode(), old_account);
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  assert_eq!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &key, None, None).unwrap(),
-    Some(old_account)
-  );
+  assert_eq!(parent_proof.value(&key), Some(old_account));
 }
 
 #[test]
 #[cfg(not(feature = "runtime-benchmarks"))]
 fn system_inc_providers_creating_account_authenticates_prior_absence() {
   use crate::tests::common::seeded_test_ext;
-  use polkadot_sdk::{
-    frame_system::IncRefStatus,
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
+  use polkadot_sdk::frame_system::IncRefStatus;
   let fresh = crate::AccountId::new([0x77; 32]);
   let mut ext = seeded_test_ext();
   assert!(!ext.execute_with(|| System::account_exists(&fresh)));
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let key = polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(&fresh);
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_eq!(System::inc_providers(&fresh), IncRefStatus::Created);
   });
   ext.execute_with(|| {
@@ -10414,12 +9869,7 @@ fn system_inc_providers_creating_account_authenticates_prior_absence() {
     assert_eq!(account.providers, 1);
     assert_eq!(account.consumers, 0);
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  assert_eq!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &key, None, None).unwrap(),
-    None
-  );
+  assert_eq!(parent_proof.value(&key), None);
 }
 
 #[test]
@@ -10428,11 +9878,7 @@ fn system_inc_consumers_sufficient_only_no_provider_refuses_and_recovers_account
   use crate::tests::common::seeded_test_ext;
   use codec::Encode;
   use polkadot_sdk::{
-    frame_support::assert_noop,
-    frame_system::IncRefStatus,
-    sp_core::{Blake2Hasher, H256},
-    sp_runtime::DispatchError,
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
+    frame_support::assert_noop, frame_system::IncRefStatus, sp_runtime::DispatchError,
   };
   let fresh = crate::AccountId::new([0x82; 32]);
   let mut ext = seeded_test_ext();
@@ -10443,52 +9889,33 @@ fn system_inc_consumers_sufficient_only_no_provider_refuses_and_recovers_account
     account.encode()
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let key = polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(&fresh);
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_noop!(System::inc_consumers(&fresh), DispatchError::NoProviders);
   });
   ext.execute_with(|| {
     assert_eq!(System::account(&fresh).encode(), old_account);
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  assert_eq!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &key, None, None).unwrap(),
-    Some(old_account)
-  );
+  assert_eq!(parent_proof.value(&key), Some(old_account));
 }
 
 #[test]
 #[cfg(not(feature = "runtime-benchmarks"))]
 fn system_inc_consumers_no_providers_refuses_and_authenticates_absence() {
   use crate::tests::common::seeded_test_ext;
-  use polkadot_sdk::{
-    frame_support::assert_noop,
-    sp_core::{Blake2Hasher, H256},
-    sp_runtime::DispatchError,
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
+  use polkadot_sdk::{frame_support::assert_noop, sp_runtime::DispatchError};
   let fresh = crate::AccountId::new([0x80; 32]);
   let mut ext = seeded_test_ext();
   assert!(!ext.execute_with(|| System::account_exists(&fresh)));
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let key = polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(&fresh);
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_noop!(System::inc_consumers(&fresh), DispatchError::NoProviders);
   });
   ext.execute_with(|| {
     assert!(!System::account_exists(&fresh));
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  assert_eq!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &key, None, None).unwrap(),
-    None
-  );
+  assert_eq!(parent_proof.value(&key), None);
 }
 
 #[test]
@@ -10497,11 +9924,7 @@ fn system_inc_consumers_cap_refusal_recovers_original_account_domain() {
   use crate::tests::common::seeded_test_ext;
   use codec::Encode;
   use polkadot_sdk::{
-    frame_support::assert_noop,
-    frame_system::IncRefStatus,
-    sp_core::{Blake2Hasher, H256},
-    sp_runtime::DispatchError,
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
+    frame_support::assert_noop, frame_system::IncRefStatus, sp_runtime::DispatchError,
   };
   let fresh = crate::AccountId::new([0x7f; 32]);
   let max: u32 = <<Runtime as polkadot_sdk::frame_system::Config>::MaxConsumers as polkadot_sdk::frame_support::traits::Get<u32>>::get();
@@ -10515,10 +9938,8 @@ fn system_inc_consumers_cap_refusal_recovers_original_account_domain() {
     System::account(&fresh).encode()
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let key = polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(&fresh);
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_noop!(
       System::inc_consumers(&fresh),
       DispatchError::TooManyConsumers
@@ -10527,12 +9948,7 @@ fn system_inc_consumers_cap_refusal_recovers_original_account_domain() {
   ext.execute_with(|| {
     assert_eq!(System::account(&fresh).encode(), old_account);
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  assert_eq!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &key, None, None).unwrap(),
-    Some(old_account)
-  );
+  assert_eq!(parent_proof.value(&key), Some(old_account));
 }
 
 #[test]
@@ -10540,32 +9956,21 @@ fn system_inc_consumers_cap_refusal_recovers_original_account_domain() {
 fn system_inc_consumers_without_limit_proves_original_account_reference_domain() {
   use crate::tests::common::{ALICE, seeded_test_ext};
   use codec::Encode;
-  use polkadot_sdk::{
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
   let mut ext = seeded_test_ext();
   let (old_account, old_consumers) = ext.execute_with(|| {
     let account = System::account(&ALICE);
     (account.encode(), account.consumers)
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let key = polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(&ALICE);
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_ok!(System::inc_consumers_without_limit(&ALICE));
   });
   ext.execute_with(|| {
     assert_eq!(System::account(&ALICE).consumers, old_consumers + 1);
     assert_ne!(System::account(&ALICE).encode(), old_account);
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  assert_eq!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &key, None, None).unwrap(),
-    Some(old_account)
-  );
+  assert_eq!(parent_proof.value(&key), Some(old_account));
 }
 
 #[test]
@@ -10573,29 +9978,18 @@ fn system_inc_consumers_without_limit_proves_original_account_reference_domain()
 fn system_inc_consumers_proves_original_account_reference_domain() {
   use crate::tests::common::{ALICE, seeded_test_ext};
   use codec::Encode;
-  use polkadot_sdk::{
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
   let mut ext = seeded_test_ext();
   let old_account = ext.execute_with(|| System::account(&ALICE).encode());
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let key = polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(&ALICE);
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_ok!(System::inc_consumers(&ALICE));
   });
   ext.execute_with(|| {
     assert_eq!(System::account(&ALICE).consumers, 1);
     assert_ne!(System::account(&ALICE).encode(), old_account);
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  assert_eq!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &key, None, None).unwrap(),
-    Some(old_account)
-  );
+  assert_eq!(parent_proof.value(&key), Some(old_account));
 }
 
 #[test]
@@ -10603,32 +9997,21 @@ fn system_inc_consumers_proves_original_account_reference_domain() {
 fn system_dec_consumers_proves_original_account_reference_domain() {
   use crate::tests::common::{ALICE, seeded_test_ext};
   use codec::Encode;
-  use polkadot_sdk::{
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
   let mut ext = seeded_test_ext();
   let old_account = ext.execute_with(|| {
     assert_ok!(System::inc_consumers(&ALICE));
     System::account(&ALICE).encode()
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let key = polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(&ALICE);
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     System::dec_consumers(&ALICE);
   });
   ext.execute_with(|| {
     assert_eq!(System::account(&ALICE).consumers, 0);
     assert_ne!(System::account(&ALICE).encode(), old_account);
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  assert_eq!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &key, None, None).unwrap(),
-    Some(old_account)
-  );
+  assert_eq!(parent_proof.value(&key), Some(old_account));
 }
 
 #[test]
@@ -10637,11 +10020,7 @@ fn system_dec_providers_last_provider_with_consumer_refuses_and_recovers_account
   use crate::tests::common::seeded_test_ext;
   use codec::Encode;
   use polkadot_sdk::{
-    frame_support::assert_noop,
-    frame_system::IncRefStatus,
-    sp_core::{Blake2Hasher, H256},
-    sp_runtime::DispatchError,
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
+    frame_support::assert_noop, frame_system::IncRefStatus, sp_runtime::DispatchError,
   };
   let fresh = crate::AccountId::new([0x7c; 32]);
   let mut ext = seeded_test_ext();
@@ -10651,10 +10030,8 @@ fn system_dec_providers_last_provider_with_consumer_refuses_and_recovers_account
     System::account(&fresh).encode()
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let key = polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(&fresh);
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_noop!(
       System::dec_providers(&fresh),
       DispatchError::ConsumerRemaining
@@ -10663,12 +10040,7 @@ fn system_dec_providers_last_provider_with_consumer_refuses_and_recovers_account
   ext.execute_with(|| {
     assert_eq!(System::account(&fresh).encode(), old_account);
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  assert_eq!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &key, None, None).unwrap(),
-    Some(old_account)
-  );
+  assert_eq!(parent_proof.value(&key), Some(old_account));
 }
 
 #[test]
@@ -10676,11 +10048,7 @@ fn system_dec_providers_last_provider_with_consumer_refuses_and_recovers_account
 fn system_dec_providers_multi_provider_keeps_account_and_proves_original_domain() {
   use crate::tests::common::seeded_test_ext;
   use codec::Encode;
-  use polkadot_sdk::{
-    frame_system::{DecRefStatus, IncRefStatus},
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
+  use polkadot_sdk::frame_system::{DecRefStatus, IncRefStatus};
   let fresh = crate::AccountId::new([0x7b; 32]);
   let mut ext = seeded_test_ext();
   let old_account = ext.execute_with(|| {
@@ -10690,22 +10058,15 @@ fn system_dec_providers_multi_provider_keeps_account_and_proves_original_domain(
     System::account(&fresh).encode()
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let key = polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(&fresh);
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_eq!(System::dec_providers(&fresh), Ok(DecRefStatus::Exists));
   });
   ext.execute_with(|| {
     assert!(System::account_exists(&fresh));
     assert_eq!(System::account(&fresh).providers, 1);
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  assert_eq!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &key, None, None).unwrap(),
-    Some(old_account)
-  );
+  assert_eq!(parent_proof.value(&key), Some(old_account));
 }
 
 #[test]
@@ -10713,11 +10074,7 @@ fn system_dec_providers_multi_provider_keeps_account_and_proves_original_domain(
 fn system_dec_sufficients_with_provider_keeps_account_and_proves_original_domain() {
   use crate::tests::common::seeded_test_ext;
   use codec::Encode;
-  use polkadot_sdk::{
-    frame_system::{DecRefStatus, IncRefStatus},
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
+  use polkadot_sdk::frame_system::{DecRefStatus, IncRefStatus};
   let fresh = crate::AccountId::new([0x7e; 32]);
   let mut ext = seeded_test_ext();
   let old_account = ext.execute_with(|| {
@@ -10728,10 +10085,8 @@ fn system_dec_sufficients_with_provider_keeps_account_and_proves_original_domain
     System::account(&fresh).encode()
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let key = polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(&fresh);
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_eq!(System::dec_sufficients(&fresh), DecRefStatus::Exists);
   });
   ext.execute_with(|| {
@@ -10739,12 +10094,7 @@ fn system_dec_sufficients_with_provider_keeps_account_and_proves_original_domain
     assert_eq!(System::account(&fresh).sufficients, 0);
     assert_eq!(System::account(&fresh).providers, 1);
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  assert_eq!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &key, None, None).unwrap(),
-    Some(old_account)
-  );
+  assert_eq!(parent_proof.value(&key), Some(old_account));
 }
 
 #[test]
@@ -10752,11 +10102,7 @@ fn system_dec_sufficients_with_provider_keeps_account_and_proves_original_domain
 fn system_dec_sufficients_multi_reference_keeps_account_and_proves_original_domain() {
   use crate::tests::common::seeded_test_ext;
   use codec::Encode;
-  use polkadot_sdk::{
-    frame_system::{DecRefStatus, IncRefStatus},
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
+  use polkadot_sdk::frame_system::{DecRefStatus, IncRefStatus};
   let fresh = crate::AccountId::new([0x7d; 32]);
   let mut ext = seeded_test_ext();
   let old_account = ext.execute_with(|| {
@@ -10766,22 +10112,15 @@ fn system_dec_sufficients_multi_reference_keeps_account_and_proves_original_doma
     System::account(&fresh).encode()
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let key = polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(&fresh);
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_eq!(System::dec_sufficients(&fresh), DecRefStatus::Exists);
   });
   ext.execute_with(|| {
     assert!(System::account_exists(&fresh));
     assert_eq!(System::account(&fresh).sufficients, 1);
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  assert_eq!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &key, None, None).unwrap(),
-    Some(old_account)
-  );
+  assert_eq!(parent_proof.value(&key), Some(old_account));
 }
 
 #[test]
@@ -10789,11 +10128,7 @@ fn system_dec_sufficients_multi_reference_keeps_account_and_proves_original_doma
 fn system_dec_sufficients_reaping_account_proves_original_account_domain() {
   use crate::tests::common::seeded_test_ext;
   use codec::Encode;
-  use polkadot_sdk::{
-    frame_system::{DecRefStatus, IncRefStatus},
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
+  use polkadot_sdk::frame_system::{DecRefStatus, IncRefStatus};
   let fresh = crate::AccountId::new([0x7a; 32]);
   let mut ext = seeded_test_ext();
   let old_account = ext.execute_with(|| {
@@ -10806,21 +10141,14 @@ fn system_dec_sufficients_reaping_account_proves_original_account_domain() {
     account.encode()
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let key = polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(&fresh);
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_eq!(System::dec_sufficients(&fresh), DecRefStatus::Reaped);
   });
   ext.execute_with(|| {
     assert!(!System::account_exists(&fresh));
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  assert_eq!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &key, None, None).unwrap(),
-    Some(old_account)
-  );
+  assert_eq!(parent_proof.value(&key), Some(old_account));
 }
 
 #[test]
@@ -10828,11 +10156,7 @@ fn system_dec_sufficients_reaping_account_proves_original_account_domain() {
 fn system_dec_providers_with_sufficient_keeps_account_and_proves_original_domain() {
   use crate::tests::common::seeded_test_ext;
   use codec::Encode;
-  use polkadot_sdk::{
-    frame_system::{DecRefStatus, IncRefStatus},
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
+  use polkadot_sdk::frame_system::{DecRefStatus, IncRefStatus};
   let fresh = crate::AccountId::new([0x81; 32]);
   let mut ext = seeded_test_ext();
   let old_account = ext.execute_with(|| {
@@ -10843,10 +10167,8 @@ fn system_dec_providers_with_sufficient_keeps_account_and_proves_original_domain
     System::account(&fresh).encode()
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let key = polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(&fresh);
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_eq!(System::dec_providers(&fresh), Ok(DecRefStatus::Exists));
   });
   ext.execute_with(|| {
@@ -10854,12 +10176,7 @@ fn system_dec_providers_with_sufficient_keeps_account_and_proves_original_domain
     assert_eq!(System::account(&fresh).providers, 0);
     assert_eq!(System::account(&fresh).sufficients, 1);
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  assert_eq!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &key, None, None).unwrap(),
-    Some(old_account)
-  );
+  assert_eq!(parent_proof.value(&key), Some(old_account));
 }
 
 #[test]
@@ -10867,11 +10184,7 @@ fn system_dec_providers_with_sufficient_keeps_account_and_proves_original_domain
 fn system_dec_providers_reaping_account_proves_original_account_domain() {
   use crate::tests::common::seeded_test_ext;
   use codec::Encode;
-  use polkadot_sdk::{
-    frame_system::{DecRefStatus, IncRefStatus},
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
+  use polkadot_sdk::frame_system::{DecRefStatus, IncRefStatus};
   let fresh = crate::AccountId::new([0x79; 32]);
   let mut ext = seeded_test_ext();
   let old_account = ext.execute_with(|| {
@@ -10884,21 +10197,14 @@ fn system_dec_providers_reaping_account_proves_original_account_domain() {
     account.encode()
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let key = polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(&fresh);
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_eq!(System::dec_providers(&fresh), Ok(DecRefStatus::Reaped));
   });
   ext.execute_with(|| {
     assert!(!System::account_exists(&fresh));
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  assert_eq!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &key, None, None).unwrap(),
-    Some(old_account)
-  );
+  assert_eq!(parent_proof.value(&key), Some(old_account));
 }
 
 #[test]
@@ -10908,9 +10214,8 @@ fn system_initialize_runtime_upgrade_recovers_original_last_runtime_upgrade_doma
   use codec::Encode;
   use polkadot_sdk::{
     frame_system::{LastRuntimeUpgrade, LastRuntimeUpgradeInfo},
-    sp_core::{Blake2Hasher, H256},
+    sp_core::H256,
     sp_runtime::traits::Header as _,
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
   };
   let mut ext = new_test_ext();
   let old_info = LastRuntimeUpgradeInfo {
@@ -10920,10 +10225,8 @@ fn system_initialize_runtime_upgrade_recovers_original_last_runtime_upgrade_doma
   let old_value = old_info.encode();
   ext.execute_with(|| LastRuntimeUpgrade::<Runtime>::put(old_info));
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let key = LastRuntimeUpgrade::<Runtime>::hashed_key();
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     let header = crate::Header::new(
       2,
       Default::default(),
@@ -10942,23 +10245,14 @@ fn system_initialize_runtime_upgrade_recovers_original_last_runtime_upgrade_doma
       crate::VERSION.spec_version
     );
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  assert_eq!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &key, None, None).unwrap(),
-    Some(old_value)
-  );
+  assert_eq!(parent_proof.value(&key), Some(old_value));
 }
 
 #[test]
 #[cfg(not(feature = "runtime-benchmarks"))]
 fn system_authorize_upgrade_without_checks_authenticates_prior_absence() {
   use crate::tests::common::new_test_ext;
-  use polkadot_sdk::{
-    frame_support::storage::storage_prefix,
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
+  use polkadot_sdk::{frame_support::storage::storage_prefix, sp_core::H256};
   let mut ext = new_test_ext();
   let absent = ext.execute_with(|| {
     System::initialize(&2u32, &H256::zero(), &Default::default());
@@ -10967,10 +10261,8 @@ fn system_authorize_upgrade_without_checks_authenticates_prior_absence() {
   });
   assert!(absent);
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let key = storage_prefix(b"System", b"AuthorizedUpgrade");
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_ok!(System::authorize_upgrade_without_checks(
       RuntimeOrigin::root(),
       H256::repeat_byte(3)
@@ -10984,33 +10276,22 @@ fn system_authorize_upgrade_without_checks_authenticates_prior_absence() {
       H256::repeat_byte(3)
     );
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  assert_eq!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &key, None, None).unwrap(),
-    None
-  );
+  assert_eq!(parent_proof.value(&key), None);
 }
 
 #[test]
 #[cfg(not(feature = "runtime-benchmarks"))]
 fn system_authorize_upgrade_checked_authenticates_prior_absence() {
   use crate::tests::common::new_test_ext;
-  use polkadot_sdk::{
-    frame_support::storage::storage_prefix,
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
+  use polkadot_sdk::{frame_support::storage::storage_prefix, sp_core::H256};
   let mut ext = new_test_ext();
   ext.execute_with(|| {
     System::initialize(&2u32, &H256::zero(), &Default::default());
     assert!(System::authorized_upgrade().is_none());
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let key = storage_prefix(b"System", b"AuthorizedUpgrade");
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_ok!(System::authorize_upgrade(
       RuntimeOrigin::root(),
       H256::repeat_byte(4)
@@ -11031,12 +10312,7 @@ fn system_authorize_upgrade_checked_authenticates_prior_absence() {
       }) if code_hash == H256::repeat_byte(4)
     )));
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  assert_eq!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &key, None, None).unwrap(),
-    None
-  );
+  assert_eq!(parent_proof.value(&key), None);
 }
 
 #[test]
@@ -11048,9 +10324,8 @@ fn system_weight_reclaim_proves_original_reclaimed_and_block_weight_domains() {
       dispatch::{DispatchClass, DispatchInfo, Pays, PostDispatchInfo},
       storage::storage_prefix,
     },
-    sp_core::{Blake2Hasher, H256},
+    sp_core::H256,
     sp_runtime::generic::Digest,
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
     sp_weights::Weight,
   };
   let mut ext = new_test_ext();
@@ -11081,9 +10356,7 @@ fn system_weight_reclaim_proves_original_reclaimed_and_block_weight_domains() {
     )
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     let info = DispatchInfo {
       call_weight: Weight::from_parts(500, 400),
       extension_weight: Weight::zero(),
@@ -11106,11 +10379,8 @@ fn system_weight_reclaim_proves_original_reclaimed_and_block_weight_domains() {
       old_weight
     );
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  let read = |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None);
-  assert_eq!(read(&reclaimed_key).unwrap(), Some(old_reclaimed));
-  assert_eq!(read(&weight_key).unwrap(), Some(old_weight));
+  assert_eq!(parent_proof.value(&reclaimed_key), Some(old_reclaimed));
+  assert_eq!(parent_proof.value(&weight_key), Some(old_weight));
 }
 
 #[test]
@@ -11125,9 +10395,8 @@ fn system_note_applied_extrinsic_proves_original_raw_index_phase_and_reclaimed_d
       weights::Weight,
     },
     frame_system::Phase,
-    sp_core::{Blake2Hasher, H256, storage::well_known_keys},
+    sp_core::{H256, storage::well_known_keys},
     sp_runtime::generic::Digest,
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
   };
   let mut ext = new_test_ext();
   let phase_key = storage_prefix(b"System", b"ExecutionPhase");
@@ -11148,9 +10417,7 @@ fn system_note_applied_extrinsic_proves_original_raw_index_phase_and_reclaimed_d
     )
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     System::note_applied_extrinsic(
       &Ok(PostDispatchInfo::default()),
       DispatchInfo {
@@ -11172,25 +10439,18 @@ fn system_note_applied_extrinsic_proves_original_raw_index_phase_and_reclaimed_d
     );
     assert_eq!(unhashed::get_raw(&reclaimed_key), None);
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  let read = |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None);
   assert_eq!(
-    read(well_known_keys::EXTRINSIC_INDEX).unwrap(),
+    parent_proof.value(well_known_keys::EXTRINSIC_INDEX),
     Some(old_index)
   );
-  assert_eq!(read(&phase_key).unwrap(), Some(old_phase));
-  assert_eq!(read(&reclaimed_key).unwrap(), Some(old_reclaimed));
+  assert_eq!(parent_proof.value(&phase_key), Some(old_phase));
+  assert_eq!(parent_proof.value(&reclaimed_key), Some(old_reclaimed));
 }
 
 #[test]
 #[cfg(not(feature = "runtime-benchmarks"))]
 fn system_update_code_in_storage_first_insertion_authenticates_prior_absence() {
-  use polkadot_sdk::{
-    frame_support::storage::storage_prefix,
-    sp_core::{Blake2Hasher, H256, storage::well_known_keys},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
+  use polkadot_sdk::{frame_support::storage::storage_prefix, sp_core::storage::well_known_keys};
   let staged_code = vec![0xaa, 0xbb];
   let mut ext = seeded_test_ext();
   ext.execute_with(|| {
@@ -11207,11 +10467,9 @@ fn system_update_code_in_storage_first_insertion_authenticates_prior_absence() {
     );
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let counter_key = storage_prefix(b"System", b"BlocksTillUpgrade");
   let pending_key = well_known_keys::PENDING_CODE;
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     System::update_code_in_storage(&staged_code);
   });
   ext.execute_with(|| {
@@ -11224,21 +10482,14 @@ fn system_update_code_in_storage_first_insertion_authenticates_prior_absence() {
       Some(staged_code.clone())
     );
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  let read = |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None);
-  assert_eq!(read(&counter_key).unwrap(), None);
-  assert_eq!(read(&pending_key).unwrap(), None);
+  assert_eq!(parent_proof.value(&counter_key), None);
+  assert_eq!(parent_proof.value(&pending_key), None);
 }
 
 #[test]
 #[cfg(not(feature = "runtime-benchmarks"))]
 fn system_maybe_apply_pending_code_proves_original_pending_and_counter_domains() {
-  use polkadot_sdk::{
-    frame_support::storage::storage_prefix,
-    sp_core::{Blake2Hasher, H256, storage::well_known_keys},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
+  use polkadot_sdk::{frame_support::storage::storage_prefix, sp_core::storage::well_known_keys};
   let staged_code = vec![0xaa, 0xbb];
   let mut ext = seeded_test_ext();
   ext.execute_with(|| {
@@ -11250,11 +10501,9 @@ fn system_maybe_apply_pending_code_proves_original_pending_and_counter_domains()
     );
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let counter_key = storage_prefix(b"System", b"BlocksTillUpgrade");
   let pending_key = well_known_keys::PENDING_CODE;
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     System::maybe_apply_pending_code_upgrade();
   });
   ext.execute_with(|| {
@@ -11271,16 +10520,8 @@ fn system_maybe_apply_pending_code_proves_original_pending_and_counter_domains()
       Some(staged_code.clone())
     );
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  assert_eq!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &counter_key, None, None).unwrap(),
-    Some(vec![1u8])
-  );
-  assert_eq!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &pending_key, None, None).unwrap(),
-    Some(staged_code)
-  );
+  assert_eq!(parent_proof.value(&counter_key), Some(vec![1u8]));
+  assert_eq!(parent_proof.value(&pending_key), Some(staged_code));
 }
 
 #[test]
@@ -11288,9 +10529,7 @@ fn system_maybe_apply_pending_code_proves_original_pending_and_counter_domains()
 fn system_first_note_extrinsic_blindly_inserts_extrinsic_data_key() {
   use polkadot_sdk::{
     frame_support::storage::{storage_prefix, unhashed},
-    sp_core::{Blake2Hasher, H256},
     sp_io::hashing::twox_64,
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
   };
   let mut ext = crate::tests::common::seeded_test_ext();
   let mut key = storage_prefix(b"System", b"ExtrinsicData").to_vec();
@@ -11301,18 +10540,14 @@ fn system_first_note_extrinsic_blindly_inserts_extrinsic_data_key() {
     assert_eq!(unhashed::get_raw(&key), None);
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     System::note_extrinsic(vec![0xaa, 0xbb]);
   });
   ext.execute_with(|| {
     assert_eq!(unhashed::get_raw(&key), Some(vec![0x08, 0xaa, 0xbb]));
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
   assert!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &key, None, None).is_err(),
+    parent_proof.read(&key).is_err(),
     "first note_extrinsic inserted ExtrinsicData without prior-key proof coverage"
   );
 }
@@ -11401,11 +10636,7 @@ fn system_finalize_proves_original_extrinsic_count_and_data_domains() {
 #[cfg(not(feature = "runtime-benchmarks"))]
 fn system_first_indexed_event_authenticates_prior_event_and_topic_absence() {
   use crate::tests::common::new_test_ext;
-  use polkadot_sdk::{
-    frame_support::storage::storage_prefix,
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
+  use polkadot_sdk::{frame_support::storage::storage_prefix, sp_core::H256};
   let topic = H256::repeat_byte(0x45);
   let mut ext = new_test_ext();
   ext.execute_with(|| {
@@ -11414,7 +10645,6 @@ fn system_first_indexed_event_authenticates_prior_event_and_topic_absence() {
     assert_eq!(System::event_count(), 0);
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let events_key = storage_prefix(b"System", b"Events");
   let count_key = storage_prefix(b"System", b"EventCount");
   let topic_key = {
@@ -11424,8 +10654,7 @@ fn system_first_indexed_event_authenticates_prior_event_and_topic_absence() {
     key
   };
   assert_eq!(topic_key.len(), 80);
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     System::deposit_event_indexed(
       &[topic],
       RuntimeEvent::System(polkadot_sdk::frame_system::Event::Remarked {
@@ -11438,24 +10667,16 @@ fn system_first_indexed_event_authenticates_prior_event_and_topic_absence() {
     assert_eq!(System::event_count(), 1);
     assert_eq!(System::events().len(), 1);
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  let read = |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None);
-  assert_eq!(read(&events_key).unwrap(), None);
-  assert_eq!(read(&count_key).unwrap(), None);
-  assert_eq!(read(&topic_key).unwrap(), None);
+  assert_eq!(parent_proof.value(&events_key), None);
+  assert_eq!(parent_proof.value(&count_key), None);
+  assert_eq!(parent_proof.value(&topic_key), None);
 }
 
 #[test]
 #[cfg(not(feature = "runtime-benchmarks"))]
 fn system_indexed_event_append_proves_original_topic_vector_domain() {
   use crate::tests::common::new_test_ext;
-  use polkadot_sdk::{
-    frame_support::storage::storage_prefix,
-    sp_core::{Blake2Hasher, H256},
-    sp_io::storage,
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
+  use polkadot_sdk::{frame_support::storage::storage_prefix, sp_core::H256, sp_io::storage};
   let mut ext = new_test_ext();
   let events_key = storage_prefix(b"System", b"Events");
   let count_key = storage_prefix(b"System", b"EventCount");
@@ -11486,13 +10707,11 @@ fn system_indexed_event_append_proves_original_topic_vector_domain() {
     )
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   assert_eq!(
     (events_key.len(), count_key.len(), topic_key.len()),
     (32, 32, 80)
   );
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     System::deposit_event_indexed(
       &[topic],
       RuntimeEvent::System(polkadot_sdk::frame_system::Event::Remarked {
@@ -11516,13 +10735,9 @@ fn system_indexed_event_append_proves_original_topic_vector_domain() {
       old_topic.as_slice()
     );
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  let read =
-    |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None).unwrap();
-  assert_eq!(read(&events_key), Some(old_events));
-  assert_eq!(read(&count_key), Some(old_count));
-  assert_eq!(read(&topic_key), Some(old_topic));
+  assert_eq!(parent_proof.value(&events_key), Some(old_events));
+  assert_eq!(parent_proof.value(&count_key), Some(old_count));
+  assert_eq!(parent_proof.value(&topic_key), Some(old_topic));
 }
 
 #[test]
@@ -11531,12 +10746,8 @@ fn aura_authorities_rotation_proves_original_value_and_domain() {
   use crate::Runtime;
   use codec::Encode;
   use polkadot_sdk::{
-    frame_support::traits::{OneSessionHandler, StorageInfoTrait},
-    pallet_aura::Authorities,
-    sp_core::{Blake2Hasher, H256},
-    sp_genesis_builder::DEV_RUNTIME_PRESET,
-    sp_io::TestExternalities,
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
+    frame_support::traits::OneSessionHandler, pallet_aura::Authorities,
+    sp_genesis_builder::DEV_RUNTIME_PRESET, sp_io::TestExternalities,
   };
   let preset = DEV_RUNTIME_PRESET.into();
   let mut ext = TestExternalities::new(super::production_block_replay::preset_genesis_storage(
@@ -11555,16 +10766,9 @@ fn aura_authorities_rotation_proves_original_value_and_domain() {
     (old.encode(), new)
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let key = Authorities::<Runtime>::hashed_key();
-  let info = <crate::AllPalletsWithSystem as StorageInfoTrait>::storage_info();
-  let authorities_info = info
-    .iter()
-    .find(|info| info.pallet_name == b"Aura" && info.storage_name == b"Authorities")
-    .expect("Aura.Authorities storage info is declared");
-  assert_eq!(authorities_info.max_size, Some(641));
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  crate::tests::common::assert_storage_sizes("Aura", &[("Authorities", Some(641))]);
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     let validators = core::iter::once((&ALICE, new_authorities[0].clone()));
     <polkadot_sdk::pallet_aura::Pallet<Runtime> as OneSessionHandler<crate::AccountId>>::on_new_session(
       true,
@@ -11575,12 +10779,7 @@ fn aura_authorities_rotation_proves_original_value_and_domain() {
   ext.execute_with(|| {
     assert_eq!(Authorities::<Runtime>::get(), new_authorities);
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  assert_eq!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &key, None, None).unwrap(),
-    Some(old_authorities)
-  );
+  assert_eq!(parent_proof.value(&key), Some(old_authorities));
 }
 
 #[test]
@@ -11591,10 +10790,9 @@ fn aura_change_authorities_blindly_overwrites_authorities() {
     frame_support::BoundedVec,
     pallet_aura::{Authorities, Pallet as AuraPallet},
     sp_consensus_aura::sr25519::AuthorityId as AuraId,
-    sp_core::{Blake2Hasher, H256, sr25519},
+    sp_core::sr25519,
     sp_genesis_builder::DEV_RUNTIME_PRESET,
     sp_io::TestExternalities,
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
   };
   let preset = DEV_RUNTIME_PRESET.into();
   let mut ext = TestExternalities::new(super::production_block_replay::preset_genesis_storage(
@@ -11602,23 +10800,19 @@ fn aura_change_authorities_blindly_overwrites_authorities() {
     &preset,
   ));
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let key = Authorities::<Runtime>::hashed_key();
   let replacement =
     BoundedVec::<_, <Runtime as polkadot_sdk::pallet_aura::Config>::MaxAuthorities>::try_from(
       vec![AuraId::from(sr25519::Public::from_raw([0x77; 32]))],
     )
     .unwrap();
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     AuraPallet::<Runtime>::change_authorities(replacement.clone());
   });
   ext.execute_with(|| {
     assert_eq!(Authorities::<Runtime>::get(), replacement);
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  assert!(read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &key, None, None).is_err());
+  assert!(parent_proof.read(&key).is_err());
 }
 
 #[test]
@@ -11627,7 +10821,7 @@ fn aura_on_initialize_authenticates_prior_current_slot_absence() {
   use crate::Runtime;
   use codec::Encode;
   use polkadot_sdk::{
-    frame_support::traits::{Hooks, StorageInfoTrait},
+    frame_support::traits::Hooks,
     pallet_aura::{CurrentSlot, Pallet as AuraPallet},
     sp_consensus_aura::AURA_ENGINE_ID,
     sp_core::{Blake2Hasher, H256},
@@ -11649,12 +10843,7 @@ fn aura_on_initialize_authenticates_prior_current_slot_absence() {
   ext.commit_all().unwrap();
   let root: H256 = *ext.as_backend().root();
   let key = CurrentSlot::<Runtime>::hashed_key();
-  let info = <crate::AllPalletsWithSystem as StorageInfoTrait>::storage_info();
-  let slot_info = info
-    .iter()
-    .find(|info| info.pallet_name == b"Aura" && info.storage_name == b"CurrentSlot")
-    .expect("Aura.CurrentSlot storage info is declared");
-  assert_eq!(slot_info.max_size, Some(8));
+  crate::tests::common::assert_storage_sizes("Aura", &[("CurrentSlot", Some(8))]);
   let recorder = Recorder::<Blake2Hasher>::default();
   ext.execute_with_recorder(recorder.clone(), || {
     System::deposit_log(DigestItem::PreRuntime(AURA_ENGINE_ID, new_slot.encode()));
@@ -11697,35 +10886,18 @@ fn aura_on_initialize_authenticates_prior_current_slot_absence() {
 fn assets_first_mint_authenticates_prior_account_absence_and_recovers_class() {
   use crate::pallet_assets::{Account as AssetAccount, Asset};
   use codec::Encode;
-  use polkadot_sdk::{
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
   let id = 901_510u32;
   let mut ext = seeded_test_ext();
   let old_class = ext.execute_with(|| {
-    assert_ok!(Assets::force_create(
-      RuntimeOrigin::root(),
-      id,
-      ALICE.into(),
-      true,
-      1
-    ));
+    assert_ok!(crate::tests::common::create_test_asset(id, &ALICE));
     assert!(!AssetAccount::<Runtime>::contains_key(id, &BOB));
     Asset::<Runtime>::get(id).expect("asset class").encode()
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let account_key = AssetAccount::<Runtime>::hashed_key_for(id, &BOB);
   let class_key = Asset::<Runtime>::hashed_key_for(id);
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
-    assert_ok!(Assets::mint(
-      RuntimeOrigin::signed(ALICE),
-      id,
-      BOB.into(),
-      100
-    ));
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
+    assert_ok!(crate::tests::common::mint_tokens(id, &ALICE, &BOB, 100));
   });
   ext.execute_with(|| {
     assert_eq!(
@@ -11739,11 +10911,8 @@ fn assets_first_mint_authenticates_prior_account_absence_and_recovers_class() {
       old_class
     );
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  let read = |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None);
-  assert_eq!(read(&account_key).unwrap(), None);
-  assert_eq!(read(&class_key).unwrap(), Some(old_class));
+  assert_eq!(parent_proof.value(&account_key), None);
+  assert_eq!(parent_proof.value(&class_key), Some(old_class));
 }
 
 #[test]
@@ -11751,11 +10920,6 @@ fn assets_first_mint_authenticates_prior_account_absence_and_recovers_class() {
 fn assets_mint_proves_original_class_and_account_domains() {
   use crate::pallet_assets::{Account as AssetAccount, Asset};
   use codec::Encode;
-  use polkadot_sdk::{
-    frame_support::traits::StorageInfoTrait,
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
   let mut ext = seeded_test_ext();
   let (old_asset, old_account) = ext.execute_with(|| {
     let asset = Asset::<Runtime>::get(ASSET_A).expect("asset class exists");
@@ -11763,26 +10927,16 @@ fn assets_mint_proves_original_class_and_account_domains() {
     (asset.encode(), account.encode())
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let asset_key = Asset::<Runtime>::hashed_key_for(ASSET_A);
   let account_key = AssetAccount::<Runtime>::hashed_key_for(ASSET_A, &BOB);
   assert_eq!((asset_key.len(), account_key.len()), (52, 100));
-  let info = <crate::AllPalletsWithSystem as StorageInfoTrait>::storage_info();
-  let max_size = |name: &[u8]| {
-    info
-      .iter()
-      .find(|info| info.pallet_name == b"Assets" && info.storage_name == name)
-      .and_then(|info| info.max_size)
-  };
-  assert_eq!(max_size(b"Asset"), Some(210));
-  assert_eq!(max_size(b"Account"), Some(134));
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
-    assert_ok!(Assets::mint(
-      RuntimeOrigin::signed(ALICE),
-      ASSET_A,
-      BOB.into(),
-      123
+  crate::tests::common::assert_storage_sizes(
+    "Assets",
+    &[("Asset", Some(210)), ("Account", Some(134))],
+  );
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
+    assert_ok!(crate::tests::common::mint_tokens(
+      ASSET_A, &ALICE, &BOB, 123
     ));
   });
   ext.execute_with(|| {
@@ -11794,12 +10948,8 @@ fn assets_mint_proves_original_class_and_account_domains() {
       old_account
     );
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  let read =
-    |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None).unwrap();
-  assert_eq!(read(&asset_key), Some(old_asset));
-  assert_eq!(read(&account_key), Some(old_account));
+  assert_eq!(parent_proof.value(&asset_key), Some(old_asset));
+  assert_eq!(parent_proof.value(&account_key), Some(old_account));
 }
 
 #[test]
@@ -11807,26 +10957,11 @@ fn assets_mint_proves_original_class_and_account_domains() {
 fn assets_full_burn_removes_account_proves_original_class_and_account() {
   use crate::pallet_assets::{Account as AssetAccount, Asset};
   use codec::Encode;
-  use polkadot_sdk::{
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
   let id = 901_503u32;
   let mut ext = seeded_test_ext();
   let (old_asset, old_account, old_system_account) = ext.execute_with(|| {
-    assert_ok!(Assets::force_create(
-      RuntimeOrigin::root(),
-      id,
-      ALICE.into(),
-      true,
-      1
-    ));
-    assert_ok!(Assets::mint(
-      RuntimeOrigin::signed(ALICE),
-      id,
-      ALICE.into(),
-      100
-    ));
+    assert_ok!(crate::tests::common::create_test_asset(id, &ALICE));
+    assert_ok!(crate::tests::common::mint_tokens(id, &ALICE, &ALICE, 100));
     (
       Asset::<Runtime>::get(id).expect("asset class").encode(),
       AssetAccount::<Runtime>::get(id, &ALICE)
@@ -11836,12 +10971,10 @@ fn assets_full_burn_removes_account_proves_original_class_and_account() {
     )
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let asset_key = Asset::<Runtime>::hashed_key_for(id);
   let account_key = AssetAccount::<Runtime>::hashed_key_for(id, &ALICE);
   let system_account_key = polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(&ALICE);
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_ok!(Assets::burn(
       RuntimeOrigin::signed(ALICE),
       id,
@@ -11854,12 +10987,12 @@ fn assets_full_burn_removes_account_proves_original_class_and_account() {
     assert!(AssetAccount::<Runtime>::get(id, &ALICE).is_none());
     assert_ne!(System::account(&ALICE).encode(), old_system_account);
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  let read = |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None);
-  assert_eq!(read(&asset_key).unwrap(), Some(old_asset));
-  assert_eq!(read(&account_key).unwrap(), Some(old_account));
-  assert_eq!(read(&system_account_key).unwrap(), Some(old_system_account));
+  assert_eq!(parent_proof.value(&asset_key), Some(old_asset));
+  assert_eq!(parent_proof.value(&account_key), Some(old_account));
+  assert_eq!(
+    parent_proof.value(&system_account_key),
+    Some(old_system_account)
+  );
 }
 
 #[test]
@@ -11867,26 +11000,11 @@ fn assets_full_burn_removes_account_proves_original_class_and_account() {
 fn assets_burn_proves_original_class_and_account_domains() {
   use crate::pallet_assets::{Account as AssetAccount, Asset};
   use codec::Encode;
-  use polkadot_sdk::{
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
   let id = 901_502u32;
   let mut ext = seeded_test_ext();
   let (old_asset, old_account) = ext.execute_with(|| {
-    assert_ok!(Assets::force_create(
-      RuntimeOrigin::root(),
-      id,
-      ALICE.into(),
-      true,
-      1
-    ));
-    assert_ok!(Assets::mint(
-      RuntimeOrigin::signed(ALICE),
-      id,
-      ALICE.into(),
-      100
-    ));
+    assert_ok!(crate::tests::common::create_test_asset(id, &ALICE));
+    assert_ok!(crate::tests::common::mint_tokens(id, &ALICE, &ALICE, 100));
     (
       Asset::<Runtime>::get(id).expect("asset class").encode(),
       AssetAccount::<Runtime>::get(id, &ALICE)
@@ -11895,11 +11013,9 @@ fn assets_burn_proves_original_class_and_account_domains() {
     )
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let asset_key = Asset::<Runtime>::hashed_key_for(id);
   let account_key = AssetAccount::<Runtime>::hashed_key_for(id, &ALICE);
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_ok!(Assets::burn(
       RuntimeOrigin::signed(ALICE),
       id,
@@ -11921,11 +11037,8 @@ fn assets_burn_proves_original_class_and_account_domains() {
       old_account
     );
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  let read = |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None);
-  assert_eq!(read(&asset_key).unwrap(), Some(old_asset));
-  assert_eq!(read(&account_key).unwrap(), Some(old_account));
+  assert_eq!(parent_proof.value(&asset_key), Some(old_asset));
+  assert_eq!(parent_proof.value(&account_key), Some(old_account));
 }
 
 #[test]
@@ -11933,10 +11046,6 @@ fn assets_burn_proves_original_class_and_account_domains() {
 fn assets_refund_other_proves_original_account_and_class_domains() {
   use crate::pallet_assets::{Account as AssetAccount, Asset};
   use codec::Encode;
-  use polkadot_sdk::{
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
   let id = 901_508u32;
   let mut ext = seeded_test_ext();
   let (old_account, old_class, old_alice_account) = ext.execute_with(|| {
@@ -11961,12 +11070,10 @@ fn assets_refund_other_proves_original_account_and_class_domains() {
     )
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let account_key = AssetAccount::<Runtime>::hashed_key_for(id, &BOB);
   let class_key = Asset::<Runtime>::hashed_key_for(id);
   let alice_account_key = polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(&ALICE);
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_ok!(Assets::refund_other(
       RuntimeOrigin::signed(ALICE),
       id,
@@ -11981,12 +11088,12 @@ fn assets_refund_other_proves_original_account_and_class_domains() {
     );
     assert_ne!(System::account(&ALICE).encode(), old_alice_account);
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  let read = |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None);
-  assert_eq!(read(&account_key).unwrap(), Some(old_account));
-  assert_eq!(read(&class_key).unwrap(), Some(old_class));
-  assert_eq!(read(&alice_account_key).unwrap(), Some(old_alice_account));
+  assert_eq!(parent_proof.value(&account_key), Some(old_account));
+  assert_eq!(parent_proof.value(&class_key), Some(old_class));
+  assert_eq!(
+    parent_proof.value(&alice_account_key),
+    Some(old_alice_account)
+  );
 }
 
 #[test]
@@ -11994,10 +11101,6 @@ fn assets_refund_other_proves_original_account_and_class_domains() {
 fn assets_refund_proves_original_account_removal_and_class_domains() {
   use crate::pallet_assets::{Account as AssetAccount, Asset};
   use codec::Encode;
-  use polkadot_sdk::{
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
   let id = 901_507u32;
   let mut ext = seeded_test_ext();
   let (old_account, old_class, old_bob_account) = ext.execute_with(|| {
@@ -12018,12 +11121,10 @@ fn assets_refund_proves_original_account_removal_and_class_domains() {
     )
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let account_key = AssetAccount::<Runtime>::hashed_key_for(id, &BOB);
   let class_key = Asset::<Runtime>::hashed_key_for(id);
   let bob_account_key = polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(&BOB);
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_ok!(Assets::refund(RuntimeOrigin::signed(BOB), id, false));
   });
   ext.execute_with(|| {
@@ -12034,58 +11135,34 @@ fn assets_refund_proves_original_account_removal_and_class_domains() {
     );
     assert_ne!(System::account(&BOB).encode(), old_bob_account);
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  let read = |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None);
-  assert_eq!(read(&account_key).unwrap(), Some(old_account));
-  assert_eq!(read(&class_key).unwrap(), Some(old_class));
-  assert_eq!(read(&bob_account_key).unwrap(), Some(old_bob_account));
+  assert_eq!(parent_proof.value(&account_key), Some(old_account));
+  assert_eq!(parent_proof.value(&class_key), Some(old_class));
+  assert_eq!(parent_proof.value(&bob_account_key), Some(old_bob_account));
 }
 
 #[test]
 #[cfg(not(feature = "runtime-benchmarks"))]
 fn assets_first_force_create_authenticates_prior_class_absence() {
   use crate::pallet_assets::Asset;
-  use polkadot_sdk::{
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
   let id = 901_509u32;
   let mut ext = seeded_test_ext();
   let absent = ext.execute_with(|| !Asset::<Runtime>::contains_key(id));
   assert!(absent);
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let class_key = Asset::<Runtime>::hashed_key_for(id);
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
-    assert_ok!(Assets::force_create(
-      RuntimeOrigin::root(),
-      id,
-      ALICE.into(),
-      true,
-      1
-    ));
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
+    assert_ok!(crate::tests::common::create_test_asset(id, &ALICE));
   });
   ext.execute_with(|| {
     assert!(Asset::<Runtime>::contains_key(id));
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  assert_eq!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &class_key, None, None).unwrap(),
-    None
-  );
+  assert_eq!(parent_proof.value(&class_key), None);
 }
 
 #[test]
 #[cfg(not(feature = "runtime-benchmarks"))]
 fn assets_unit_allocator_create_leaves_next_asset_id_absent() {
   use crate::pallet_assets::{Asset, NextAssetId};
-  use polkadot_sdk::{
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
   let id = 901_548u32;
   let owner = <Runtime as pallet_asset_registry::Config>::AssetOwner::get();
   let mut ext = seeded_test_ext();
@@ -12099,22 +11176,15 @@ fn assets_unit_allocator_create_leaves_next_asset_id_absent() {
     ));
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let next_key = NextAssetId::<Runtime>::hashed_key();
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_ok!(Assets::create(RuntimeOrigin::root(), id, ALICE.into(), 1));
   });
   ext.execute_with(|| {
     assert!(Asset::<Runtime>::contains_key(id));
     assert!(!NextAssetId::<Runtime>::exists());
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  assert_eq!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &next_key, None, None).unwrap(),
-    None
-  );
+  assert_eq!(parent_proof.value(&next_key), None);
 }
 
 #[test]
@@ -12122,10 +11192,6 @@ fn assets_unit_allocator_create_leaves_next_asset_id_absent() {
 fn assets_create_authenticates_prior_class_absence_and_recovers_owner_account() {
   use crate::pallet_assets::Asset;
   use codec::Encode;
-  use polkadot_sdk::{
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
   let id = 901_531u32;
   let owner = <Runtime as pallet_asset_registry::Config>::AssetOwner::get();
   let mut ext = seeded_test_ext();
@@ -12139,27 +11205,17 @@ fn assets_create_authenticates_prior_class_absence_and_recovers_owner_account() 
     System::account(&owner).encode()
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let class_key = Asset::<Runtime>::hashed_key_for(id);
   let owner_key = polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(&owner);
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_ok!(Assets::create(RuntimeOrigin::root(), id, ALICE.into(), 1));
   });
   ext.execute_with(|| {
     assert!(Asset::<Runtime>::contains_key(id));
     assert_ne!(System::account(&owner).encode(), old_owner);
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  assert_eq!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &class_key, None, None).unwrap(),
-    None
-  );
-  assert_eq!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &owner_key, None, None).unwrap(),
-    Some(old_owner)
-  );
+  assert_eq!(parent_proof.value(&class_key), None);
+  assert_eq!(parent_proof.value(&owner_key), Some(old_owner));
 }
 
 #[test]
@@ -12167,32 +11223,20 @@ fn assets_create_authenticates_prior_class_absence_and_recovers_owner_account() 
 fn assets_first_touch_other_authenticates_prior_account_absence_and_recovers_class() {
   use crate::pallet_assets::{Account as AssetAccount, Asset};
   use codec::Encode;
-  use polkadot_sdk::{
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
   let id = 901_524u32;
   let mut ext = seeded_test_ext();
   let (old_class, old_alice_account) = ext.execute_with(|| {
-    assert_ok!(Assets::force_create(
-      RuntimeOrigin::root(),
-      id,
-      ALICE.into(),
-      true,
-      1
-    ));
+    assert_ok!(crate::tests::common::create_test_asset(id, &ALICE));
     (
       Asset::<Runtime>::get(id).expect("asset class").encode(),
       System::account(&ALICE).encode(),
     )
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let account_key = AssetAccount::<Runtime>::hashed_key_for(id, &BOB);
   let class_key = Asset::<Runtime>::hashed_key_for(id);
   let alice_account_key = polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(&ALICE);
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_ok!(Assets::touch_other(
       RuntimeOrigin::signed(ALICE),
       id,
@@ -12207,12 +11251,12 @@ fn assets_first_touch_other_authenticates_prior_account_absence_and_recovers_cla
     );
     assert_ne!(System::account(&ALICE).encode(), old_alice_account);
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  let read = |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None);
-  assert_eq!(read(&account_key).unwrap(), None);
-  assert_eq!(read(&class_key).unwrap(), Some(old_class));
-  assert_eq!(read(&alice_account_key).unwrap(), Some(old_alice_account));
+  assert_eq!(parent_proof.value(&account_key), None);
+  assert_eq!(parent_proof.value(&class_key), Some(old_class));
+  assert_eq!(
+    parent_proof.value(&alice_account_key),
+    Some(old_alice_account)
+  );
 }
 
 #[test]
@@ -12220,32 +11264,20 @@ fn assets_first_touch_other_authenticates_prior_account_absence_and_recovers_cla
 fn assets_first_touch_authenticates_prior_account_absence_and_recovers_class() {
   use crate::pallet_assets::{Account as AssetAccount, Asset};
   use codec::Encode;
-  use polkadot_sdk::{
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
   let id = 901_506u32;
   let mut ext = seeded_test_ext();
   let (old_class, old_bob_account) = ext.execute_with(|| {
-    assert_ok!(Assets::force_create(
-      RuntimeOrigin::root(),
-      id,
-      ALICE.into(),
-      true,
-      1
-    ));
+    assert_ok!(crate::tests::common::create_test_asset(id, &ALICE));
     (
       Asset::<Runtime>::get(id).expect("asset class").encode(),
       System::account(&BOB).encode(),
     )
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let account_key = AssetAccount::<Runtime>::hashed_key_for(id, &BOB);
   let class_key = Asset::<Runtime>::hashed_key_for(id);
   let bob_account_key = polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(&BOB);
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_ok!(Assets::touch(RuntimeOrigin::signed(BOB), id));
   });
   ext.execute_with(|| {
@@ -12256,12 +11288,9 @@ fn assets_first_touch_authenticates_prior_account_absence_and_recovers_class() {
     );
     assert_ne!(System::account(&BOB).encode(), old_bob_account);
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  let read = |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None);
-  assert_eq!(read(&account_key).unwrap(), None);
-  assert_eq!(read(&class_key).unwrap(), Some(old_class));
-  assert_eq!(read(&bob_account_key).unwrap(), Some(old_bob_account));
+  assert_eq!(parent_proof.value(&account_key), None);
+  assert_eq!(parent_proof.value(&class_key), Some(old_class));
+  assert_eq!(parent_proof.value(&bob_account_key), Some(old_bob_account));
 }
 
 #[test]
@@ -12269,38 +11298,21 @@ fn assets_first_touch_authenticates_prior_account_absence_and_recovers_class() {
 fn assets_initial_approval_authenticates_prior_absence_and_recovers_class_update() {
   use crate::pallet_assets::{Approvals, Asset};
   use codec::Encode;
-  use polkadot_sdk::{
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
   let id = 901_505u32;
   let mut ext = seeded_test_ext();
   let (old_class, old_alice_account) = ext.execute_with(|| {
-    assert_ok!(Assets::force_create(
-      RuntimeOrigin::root(),
-      id,
-      ALICE.into(),
-      true,
-      1
-    ));
-    assert_ok!(Assets::mint(
-      RuntimeOrigin::signed(ALICE),
-      id,
-      ALICE.into(),
-      100
-    ));
+    assert_ok!(crate::tests::common::create_test_asset(id, &ALICE));
+    assert_ok!(crate::tests::common::mint_tokens(id, &ALICE, &ALICE, 100));
     (
       Asset::<Runtime>::get(id).expect("asset class").encode(),
       System::account(&ALICE).encode(),
     )
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let approval_key = Approvals::<Runtime>::hashed_key_for((id, &ALICE, &BOB));
   let class_key = Asset::<Runtime>::hashed_key_for(id);
   let account_key = polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(&ALICE);
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_ok!(Assets::approve_transfer(
       RuntimeOrigin::signed(ALICE),
       id,
@@ -12316,12 +11328,9 @@ fn assets_initial_approval_authenticates_prior_absence_and_recovers_class_update
     );
     assert_ne!(System::account(&ALICE).encode(), old_alice_account);
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  let read = |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None);
-  assert_eq!(read(&approval_key).unwrap(), None);
-  assert_eq!(read(&class_key).unwrap(), Some(old_class));
-  assert_eq!(read(&account_key).unwrap(), Some(old_alice_account));
+  assert_eq!(parent_proof.value(&approval_key), None);
+  assert_eq!(parent_proof.value(&class_key), Some(old_class));
+  assert_eq!(parent_proof.value(&account_key), Some(old_alice_account));
 }
 
 #[test]
@@ -12329,26 +11338,11 @@ fn assets_initial_approval_authenticates_prior_absence_and_recovers_class_update
 fn assets_transfer_to_new_account_authenticates_destination_absence() {
   use crate::pallet_assets::{Account as AssetAccount, Asset};
   use codec::Encode;
-  use polkadot_sdk::{
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
   let id = 901_511u32;
   let mut ext = seeded_test_ext();
   let (old_source, old_class) = ext.execute_with(|| {
-    assert_ok!(Assets::force_create(
-      RuntimeOrigin::root(),
-      id,
-      ALICE.into(),
-      true,
-      1
-    ));
-    assert_ok!(Assets::mint(
-      RuntimeOrigin::signed(ALICE),
-      id,
-      ALICE.into(),
-      100
-    ));
+    assert_ok!(crate::tests::common::create_test_asset(id, &ALICE));
+    assert_ok!(crate::tests::common::mint_tokens(id, &ALICE, &ALICE, 100));
     assert!(!AssetAccount::<Runtime>::contains_key(id, &BOB));
     (
       AssetAccount::<Runtime>::get(id, &ALICE)
@@ -12358,12 +11352,10 @@ fn assets_transfer_to_new_account_authenticates_destination_absence() {
     )
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let source_key = AssetAccount::<Runtime>::hashed_key_for(id, &ALICE);
   let destination_key = AssetAccount::<Runtime>::hashed_key_for(id, &BOB);
   let class_key = Asset::<Runtime>::hashed_key_for(id);
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_ok!(Assets::transfer(
       RuntimeOrigin::signed(ALICE),
       id,
@@ -12389,12 +11381,9 @@ fn assets_transfer_to_new_account_authenticates_destination_absence() {
       old_class
     );
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  let read = |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None);
-  assert_eq!(read(&source_key).unwrap(), Some(old_source));
-  assert_eq!(read(&destination_key).unwrap(), None);
-  assert_eq!(read(&class_key).unwrap(), Some(old_class));
+  assert_eq!(parent_proof.value(&source_key), Some(old_source));
+  assert_eq!(parent_proof.value(&destination_key), None);
+  assert_eq!(parent_proof.value(&class_key), Some(old_class));
 }
 
 #[test]
@@ -12402,32 +11391,12 @@ fn assets_transfer_to_new_account_authenticates_destination_absence() {
 fn assets_force_transfer_proves_original_source_and_destination_accounts() {
   use crate::pallet_assets::Account as AssetAccount;
   use codec::Encode;
-  use polkadot_sdk::{
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
   let id = 901_525u32;
   let mut ext = seeded_test_ext();
   let (old_source, old_dest) = ext.execute_with(|| {
-    assert_ok!(Assets::force_create(
-      RuntimeOrigin::root(),
-      id,
-      ALICE.into(),
-      true,
-      1
-    ));
-    assert_ok!(Assets::mint(
-      RuntimeOrigin::signed(ALICE),
-      id,
-      ALICE.into(),
-      100
-    ));
-    assert_ok!(Assets::mint(
-      RuntimeOrigin::signed(ALICE),
-      id,
-      BOB.into(),
-      10
-    ));
+    assert_ok!(crate::tests::common::create_test_asset(id, &ALICE));
+    assert_ok!(crate::tests::common::mint_tokens(id, &ALICE, &ALICE, 100));
+    assert_ok!(crate::tests::common::mint_tokens(id, &ALICE, &BOB, 10));
     (
       AssetAccount::<Runtime>::get(id, &ALICE)
         .expect("source account")
@@ -12438,11 +11407,9 @@ fn assets_force_transfer_proves_original_source_and_destination_accounts() {
     )
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let source_key = AssetAccount::<Runtime>::hashed_key_for(id, &ALICE);
   let dest_key = AssetAccount::<Runtime>::hashed_key_for(id, &BOB);
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_ok!(Assets::force_transfer(
       RuntimeOrigin::signed(ALICE),
       id,
@@ -12467,11 +11434,8 @@ fn assets_force_transfer_proves_original_source_and_destination_accounts() {
       old_dest
     );
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  let read = |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None);
-  assert_eq!(read(&source_key).unwrap(), Some(old_source));
-  assert_eq!(read(&dest_key).unwrap(), Some(old_dest));
+  assert_eq!(parent_proof.value(&source_key), Some(old_source));
+  assert_eq!(parent_proof.value(&dest_key), Some(old_dest));
 }
 
 #[test]
@@ -12479,28 +11443,13 @@ fn assets_force_transfer_proves_original_source_and_destination_accounts() {
 fn assets_force_transfer_full_removes_fresh_source_and_refunds_deposit() {
   use crate::pallet_assets::Account as AssetAccount;
   use codec::Encode;
-  use polkadot_sdk::{
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
   let id = 901_543u32;
   let source = AccountId::new([0x78; 32]);
   let dest = AccountId::new([0x79; 32]);
   let mut ext = seeded_test_ext();
   let (old_source, old_source_system) = ext.execute_with(|| {
-    assert_ok!(Assets::force_create(
-      RuntimeOrigin::root(),
-      id,
-      ALICE.into(),
-      true,
-      1
-    ));
-    assert_ok!(Assets::mint(
-      RuntimeOrigin::signed(ALICE),
-      id,
-      source.clone().into(),
-      100
-    ));
+    assert_ok!(crate::tests::common::create_test_asset(id, &ALICE));
+    assert_ok!(crate::tests::common::mint_tokens(id, &ALICE, &source, 100));
     assert!(!AssetAccount::<Runtime>::contains_key(id, &dest));
     (
       AssetAccount::<Runtime>::get(id, &source)
@@ -12510,12 +11459,10 @@ fn assets_force_transfer_full_removes_fresh_source_and_refunds_deposit() {
     )
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let source_key = AssetAccount::<Runtime>::hashed_key_for(id, &source);
   let dest_key = AssetAccount::<Runtime>::hashed_key_for(id, &dest);
   let source_account_key = polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(&source);
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_ok!(Assets::force_transfer(
       RuntimeOrigin::signed(ALICE),
       id,
@@ -12529,12 +11476,12 @@ fn assets_force_transfer_full_removes_fresh_source_and_refunds_deposit() {
     assert_eq!(Assets::balance(id, &dest), 100);
     assert_ne!(System::account(&source).encode(), old_source_system);
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  let read = |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None);
-  assert_eq!(read(&source_key).unwrap(), Some(old_source));
-  assert_eq!(read(&dest_key).unwrap(), None);
-  assert_eq!(read(&source_account_key).unwrap(), Some(old_source_system));
+  assert_eq!(parent_proof.value(&source_key), Some(old_source));
+  assert_eq!(parent_proof.value(&dest_key), None);
+  assert_eq!(
+    parent_proof.value(&source_account_key),
+    Some(old_source_system)
+  );
 }
 
 #[test]
@@ -12542,32 +11489,12 @@ fn assets_force_transfer_full_removes_fresh_source_and_refunds_deposit() {
 fn assets_transfer_proves_original_source_and_destination_accounts() {
   use crate::pallet_assets::Account as AssetAccount;
   use codec::Encode;
-  use polkadot_sdk::{
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
   let id = 901_501u32;
   let mut ext = seeded_test_ext();
   let (old_source, old_dest) = ext.execute_with(|| {
-    assert_ok!(Assets::force_create(
-      RuntimeOrigin::root(),
-      id,
-      ALICE.into(),
-      true,
-      1
-    ));
-    assert_ok!(Assets::mint(
-      RuntimeOrigin::signed(ALICE),
-      id,
-      ALICE.into(),
-      100
-    ));
-    assert_ok!(Assets::mint(
-      RuntimeOrigin::signed(ALICE),
-      id,
-      BOB.into(),
-      10
-    ));
+    assert_ok!(crate::tests::common::create_test_asset(id, &ALICE));
+    assert_ok!(crate::tests::common::mint_tokens(id, &ALICE, &ALICE, 100));
+    assert_ok!(crate::tests::common::mint_tokens(id, &ALICE, &BOB, 10));
     (
       AssetAccount::<Runtime>::get(id, &ALICE)
         .expect("source account")
@@ -12578,11 +11505,9 @@ fn assets_transfer_proves_original_source_and_destination_accounts() {
     )
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let source_key = AssetAccount::<Runtime>::hashed_key_for(id, &ALICE);
   let dest_key = AssetAccount::<Runtime>::hashed_key_for(id, &BOB);
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_ok!(Assets::transfer(
       RuntimeOrigin::signed(ALICE),
       id,
@@ -12606,11 +11531,8 @@ fn assets_transfer_proves_original_source_and_destination_accounts() {
       old_dest
     );
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  let read = |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None);
-  assert_eq!(read(&source_key).unwrap(), Some(old_source));
-  assert_eq!(read(&dest_key).unwrap(), Some(old_dest));
+  assert_eq!(parent_proof.value(&source_key), Some(old_source));
+  assert_eq!(parent_proof.value(&dest_key), Some(old_dest));
 }
 
 #[test]
@@ -12618,38 +11540,21 @@ fn assets_transfer_proves_original_source_and_destination_accounts() {
 fn assets_transfer_full_removes_fresh_source_and_creates_destination() {
   use crate::pallet_assets::Account as AssetAccount;
   use codec::Encode;
-  use polkadot_sdk::{
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
   let id = 901_542u32;
   let dest = AccountId::new([0x77; 32]);
   let mut ext = seeded_test_ext();
   let old_source = ext.execute_with(|| {
-    assert_ok!(Assets::force_create(
-      RuntimeOrigin::root(),
-      id,
-      ALICE.into(),
-      true,
-      1
-    ));
-    assert_ok!(Assets::mint(
-      RuntimeOrigin::signed(ALICE),
-      id,
-      ALICE.into(),
-      100
-    ));
+    assert_ok!(crate::tests::common::create_test_asset(id, &ALICE));
+    assert_ok!(crate::tests::common::mint_tokens(id, &ALICE, &ALICE, 100));
     assert!(!AssetAccount::<Runtime>::contains_key(id, &dest));
     AssetAccount::<Runtime>::get(id, &ALICE)
       .expect("source account")
       .encode()
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let source_key = AssetAccount::<Runtime>::hashed_key_for(id, &ALICE);
   let dest_key = AssetAccount::<Runtime>::hashed_key_for(id, &dest);
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_ok!(Assets::transfer(
       RuntimeOrigin::signed(ALICE),
       id,
@@ -12661,11 +11566,8 @@ fn assets_transfer_full_removes_fresh_source_and_creates_destination() {
     assert!(AssetAccount::<Runtime>::get(id, &ALICE).is_none());
     assert_eq!(Assets::balance(id, &dest), 100);
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  let read = |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None);
-  assert_eq!(read(&source_key).unwrap(), Some(old_source));
-  assert_eq!(read(&dest_key).unwrap(), None);
+  assert_eq!(parent_proof.value(&source_key), Some(old_source));
+  assert_eq!(parent_proof.value(&dest_key), None);
 }
 
 #[test]
@@ -12673,32 +11575,12 @@ fn assets_transfer_full_removes_fresh_source_and_creates_destination() {
 fn assets_transfer_all_proves_original_source_destination_and_class_domains() {
   use crate::pallet_assets::{Account as AssetAccount, Asset as AssetClass};
   use codec::Encode;
-  use polkadot_sdk::{
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
   let id = 901_528u32;
   let mut ext = seeded_test_ext();
   let (old_source, old_dest, old_class) = ext.execute_with(|| {
-    assert_ok!(Assets::force_create(
-      RuntimeOrigin::root(),
-      id,
-      ALICE.into(),
-      true,
-      1
-    ));
-    assert_ok!(Assets::mint(
-      RuntimeOrigin::signed(ALICE),
-      id,
-      ALICE.into(),
-      100
-    ));
-    assert_ok!(Assets::mint(
-      RuntimeOrigin::signed(ALICE),
-      id,
-      BOB.into(),
-      10
-    ));
+    assert_ok!(crate::tests::common::create_test_asset(id, &ALICE));
+    assert_ok!(crate::tests::common::mint_tokens(id, &ALICE, &ALICE, 100));
+    assert_ok!(crate::tests::common::mint_tokens(id, &ALICE, &BOB, 10));
     (
       AssetAccount::<Runtime>::get(id, &ALICE)
         .expect("source account")
@@ -12712,12 +11594,10 @@ fn assets_transfer_all_proves_original_source_destination_and_class_domains() {
     )
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let source_key = AssetAccount::<Runtime>::hashed_key_for(id, &ALICE);
   let dest_key = AssetAccount::<Runtime>::hashed_key_for(id, &BOB);
   let class_key = AssetClass::<Runtime>::hashed_key_for(id);
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_ok!(Assets::transfer_all(
       RuntimeOrigin::signed(ALICE),
       id,
@@ -12737,12 +11617,9 @@ fn assets_transfer_all_proves_original_source_destination_and_class_domains() {
       old_class
     );
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  let read = |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None);
-  assert_eq!(read(&source_key).unwrap(), Some(old_source));
-  assert_eq!(read(&dest_key).unwrap(), Some(old_dest));
-  assert_eq!(read(&class_key).unwrap(), Some(old_class));
+  assert_eq!(parent_proof.value(&source_key), Some(old_source));
+  assert_eq!(parent_proof.value(&dest_key), Some(old_dest));
+  assert_eq!(parent_proof.value(&class_key), Some(old_class));
 }
 
 #[test]
@@ -12750,32 +11627,12 @@ fn assets_transfer_all_proves_original_source_destination_and_class_domains() {
 fn assets_transfer_all_keep_alive_preserves_source_and_proves_original_accounts() {
   use crate::pallet_assets::Account as AssetAccount;
   use codec::Encode;
-  use polkadot_sdk::{
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
   let id = 901_541u32;
   let mut ext = seeded_test_ext();
   let (old_source, old_dest) = ext.execute_with(|| {
-    assert_ok!(Assets::force_create(
-      RuntimeOrigin::root(),
-      id,
-      ALICE.into(),
-      true,
-      1
-    ));
-    assert_ok!(Assets::mint(
-      RuntimeOrigin::signed(ALICE),
-      id,
-      ALICE.into(),
-      100
-    ));
-    assert_ok!(Assets::mint(
-      RuntimeOrigin::signed(ALICE),
-      id,
-      BOB.into(),
-      10
-    ));
+    assert_ok!(crate::tests::common::create_test_asset(id, &ALICE));
+    assert_ok!(crate::tests::common::mint_tokens(id, &ALICE, &ALICE, 100));
+    assert_ok!(crate::tests::common::mint_tokens(id, &ALICE, &BOB, 10));
     (
       AssetAccount::<Runtime>::get(id, &ALICE)
         .expect("source account")
@@ -12786,11 +11643,9 @@ fn assets_transfer_all_keep_alive_preserves_source_and_proves_original_accounts(
     )
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let source_key = AssetAccount::<Runtime>::hashed_key_for(id, &ALICE);
   let dest_key = AssetAccount::<Runtime>::hashed_key_for(id, &BOB);
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_ok!(Assets::transfer_all(
       RuntimeOrigin::signed(ALICE),
       id,
@@ -12815,11 +11670,8 @@ fn assets_transfer_all_keep_alive_preserves_source_and_proves_original_accounts(
       old_dest
     );
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  let read = |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None);
-  assert_eq!(read(&source_key).unwrap(), Some(old_source));
-  assert_eq!(read(&dest_key).unwrap(), Some(old_dest));
+  assert_eq!(parent_proof.value(&source_key), Some(old_source));
+  assert_eq!(parent_proof.value(&dest_key), Some(old_dest));
 }
 
 #[test]
@@ -12827,32 +11679,12 @@ fn assets_transfer_all_keep_alive_preserves_source_and_proves_original_accounts(
 fn assets_transfer_keep_alive_proves_original_source_and_destination_accounts() {
   use crate::pallet_assets::Account as AssetAccount;
   use codec::Encode;
-  use polkadot_sdk::{
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
   let id = 901_532u32;
   let mut ext = seeded_test_ext();
   let (old_source, old_dest) = ext.execute_with(|| {
-    assert_ok!(Assets::force_create(
-      RuntimeOrigin::root(),
-      id,
-      ALICE.into(),
-      true,
-      1
-    ));
-    assert_ok!(Assets::mint(
-      RuntimeOrigin::signed(ALICE),
-      id,
-      ALICE.into(),
-      100
-    ));
-    assert_ok!(Assets::mint(
-      RuntimeOrigin::signed(ALICE),
-      id,
-      BOB.into(),
-      10
-    ));
+    assert_ok!(crate::tests::common::create_test_asset(id, &ALICE));
+    assert_ok!(crate::tests::common::mint_tokens(id, &ALICE, &ALICE, 100));
+    assert_ok!(crate::tests::common::mint_tokens(id, &ALICE, &BOB, 10));
     (
       AssetAccount::<Runtime>::get(id, &ALICE)
         .expect("source account")
@@ -12863,11 +11695,9 @@ fn assets_transfer_keep_alive_proves_original_source_and_destination_accounts() 
     )
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let source_key = AssetAccount::<Runtime>::hashed_key_for(id, &ALICE);
   let dest_key = AssetAccount::<Runtime>::hashed_key_for(id, &BOB);
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_ok!(Assets::transfer_keep_alive(
       RuntimeOrigin::signed(ALICE),
       id,
@@ -12891,11 +11721,8 @@ fn assets_transfer_keep_alive_proves_original_source_and_destination_accounts() 
       old_dest
     );
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  let read = |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None);
-  assert_eq!(read(&source_key).unwrap(), Some(old_source));
-  assert_eq!(read(&dest_key).unwrap(), Some(old_dest));
+  assert_eq!(parent_proof.value(&source_key), Some(old_source));
+  assert_eq!(parent_proof.value(&dest_key), Some(old_dest));
 }
 
 #[test]
@@ -12906,8 +11733,6 @@ fn system_block_weight_accrual_proves_original_value_and_domain() {
   use polkadot_sdk::{
     frame_support::{dispatch::DispatchClass, traits::StorageInfoTrait},
     frame_system::BlockWeight,
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
     sp_weights::Weight,
   };
   let mut ext = seeded_test_ext();
@@ -12920,7 +11745,6 @@ fn system_block_weight_accrual_proves_original_value_and_domain() {
   ext.commit_all().unwrap();
   let old_weight = ext.execute_with(|| BlockWeight::<Runtime>::get().encode());
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let key = BlockWeight::<Runtime>::hashed_key();
   assert_eq!(key.len(), 32);
   let info = <crate::AllPalletsWithSystem as StorageInfoTrait>::storage_info();
@@ -12929,8 +11753,7 @@ fn system_block_weight_accrual_proves_original_value_and_domain() {
     .find(|info| info.pallet_name == b"System" && info.storage_name == b"BlockWeight")
     .and_then(|info| info.max_size);
   assert_eq!(max_size, Some(48));
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     crate::System::register_extra_weight_unchecked(
       Weight::from_parts(300, 400),
       DispatchClass::Mandatory,
@@ -12939,12 +11762,7 @@ fn system_block_weight_accrual_proves_original_value_and_domain() {
   ext.execute_with(|| {
     assert_ne!(BlockWeight::<Runtime>::get().encode(), old_weight);
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  assert_eq!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &key, None, None).unwrap(),
-    Some(old_weight)
-  );
+  assert_eq!(parent_proof.value(&key), Some(old_weight));
 }
 
 #[test]
@@ -12956,10 +11774,8 @@ fn session_rotation_updates_prove_original_index_changed_queued_keys_and_invulne
     frame_support::traits::StorageInfoTrait,
     pallet_collator_selection::Invulnerables,
     pallet_session::{CurrentIndex, DisabledValidators, QueuedChanged, QueuedKeys, Validators},
-    sp_core::{Blake2Hasher, H256},
     sp_genesis_builder::DEV_RUNTIME_PRESET,
     sp_io::TestExternalities,
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
   };
   let preset = DEV_RUNTIME_PRESET.into();
   let mut ext = TestExternalities::new(super::production_block_replay::preset_genesis_storage(
@@ -12983,7 +11799,6 @@ fn session_rotation_updates_prove_original_index_changed_queued_keys_and_invulne
       )
     });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let index_key = CurrentIndex::<Runtime>::hashed_key();
   let changed_key = QueuedChanged::<Runtime>::hashed_key();
   let queued_keys_key = QueuedKeys::<Runtime>::hashed_key();
@@ -13017,8 +11832,7 @@ fn session_rotation_updates_prove_original_index_changed_queued_keys_and_invulne
     .find(|info| info.pallet_name == b"CollatorSelection" && info.storage_name == b"Invulnerables")
     .expect("CollatorSelection.Invulnerables storage info is declared");
   assert_eq!(invulnerables_info.max_size, Some(641));
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     crate::pallet_session::Pallet::<Runtime>::rotate_session();
   });
   ext.execute_with(|| {
@@ -13033,18 +11847,15 @@ fn session_rotation_updates_prove_original_index_changed_queued_keys_and_invulne
     assert_eq!(Invulnerables::<Runtime>::get().encode(), old_invulnerables);
     assert!(DisabledValidators::<Runtime>::get().is_empty());
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  let read =
-    |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None).unwrap();
-  assert_eq!(read(&index_key), Some(old_index));
-  assert_eq!(read(&changed_key), Some(old_changed));
-  assert_eq!(read(&queued_keys_key), Some(old_queued_keys));
-  assert_eq!(read(&invulnerables_key), Some(old_invulnerables));
-  assert!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &validators_key, None, None).is_err()
+  assert_eq!(parent_proof.value(&index_key), Some(old_index));
+  assert_eq!(parent_proof.value(&changed_key), Some(old_changed));
+  assert_eq!(parent_proof.value(&queued_keys_key), Some(old_queued_keys));
+  assert_eq!(
+    parent_proof.value(&invulnerables_key),
+    Some(old_invulnerables)
   );
-  assert_eq!(read(&disabled_key), Some(old_disabled));
+  assert!(parent_proof.read(&validators_key).is_err());
+  assert_eq!(parent_proof.value(&disabled_key), Some(old_disabled));
 }
 
 #[test]
@@ -13238,9 +12049,8 @@ fn session_purge_keys_proves_original_next_keys_and_key_owner_domains() {
   use polkadot_sdk::{
     pallet_session::{KeyOwner, NextKeys},
     sp_consensus_aura::{AURA_ENGINE_ID, sr25519::AuthorityId as AuraId},
-    sp_core::{Blake2Hasher, H256, crypto::KeyTypeId, sr25519},
+    sp_core::{crypto::KeyTypeId, sr25519},
     sp_runtime::traits::OpaqueKeys,
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
   };
   let keys = crate::SessionKeys {
     aura: AuraId::from(sr25519::Public::from_raw([21; 32])),
@@ -13262,22 +12072,17 @@ fn session_purge_keys_proves_original_next_keys_and_key_owner_domains() {
     )
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let next_key = NextKeys::<Runtime>::hashed_key_for(&ALICE);
   let owner_key = KeyOwner::<Runtime>::hashed_key_for((key_type, raw_key));
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_ok!(crate::Session::purge_keys(RuntimeOrigin::signed(ALICE)));
   });
   ext.execute_with(|| {
     assert!(NextKeys::<Runtime>::get(&ALICE).is_none());
     assert!(KeyOwner::<Runtime>::get((key_type, keys.get_raw(key_type).to_vec())).is_none());
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  let read = |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None);
-  assert_eq!(read(&next_key).unwrap(), Some(old_next));
-  assert!(read(&owner_key).is_err());
+  assert_eq!(parent_proof.value(&next_key), Some(old_next));
+  assert!(parent_proof.read(&owner_key).is_err());
 }
 
 #[test]
@@ -13286,10 +12091,7 @@ fn collator_selection_set_invulnerables_is_blind_overwrite_gap() {
   use crate::pallet_collator_selection::Invulnerables;
   use codec::Encode;
   use polkadot_sdk::{
-    pallet_session::NextKeys,
-    sp_consensus_aura::sr25519::AuthorityId as AuraId,
-    sp_core::{Blake2Hasher, H256, sr25519},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
+    pallet_session::NextKeys, sp_consensus_aura::sr25519::AuthorityId as AuraId, sp_core::sr25519,
   };
   let keys = |byte: u8| crate::SessionKeys {
     aura: AuraId::from(sr25519::Public::from_raw([byte; 32])),
@@ -13306,11 +12108,9 @@ fn collator_selection_set_invulnerables_is_blind_overwrite_gap() {
   ext.commit_all().unwrap();
   let old_list = ext.execute_with(|| Invulnerables::<Runtime>::get().encode());
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let key = Invulnerables::<Runtime>::hashed_key();
   assert_eq!(key.len(), 32);
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_ok!(crate::CollatorSelection::set_invulnerables(
       RuntimeOrigin::root(),
       vec![BOB]
@@ -13320,10 +12120,8 @@ fn collator_selection_set_invulnerables_is_blind_overwrite_gap() {
     assert_ne!(Invulnerables::<Runtime>::get().encode(), old_list);
     assert_eq!(Invulnerables::<Runtime>::get().as_slice(), &[BOB]);
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
   assert!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &key, None, None).is_err(),
+    parent_proof.read(&key).is_err(),
     "set_invulnerables replaced the roster without proof coverage of its prior value"
   );
 }
@@ -13333,11 +12131,6 @@ fn collator_selection_set_invulnerables_is_blind_overwrite_gap() {
 fn collator_selection_desired_candidates_update_is_blind_overwrite_gap() {
   use crate::pallet_collator_selection::DesiredCandidates;
   use codec::Encode;
-  use polkadot_sdk::{
-    frame_support::traits::StorageInfoTrait,
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
   let mut ext = seeded_test_ext();
   ext.execute_with(|| {
     assert_ok!(crate::CollatorSelection::set_desired_candidates(
@@ -13348,19 +12141,13 @@ fn collator_selection_desired_candidates_update_is_blind_overwrite_gap() {
   ext.commit_all().unwrap();
   let old_desired = ext.execute_with(|| DesiredCandidates::<Runtime>::get().encode());
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let key = DesiredCandidates::<Runtime>::hashed_key();
   assert_eq!(key.len(), 32);
-  let info = <crate::AllPalletsWithSystem as StorageInfoTrait>::storage_info();
-  let desired_info = info
-    .iter()
-    .find(|info| {
-      info.pallet_name == b"CollatorSelection" && info.storage_name == b"DesiredCandidates"
-    })
-    .expect("CollatorSelection.DesiredCandidates storage info is declared");
-  assert_eq!(desired_info.max_size, Some(4));
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  crate::tests::common::assert_storage_sizes(
+    "CollatorSelection",
+    &[("DesiredCandidates", Some(4))],
+  );
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_ok!(crate::CollatorSelection::set_desired_candidates(
       RuntimeOrigin::root(),
       2
@@ -13370,10 +12157,8 @@ fn collator_selection_desired_candidates_update_is_blind_overwrite_gap() {
     assert_ne!(DesiredCandidates::<Runtime>::get().encode(), old_desired);
     assert_eq!(DesiredCandidates::<Runtime>::get(), 2);
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
   assert!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &key, None, None).is_err(),
+    parent_proof.read(&key).is_err(),
     "set_desired_candidates overwrote storage without proof coverage of the prior value"
   );
 }
@@ -13385,11 +12170,7 @@ fn governance_winning_vote_batch_proves_original_and_absent_account_domains() {
   use pallet_governance::{
     ParticipationTotalsByAccount, WinningVoteResolutionWindows, WinningVoteWindows,
   };
-  use polkadot_sdk::{
-    frame_support::BoundedVec,
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
+  use polkadot_sdk::frame_support::BoundedVec;
   let domain = 0u32;
   let mut ext = seeded_test_ext();
   ext.execute_with(|| {
@@ -13413,15 +12194,13 @@ fn governance_winning_vote_batch_proves_original_and_absent_account_domains() {
     )
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let resolution_key = WinningVoteResolutionWindows::<Runtime>::hashed_key_for(domain);
   let window_key = WinningVoteWindows::<Runtime>::hashed_key_for(domain, &BOB);
   let totals_key = ParticipationTotalsByAccount::<Runtime>::hashed_key_for(domain, &BOB);
   let charlie_window_key = WinningVoteWindows::<Runtime>::hashed_key_for(domain, &CHARLIE);
   let charlie_totals_key =
     ParticipationTotalsByAccount::<Runtime>::hashed_key_for(domain, &CHARLIE);
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     let accounts = BoundedVec::try_from(vec![BOB, CHARLIE]).expect("batch accounts fit");
     assert_ok!(crate::Governance::record_winning_vote_batch(
       RuntimeOrigin::root(),
@@ -13453,14 +12232,11 @@ fn governance_winning_vote_batch_proves_original_and_absent_account_domains() {
       Vec::<u8>::new()
     );
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  let read = |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None);
-  assert_eq!(read(&resolution_key).unwrap(), Some(old_resolution));
-  assert_eq!(read(&window_key).unwrap(), Some(old_window));
-  assert_eq!(read(&totals_key).unwrap(), Some(old_totals));
-  assert_eq!(read(&charlie_window_key).unwrap(), None);
-  assert_eq!(read(&charlie_totals_key).unwrap(), None);
+  assert_eq!(parent_proof.value(&resolution_key), Some(old_resolution));
+  assert_eq!(parent_proof.value(&window_key), Some(old_window));
+  assert_eq!(parent_proof.value(&totals_key), Some(old_totals));
+  assert_eq!(parent_proof.value(&charlie_window_key), None);
+  assert_eq!(parent_proof.value(&charlie_totals_key), None);
 }
 
 #[test]
@@ -13469,19 +12245,13 @@ fn governance_first_winning_vote_authenticates_prior_reward_memory_absence() {
   use pallet_governance::{
     ParticipationTotalsByAccount, WinningVoteResolutionWindows, WinningVoteWindows,
   };
-  use polkadot_sdk::{
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
   let domain = 0u32;
   let mut ext = seeded_test_ext();
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let resolution_key = WinningVoteResolutionWindows::<Runtime>::hashed_key_for(domain);
   let window_key = WinningVoteWindows::<Runtime>::hashed_key_for(domain, &BOB);
   let totals_key = ParticipationTotalsByAccount::<Runtime>::hashed_key_for(domain, &BOB);
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_ok!(crate::Governance::record_winning_vote(
       RuntimeOrigin::root(),
       domain,
@@ -13498,12 +12268,9 @@ fn governance_first_winning_vote_authenticates_prior_reward_memory_absence() {
       domain, &BOB
     ));
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  let read = |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None);
-  assert_eq!(read(&resolution_key).unwrap(), None);
-  assert_eq!(read(&window_key).unwrap(), None);
-  assert_eq!(read(&totals_key).unwrap(), None);
+  assert_eq!(parent_proof.value(&resolution_key), None);
+  assert_eq!(parent_proof.value(&window_key), None);
+  assert_eq!(parent_proof.value(&totals_key), None);
 }
 
 #[test]
@@ -13512,11 +12279,6 @@ fn governance_winning_vote_record_proves_original_reward_memory_domains() {
   use codec::Encode;
   use pallet_governance::{
     ParticipationTotalsByAccount, WinningVoteResolutionWindows, WinningVoteWindows,
-  };
-  use polkadot_sdk::{
-    frame_support::traits::StorageInfoTrait,
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
   };
   let domain = 0u32;
   let mut ext = seeded_test_ext();
@@ -13541,7 +12303,6 @@ fn governance_winning_vote_record_proves_original_reward_memory_domains() {
     )
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let resolution_key = WinningVoteResolutionWindows::<Runtime>::hashed_key_for(domain);
   let window_key = WinningVoteWindows::<Runtime>::hashed_key_for(domain, &BOB);
   let totals_key = ParticipationTotalsByAccount::<Runtime>::hashed_key_for(domain, &BOB);
@@ -13549,18 +12310,15 @@ fn governance_winning_vote_record_proves_original_reward_memory_domains() {
     (resolution_key.len(), window_key.len(), totals_key.len()),
     (52, 100, 100)
   );
-  let info = <crate::AllPalletsWithSystem as StorageInfoTrait>::storage_info();
-  let max_size = |name: &[u8]| {
-    info
-      .iter()
-      .find(|info| info.pallet_name == b"Governance" && info.storage_name == name)
-      .and_then(|info| info.max_size)
-  };
-  assert_eq!(max_size(b"WinningVoteResolutionWindows"), Some(799));
-  assert_eq!(max_size(b"WinningVoteWindows"), Some(128));
-  assert_eq!(max_size(b"ParticipationTotalsByAccount"), Some(84));
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  crate::tests::common::assert_storage_sizes(
+    "Governance",
+    &[
+      ("WinningVoteResolutionWindows", Some(799)),
+      ("WinningVoteWindows", Some(128)),
+      ("ParticipationTotalsByAccount", Some(84)),
+    ],
+  );
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_ok!(crate::Governance::record_winning_vote(
       RuntimeOrigin::root(),
       domain,
@@ -13586,13 +12344,9 @@ fn governance_winning_vote_record_proves_original_reward_memory_domains() {
       old_totals
     );
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  let read =
-    |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None).unwrap();
-  assert_eq!(read(&resolution_key), Some(old_resolution));
-  assert_eq!(read(&window_key), Some(old_window));
-  assert_eq!(read(&totals_key), Some(old_totals));
+  assert_eq!(parent_proof.value(&resolution_key), Some(old_resolution));
+  assert_eq!(parent_proof.value(&window_key), Some(old_window));
+  assert_eq!(parent_proof.value(&totals_key), Some(old_totals));
 }
 
 #[test]
@@ -13601,10 +12355,6 @@ fn governance_winning_vote_expiry_bucket_and_arrival_reservation_prove_original_
   use crate::Governance;
   use codec::Encode;
   use pallet_governance::{ExpiryArrivalReservations, ExpiryBuckets};
-  use polkadot_sdk::{
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
   let domain = 0u32;
   let mut ext = seeded_test_ext();
   ext.execute_with(|| {
@@ -13631,11 +12381,9 @@ fn governance_winning_vote_expiry_bucket_and_arrival_reservation_prove_original_
     )
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let bucket_key = ExpiryBuckets::<Runtime>::hashed_key_for(expiry);
   let reservation_key = ExpiryArrivalReservations::<Runtime>::hashed_key();
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_ok!(Governance::record_winning_vote(
       RuntimeOrigin::root(),
       domain,
@@ -13649,12 +12397,8 @@ fn governance_winning_vote_expiry_bucket_and_arrival_reservation_prove_original_
     assert_eq!(reservation.1, 2);
     assert_ne!(reservation.encode(), old_reservation);
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  let read =
-    |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None).unwrap();
-  assert_eq!(read(&bucket_key), Some(old_bucket));
-  assert_eq!(read(&reservation_key), Some(old_reservation));
+  assert_eq!(parent_proof.value(&bucket_key), Some(old_bucket));
+  assert_eq!(parent_proof.value(&reservation_key), Some(old_reservation));
 }
 
 #[test]
@@ -13665,11 +12409,7 @@ fn actor_creation_proves_original_next_actor_id_domain() {
     ActiveActorCount, ActorContractHeads, ActorIdentityCount, ActorProcesses, ActorSemanticStates,
     NextActorId, SovereignIndex, SystemSovereignCount, SystemSovereignState, SystemSovereigns,
   };
-  use polkadot_sdk::{
-    frame_support::traits::StorageInfoTrait,
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
+  use polkadot_sdk::frame_support::traits::StorageInfoTrait;
   let mut ext = seeded_synthetic_actor_test_ext();
   let (old_next, old_active_count, old_identity_count, old_sovereign_count) =
     ext.execute_with(|| {
@@ -13688,7 +12428,6 @@ fn actor_creation_proves_original_next_actor_id_domain() {
       )
     });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let new_id = u64::decode(&mut &old_next[..]).unwrap();
   let key = NextActorId::<Runtime>::hashed_key();
   let active_count_key = ActiveActorCount::<Runtime>::hashed_key();
@@ -13707,8 +12446,7 @@ fn actor_creation_proves_original_next_actor_id_domain() {
     .find(|info| info.storage_name == b"NextActorId")
     .expect("NextActorId storage info is declared");
   assert_eq!(next_info.max_size, Some(8));
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     create_system(
       BOB,
       manual_schedule(),
@@ -13739,19 +12477,22 @@ fn actor_creation_proves_original_next_actor_id_domain() {
       old_sovereign_count
     );
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  let read = |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None);
-  assert_eq!(read(&key).unwrap(), Some(old_next));
-  assert_eq!(read(&state_key).unwrap(), None);
-  assert_eq!(read(&contract_key).unwrap(), None);
-  assert_eq!(read(&process_key).unwrap(), None);
-  assert_eq!(read(&sovereign_key).unwrap(), None);
-  assert_eq!(read(&sovereign_state_key).unwrap(), None);
-  assert_eq!(read(&active_count_key).unwrap(), Some(old_active_count));
-  assert_eq!(read(&identity_count_key).unwrap(), Some(old_identity_count));
+  assert_eq!(parent_proof.value(&key), Some(old_next));
+  assert_eq!(parent_proof.value(&state_key), None);
+  assert_eq!(parent_proof.value(&contract_key), None);
+  assert_eq!(parent_proof.value(&process_key), None);
+  assert_eq!(parent_proof.value(&sovereign_key), None);
+  assert_eq!(parent_proof.value(&sovereign_state_key), None);
   assert_eq!(
-    read(&sovereign_count_key).unwrap(),
+    parent_proof.value(&active_count_key),
+    Some(old_active_count)
+  );
+  assert_eq!(
+    parent_proof.value(&identity_count_key),
+    Some(old_identity_count)
+  );
+  assert_eq!(
+    parent_proof.value(&sovereign_count_key),
     Some(old_sovereign_count)
   );
 }
@@ -13763,10 +12504,6 @@ fn actor_creation_at_sovereign_id_proves_original_next_id_and_absent_rows() {
   use pallet_deos_actors::{
     ActorContractHeads, ActorProcesses, ActorSemanticStates, NextActorId, SovereignIndex,
     SystemSovereignState, SystemSovereigns,
-  };
-  use polkadot_sdk::{
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
   };
   let sovereign_id = 9_000u64;
   let mut ext = seeded_synthetic_actor_test_ext();
@@ -13785,7 +12522,6 @@ fn actor_creation_at_sovereign_id_proves_original_next_id_and_absent_rows() {
       .encode()
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let next_key = NextActorId::<Runtime>::hashed_key();
   let state_key = ActorSemanticStates::<Runtime>::hashed_key_for(old_next_id);
   let contract_key = ActorContractHeads::<Runtime>::hashed_key_for(old_next_id);
@@ -13793,8 +12529,7 @@ fn actor_creation_at_sovereign_id_proves_original_next_id_and_absent_rows() {
   let sovereign = Actors::sovereign_account_id_system(sovereign_id);
   let sovereign_key = SovereignIndex::<Runtime>::hashed_key_for(&sovereign);
   let sovereign_state_key = SystemSovereigns::<Runtime>::hashed_key_for(sovereign_id);
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     let contract = system_active_contract(
       manual_schedule(),
       None,
@@ -13820,16 +12555,13 @@ fn actor_creation_at_sovereign_id_proves_original_next_id_and_absent_rows() {
       Some(SystemSovereignState::Occupied(old_next_id))
     );
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  let read = |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None);
-  assert_eq!(read(&next_key).unwrap(), Some(old_next));
-  assert_eq!(read(&state_key).unwrap(), None);
-  assert_eq!(read(&contract_key).unwrap(), None);
-  assert_eq!(read(&process_key).unwrap(), None);
-  assert_eq!(read(&sovereign_key).unwrap(), None);
+  assert_eq!(parent_proof.value(&next_key), Some(old_next));
+  assert_eq!(parent_proof.value(&state_key), None);
+  assert_eq!(parent_proof.value(&contract_key), None);
+  assert_eq!(parent_proof.value(&process_key), None);
+  assert_eq!(parent_proof.value(&sovereign_key), None);
   assert_eq!(
-    read(&sovereign_state_key).unwrap(),
+    parent_proof.value(&sovereign_state_key),
     Some(old_sovereign_state)
   );
 }
@@ -13841,10 +12573,6 @@ fn actor_close_proves_original_semantic_state_domain() {
   use pallet_deos_actors::{
     ActiveActorCount, ActorContractHeads, ActorIdentityCount, ActorProcesses, ActorSemanticStates,
     SovereignIndex, SystemSovereignState, SystemSovereigns,
-  };
-  use polkadot_sdk::{
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
   };
   let mut ext = seeded_synthetic_actor_test_ext();
   let (
@@ -13894,7 +12622,6 @@ fn actor_close_proves_original_semantic_state_domain() {
     )
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let key = ActorSemanticStates::<Runtime>::hashed_key_for(id);
   let contract_key = ActorContractHeads::<Runtime>::hashed_key_for(id);
   let process_key = ActorProcesses::<Runtime>::hashed_key_for(id);
@@ -13904,8 +12631,7 @@ fn actor_close_proves_original_semantic_state_domain() {
   let identity_count_key = ActorIdentityCount::<Runtime>::hashed_key();
   let system_sovereign_key = SystemSovereigns::<Runtime>::hashed_key_for(id);
   assert_eq!(key.len(), 56);
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_ok!(Actors::close_actor(RuntimeOrigin::signed(ALICE), id));
   });
   ext.execute_with(|| {
@@ -13927,37 +12653,20 @@ fn actor_close_proves_original_semantic_state_domain() {
       Some(SystemSovereignState::Vacant)
     );
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
+  assert_eq!(parent_proof.value(&key), Some(old_state));
+  assert_eq!(parent_proof.value(&contract_key), Some(old_contract));
+  assert_eq!(parent_proof.value(&process_key), Some(old_process));
+  assert_eq!(parent_proof.value(&sovereign_key), Some(old_sovereign));
   assert_eq!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &key, None, None).unwrap(),
-    Some(old_state)
-  );
-  assert_eq!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &contract_key, None, None).unwrap(),
-    Some(old_contract)
-  );
-  assert_eq!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &process_key, None, None).unwrap(),
-    Some(old_process)
-  );
-  assert_eq!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &sovereign_key, None, None).unwrap(),
-    Some(old_sovereign)
-  );
-  assert_eq!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &active_count_key, None, None)
-      .unwrap(),
+    parent_proof.value(&active_count_key),
     Some(old_active_count)
   );
   assert_eq!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &identity_count_key, None, None)
-      .unwrap(),
+    parent_proof.value(&identity_count_key),
     Some(old_identity_count)
   );
   assert_eq!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &system_sovereign_key, None, None)
-      .unwrap(),
+    parent_proof.value(&system_sovereign_key),
     Some(old_system_sovereign)
   );
 }
@@ -13967,10 +12676,6 @@ fn actor_close_proves_original_semantic_state_domain() {
 fn actor_active_actor_limit_update_proves_original_value_domain() {
   use codec::Encode;
   use pallet_deos_actors::ActiveActorLimit;
-  use polkadot_sdk::{
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
   let mut ext = seeded_synthetic_actor_test_ext();
   let (old_limit, new_limit) = ext.execute_with(|| {
     let old_limit = ActiveActorLimit::<Runtime>::get();
@@ -13978,10 +12683,8 @@ fn actor_active_actor_limit_update_proves_original_value_domain() {
     (old_limit, old_limit - 1)
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let key = ActiveActorLimit::<Runtime>::hashed_key();
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_ok!(Actors::set_active_actor_limit(
       RuntimeOrigin::root(),
       new_limit
@@ -13990,12 +12693,7 @@ fn actor_active_actor_limit_update_proves_original_value_domain() {
   ext.execute_with(|| {
     assert_eq!(ActiveActorLimit::<Runtime>::get(), new_limit);
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  assert_eq!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &key, None, None).unwrap(),
-    Some(old_limit.encode())
-  );
+  assert_eq!(parent_proof.value(&key), Some(old_limit.encode()));
 }
 
 #[test]
@@ -14050,27 +12748,19 @@ fn actor_global_circuit_breaker_first_absence_and_blind_toggle_gap() {
 #[cfg(not(feature = "runtime-benchmarks"))]
 fn actor_user_creation_enabled_blindly_overwrites_existing_true() {
   use pallet_deos_actors::UserCreationEnabled;
-  use polkadot_sdk::{
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
   let mut ext = seeded_synthetic_actor_test_ext();
   assert!(ext.execute_with(UserCreationEnabled::<Runtime>::get));
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let key = UserCreationEnabled::<Runtime>::hashed_key();
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_ok!(Actors::set_user_creation_enabled(
       RuntimeOrigin::root(),
       false
     ));
   });
   ext.execute_with(|| assert!(!UserCreationEnabled::<Runtime>::get()));
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
   assert!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &key, None, None).is_err(),
+    parent_proof.read(&key).is_err(),
     "set_user_creation_enabled blind-puts without reading prior true"
   );
 }
@@ -14103,10 +12793,6 @@ fn actor_reactivation_from_dormant_proves_original_semantic_and_absent_rows() {
   use pallet_deos_actors::{
     ActiveActorCount, ActorContractHeads, ActorIdentities, ActorProcesses, ActorSemanticStates,
     SystemSovereignState, SystemSovereigns,
-  };
-  use polkadot_sdk::{
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
   };
   let mut ext = seeded_synthetic_actor_test_ext();
   let (id, old_dormant_semantic, old_identity, old_active_count, old_system_sovereign) = ext
@@ -14142,7 +12828,6 @@ fn actor_reactivation_from_dormant_proves_original_semantic_and_absent_rows() {
       )
     });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let semantic_key = ActorSemanticStates::<Runtime>::hashed_key_for(id);
   let process_key = ActorProcesses::<Runtime>::hashed_key_for(id);
   let contract_key = ActorContractHeads::<Runtime>::hashed_key_for(id);
@@ -14155,8 +12840,7 @@ fn actor_reactivation_from_dormant_proves_original_semantic_and_absent_rows() {
     transfer_contract_steps(BOB, AssetKind::Native, crate::EXISTENTIAL_DEPOSIT),
   )
   .expect("system contract exists");
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_ok!(Actors::activate_actor(RuntimeOrigin::root(), id, contract));
   });
   ext.execute_with(|| {
@@ -14172,32 +12856,19 @@ fn actor_reactivation_from_dormant_proves_original_semantic_and_absent_rows() {
       old_active_count
     );
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
   assert_eq!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &semantic_key, None, None).unwrap(),
+    parent_proof.value(&semantic_key),
     Some(old_dormant_semantic)
   );
+  assert_eq!(parent_proof.value(&process_key), None);
+  assert_eq!(parent_proof.value(&contract_key), None);
+  assert_eq!(parent_proof.value(&identity_key), Some(old_identity));
   assert_eq!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &process_key, None, None).unwrap(),
-    None
-  );
-  assert_eq!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &contract_key, None, None).unwrap(),
-    None
-  );
-  assert_eq!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &identity_key, None, None).unwrap(),
-    Some(old_identity)
-  );
-  assert_eq!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &active_count_key, None, None)
-      .unwrap(),
+    parent_proof.value(&active_count_key),
     Some(old_active_count)
   );
   assert_eq!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &system_sovereign_key, None, None)
-      .unwrap(),
+    parent_proof.value(&system_sovereign_key),
     Some(old_system_sovereign)
   );
 }
@@ -14209,10 +12880,6 @@ fn actor_deactivate_proves_original_semantic_process_and_contract_domains() {
   use pallet_deos_actors::{
     ActiveActorCount, ActorContractHeads, ActorIdentities, ActorProcesses, ActorSemanticStates,
     SystemSovereignState, SystemSovereigns,
-  };
-  use polkadot_sdk::{
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
   };
   let mut ext = seeded_synthetic_actor_test_ext();
   let (id, old_semantic, old_process, old_contract, old_active_count, old_system_sovereign) = ext
@@ -14242,15 +12909,13 @@ fn actor_deactivate_proves_original_semantic_process_and_contract_domains() {
       )
     });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let semantic_key = ActorSemanticStates::<Runtime>::hashed_key_for(id);
   let process_key = ActorProcesses::<Runtime>::hashed_key_for(id);
   let contract_key = ActorContractHeads::<Runtime>::hashed_key_for(id);
   let identity_key = ActorIdentities::<Runtime>::hashed_key_for(id);
   let active_count_key = ActiveActorCount::<Runtime>::hashed_key();
   let system_sovereign_key = SystemSovereigns::<Runtime>::hashed_key_for(id);
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_ok!(Actors::deactivate_actor(RuntimeOrigin::root(), id));
   });
   ext.execute_with(|| {
@@ -14268,32 +12933,16 @@ fn actor_deactivate_proves_original_semantic_process_and_contract_domains() {
       old_active_count
     );
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
+  assert_eq!(parent_proof.value(&semantic_key), Some(old_semantic));
+  assert_eq!(parent_proof.value(&process_key), Some(old_process));
+  assert_eq!(parent_proof.value(&contract_key), Some(old_contract));
+  assert_eq!(parent_proof.value(&identity_key), None);
   assert_eq!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &semantic_key, None, None).unwrap(),
-    Some(old_semantic)
-  );
-  assert_eq!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &process_key, None, None).unwrap(),
-    Some(old_process)
-  );
-  assert_eq!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &contract_key, None, None).unwrap(),
-    Some(old_contract)
-  );
-  assert_eq!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &identity_key, None, None).unwrap(),
-    None
-  );
-  assert_eq!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &active_count_key, None, None)
-      .unwrap(),
+    parent_proof.value(&active_count_key),
     Some(old_active_count)
   );
   assert_eq!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &system_sovereign_key, None, None)
-      .unwrap(),
+    parent_proof.value(&system_sovereign_key),
     Some(old_system_sovereign)
   );
 }
@@ -14303,10 +12952,6 @@ fn actor_deactivate_proves_original_semantic_process_and_contract_domains() {
 fn actor_update_contract_proves_original_semantic_process_and_contract_domains() {
   use codec::Encode;
   use pallet_deos_actors::{ActorContractHeads, ActorProcesses, ActorSemanticStates};
-  use polkadot_sdk::{
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
   let mut ext = seeded_test_ext();
   let (id, old_semantic, old_process, old_contract) = ext.execute_with(|| {
     System::set_block_number(1);
@@ -14330,12 +12975,10 @@ fn actor_update_contract_proves_original_semantic_process_and_contract_domains()
     )
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let semantic_key = ActorSemanticStates::<Runtime>::hashed_key_for(id);
   let process_key = ActorProcesses::<Runtime>::hashed_key_for(id);
   let contract_key = ActorContractHeads::<Runtime>::hashed_key_for(id);
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     let new_contract = system_active_contract(
       manual_schedule(),
       None,
@@ -14356,20 +12999,9 @@ fn actor_update_contract_proves_original_semantic_process_and_contract_domains()
       old_contract
     );
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  assert_eq!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &semantic_key, None, None).unwrap(),
-    Some(old_semantic)
-  );
-  assert_eq!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &process_key, None, None).unwrap(),
-    Some(old_process)
-  );
-  assert_eq!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &contract_key, None, None).unwrap(),
-    Some(old_contract)
-  );
+  assert_eq!(parent_proof.value(&semantic_key), Some(old_semantic));
+  assert_eq!(parent_proof.value(&process_key), Some(old_process));
+  assert_eq!(parent_proof.value(&contract_key), Some(old_contract));
 }
 
 #[test]
@@ -14377,11 +13009,7 @@ fn actor_update_contract_proves_original_semantic_process_and_contract_domains()
 fn actor_cancel_run_proves_original_semantic_and_process_domains() {
   use codec::Encode;
   use pallet_deos_actors::{ActorProcesses, ActorRunStateStore, ActorSemanticStates};
-  use polkadot_sdk::{
-    frame_support::BoundedVec,
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
+  use polkadot_sdk::frame_support::BoundedVec;
   let mut ext = seeded_synthetic_actor_test_ext();
   let id = ext.execute_with(|| {
     System::set_block_number(1);
@@ -14417,31 +13045,18 @@ fn actor_cancel_run_proves_original_semantic_and_process_domains() {
     )
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let semantic_key = ActorSemanticStates::<Runtime>::hashed_key_for(id);
   let process_key = ActorProcesses::<Runtime>::hashed_key_for(id);
   let run_key = ActorRunStateStore::<Runtime>::hashed_key_for(id);
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_ok!(Actors::cancel_run(RuntimeOrigin::signed(ALICE), id));
   });
   ext.execute_with(|| {
     assert!(Actors::actor_run_state(id).is_none());
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  assert_eq!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &semantic_key, None, None).unwrap(),
-    Some(old_semantic)
-  );
-  assert_eq!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &process_key, None, None).unwrap(),
-    Some(old_process)
-  );
-  assert_eq!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &run_key, None, None).unwrap(),
-    Some(old_run)
-  );
+  assert_eq!(parent_proof.value(&semantic_key), Some(old_semantic));
+  assert_eq!(parent_proof.value(&process_key), Some(old_process));
+  assert_eq!(parent_proof.value(&run_key), Some(old_run));
 }
 
 #[test]
@@ -14449,10 +13064,6 @@ fn actor_cancel_run_proves_original_semantic_and_process_domains() {
 fn actor_manual_trigger_proves_original_semantic_and_process_domains() {
   use codec::Encode;
   use pallet_deos_actors::{ActorProcesses, ActorSemanticStates};
-  use polkadot_sdk::{
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
   let mut ext = seeded_synthetic_actor_test_ext();
   let (id, old_semantic, old_process) = ext.execute_with(|| {
     System::set_block_number(1);
@@ -14473,26 +13084,16 @@ fn actor_manual_trigger_proves_original_semantic_and_process_domains() {
     )
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let semantic_key = ActorSemanticStates::<Runtime>::hashed_key_for(id);
   let process_key = ActorProcesses::<Runtime>::hashed_key_for(id);
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_ok!(Actors::manual_trigger(RuntimeOrigin::signed(ALICE), id));
   });
   ext.execute_with(|| {
     assert!(Actors::pending_signal(id));
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  assert_eq!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &semantic_key, None, None).unwrap(),
-    Some(old_semantic)
-  );
-  assert_eq!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &process_key, None, None).unwrap(),
-    Some(old_process)
-  );
+  assert_eq!(parent_proof.value(&semantic_key), Some(old_semantic));
+  assert_eq!(parent_proof.value(&process_key), Some(old_process));
 }
 
 #[test]
@@ -14580,22 +13181,16 @@ fn actor_pause_and_resume_prove_original_semantic_and_process_domains() {
 #[cfg(not(feature = "runtime-benchmarks"))]
 fn oracle_first_feed_registration_authenticates_prior_registry_absence() {
   use pallet_oracle::{Aggregation, FeedIds, Feeds, ProducerFeeds, ProducerIds, ZeroPolicy};
-  use polkadot_sdk::{
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
   let producer = AccountId::new([90; 32]);
   let feed =
     crate::configs::oracle_config::deos_router_pool_feed(AssetKind::Native, AssetKind::Local(11));
   let mut ext = seeded_test_ext();
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let feed_ids_key = FeedIds::<Runtime>::hashed_key();
   let producer_ids_key = ProducerIds::<Runtime>::hashed_key();
   let producer_feeds_key = ProducerFeeds::<Runtime>::hashed_key_for(&producer);
   let feed_key = Feeds::<Runtime>::hashed_key_for(feed);
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_ok!(Oracle::register_feed(
       RuntimeOrigin::root(),
       feed,
@@ -14613,13 +13208,10 @@ fn oracle_first_feed_registration_authenticates_prior_registry_absence() {
     assert!(ProducerIds::<Runtime>::get().contains(&AccountId::new([90; 32])));
     assert!(Feeds::<Runtime>::get(feed).is_some());
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  let read = |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None);
-  assert_eq!(read(&feed_ids_key).unwrap(), None);
-  assert_eq!(read(&producer_ids_key).unwrap(), None);
-  assert_eq!(read(&producer_feeds_key).unwrap(), None);
-  assert_eq!(read(&feed_key).unwrap(), None);
+  assert_eq!(parent_proof.value(&feed_ids_key), None);
+  assert_eq!(parent_proof.value(&producer_ids_key), None);
+  assert_eq!(parent_proof.value(&producer_feeds_key), None);
+  assert_eq!(parent_proof.value(&feed_key), None);
 }
 
 #[test]
@@ -14627,11 +13219,7 @@ fn oracle_first_feed_registration_authenticates_prior_registry_absence() {
 fn oracle_feed_registration_proves_original_registry_vectors() {
   use codec::Encode;
   use pallet_oracle::{Aggregation, FeedIds, Feeds, ProducerFeeds, ProducerIds, ZeroPolicy};
-  use polkadot_sdk::{
-    frame_support::traits::StorageInfoTrait,
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
+  use polkadot_sdk::frame_support::traits::StorageInfoTrait;
   let producer_one = AccountId::new([88; 32]);
   let producer_two = AccountId::new([89; 32]);
   let first =
@@ -14660,7 +13248,6 @@ fn oracle_feed_registration_proves_original_registry_vectors() {
     )
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let feed_ids_key = FeedIds::<Runtime>::hashed_key();
   let producer_feeds_key = ProducerFeeds::<Runtime>::hashed_key_for(&producer_two);
   let producer_ids_key = ProducerIds::<Runtime>::hashed_key();
@@ -14688,8 +13275,7 @@ fn oracle_feed_registration_proves_original_registry_vectors() {
       "missing Oracle storage info entry"
     );
   }
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_ok!(Oracle::register_feed(
       RuntimeOrigin::root(),
       second,
@@ -14711,14 +13297,13 @@ fn oracle_feed_registration_proves_original_registry_vectors() {
     assert_ne!(ProducerIds::<Runtime>::get().encode(), old_producer_ids);
     assert!(Feeds::<Runtime>::get(second).is_some());
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  let read =
-    |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None).unwrap();
-  assert_eq!(read(&feed_ids_key), Some(old_feed_ids));
-  assert_eq!(read(&producer_feeds_key), None);
-  assert_eq!(read(&producer_ids_key), Some(old_producer_ids));
-  assert_eq!(read(&second_feed_key), None);
+  assert_eq!(parent_proof.value(&feed_ids_key), Some(old_feed_ids));
+  assert_eq!(parent_proof.value(&producer_feeds_key), None);
+  assert_eq!(
+    parent_proof.value(&producer_ids_key),
+    Some(old_producer_ids)
+  );
+  assert_eq!(parent_proof.value(&second_feed_key), None);
 }
 
 #[test]
@@ -14726,10 +13311,6 @@ fn oracle_feed_registration_proves_original_registry_vectors() {
 fn oracle_existing_producer_registration_proves_original_producer_feeds() {
   use codec::Encode;
   use pallet_oracle::{Aggregation, FeedIds, ProducerFeeds, ZeroPolicy};
-  use polkadot_sdk::{
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
   let producer = AccountId::new([87; 32]);
   let first =
     crate::configs::oracle_config::deos_router_pool_feed(AssetKind::Native, AssetKind::Local(11));
@@ -14757,12 +13338,10 @@ fn oracle_existing_producer_registration_proves_original_producer_feeds() {
     )
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let feed_ids_key = FeedIds::<Runtime>::hashed_key();
   let producer_feeds_key = ProducerFeeds::<Runtime>::hashed_key_for(&producer);
   assert_eq!((feed_ids_key.len(), producer_feeds_key.len()), (32, 80));
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_ok!(Oracle::register_feed(
       RuntimeOrigin::root(),
       second,
@@ -14783,32 +13362,25 @@ fn oracle_existing_producer_registration_proves_original_producer_feeds() {
     );
     assert_eq!(ProducerFeeds::<Runtime>::get(&producer).len(), 2);
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  let read =
-    |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None).unwrap();
-  assert_eq!(read(&feed_ids_key), Some(old_feed_ids));
-  assert_eq!(read(&producer_feeds_key), Some(old_producer_feeds));
+  assert_eq!(parent_proof.value(&feed_ids_key), Some(old_feed_ids));
+  assert_eq!(
+    parent_proof.value(&producer_feeds_key),
+    Some(old_producer_feeds)
+  );
 }
 
 #[test]
 #[cfg(not(feature = "runtime-benchmarks"))]
 fn deos_router_first_fee_update_authenticates_prior_fee_absence() {
   use pallet_deos_router::RouterFee;
-  use polkadot_sdk::{
-    sp_core::{Blake2Hasher, H256},
-    sp_runtime::Perbill,
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
+  use polkadot_sdk::sp_runtime::Perbill;
   let mut ext = seeded_test_ext();
   let key = RouterFee::<Runtime>::hashed_key();
   ext.execute_with(|| {
     assert!(!polkadot_sdk::sp_io::storage::exists(&key));
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_ok!(crate::DeosRouter::apply_router_fee_update(
       Perbill::from_parts(6_000_000)
     ));
@@ -14816,23 +13388,14 @@ fn deos_router_first_fee_update_authenticates_prior_fee_absence() {
   ext.execute_with(|| {
     assert_eq!(RouterFee::<Runtime>::get(), Perbill::from_parts(6_000_000));
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  assert_eq!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &key, None, None).unwrap(),
-    None
-  );
+  assert_eq!(parent_proof.value(&key), None);
 }
 
 #[test]
 #[cfg(not(feature = "runtime-benchmarks"))]
 fn deos_router_first_fee_update_authenticates_prior_absence() {
   use pallet_deos_router::RouterFee;
-  use polkadot_sdk::{
-    sp_core::{Blake2Hasher, H256},
-    sp_runtime::Perbill,
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
+  use polkadot_sdk::sp_runtime::Perbill;
   let mut ext = seeded_test_ext();
   ext.execute_with(|| {
     assert!(!polkadot_sdk::frame_support::storage::unhashed::exists(
@@ -14840,10 +13403,8 @@ fn deos_router_first_fee_update_authenticates_prior_absence() {
     ));
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let key = RouterFee::<Runtime>::hashed_key();
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_ok!(crate::DeosRouter::apply_router_fee_update(
       Perbill::from_parts(6_000_000)
     ));
@@ -14851,12 +13412,7 @@ fn deos_router_first_fee_update_authenticates_prior_absence() {
   ext.execute_with(|| {
     assert_eq!(RouterFee::<Runtime>::get(), Perbill::from_parts(6_000_000));
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  assert_eq!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &key, None, None).unwrap(),
-    None
-  );
+  assert_eq!(parent_proof.value(&key), None);
 }
 
 #[test]
@@ -14864,12 +13420,7 @@ fn deos_router_first_fee_update_authenticates_prior_absence() {
 fn deos_router_fee_update_proves_original_fee_domain() {
   use codec::Encode;
   use pallet_deos_router::RouterFee;
-  use polkadot_sdk::{
-    frame_support::traits::StorageInfoTrait,
-    sp_core::{Blake2Hasher, H256},
-    sp_runtime::Perbill,
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
+  use polkadot_sdk::sp_runtime::Perbill;
   let mut ext = seeded_test_ext();
   ext.execute_with(|| {
     assert_ok!(crate::DeosRouter::apply_router_fee_update(
@@ -14879,17 +13430,10 @@ fn deos_router_fee_update_proves_original_fee_domain() {
   ext.commit_all().unwrap();
   let old_fee = ext.execute_with(|| RouterFee::<Runtime>::get().encode());
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let key = RouterFee::<Runtime>::hashed_key();
   assert_eq!(key.len(), 32);
-  let info = <crate::AllPalletsWithSystem as StorageInfoTrait>::storage_info();
-  let fee_info = info
-    .iter()
-    .find(|info| info.pallet_name == b"DeosRouter" && info.storage_name == b"RouterFee")
-    .expect("DeosRouter.RouterFee storage info is declared");
-  assert_eq!(fee_info.max_size, Some(4));
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  crate::tests::common::assert_storage_sizes("DeosRouter", &[("RouterFee", Some(4))]);
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_ok!(crate::DeosRouter::apply_router_fee_update(
       Perbill::from_parts(7_000_000)
     ));
@@ -14897,40 +13441,24 @@ fn deos_router_fee_update_proves_original_fee_domain() {
   ext.execute_with(|| {
     assert_eq!(RouterFee::<Runtime>::get(), Perbill::from_parts(7_000_000));
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  assert_eq!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &key, None, None).unwrap(),
-    Some(old_fee)
-  );
+  assert_eq!(parent_proof.value(&key), Some(old_fee));
 }
 
 #[test]
 #[cfg(not(feature = "runtime-benchmarks"))]
 fn deos_router_first_lp_pair_authenticates_prior_map_absence() {
   use pallet_deos_router::LpPairByTokenId;
-  use polkadot_sdk::{
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
   let pair = (AssetKind::Native, AssetKind::Local(901_007));
   let mut ext = seeded_test_ext();
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let key = LpPairByTokenId::<Runtime>::hashed_key();
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_ok!(crate::DeosRouter::register_lp_pair(1, pair));
   });
   ext.execute_with(|| {
     assert_eq!(crate::DeosRouter::lp_pair_by_token_id(1), Some(pair));
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  assert_eq!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &key, None, None).unwrap(),
-    None
-  );
+  assert_eq!(parent_proof.value(&key), None);
 }
 
 #[test]
@@ -14938,11 +13466,6 @@ fn deos_router_first_lp_pair_authenticates_prior_map_absence() {
 fn deos_router_lp_pair_registration_proves_original_map_domain() {
   use codec::Encode;
   use pallet_deos_router::LpPairByTokenId;
-  use polkadot_sdk::{
-    frame_support::traits::StorageInfoTrait,
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
   let first_pair = (AssetKind::Native, AssetKind::Local(901_005));
   let second_pair = (AssetKind::Native, AssetKind::Local(901_006));
   let mut ext = seeded_test_ext();
@@ -14952,17 +13475,10 @@ fn deos_router_lp_pair_registration_proves_original_map_domain() {
   ext.commit_all().unwrap();
   let old_pairs = ext.execute_with(|| LpPairByTokenId::<Runtime>::get().encode());
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let key = LpPairByTokenId::<Runtime>::hashed_key();
   assert_eq!(key.len(), 32);
-  let info = <crate::AllPalletsWithSystem as StorageInfoTrait>::storage_info();
-  let pair_info = info
-    .iter()
-    .find(|info| info.pallet_name == b"DeosRouter" && info.storage_name == b"LpPairByTokenId")
-    .expect("DeosRouter.LpPairByTokenId storage info is declared");
-  assert_eq!(pair_info.max_size, Some(7002));
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  crate::tests::common::assert_storage_sizes("DeosRouter", &[("LpPairByTokenId", Some(7002))]);
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_ok!(crate::DeosRouter::register_lp_pair(2, second_pair));
   });
   ext.execute_with(|| {
@@ -14970,12 +13486,7 @@ fn deos_router_lp_pair_registration_proves_original_map_domain() {
     assert_eq!(crate::DeosRouter::lp_pair_by_token_id(1), Some(first_pair));
     assert_eq!(crate::DeosRouter::lp_pair_by_token_id(2), Some(second_pair));
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  assert_eq!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &key, None, None).unwrap(),
-    Some(old_pairs)
-  );
+  assert_eq!(parent_proof.value(&key), Some(old_pairs));
 }
 
 #[test]
@@ -14984,10 +13495,7 @@ fn system_initialize_proves_original_number_domain() {
   use crate::tests::common::new_test_ext;
   use codec::Encode;
   use polkadot_sdk::{
-    frame_support::{storage::storage_prefix, traits::StorageInfoTrait},
-    sp_core::{Blake2Hasher, H256},
-    sp_runtime::generic::Digest,
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
+    frame_support::storage::storage_prefix, sp_core::H256, sp_runtime::generic::Digest,
   };
   let mut ext = new_test_ext();
   ext.execute_with(|| {
@@ -15020,48 +13528,25 @@ fn system_initialize_proves_original_number_domain() {
     )
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let key = storage_prefix(b"System", b"Number");
   let parent_key = storage_prefix(b"System", b"ParentHash");
   let digest_key = storage_prefix(b"System", b"Digest");
   let size_key = storage_prefix(b"System", b"BlockSize");
   let weight_key = storage_prefix(b"System", b"BlockWeight");
   assert_eq!((key.len(), parent_key.len()), (32, 32));
-  let info = <crate::AllPalletsWithSystem as StorageInfoTrait>::storage_info();
-  let number_info = info
-    .iter()
-    .find(|info| info.pallet_name == b"System" && info.storage_name == b"Number")
-    .expect("System.Number storage info is declared");
-  assert_eq!(number_info.max_size, Some(4));
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  crate::tests::common::assert_storage_sizes("System", &[("Number", Some(4))]);
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     let next = System::block_number().saturating_add(1);
     System::initialize(&next, &H256::repeat_byte(0x22), &Digest::default());
   });
   ext.execute_with(|| {
     assert_ne!(System::block_number().encode(), old_number);
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  assert_eq!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &key, None, None).unwrap(),
-    Some(old_number)
-  );
-  assert!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &parent_key, None, None).is_err()
-  );
-  assert_eq!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &digest_key, None, None).unwrap(),
-    Some(old_digest)
-  );
-  assert_eq!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &size_key, None, None).unwrap(),
-    Some(old_size)
-  );
-  assert_eq!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &weight_key, None, None).unwrap(),
-    Some(old_weight)
-  );
+  assert_eq!(parent_proof.value(&key), Some(old_number));
+  assert!(parent_proof.read(&parent_key).is_err());
+  assert_eq!(parent_proof.value(&digest_key), Some(old_digest));
+  assert_eq!(parent_proof.value(&size_key), Some(old_size));
+  assert_eq!(parent_proof.value(&weight_key), Some(old_weight));
 }
 
 #[test]
@@ -15070,11 +13555,8 @@ fn collator_selection_candidate_registration_proves_original_list_domain() {
   use crate::pallet_collator_selection::CandidateList;
   use codec::Encode;
   use polkadot_sdk::{
-    frame_support::traits::StorageInfoTrait,
-    pallet_session::NextKeys,
-    sp_consensus_aura::sr25519::AuthorityId as AuraId,
-    sp_core::{Blake2Hasher, H256, sr25519},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
+    frame_support::traits::StorageInfoTrait, pallet_session::NextKeys,
+    sp_consensus_aura::sr25519::AuthorityId as AuraId, sp_core::sr25519,
   };
   let keys = |byte: u8| crate::SessionKeys {
     aura: AuraId::from(sr25519::Public::from_raw([byte; 32])),
@@ -15089,15 +13571,13 @@ fn collator_selection_candidate_registration_proves_original_list_domain() {
   ext.commit_all().unwrap();
   let old_candidates = ext.execute_with(|| CandidateList::<Runtime>::get().encode());
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let key = CandidateList::<Runtime>::hashed_key();
   assert_eq!(key.len(), 32);
   let info = <crate::AllPalletsWithSystem as StorageInfoTrait>::storage_info();
   assert!(info.iter().any(|info| {
     info.pallet_name == b"CollatorSelection" && info.storage_name == b"CandidateList"
   }));
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     NextKeys::<Runtime>::insert(&BOB, keys(2));
     assert_ok!(crate::CollatorSelection::register_as_candidate(
       RuntimeOrigin::signed(BOB)
@@ -15107,12 +13587,7 @@ fn collator_selection_candidate_registration_proves_original_list_domain() {
     assert_ne!(CandidateList::<Runtime>::get().encode(), old_candidates);
     assert_eq!(CandidateList::<Runtime>::get().len(), 2);
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  assert_eq!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &key, None, None).unwrap(),
-    Some(old_candidates)
-  );
+  assert_eq!(parent_proof.value(&key), Some(old_candidates));
 }
 
 #[test]
@@ -15120,11 +13595,6 @@ fn collator_selection_candidate_registration_proves_original_list_domain() {
 fn collator_selection_candidacy_bond_update_proves_original_value_domain() {
   use crate::pallet_collator_selection::CandidacyBond;
   use codec::Encode;
-  use polkadot_sdk::{
-    frame_support::traits::StorageInfoTrait,
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
   let mut ext = seeded_test_ext();
   ext.execute_with(|| {
     assert_ok!(crate::CollatorSelection::set_candidacy_bond(
@@ -15135,17 +13605,10 @@ fn collator_selection_candidacy_bond_update_proves_original_value_domain() {
   ext.commit_all().unwrap();
   let old_bond = ext.execute_with(|| CandidacyBond::<Runtime>::get().encode());
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let key = CandidacyBond::<Runtime>::hashed_key();
   assert_eq!(key.len(), 32);
-  let info = <crate::AllPalletsWithSystem as StorageInfoTrait>::storage_info();
-  let bond_info = info
-    .iter()
-    .find(|info| info.pallet_name == b"CollatorSelection" && info.storage_name == b"CandidacyBond")
-    .expect("CollatorSelection.CandidacyBond storage info is declared");
-  assert_eq!(bond_info.max_size, Some(16));
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  crate::tests::common::assert_storage_sizes("CollatorSelection", &[("CandidacyBond", Some(16))]);
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_ok!(crate::CollatorSelection::set_candidacy_bond(
       RuntimeOrigin::root(),
       200u128
@@ -15155,12 +13618,7 @@ fn collator_selection_candidacy_bond_update_proves_original_value_domain() {
     assert_ne!(CandidacyBond::<Runtime>::get().encode(), old_bond);
     assert_eq!(CandidacyBond::<Runtime>::get(), 200u128);
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  assert_eq!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &key, None, None).unwrap(),
-    Some(old_bond)
-  );
+  assert_eq!(parent_proof.value(&key), Some(old_bond));
 }
 
 #[test]
@@ -15174,9 +13632,7 @@ fn xcmp_queue_on_queue_changed_suspends_and_proves_first_signal_writes() {
       traits::{Footprint, QueueFootprint},
     },
     pallet_message_queue::OnQueueChanged,
-    sp_core::{Blake2Hasher, H256},
     sp_io::{hashing::blake2_128, storage},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
   };
   let sender = ParaId::from(7u32);
   let mut ext = seeded_test_ext();
@@ -15188,15 +13644,13 @@ fn xcmp_queue_on_queue_changed_suspends_and_proves_first_signal_writes() {
     assert!(InboundXcmpSuspended::<Runtime>::get().is_empty());
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let inbound_key = InboundXcmpSuspended::<Runtime>::hashed_key();
   let status_key = storage_prefix(b"XcmpQueue", b"OutboundXcmpStatus");
   let para_encoded = sender.encode();
   let mut signal_key = storage_prefix(b"XcmpQueue", b"SignalMessages").to_vec();
   signal_key.extend_from_slice(&blake2_128(&para_encoded));
   signal_key.extend_from_slice(&para_encoded);
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     <XcmpQueue as OnQueueChanged<ParaId>>::on_queue_changed(
       sender,
       QueueFootprint {
@@ -15211,12 +13665,9 @@ fn xcmp_queue_on_queue_changed_suspends_and_proves_first_signal_writes() {
     assert!(storage::exists(&status_key));
     assert!(storage::exists(&signal_key));
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  let read = |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None);
-  assert_eq!(read(&inbound_key).unwrap(), None);
-  assert_eq!(read(&status_key).unwrap(), None);
-  assert_eq!(read(&signal_key).unwrap(), None);
+  assert_eq!(parent_proof.value(&inbound_key), None);
+  assert_eq!(parent_proof.value(&status_key), None);
+  assert_eq!(parent_proof.value(&signal_key), None);
 }
 
 #[test]
@@ -15229,9 +13680,7 @@ fn xcmp_queue_first_handled_message_enqueues_message_queue_and_proves_prior_abse
     },
     frame_support::traits::QueueFootprintQuery,
     pallet_message_queue::{BookStateFor, MaxMessageLenOf, Pages, ServiceHead},
-    sp_core::{Blake2Hasher, H256},
     sp_runtime::Weight,
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
     staging_xcm::{
       VersionedXcm,
       latest::{Instruction::ClearOrigin, Xcm},
@@ -15246,12 +13695,10 @@ fn xcmp_queue_first_handled_message_enqueues_message_queue_and_proves_prior_abse
     payload.as_slice().try_into().unwrap();
   let mut ext = seeded_test_ext();
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let book_key = BookStateFor::<Runtime>::hashed_key_for(&origin);
   let page_key = Pages::<Runtime>::hashed_key_for(&origin, 0);
   let head_key = ServiceHead::<Runtime>::hashed_key();
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     let (processed, _) = <crate::XcmpQueue as XcmpMessageHandler>::handle_xcmp_messages(
       core::iter::once((sender, 1, wire.as_slice())),
       Weight::MAX,
@@ -15264,12 +13711,9 @@ fn xcmp_queue_first_handled_message_enqueues_message_queue_and_proves_prior_abse
     assert_eq!(ServiceHead::<Runtime>::get(), Some(origin));
     assert!(bounded.len() > 0);
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  let read = |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None);
-  assert_eq!(read(&book_key).unwrap(), None);
-  assert_eq!(read(&page_key).unwrap(), None);
-  assert_eq!(read(&head_key).unwrap(), None);
+  assert_eq!(parent_proof.value(&book_key), None);
+  assert_eq!(parent_proof.value(&page_key), None);
+  assert_eq!(parent_proof.value(&head_key), None);
 }
 
 #[test]
@@ -15646,12 +14090,10 @@ fn xcmp_queue_second_outbound_message_proves_original_status_and_page_domains() 
   use polkadot_sdk::{
     cumulus_primitives_core::ParaId,
     frame_support::storage::storage_prefix,
-    sp_core::{Blake2Hasher, H256},
     sp_io::{
       hashing::{blake2_128, twox_64},
       storage,
     },
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
     staging_xcm::{
       VersionedXcm,
       latest::{Instruction::SetTopic, SendXcm, Xcm},
@@ -15681,20 +14123,15 @@ fn xcmp_queue_second_outbound_message_proves_original_status_and_page_domains() 
     )
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     let _ = <crate::XcmpQueue as SendXcm>::deliver((recipient, second));
   });
   ext.execute_with(|| {
     assert_ne!(storage::get(&status_key).unwrap().to_vec(), old_status);
     assert_ne!(storage::get(&message_key).unwrap().to_vec(), old_page);
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  let read = |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None);
-  assert_eq!(read(&status_key).unwrap(), Some(old_status));
-  assert_eq!(read(&message_key).unwrap(), Some(old_page));
+  assert_eq!(parent_proof.value(&status_key), Some(old_status));
+  assert_eq!(parent_proof.value(&message_key), Some(old_page));
 }
 
 #[test]
@@ -15837,22 +14274,15 @@ fn xcmp_queue_take_outbound_messages_decreases_fee_factor_and_proves_original_do
 #[test]
 #[cfg(not(feature = "runtime-benchmarks"))]
 fn xcmp_queue_first_config_update_authenticates_prior_absence() {
-  use polkadot_sdk::{
-    frame_support::storage::storage_prefix,
-    sp_core::{Blake2Hasher, H256},
-    sp_io::storage,
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
+  use polkadot_sdk::{frame_support::storage::storage_prefix, sp_io::storage};
   let mut ext = seeded_test_ext();
   ext.execute_with(|| {
     let key = storage_prefix(b"XcmpQueue", b"QueueConfig");
     assert!(storage::get(&key).is_none());
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let key = storage_prefix(b"XcmpQueue", b"QueueConfig");
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_ok!(XcmpQueue::update_suspend_threshold(
       RuntimeOrigin::root(),
       30
@@ -15861,12 +14291,7 @@ fn xcmp_queue_first_config_update_authenticates_prior_absence() {
   ext.execute_with(|| {
     assert_eq!(storage::get(&key).expect("queue config stored").len(), 12);
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  assert_eq!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &key, None, None).unwrap(),
-    None
-  );
+  assert_eq!(parent_proof.value(&key), None);
 }
 
 #[test]
@@ -15874,9 +14299,7 @@ fn xcmp_queue_first_config_update_authenticates_prior_absence() {
 fn xcmp_queue_config_update_proves_original_value_domain() {
   use polkadot_sdk::{
     frame_support::{storage::storage_prefix, traits::StorageInfoTrait},
-    sp_core::{Blake2Hasher, H256},
     sp_io::storage,
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
   };
   let mut ext = seeded_test_ext();
   ext.execute_with(|| {
@@ -15894,7 +14317,6 @@ fn xcmp_queue_config_update_proves_original_value_domain() {
     )
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let (key, old_bytes) = old_config;
   assert_eq!((key.len(), old_bytes.len()), (32, 12));
   let info = <crate::AllPalletsWithSystem as StorageInfoTrait>::storage_info();
@@ -15903,8 +14325,7 @@ fn xcmp_queue_config_update_proves_original_value_domain() {
       .iter()
       .any(|info| { info.pallet_name == b"XcmpQueue" && info.storage_name == b"QueueConfig" })
   );
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_ok!(XcmpQueue::update_suspend_threshold(
       RuntimeOrigin::root(),
       31
@@ -15916,44 +14337,27 @@ fn xcmp_queue_config_update_proves_original_value_domain() {
       Some(old_bytes.clone())
     );
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  assert_eq!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &key, None, None).unwrap(),
-    Some(old_bytes)
-  );
+  assert_eq!(parent_proof.value(&key), Some(old_bytes));
 }
 
 #[test]
 #[cfg(not(feature = "runtime-benchmarks"))]
 fn xcmp_queue_first_suspension_authenticates_prior_absence() {
-  use polkadot_sdk::{
-    frame_support::storage::storage_prefix,
-    sp_core::{Blake2Hasher, H256},
-    sp_io::storage,
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
+  use polkadot_sdk::{frame_support::storage::storage_prefix, sp_io::storage};
   let mut ext = seeded_test_ext();
   ext.execute_with(|| {
     let key = storage_prefix(b"XcmpQueue", b"QueueSuspended");
     assert!(storage::get(&key).is_none());
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let key = storage_prefix(b"XcmpQueue", b"QueueSuspended");
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_ok!(XcmpQueue::suspend_xcm_execution(RuntimeOrigin::root()));
   });
   ext.execute_with(|| {
     assert_eq!(storage::get(&key).expect("suspended flag"), vec![1]);
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  assert_eq!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &key, None, None).unwrap(),
-    None
-  );
+  assert_eq!(parent_proof.value(&key), None);
 }
 
 #[test]
@@ -15961,9 +14365,7 @@ fn xcmp_queue_first_suspension_authenticates_prior_absence() {
 fn xcmp_queue_suspension_toggle_proves_original_value_domain() {
   use polkadot_sdk::{
     frame_support::{storage::storage_prefix, traits::StorageInfoTrait},
-    sp_core::{Blake2Hasher, H256},
     sp_io::storage,
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
   };
   let mut ext = seeded_test_ext();
   ext.execute_with(|| {
@@ -15973,7 +14375,6 @@ fn xcmp_queue_suspension_toggle_proves_original_value_domain() {
   let key = storage_prefix(b"XcmpQueue", b"QueueSuspended");
   let old_value = ext.execute_with(|| storage::get(&key).expect("suspended flag stored").to_vec());
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   assert_eq!((key.len(), old_value.len()), (32, 1));
   let info = <crate::AllPalletsWithSystem as StorageInfoTrait>::storage_info();
   assert!(
@@ -15981,8 +14382,7 @@ fn xcmp_queue_suspension_toggle_proves_original_value_domain() {
       .iter()
       .any(|info| { info.pallet_name == b"XcmpQueue" && info.storage_name == b"QueueSuspended" })
   );
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_ok!(XcmpQueue::resume_xcm_execution(RuntimeOrigin::root()));
   });
   ext.execute_with(|| {
@@ -15991,61 +14391,109 @@ fn xcmp_queue_suspension_toggle_proves_original_value_domain() {
       Some(old_value.clone())
     );
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  assert_eq!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &key, None, None).unwrap(),
-    Some(old_value)
-  );
+  assert_eq!(parent_proof.value(&key), Some(old_value));
 }
 
 #[test]
 #[cfg(not(feature = "runtime-benchmarks"))]
-fn parachain_system_pending_ump_append_proves_original_vector_domain() {
-  use codec::Encode;
+fn parachain_system_upward_sends_bind_pending_bytes_and_congestion_to_parent_proof() {
+  use cumulus_test_relay_sproof_builder::RelayStateSproofBuilder;
   use polkadot_sdk::{
-    cumulus_pallet_parachain_system::PendingUpwardMessages,
+    cumulus_pallet_parachain_system::{
+      HostConfiguration, PendingUpwardMessages, PendingUpwardMessagesSize, UpwardDeliveryFeeFactor,
+    },
+    cumulus_primitives_core::MessageSendError,
     frame_support::traits::StorageInfoTrait,
-    sp_core::{Blake2Hasher, H256},
+    sp_core::Blake2Hasher,
+    sp_runtime::FixedU128,
     sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
   };
-  let mut ext = seeded_test_ext();
-  ext.execute_with(|| {
-    polkadot_sdk::cumulus_pallet_parachain_system::Pallet::<Runtime>::send_upward_message(vec![
-      1, 2, 3,
-    ])
-    .expect("first pending upward message accepted");
-  });
-  ext.commit_all().unwrap();
-  let old_pending = ext.execute_with(|| PendingUpwardMessages::<Runtime>::get().encode());
-  ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
-  let key = PendingUpwardMessages::<Runtime>::hashed_key();
-  assert_eq!(key.len(), 32);
+
+  let queue = PendingUpwardMessages::<Runtime>::hashed_key();
+  let size = PendingUpwardMessagesSize::<Runtime>::hashed_key();
+  let fee = UpwardDeliveryFeeFactor::<Runtime>::hashed_key();
   let info = <crate::AllPalletsWithSystem as StorageInfoTrait>::storage_info();
-  assert!(info.iter().any(|info| {
-    info.pallet_name == b"ParachainSystem" && info.storage_name == b"PendingUpwardMessages"
-  }));
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
-    polkadot_sdk::cumulus_pallet_parachain_system::Pallet::<Runtime>::send_upward_message(vec![
-      4, 5,
-    ])
-    .expect("second pending upward message accepted");
-  });
-  ext.execute_with(|| {
-    assert_ne!(
-      PendingUpwardMessages::<Runtime>::get().encode(),
-      old_pending
+  for key in [queue, size, fee] {
+    assert_eq!(key.len(), 32);
+    assert!(
+      info
+        .iter()
+        .any(|entry| entry.pallet_name == b"ParachainSystem" && entry.prefix == key)
     );
-    assert_eq!(PendingUpwardMessages::<Runtime>::get().len(), 2);
-  });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  assert_eq!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &key, None, None).unwrap(),
-    Some(old_pending)
-  );
+  }
+  // Direct send after a real first append, then Root with absent, present and congested queues.
+  for (direct, first, next) in [
+    (true, 3, 2),
+    (false, 0, 2),
+    (false, 1, 2),
+    (false, 600, 250),
+  ] {
+    let mut ext = seeded_test_ext();
+    let mut expected = Vec::new();
+    let factor = FixedU128::from_u32(1);
+    ext.execute_with(|| {
+      assert_eq!(
+        crate::ParachainSystem::send_upward_message(vec![1]),
+        Err(MessageSendError::NoChannel)
+      );
+      assert!(!PendingUpwardMessages::<Runtime>::exists());
+      assert!(!PendingUpwardMessagesSize::<Runtime>::exists());
+      let mut config = RelayStateSproofBuilder::default().host_config;
+      config.max_upward_queue_size = 1_536;
+      // Prepare below the threshold so only the observed append can cross it.
+      HostConfiguration::<Runtime>::put(config);
+      UpwardDeliveryFeeFactor::<Runtime>::put(factor);
+      if first != 0 {
+        expected.push(vec![0xaa; first]);
+        if direct {
+          assert_ok!(crate::ParachainSystem::send_upward_message(
+            expected[0].clone()
+          ));
+        } else {
+          crate::tests::common::put_pending_upward(expected.clone());
+        }
+      }
+      assert_eq!(PendingUpwardMessagesSize::<Runtime>::get(), first as u64);
+    });
+    ext.commit_all().unwrap();
+    let root = *ext.backend.root();
+    let recorder = Recorder::<Blake2Hasher>::default();
+    let message = vec![0xbb; next];
+    ext.execute_with_recorder(recorder.clone(), || {
+      if direct {
+        assert_ok!(crate::ParachainSystem::send_upward_message(message.clone()));
+      } else {
+        assert_ok!(crate::ParachainSystem::sudo_send_upward_message(
+          RuntimeOrigin::root(),
+          message.clone()
+        ));
+      }
+    });
+    let db = recorder.to_storage_proof().to_memory_db::<Blake2Hasher>();
+    let original =
+      |key| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None).unwrap();
+    assert_eq!(original(&queue), (first != 0).then(|| expected.encode()));
+    assert_eq!(
+      original(&size),
+      (first != 0).then(|| (first as u64).encode())
+    );
+    let congested = first == 600;
+    if congested {
+      assert_eq!(original(&fee), Some(factor.encode()));
+    }
+    expected.push(message);
+    ext.execute_with(|| {
+      assert_eq!(PendingUpwardMessages::<Runtime>::get(), expected);
+      assert_eq!(
+        PendingUpwardMessagesSize::<Runtime>::get(),
+        (first + next) as u64
+      );
+      assert_eq!(
+        UpwardDeliveryFeeFactor::<Runtime>::get() > factor,
+        congested
+      );
+    });
+  }
 }
 
 #[test]
@@ -16056,14 +14504,13 @@ fn aura_ext_initialize_finalize_proves_original_authorities_domain() {
     frame_support::{
       BoundedVec,
       storage::storage_prefix,
-      traits::{Hooks, OneSessionHandler, StorageInfoTrait},
+      traits::{Hooks, OneSessionHandler},
     },
     pallet_aura::Authorities as AuraAuthorities,
     sp_consensus_aura::sr25519::AuthorityId as AuraId,
-    sp_core::{Blake2Hasher, H256, sr25519},
+    sp_core::sr25519,
     sp_genesis_builder::DEV_RUNTIME_PRESET,
     sp_io::{TestExternalities, storage},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
   };
   let preset = DEV_RUNTIME_PRESET.into();
   let mut ext = TestExternalities::new(super::production_block_replay::preset_genesis_storage(
@@ -16093,16 +14540,9 @@ fn aura_ext_initialize_finalize_proves_original_authorities_domain() {
     );
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   assert_eq!((key.len(), old_mirror.len()), (32, 65));
-  let info = <crate::AllPalletsWithSystem as StorageInfoTrait>::storage_info();
-  let mirror_info = info
-    .iter()
-    .find(|info| info.pallet_name == b"AuraExt" && info.storage_name == b"Authorities")
-    .expect("AuraExt.Authorities storage info is declared");
-  assert_eq!(mirror_info.max_size, Some(641));
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  crate::tests::common::assert_storage_sizes("AuraExt", &[("Authorities", Some(641))]);
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     let _ =
       <polkadot_sdk::cumulus_pallet_aura_ext::Pallet<Runtime> as Hooks<u32>>::on_initialize(1);
     <polkadot_sdk::cumulus_pallet_aura_ext::Pallet<Runtime> as Hooks<u32>>::on_finalize(1);
@@ -16113,12 +14553,7 @@ fn aura_ext_initialize_finalize_proves_original_authorities_domain() {
       Some(old_mirror.clone())
     );
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  assert_eq!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &key, None, None).unwrap(),
-    Some(old_mirror)
-  );
+  assert_eq!(parent_proof.value(&key), Some(old_mirror));
 }
 
 #[test]
@@ -16213,11 +14648,9 @@ fn authorship_first_initialize_authenticates_prior_author_absence() {
   use polkadot_sdk::{
     frame_support::storage::storage_prefix,
     sp_consensus_aura::AURA_ENGINE_ID,
-    sp_core::{Blake2Hasher, H256},
     sp_genesis_builder::DEV_RUNTIME_PRESET,
     sp_io::{TestExternalities, storage},
     sp_runtime::DigestItem,
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
   };
   let preset = DEV_RUNTIME_PRESET.into();
   let mut ext = TestExternalities::new(super::production_block_replay::preset_genesis_storage(
@@ -16230,20 +14663,13 @@ fn authorship_first_initialize_authenticates_prior_author_absence() {
     assert!(storage::get(&key).is_none());
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     let _ = crate::Authorship::on_initialize(1);
   });
   ext.execute_with(|| {
     assert!(crate::Authorship::author().is_some());
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  assert_eq!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &key, None, None).unwrap(),
-    None
-  );
+  assert_eq!(parent_proof.value(&key), None);
 }
 
 #[test]
@@ -16251,13 +14677,11 @@ fn authorship_first_initialize_authenticates_prior_author_absence() {
 fn authorship_initialize_finalize_proves_original_author_domain() {
   use codec::Encode;
   use polkadot_sdk::{
-    frame_support::{storage::storage_prefix, traits::StorageInfoTrait},
+    frame_support::storage::storage_prefix,
     sp_consensus_aura::AURA_ENGINE_ID,
-    sp_core::{Blake2Hasher, H256},
     sp_genesis_builder::DEV_RUNTIME_PRESET,
     sp_io::{TestExternalities, storage},
     sp_runtime::DigestItem,
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
   };
   let preset = DEV_RUNTIME_PRESET.into();
   let mut ext = TestExternalities::new(super::production_block_replay::preset_genesis_storage(
@@ -16273,28 +14697,16 @@ fn authorship_initialize_finalize_proves_original_author_domain() {
   let key = storage_prefix(b"Authorship", b"Author");
   let old_author = ext.execute_with(|| storage::get(&key).expect("author stored").to_vec());
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   assert_eq!((key.len(), old_author.len()), (32, 32));
-  let info = <crate::AllPalletsWithSystem as StorageInfoTrait>::storage_info();
-  let author_info = info
-    .iter()
-    .find(|info| info.pallet_name == b"Authorship" && info.storage_name == b"Author")
-    .expect("Authorship.Author storage info is declared");
-  assert_eq!(author_info.max_size, Some(32));
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  crate::tests::common::assert_storage_sizes("Authorship", &[("Author", Some(32))]);
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     let _ = crate::Authorship::on_initialize(2);
     crate::Authorship::on_finalize(2);
   });
   ext.execute_with(|| {
     assert!(storage::get(&key).is_none());
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  assert_eq!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &key, None, None).unwrap(),
-    Some(old_author)
-  );
+  assert_eq!(parent_proof.value(&key), Some(old_author));
 }
 
 #[test]
@@ -16304,9 +14716,7 @@ fn preimage_unnote_proves_original_status_removal_domain() {
   use polkadot_sdk::{
     pallet_balances::Holds,
     pallet_preimage::{PreimageFor, RequestStatusFor},
-    sp_core::{Blake2Hasher, H256},
     sp_runtime::traits::Hash,
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
   };
   let bytes = vec![0x5b; 64];
   let mut ext = seeded_test_ext();
@@ -16327,14 +14737,12 @@ fn preimage_unnote_proves_original_status_removal_domain() {
     )
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let status_key = RequestStatusFor::<Runtime>::hashed_key_for(hash);
   let payload_key = PreimageFor::<Runtime>::hashed_key_for((hash, 64));
   let alice_account_key = polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(&ALICE);
   let alice_holds_key = Holds::<Runtime>::hashed_key_for(&ALICE);
   assert_eq!((status_key.len(), payload_key.len()), (64, 68));
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_ok!(crate::Preimage::unnote_preimage(
       RuntimeOrigin::signed(ALICE),
       hash
@@ -16346,14 +14754,14 @@ fn preimage_unnote_proves_original_status_removal_domain() {
     assert!(PreimageFor::<Runtime>::get((hash, 64)).is_none());
     assert_ne!(System::account(&ALICE).encode(), old_alice_account);
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  let read = |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None);
-  assert_eq!(read(&status_key).unwrap(), Some(old_status));
-  assert_eq!(read(&alice_account_key).unwrap(), Some(old_alice_account));
-  assert_eq!(read(&alice_holds_key).unwrap(), Some(old_holds));
+  assert_eq!(parent_proof.value(&status_key), Some(old_status));
+  assert_eq!(
+    parent_proof.value(&alice_account_key),
+    Some(old_alice_account)
+  );
+  assert_eq!(parent_proof.value(&alice_holds_key), Some(old_holds));
   assert!(
-    read(&payload_key).is_err(),
+    parent_proof.read(&payload_key).is_err(),
     "unnote_preimage removed the payload without proof coverage of its prior value"
   );
 }
@@ -16363,11 +14771,6 @@ fn preimage_unnote_proves_original_status_removal_domain() {
 fn oracle_pause_feed_proves_original_feed_config_domain() {
   use codec::Encode;
   use pallet_oracle::{Aggregation, Feeds, ZeroPolicy};
-  use polkadot_sdk::{
-    frame_support::traits::StorageInfoTrait,
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
   let producer = AccountId::new([86; 32]);
   let feed =
     crate::configs::oracle_config::deos_router_pool_feed(AssetKind::Native, AssetKind::Local(13));
@@ -16392,17 +14795,10 @@ fn oracle_pause_feed_proves_original_feed_config_domain() {
       .encode()
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let key = Feeds::<Runtime>::hashed_key_for(feed);
   assert_eq!(key.len(), 61);
-  let info = <crate::AllPalletsWithSystem as StorageInfoTrait>::storage_info();
-  let feeds_info = info
-    .iter()
-    .find(|info| info.pallet_name == b"Oracle" && info.storage_name == b"Feeds")
-    .expect("Oracle.Feeds storage info is declared");
-  assert_eq!(feeds_info.max_size, Some(86));
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  crate::tests::common::assert_storage_sizes("Oracle", &[("Feeds", Some(86))]);
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_ok!(Oracle::pause_feed(RuntimeOrigin::root(), feed));
   });
   ext.execute_with(|| {
@@ -16410,12 +14806,7 @@ fn oracle_pause_feed_proves_original_feed_config_domain() {
     assert_eq!(config.lifecycle, pallet_oracle::FeedLifecycle::Paused);
     assert_ne!(config.encode(), old_config);
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  assert_eq!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &key, None, None).unwrap(),
-    Some(old_config)
-  );
+  assert_eq!(parent_proof.value(&key), Some(old_config));
 }
 
 #[test]
@@ -16424,7 +14815,6 @@ fn oracle_resume_and_deactivate_prove_original_feed_config_domains() {
   use codec::Encode;
   use pallet_oracle::{Aggregation, FeedLifecycle, Feeds, ZeroPolicy};
   use polkadot_sdk::{
-    frame_support::traits::StorageInfoTrait,
     sp_core::{Blake2Hasher, H256},
     sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
   };
@@ -16448,12 +14838,7 @@ fn oracle_resume_and_deactivate_prove_original_feed_config_domains() {
   ext.commit_all().unwrap();
   let key = Feeds::<Runtime>::hashed_key_for(feed);
   assert_eq!(key.len(), 61);
-  let info = <crate::AllPalletsWithSystem as StorageInfoTrait>::storage_info();
-  let feeds_info = info
-    .iter()
-    .find(|info| info.pallet_name == b"Oracle" && info.storage_name == b"Feeds")
-    .expect("Oracle.Feeds storage info is declared");
-  assert_eq!(feeds_info.max_size, Some(86));
+  crate::tests::common::assert_storage_sizes("Oracle", &[("Feeds", Some(86))]);
   let old_paused = ext.execute_with(|| {
     let config = Feeds::<Runtime>::get(feed).expect("paused config");
     assert_eq!(config.lifecycle, FeedLifecycle::Paused);
@@ -16510,22 +14895,11 @@ fn oracle_resume_and_deactivate_prove_original_feed_config_domains() {
 fn assets_cancel_approval_proves_original_approval_removal_domain() {
   use crate::pallet_assets::{Approvals, Asset as AssetClass};
   use codec::Encode;
-  use polkadot_sdk::{
-    frame_support::traits::StorageInfoTrait,
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
   let id = 901_215u32;
   let approval_key = (id, &ALICE, &BOB);
   let mut ext = seeded_test_ext();
   let (old_approval, old_class, old_owner_account) = ext.execute_with(|| {
-    assert_ok!(Assets::force_create(
-      RuntimeOrigin::root(),
-      id,
-      ALICE.into(),
-      true,
-      1
-    ));
+    assert_ok!(crate::tests::common::create_test_asset(id, &ALICE));
     assert_ok!(Assets::approve_transfer(
       RuntimeOrigin::signed(ALICE),
       id,
@@ -16543,19 +14917,12 @@ fn assets_cancel_approval_proves_original_approval_removal_domain() {
     )
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let key = Approvals::<Runtime>::hashed_key_for(approval_key);
   let class_key = AssetClass::<Runtime>::hashed_key_for(id);
   let account_key = polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(&ALICE);
   assert_eq!(key.len(), 148);
-  let info = <crate::AllPalletsWithSystem as StorageInfoTrait>::storage_info();
-  let approval_info = info
-    .iter()
-    .find(|info| info.pallet_name == b"Assets" && info.storage_name == b"Approvals")
-    .expect("Assets.Approvals storage info is declared");
-  assert_eq!(approval_info.max_size, Some(148));
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  crate::tests::common::assert_storage_sizes("Assets", &[("Approvals", Some(148))]);
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_ok!(Assets::cancel_approval(
       RuntimeOrigin::signed(ALICE),
       id,
@@ -16572,12 +14939,9 @@ fn assets_cancel_approval_proves_original_approval_removal_domain() {
     );
     assert_ne!(System::account(&ALICE).encode(), old_owner_account);
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  let read = |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None);
-  assert_eq!(read(&key).unwrap(), Some(old_approval));
-  assert_eq!(read(&class_key).unwrap(), Some(old_class));
-  assert_eq!(read(&account_key).unwrap(), Some(old_owner_account));
+  assert_eq!(parent_proof.value(&key), Some(old_approval));
+  assert_eq!(parent_proof.value(&class_key), Some(old_class));
+  assert_eq!(parent_proof.value(&account_key), Some(old_owner_account));
 }
 
 #[test]
@@ -16585,21 +14949,11 @@ fn assets_cancel_approval_proves_original_approval_removal_domain() {
 fn assets_force_cancel_approval_proves_original_class_owner_account_and_approval_removal() {
   use crate::pallet_assets::{Approvals, Asset as AssetClass};
   use codec::Encode;
-  use polkadot_sdk::{
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
   let id = 901_535u32;
   let approval_key = (id, &ALICE, &BOB);
   let mut ext = seeded_test_ext();
   let (old_approval, old_class, old_owner_account) = ext.execute_with(|| {
-    assert_ok!(Assets::force_create(
-      RuntimeOrigin::root(),
-      id,
-      ALICE.into(),
-      true,
-      1
-    ));
+    assert_ok!(crate::tests::common::create_test_asset(id, &ALICE));
     assert_ok!(Assets::approve_transfer(
       RuntimeOrigin::signed(ALICE),
       id,
@@ -16617,12 +14971,10 @@ fn assets_force_cancel_approval_proves_original_class_owner_account_and_approval
     )
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let key = Approvals::<Runtime>::hashed_key_for(approval_key);
   let class_key = AssetClass::<Runtime>::hashed_key_for(id);
   let account_key = polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(&ALICE);
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_ok!(Assets::force_cancel_approval(
       RuntimeOrigin::root(),
       id,
@@ -16640,12 +14992,9 @@ fn assets_force_cancel_approval_proves_original_class_owner_account_and_approval
     );
     assert_ne!(System::account(&ALICE).encode(), old_owner_account);
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  let read = |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None);
-  assert_eq!(read(&key).unwrap(), Some(old_approval));
-  assert_eq!(read(&class_key).unwrap(), Some(old_class));
-  assert_eq!(read(&account_key).unwrap(), Some(old_owner_account));
+  assert_eq!(parent_proof.value(&key), Some(old_approval));
+  assert_eq!(parent_proof.value(&class_key), Some(old_class));
+  assert_eq!(parent_proof.value(&account_key), Some(old_owner_account));
 }
 
 #[test]
@@ -16654,11 +15003,6 @@ fn staking_pool_unstake_proves_original_pool_state_and_domain() {
   use crate::pallet_assets::{Account as AssetAccount, Asset as AssetClass};
   use codec::Encode;
   use pallet_staking::{LiveStakedAssetBaseAssets, Pools};
-  use polkadot_sdk::{
-    frame_support::traits::StorageInfoTrait,
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
   let mut ext = seeded_test_ext();
   let (
     old_pool,
@@ -16699,20 +15043,13 @@ fn staking_pool_unstake_proves_original_pool_state_and_domain() {
     )
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let pool_key = Pools::<Runtime>::hashed_key_for(0);
   let staked_class_key = AssetClass::<Runtime>::hashed_key_for(staked_id);
   let staked_bob_key = AssetAccount::<Runtime>::hashed_key_for(staked_id, &BOB);
   let base_bob_key = AssetAccount::<Runtime>::hashed_key_for(0, &BOB);
   let base_pool_key = AssetAccount::<Runtime>::hashed_key_for(0, &pool_account);
-  let info = <crate::AllPalletsWithSystem as StorageInfoTrait>::storage_info();
-  let pool_info = info
-    .iter()
-    .find(|info| info.pallet_name == b"Staking" && info.storage_name == b"Pools")
-    .expect("Staking.Pools storage info is declared");
-  assert_eq!(pool_info.max_size, Some(52));
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  crate::tests::common::assert_storage_sizes("Staking", &[("Pools", Some(52))]);
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_ok!(Staking::unstake(RuntimeOrigin::signed(BOB), 0, 100));
   });
   ext.execute_with(|| {
@@ -16743,14 +15080,14 @@ fn staking_pool_unstake_proves_original_pool_state_and_domain() {
       old_base_pool
     );
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  let read = |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None);
-  assert_eq!(read(&pool_key).unwrap(), Some(old_pool));
-  assert_eq!(read(&staked_class_key).unwrap(), Some(old_staked_class));
-  assert_eq!(read(&staked_bob_key).unwrap(), Some(old_staked_bob));
-  assert_eq!(read(&base_bob_key).unwrap(), Some(old_base_bob));
-  assert_eq!(read(&base_pool_key).unwrap(), Some(old_base_pool));
+  assert_eq!(parent_proof.value(&pool_key), Some(old_pool));
+  assert_eq!(
+    parent_proof.value(&staked_class_key),
+    Some(old_staked_class)
+  );
+  assert_eq!(parent_proof.value(&staked_bob_key), Some(old_staked_bob));
+  assert_eq!(parent_proof.value(&base_bob_key), Some(old_base_bob));
+  assert_eq!(parent_proof.value(&base_pool_key), Some(old_base_pool));
 }
 
 #[test]
@@ -16759,10 +15096,6 @@ fn staking_full_unstake_proves_original_receipt_account_removal_and_domains() {
   use crate::pallet_assets::{Account as AssetAccount, Asset as AssetClass};
   use codec::Encode;
   use pallet_staking::{LiveStakedAssetBaseAssets, Pools};
-  use polkadot_sdk::{
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
   let mut ext = seeded_test_ext();
   let (
     old_pool,
@@ -16802,14 +15135,12 @@ fn staking_full_unstake_proves_original_receipt_account_removal_and_domains() {
     )
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let pool_key = Pools::<Runtime>::hashed_key_for(0);
   let staked_class_key = AssetClass::<Runtime>::hashed_key_for(staked_id);
   let staked_bob_key = AssetAccount::<Runtime>::hashed_key_for(staked_id, &BOB);
   let base_bob_key = AssetAccount::<Runtime>::hashed_key_for(0, &BOB);
   let base_pool_key = AssetAccount::<Runtime>::hashed_key_for(0, &pool_account);
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_ok!(Staking::unstake(RuntimeOrigin::signed(BOB), 0, 500));
   });
   ext.execute_with(|| {
@@ -16833,24 +15164,20 @@ fn staking_full_unstake_proves_original_receipt_account_removal_and_domains() {
       Some(old_base_pool.clone())
     );
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  let read = |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None);
-  assert_eq!(read(&pool_key).unwrap(), Some(old_pool));
-  assert_eq!(read(&staked_class_key).unwrap(), Some(old_staked_class));
-  assert_eq!(read(&staked_bob_key).unwrap(), Some(old_staked_bob));
-  assert_eq!(read(&base_bob_key).unwrap(), Some(old_base_bob));
-  assert_eq!(read(&base_pool_key).unwrap(), Some(old_base_pool));
+  assert_eq!(parent_proof.value(&pool_key), Some(old_pool));
+  assert_eq!(
+    parent_proof.value(&staked_class_key),
+    Some(old_staked_class)
+  );
+  assert_eq!(parent_proof.value(&staked_bob_key), Some(old_staked_bob));
+  assert_eq!(parent_proof.value(&base_bob_key), Some(old_base_bob));
+  assert_eq!(parent_proof.value(&base_pool_key), Some(old_base_pool));
 }
 
 #[test]
 #[cfg(not(feature = "runtime-benchmarks"))]
 fn assets_destroy_accounts_and_approvals_prove_original_rows() {
   use crate::pallet_assets::{Account as AssetAccount, Approvals, Asset as AssetClass};
-  use polkadot_sdk::{
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
   let id = 901_522u32;
   let mut ext = seeded_test_ext();
   let (old_account, old_bob_account, old_approval, old_class, old_alice_system) =
@@ -16862,18 +15189,8 @@ fn assets_destroy_accounts_and_approvals_prove_original_rows() {
         false,
         1
       ));
-      assert_ok!(Assets::mint(
-        RuntimeOrigin::signed(ALICE),
-        id,
-        ALICE.into(),
-        100
-      ));
-      assert_ok!(Assets::mint(
-        RuntimeOrigin::signed(ALICE),
-        id,
-        BOB.into(),
-        50
-      ));
+      assert_ok!(crate::tests::common::mint_tokens(id, &ALICE, &ALICE, 100));
+      assert_ok!(crate::tests::common::mint_tokens(id, &ALICE, &BOB, 50));
       assert_ok!(Assets::approve_transfer(
         RuntimeOrigin::signed(ALICE),
         id,
@@ -16898,14 +15215,12 @@ fn assets_destroy_accounts_and_approvals_prove_original_rows() {
       )
     });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let account_key = AssetAccount::<Runtime>::hashed_key_for(id, &ALICE);
   let bob_account_key = AssetAccount::<Runtime>::hashed_key_for(id, &BOB);
   let approval_key = Approvals::<Runtime>::hashed_key_for((id, &ALICE, &BOB));
   let class_key = AssetClass::<Runtime>::hashed_key_for(id);
   let alice_system_key = polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(&ALICE);
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_ok!(Assets::destroy_accounts(RuntimeOrigin::signed(ALICE), id));
     assert_ok!(Assets::destroy_approvals(RuntimeOrigin::signed(ALICE), id));
   });
@@ -16917,26 +15232,13 @@ fn assets_destroy_accounts_and_approvals_prove_original_rows() {
     assert_eq!((class.accounts, class.approvals), (0, 0));
     assert_ne!(System::account(&ALICE).encode(), old_alice_system);
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  assert_eq!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &account_key, None, None).unwrap(),
-    Some(old_account)
-  );
-  assert_eq!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &bob_account_key, None, None).unwrap(),
-    Some(old_bob_account)
-  );
-  let approval_read =
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &approval_key, None, None);
+  assert_eq!(parent_proof.value(&account_key), Some(old_account));
+  assert_eq!(parent_proof.value(&bob_account_key), Some(old_bob_account));
+  let approval_read = parent_proof.read(&approval_key);
   assert_eq!(approval_read.unwrap(), Some(old_approval));
+  assert_eq!(parent_proof.value(&class_key), Some(old_class));
   assert_eq!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &class_key, None, None).unwrap(),
-    Some(old_class)
-  );
-  assert_eq!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &alice_system_key, None, None)
-      .unwrap(),
+    parent_proof.value(&alice_system_key),
     Some(old_alice_system)
   );
 }
@@ -16946,11 +15248,7 @@ fn assets_destroy_accounts_and_approvals_prove_original_rows() {
 fn assets_finish_destroy_proves_original_class_domain() {
   use crate::pallet_assets::{Asset as AssetClass, Metadata, Reserves};
   use codec::Encode;
-  use polkadot_sdk::{
-    frame_support::BoundedVec,
-    sp_core::{Blake2Hasher, ConstU32, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
+  use polkadot_sdk::{frame_support::BoundedVec, sp_core::ConstU32};
   let id = 901_521u32;
   let mut ext = seeded_test_ext();
   let (old_class, old_metadata, old_alice_system) = ext.execute_with(|| {
@@ -16984,13 +15282,11 @@ fn assets_finish_destroy_proves_original_class_domain() {
     )
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let key = AssetClass::<Runtime>::hashed_key_for(id);
   let metadata_key = Metadata::<Runtime>::hashed_key_for(id);
   let reserves_key = Reserves::<Runtime>::hashed_key_for(id);
   let alice_system_key = polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(&ALICE);
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_ok!(Assets::finish_destroy(RuntimeOrigin::signed(ALICE), id));
   });
   ext.execute_with(|| {
@@ -16999,23 +15295,14 @@ fn assets_finish_destroy_proves_original_class_domain() {
     assert!(!Reserves::<Runtime>::contains_key(id));
     assert_ne!(System::account(&ALICE).encode(), old_alice_system);
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  assert_eq!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &key, None, None).unwrap(),
-    Some(old_class)
-  );
-  assert_eq!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &metadata_key, None, None).unwrap(),
-    Some(old_metadata)
-  );
+  assert_eq!(parent_proof.value(&key), Some(old_class));
+  assert_eq!(parent_proof.value(&metadata_key), Some(old_metadata));
   assert!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &reserves_key, None, None).is_err(),
+    parent_proof.read(&reserves_key).is_err(),
     "finish_destroy removed configured Reserves without prior-value proof coverage"
   );
   assert_eq!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &alice_system_key, None, None)
-      .unwrap(),
+    parent_proof.value(&alice_system_key),
     Some(old_alice_system)
   );
 }
@@ -17025,10 +15312,6 @@ fn assets_finish_destroy_proves_original_class_domain() {
 fn assets_start_destroy_proves_original_class_domain() {
   use crate::pallet_assets::{Asset as AssetClass, AssetStatus};
   use codec::Encode;
-  use polkadot_sdk::{
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
   let id = 901_520u32;
   let mut ext = seeded_test_ext();
   let old_class = ext.execute_with(|| {
@@ -17044,10 +15327,8 @@ fn assets_start_destroy_proves_original_class_domain() {
       .encode()
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let key = AssetClass::<Runtime>::hashed_key_for(id);
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_ok!(Assets::start_destroy(RuntimeOrigin::root(), id));
   });
   ext.execute_with(|| {
@@ -17055,12 +15336,7 @@ fn assets_start_destroy_proves_original_class_domain() {
     assert_eq!(class.status, AssetStatus::Destroying);
     assert_ne!(class.encode(), old_class);
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  assert_eq!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &key, None, None).unwrap(),
-    Some(old_class)
-  );
+  assert_eq!(parent_proof.value(&key), Some(old_class));
 }
 
 #[test]
@@ -17068,10 +15344,6 @@ fn assets_start_destroy_proves_original_class_domain() {
 fn assets_set_min_balance_proves_original_class_domain() {
   use crate::pallet_assets::Asset as AssetClass;
   use codec::Encode;
-  use polkadot_sdk::{
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
   let id = 901_523u32;
   let mut ext = seeded_test_ext();
   let old_class = ext.execute_with(|| {
@@ -17087,10 +15359,8 @@ fn assets_set_min_balance_proves_original_class_domain() {
       .encode()
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let key = AssetClass::<Runtime>::hashed_key_for(id);
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_ok!(Assets::set_min_balance(
       RuntimeOrigin::signed(ALICE),
       id,
@@ -17102,12 +15372,7 @@ fn assets_set_min_balance_proves_original_class_domain() {
     assert_eq!(class.min_balance, 20);
     assert_ne!(class.encode(), old_class);
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  assert_eq!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &key, None, None).unwrap(),
-    Some(old_class)
-  );
+  assert_eq!(parent_proof.value(&key), Some(old_class));
 }
 
 #[test]
@@ -17115,37 +15380,19 @@ fn assets_set_min_balance_proves_original_class_domain() {
 fn assets_freeze_asset_proves_original_class_status_domain() {
   use crate::pallet_assets::{Asset, AssetStatus};
   use codec::Encode;
-  use polkadot_sdk::{
-    frame_support::traits::StorageInfoTrait,
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
   let id = 901_216u32;
   let mut ext = seeded_test_ext();
   let old_asset = ext.execute_with(|| {
-    assert_ok!(Assets::force_create(
-      RuntimeOrigin::root(),
-      id,
-      ALICE.into(),
-      true,
-      1
-    ));
+    assert_ok!(crate::tests::common::create_test_asset(id, &ALICE));
     let asset = Asset::<Runtime>::get(id).expect("asset class exists");
     assert_eq!(asset.status, AssetStatus::Live);
     asset.encode()
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let key = Asset::<Runtime>::hashed_key_for(id);
   assert_eq!(key.len(), 52);
-  let info = <crate::AllPalletsWithSystem as StorageInfoTrait>::storage_info();
-  let asset_info = info
-    .iter()
-    .find(|info| info.pallet_name == b"Assets" && info.storage_name == b"Asset")
-    .expect("Assets.Asset storage info is declared");
-  assert_eq!(asset_info.max_size, Some(210));
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  crate::tests::common::assert_storage_sizes("Assets", &[("Asset", Some(210))]);
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_ok!(Assets::freeze_asset(RuntimeOrigin::signed(ALICE), id));
   });
   ext.execute_with(|| {
@@ -17153,12 +15400,7 @@ fn assets_freeze_asset_proves_original_class_status_domain() {
     assert_eq!(asset.status, AssetStatus::Frozen);
     assert_ne!(asset.encode(), old_asset);
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  assert_eq!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &key, None, None).unwrap(),
-    Some(old_asset)
-  );
+  assert_eq!(parent_proof.value(&key), Some(old_asset));
 }
 
 #[test]
@@ -17166,38 +15408,20 @@ fn assets_freeze_asset_proves_original_class_status_domain() {
 fn assets_thaw_asset_proves_original_class_status_domain() {
   use crate::pallet_assets::{Asset, AssetStatus};
   use codec::Encode;
-  use polkadot_sdk::{
-    frame_support::traits::StorageInfoTrait,
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
   let id = 901_217u32;
   let mut ext = seeded_test_ext();
   let old_frozen = ext.execute_with(|| {
-    assert_ok!(Assets::force_create(
-      RuntimeOrigin::root(),
-      id,
-      ALICE.into(),
-      true,
-      1
-    ));
+    assert_ok!(crate::tests::common::create_test_asset(id, &ALICE));
     assert_ok!(Assets::freeze_asset(RuntimeOrigin::signed(ALICE), id));
     let asset = Asset::<Runtime>::get(id).expect("frozen asset class exists");
     assert_eq!(asset.status, AssetStatus::Frozen);
     asset.encode()
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let key = Asset::<Runtime>::hashed_key_for(id);
   assert_eq!(key.len(), 52);
-  let info = <crate::AllPalletsWithSystem as StorageInfoTrait>::storage_info();
-  let asset_info = info
-    .iter()
-    .find(|info| info.pallet_name == b"Assets" && info.storage_name == b"Asset")
-    .expect("Assets.Asset storage info is declared");
-  assert_eq!(asset_info.max_size, Some(210));
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  crate::tests::common::assert_storage_sizes("Assets", &[("Asset", Some(210))]);
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_ok!(Assets::thaw_asset(RuntimeOrigin::signed(ALICE), id));
   });
   ext.execute_with(|| {
@@ -17205,12 +15429,7 @@ fn assets_thaw_asset_proves_original_class_status_domain() {
     assert_eq!(asset.status, AssetStatus::Live);
     assert_ne!(asset.encode(), old_frozen);
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  assert_eq!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &key, None, None).unwrap(),
-    Some(old_frozen)
-  );
+  assert_eq!(parent_proof.value(&key), Some(old_frozen));
 }
 
 #[test]
@@ -17218,55 +15437,27 @@ fn assets_thaw_asset_proves_original_class_status_domain() {
 fn assets_account_freeze_proves_original_account_domain() {
   use crate::pallet_assets::Account as AssetAccount;
   use codec::Encode;
-  use polkadot_sdk::{
-    frame_support::traits::StorageInfoTrait,
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
   let id = 901_218u32;
   let mut ext = seeded_test_ext();
   let old_account = ext.execute_with(|| {
-    assert_ok!(Assets::force_create(
-      RuntimeOrigin::root(),
-      id,
-      ALICE.into(),
-      true,
-      1
-    ));
-    assert_ok!(Assets::mint(
-      RuntimeOrigin::signed(ALICE),
-      id,
-      BOB.into(),
-      100
-    ));
+    assert_ok!(crate::tests::common::create_test_asset(id, &ALICE));
+    assert_ok!(crate::tests::common::mint_tokens(id, &ALICE, &BOB, 100));
     AssetAccount::<Runtime>::get(id, &BOB)
       .expect("asset account exists")
       .encode()
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let key = AssetAccount::<Runtime>::hashed_key_for(id, &BOB);
   assert_eq!(key.len(), 100);
-  let info = <crate::AllPalletsWithSystem as StorageInfoTrait>::storage_info();
-  let account_info = info
-    .iter()
-    .find(|info| info.pallet_name == b"Assets" && info.storage_name == b"Account")
-    .expect("Assets.Account storage info is declared");
-  assert_eq!(account_info.max_size, Some(134));
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  crate::tests::common::assert_storage_sizes("Assets", &[("Account", Some(134))]);
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_ok!(Assets::freeze(RuntimeOrigin::signed(ALICE), id, BOB.into()));
   });
   ext.execute_with(|| {
     let account = AssetAccount::<Runtime>::get(id, &BOB).expect("frozen asset account");
     assert_ne!(account.encode(), old_account);
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  assert_eq!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &key, None, None).unwrap(),
-    Some(old_account)
-  );
+  assert_eq!(parent_proof.value(&key), Some(old_account));
 }
 
 #[test]
@@ -17274,35 +15465,18 @@ fn assets_account_freeze_proves_original_account_domain() {
 fn assets_block_proves_original_account_domain() {
   use crate::pallet_assets::{Account as AssetAccount, AccountStatus};
   use codec::Encode;
-  use polkadot_sdk::{
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
   let id = 901_540u32;
   let mut ext = seeded_test_ext();
   let old_account = ext.execute_with(|| {
-    assert_ok!(Assets::force_create(
-      RuntimeOrigin::root(),
-      id,
-      ALICE.into(),
-      true,
-      1
-    ));
-    assert_ok!(Assets::mint(
-      RuntimeOrigin::signed(ALICE),
-      id,
-      BOB.into(),
-      100
-    ));
+    assert_ok!(crate::tests::common::create_test_asset(id, &ALICE));
+    assert_ok!(crate::tests::common::mint_tokens(id, &ALICE, &BOB, 100));
     let account = AssetAccount::<Runtime>::get(id, &BOB).expect("asset account exists");
     assert_eq!(account.status, AccountStatus::Liquid);
     account.encode()
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let key = AssetAccount::<Runtime>::hashed_key_for(id, &BOB);
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_ok!(Assets::block(RuntimeOrigin::signed(ALICE), id, BOB.into()));
   });
   ext.execute_with(|| {
@@ -17310,12 +15484,7 @@ fn assets_block_proves_original_account_domain() {
     assert_eq!(account.status, AccountStatus::Blocked);
     assert_ne!(account.encode(), old_account);
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  assert_eq!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &key, None, None).unwrap(),
-    Some(old_account)
-  );
+  assert_eq!(parent_proof.value(&key), Some(old_account));
 }
 
 #[test]
@@ -17323,56 +15492,28 @@ fn assets_block_proves_original_account_domain() {
 fn assets_account_thaw_proves_original_account_domain() {
   use crate::pallet_assets::Account as AssetAccount;
   use codec::Encode;
-  use polkadot_sdk::{
-    frame_support::traits::StorageInfoTrait,
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
   let id = 901_219u32;
   let mut ext = seeded_test_ext();
   let old_account = ext.execute_with(|| {
-    assert_ok!(Assets::force_create(
-      RuntimeOrigin::root(),
-      id,
-      ALICE.into(),
-      true,
-      1
-    ));
-    assert_ok!(Assets::mint(
-      RuntimeOrigin::signed(ALICE),
-      id,
-      BOB.into(),
-      100
-    ));
+    assert_ok!(crate::tests::common::create_test_asset(id, &ALICE));
+    assert_ok!(crate::tests::common::mint_tokens(id, &ALICE, &BOB, 100));
     assert_ok!(Assets::freeze(RuntimeOrigin::signed(ALICE), id, BOB.into()));
     AssetAccount::<Runtime>::get(id, &BOB)
       .expect("frozen asset account exists")
       .encode()
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let key = AssetAccount::<Runtime>::hashed_key_for(id, &BOB);
   assert_eq!(key.len(), 100);
-  let info = <crate::AllPalletsWithSystem as StorageInfoTrait>::storage_info();
-  let account_info = info
-    .iter()
-    .find(|info| info.pallet_name == b"Assets" && info.storage_name == b"Account")
-    .expect("Assets.Account storage info is declared");
-  assert_eq!(account_info.max_size, Some(134));
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  crate::tests::common::assert_storage_sizes("Assets", &[("Account", Some(134))]);
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_ok!(Assets::thaw(RuntimeOrigin::signed(ALICE), id, BOB.into()));
   });
   ext.execute_with(|| {
     let account = AssetAccount::<Runtime>::get(id, &BOB).expect("thawed asset account");
     assert_ne!(account.encode(), old_account);
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  assert_eq!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &key, None, None).unwrap(),
-    Some(old_account)
-  );
+  assert_eq!(parent_proof.value(&key), Some(old_account));
 }
 
 #[test]
@@ -17380,9 +15521,7 @@ fn assets_account_thaw_proves_original_account_domain() {
 fn polkadot_xcm_safe_version_update_is_blind_overwrite_gap() {
   use polkadot_sdk::{
     frame_support::{storage::storage_prefix, traits::StorageInfoTrait},
-    sp_core::{Blake2Hasher, H256},
     sp_io::storage,
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
   };
   let mut ext = seeded_test_ext();
   ext.execute_with(|| {
@@ -17395,7 +15534,6 @@ fn polkadot_xcm_safe_version_update_is_blind_overwrite_gap() {
   let key = storage_prefix(b"PolkadotXcm", b"SafeXcmVersion");
   let old_value = ext.execute_with(|| storage::get(&key).expect("safe version stored").to_vec());
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   assert_eq!((key.len(), old_value.len()), (32, 4));
   let info = <crate::AllPalletsWithSystem as StorageInfoTrait>::storage_info();
   assert!(
@@ -17403,8 +15541,7 @@ fn polkadot_xcm_safe_version_update_is_blind_overwrite_gap() {
       .iter()
       .any(|info| { info.pallet_name == b"PolkadotXcm" && info.storage_name == b"SafeXcmVersion" })
   );
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_ok!(crate::PolkadotXcm::force_default_xcm_version(
       RuntimeOrigin::root(),
       Some(4)
@@ -17416,10 +15553,8 @@ fn polkadot_xcm_safe_version_update_is_blind_overwrite_gap() {
       Some(old_value.clone())
     );
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
   assert!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &key, None, None).is_err(),
+    parent_proof.read(&key).is_err(),
     "force_default_xcm_version overwrote without proof coverage of the prior value"
   );
 }
@@ -17429,37 +15564,19 @@ fn polkadot_xcm_safe_version_update_is_blind_overwrite_gap() {
 fn assets_transfer_ownership_proves_original_class_domain() {
   use crate::pallet_assets::Asset;
   use codec::Encode;
-  use polkadot_sdk::{
-    frame_support::traits::StorageInfoTrait,
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
   let id = 901_220u32;
   let mut ext = seeded_test_ext();
   let old_asset = ext.execute_with(|| {
-    assert_ok!(Assets::force_create(
-      RuntimeOrigin::root(),
-      id,
-      ALICE.into(),
-      true,
-      1
-    ));
+    assert_ok!(crate::tests::common::create_test_asset(id, &ALICE));
     Asset::<Runtime>::get(id)
       .expect("asset class exists")
       .encode()
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let key = Asset::<Runtime>::hashed_key_for(id);
   assert_eq!(key.len(), 52);
-  let info = <crate::AllPalletsWithSystem as StorageInfoTrait>::storage_info();
-  let asset_info = info
-    .iter()
-    .find(|info| info.pallet_name == b"Assets" && info.storage_name == b"Asset")
-    .expect("Assets.Asset storage info is declared");
-  assert_eq!(asset_info.max_size, Some(210));
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  crate::tests::common::assert_storage_sizes("Assets", &[("Asset", Some(210))]);
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_ok!(Assets::transfer_ownership(
       RuntimeOrigin::signed(ALICE),
       id,
@@ -17471,12 +15588,7 @@ fn assets_transfer_ownership_proves_original_class_domain() {
     assert_eq!(asset.owner, BOB);
     assert_ne!(asset.encode(), old_asset);
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  assert_eq!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &key, None, None).unwrap(),
-    Some(old_asset)
-  );
+  assert_eq!(parent_proof.value(&key), Some(old_asset));
 }
 
 #[test]
@@ -17484,10 +15596,6 @@ fn assets_transfer_ownership_proves_original_class_domain() {
 fn assets_create_transfer_ownership_proves_original_class_and_owner_account_domains() {
   use crate::pallet_assets::{Asset, Metadata};
   use codec::Encode;
-  use polkadot_sdk::{
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
   let id = 901_533u32;
   let owner = <Runtime as pallet_asset_registry::Config>::AssetOwner::get();
   let mut ext = seeded_test_ext();
@@ -17513,13 +15621,11 @@ fn assets_create_transfer_ownership_proves_original_class_and_owner_account_doma
     )
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let class_key = Asset::<Runtime>::hashed_key_for(id);
   let metadata_key = Metadata::<Runtime>::hashed_key_for(id);
   let owner_key = polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(&owner);
   let bob_key = polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(&BOB);
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_ok!(Assets::transfer_ownership(
       RuntimeOrigin::signed(owner.clone()),
       id,
@@ -17535,13 +15641,10 @@ fn assets_create_transfer_ownership_proves_original_class_and_owner_account_doma
     assert_ne!(System::account(&owner).encode(), old_owner_account);
     assert_ne!(System::account(&BOB).encode(), old_bob_account);
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  let read = |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None);
-  assert_eq!(read(&class_key).unwrap(), Some(old_asset));
-  assert_eq!(read(&metadata_key).unwrap(), Some(old_metadata));
-  assert_eq!(read(&owner_key).unwrap(), Some(old_owner_account));
-  assert_eq!(read(&bob_key).unwrap(), Some(old_bob_account));
+  assert_eq!(parent_proof.value(&class_key), Some(old_asset));
+  assert_eq!(parent_proof.value(&metadata_key), Some(old_metadata));
+  assert_eq!(parent_proof.value(&owner_key), Some(old_owner_account));
+  assert_eq!(parent_proof.value(&bob_key), Some(old_bob_account));
 }
 
 #[test]
@@ -17549,11 +15652,6 @@ fn assets_create_transfer_ownership_proves_original_class_and_owner_account_doma
 fn staking_pool_sync_proves_original_pool_state_and_domain() {
   use codec::Encode;
   use pallet_staking::Pools;
-  use polkadot_sdk::{
-    frame_support::traits::StorageInfoTrait,
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
   let mut ext = seeded_test_ext();
   let old_pool = ext.execute_with(|| {
     System::set_block_number(1);
@@ -17567,28 +15665,16 @@ fn staking_pool_sync_proves_original_pool_state_and_domain() {
     pool.encode()
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let pool_key = Pools::<Runtime>::hashed_key_for(0);
-  let info = <crate::AllPalletsWithSystem as StorageInfoTrait>::storage_info();
-  let pool_info = info
-    .iter()
-    .find(|info| info.pallet_name == b"Staking" && info.storage_name == b"Pools")
-    .expect("Staking.Pools storage info is declared");
-  assert_eq!(pool_info.max_size, Some(52));
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  crate::tests::common::assert_storage_sizes("Staking", &[("Pools", Some(52))]);
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_ok!(Staking::sync_pool(RuntimeOrigin::signed(BOB), 0));
   });
   ext.execute_with(|| {
     let pool = Pools::<Runtime>::get(0).expect("synced staking pool");
     assert_eq!((pool.total_shares, pool.accounted_balance), (500, 550));
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  assert_eq!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &pool_key, None, None).unwrap(),
-    Some(old_pool)
-  );
+  assert_eq!(parent_proof.value(&pool_key), Some(old_pool));
 }
 
 #[test]
@@ -17597,11 +15683,7 @@ fn collator_selection_add_invulnerable_proves_original_list_domain() {
   use crate::pallet_collator_selection::Invulnerables;
   use codec::Encode;
   use polkadot_sdk::{
-    frame_support::traits::StorageInfoTrait,
-    pallet_session::NextKeys,
-    sp_consensus_aura::sr25519::AuthorityId as AuraId,
-    sp_core::{Blake2Hasher, H256, sr25519},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
+    pallet_session::NextKeys, sp_consensus_aura::sr25519::AuthorityId as AuraId, sp_core::sr25519,
   };
   let keys = |byte: u8| crate::SessionKeys {
     aura: AuraId::from(sr25519::Public::from_raw([byte; 32])),
@@ -17618,17 +15700,10 @@ fn collator_selection_add_invulnerable_proves_original_list_domain() {
   ext.commit_all().unwrap();
   let old_list = ext.execute_with(|| Invulnerables::<Runtime>::get().encode());
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let key = Invulnerables::<Runtime>::hashed_key();
   assert_eq!(key.len(), 32);
-  let info = <crate::AllPalletsWithSystem as StorageInfoTrait>::storage_info();
-  let list_info = info
-    .iter()
-    .find(|info| info.pallet_name == b"CollatorSelection" && info.storage_name == b"Invulnerables")
-    .expect("CollatorSelection.Invulnerables storage info is declared");
-  assert_eq!(list_info.max_size, Some(641));
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  crate::tests::common::assert_storage_sizes("CollatorSelection", &[("Invulnerables", Some(641))]);
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_ok!(crate::CollatorSelection::add_invulnerable(
       RuntimeOrigin::root(),
       BOB
@@ -17638,12 +15713,7 @@ fn collator_selection_add_invulnerable_proves_original_list_domain() {
     assert_ne!(Invulnerables::<Runtime>::get().encode(), old_list);
     assert_eq!(Invulnerables::<Runtime>::get().len(), 2);
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  assert_eq!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &key, None, None).unwrap(),
-    Some(old_list)
-  );
+  assert_eq!(parent_proof.value(&key), Some(old_list));
 }
 
 #[test]
@@ -17652,11 +15722,8 @@ fn collator_selection_leave_intent_proves_original_candidate_list_domain() {
   use crate::pallet_collator_selection::CandidateList;
   use codec::Encode;
   use polkadot_sdk::{
-    frame_support::traits::StorageInfoTrait,
-    pallet_session::NextKeys,
-    sp_consensus_aura::sr25519::AuthorityId as AuraId,
-    sp_core::{Blake2Hasher, H256, sr25519},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
+    frame_support::traits::StorageInfoTrait, pallet_session::NextKeys,
+    sp_consensus_aura::sr25519::AuthorityId as AuraId, sp_core::sr25519,
   };
   let keys = |byte: u8| crate::SessionKeys {
     aura: AuraId::from(sr25519::Public::from_raw([byte; 32])),
@@ -17675,15 +15742,13 @@ fn collator_selection_leave_intent_proves_original_candidate_list_domain() {
   ext.commit_all().unwrap();
   let old_candidates = ext.execute_with(|| CandidateList::<Runtime>::get().encode());
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let key = CandidateList::<Runtime>::hashed_key();
   assert_eq!(key.len(), 32);
   let info = <crate::AllPalletsWithSystem as StorageInfoTrait>::storage_info();
   assert!(info.iter().any(|info| {
     info.pallet_name == b"CollatorSelection" && info.storage_name == b"CandidateList"
   }));
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_ok!(crate::CollatorSelection::leave_intent(
       RuntimeOrigin::signed(BOB)
     ));
@@ -17694,12 +15759,7 @@ fn collator_selection_leave_intent_proves_original_candidate_list_domain() {
     assert_eq!(candidates.len(), 1);
     assert!(candidates.iter().all(|candidate| candidate.who != BOB));
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  assert_eq!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &key, None, None).unwrap(),
-    Some(old_candidates)
-  );
+  assert_eq!(parent_proof.value(&key), Some(old_candidates));
 }
 
 #[test]
@@ -17776,10 +15836,7 @@ fn collator_selection_take_candidate_slot_proves_original_list_accounts_and_blin
   use crate::pallet_collator_selection::{CandidateList, LastAuthoredBlock};
   use codec::Encode;
   use polkadot_sdk::{
-    pallet_session::NextKeys,
-    sp_consensus_aura::sr25519::AuthorityId as AuraId,
-    sp_core::{Blake2Hasher, H256, sr25519},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
+    pallet_session::NextKeys, sp_consensus_aura::sr25519::AuthorityId as AuraId, sp_core::sr25519,
   };
   let keys = |byte: u8| crate::SessionKeys {
     aura: AuraId::from(sr25519::Public::from_raw([byte; 32])),
@@ -17808,13 +15865,11 @@ fn collator_selection_take_candidate_slot_proves_original_list_accounts_and_blin
     )
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let candidates_key = CandidateList::<Runtime>::hashed_key();
   let bob_last_key = LastAuthoredBlock::<Runtime>::hashed_key_for(&BOB);
   let bob_key = polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(&BOB);
   let charlie_key = polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(&CHARLIE);
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_ok!(crate::CollatorSelection::take_candidate_slot(
       RuntimeOrigin::signed(CHARLIE),
       100,
@@ -17829,14 +15884,11 @@ fn collator_selection_take_candidate_slot_proves_original_list_accounts_and_blin
     assert_ne!(System::account(&BOB).encode(), old_bob_account);
     assert_ne!(System::account(&CHARLIE).encode(), old_charlie_account);
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  let read = |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None);
-  assert_eq!(read(&candidates_key).unwrap(), Some(old_candidates));
-  assert_eq!(read(&bob_key).unwrap(), Some(old_bob_account));
-  assert_eq!(read(&charlie_key).unwrap(), Some(old_charlie_account));
+  assert_eq!(parent_proof.value(&candidates_key), Some(old_candidates));
+  assert_eq!(parent_proof.value(&bob_key), Some(old_bob_account));
+  assert_eq!(parent_proof.value(&charlie_key), Some(old_charlie_account));
   assert!(
-    read(&bob_last_key).is_err(),
+    parent_proof.read(&bob_last_key).is_err(),
     "take_candidate_slot blind-removes the target LastAuthoredBlock"
   );
 }
@@ -17847,10 +15899,7 @@ fn collator_selection_update_bond_increase_proves_original_list_and_account_doma
   use crate::pallet_collator_selection::CandidateList;
   use codec::Encode;
   use polkadot_sdk::{
-    pallet_session::NextKeys,
-    sp_consensus_aura::sr25519::AuthorityId as AuraId,
-    sp_core::{Blake2Hasher, H256, sr25519},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
+    pallet_session::NextKeys, sp_consensus_aura::sr25519::AuthorityId as AuraId, sp_core::sr25519,
   };
   let keys = |byte: u8| crate::SessionKeys {
     aura: AuraId::from(sr25519::Public::from_raw([byte; 32])),
@@ -17877,11 +15926,9 @@ fn collator_selection_update_bond_increase_proves_original_list_and_account_doma
     )
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let candidates_key = CandidateList::<Runtime>::hashed_key();
   let bob_key = polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(&BOB);
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_ok!(crate::CollatorSelection::update_bond(
       RuntimeOrigin::signed(BOB),
       100
@@ -17894,11 +15941,8 @@ fn collator_selection_update_bond_increase_proves_original_list_and_account_doma
     assert_eq!(candidates[0].deposit, 100);
     assert_ne!(System::account(&BOB).encode(), old_bob_account);
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  let read = |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None);
-  assert_eq!(read(&candidates_key).unwrap(), Some(old_candidates));
-  assert_eq!(read(&bob_key).unwrap(), Some(old_bob_account));
+  assert_eq!(parent_proof.value(&candidates_key), Some(old_candidates));
+  assert_eq!(parent_proof.value(&bob_key), Some(old_bob_account));
 }
 
 #[test]
@@ -17907,10 +15951,7 @@ fn collator_selection_update_bond_decrease_proves_original_list_and_account_doma
   use crate::pallet_collator_selection::CandidateList;
   use codec::Encode;
   use polkadot_sdk::{
-    pallet_session::NextKeys,
-    sp_consensus_aura::sr25519::AuthorityId as AuraId,
-    sp_core::{Blake2Hasher, H256, sr25519},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
+    pallet_session::NextKeys, sp_consensus_aura::sr25519::AuthorityId as AuraId, sp_core::sr25519,
   };
   let keys = |byte: u8| crate::SessionKeys {
     aura: AuraId::from(sr25519::Public::from_raw([byte; 32])),
@@ -17950,11 +15991,9 @@ fn collator_selection_update_bond_decrease_proves_original_list_and_account_doma
     (candidates.encode(), System::account(&CHARLIE).encode())
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let candidates_key = CandidateList::<Runtime>::hashed_key();
   let charlie_key = polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(&CHARLIE);
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_ok!(crate::CollatorSelection::update_bond(
       RuntimeOrigin::signed(CHARLIE),
       30
@@ -17970,11 +16009,8 @@ fn collator_selection_update_bond_decrease_proves_original_list_and_account_doma
     );
     assert_ne!(System::account(&CHARLIE).encode(), old_charlie_account);
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  let read = |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None);
-  assert_eq!(read(&candidates_key).unwrap(), Some(old_candidates));
-  assert_eq!(read(&charlie_key).unwrap(), Some(old_charlie_account));
+  assert_eq!(parent_proof.value(&candidates_key), Some(old_candidates));
+  assert_eq!(parent_proof.value(&charlie_key), Some(old_charlie_account));
 }
 
 #[test]
@@ -17984,10 +16020,7 @@ fn collator_selection_leave_intent_with_bond_proves_original_list_account_and_bl
   use crate::pallet_collator_selection::{CandidateList, LastAuthoredBlock};
   use codec::Encode;
   use polkadot_sdk::{
-    pallet_session::NextKeys,
-    sp_consensus_aura::sr25519::AuthorityId as AuraId,
-    sp_core::{Blake2Hasher, H256, sr25519},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
+    pallet_session::NextKeys, sp_consensus_aura::sr25519::AuthorityId as AuraId, sp_core::sr25519,
   };
   let keys = |byte: u8| crate::SessionKeys {
     aura: AuraId::from(sr25519::Public::from_raw([byte; 32])),
@@ -18015,12 +16048,10 @@ fn collator_selection_leave_intent_with_bond_proves_original_list_account_and_bl
     )
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let candidates_key = CandidateList::<Runtime>::hashed_key();
   let bob_last_key = LastAuthoredBlock::<Runtime>::hashed_key_for(&BOB);
   let bob_key = polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(&BOB);
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_ok!(crate::CollatorSelection::leave_intent(
       RuntimeOrigin::signed(BOB)
     ));
@@ -18030,13 +16061,10 @@ fn collator_selection_leave_intent_with_bond_proves_original_list_account_and_bl
     assert!(!LastAuthoredBlock::<Runtime>::contains_key(&BOB));
     assert_ne!(System::account(&BOB).encode(), old_bob_account);
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  let read = |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None);
-  assert_eq!(read(&candidates_key).unwrap(), Some(old_candidates));
-  assert_eq!(read(&bob_key).unwrap(), Some(old_bob_account));
+  assert_eq!(parent_proof.value(&candidates_key), Some(old_candidates));
+  assert_eq!(parent_proof.value(&bob_key), Some(old_bob_account));
   assert!(
-    read(&bob_last_key).is_err(),
+    parent_proof.read(&bob_last_key).is_err(),
     "leave_intent blind-removes LastAuthoredBlock"
   );
   assert_ne!(old_last, 0);
@@ -18048,11 +16076,7 @@ fn collator_selection_remove_invulnerable_proves_original_list_domain() {
   use crate::pallet_collator_selection::Invulnerables;
   use codec::Encode;
   use polkadot_sdk::{
-    frame_support::traits::StorageInfoTrait,
-    pallet_session::NextKeys,
-    sp_consensus_aura::sr25519::AuthorityId as AuraId,
-    sp_core::{Blake2Hasher, H256, sr25519},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
+    pallet_session::NextKeys, sp_consensus_aura::sr25519::AuthorityId as AuraId, sp_core::sr25519,
   };
   let keys = |byte: u8| crate::SessionKeys {
     aura: AuraId::from(sr25519::Public::from_raw([byte; 32])),
@@ -18073,17 +16097,10 @@ fn collator_selection_remove_invulnerable_proves_original_list_domain() {
   ext.commit_all().unwrap();
   let old_list = ext.execute_with(|| Invulnerables::<Runtime>::get().encode());
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let key = Invulnerables::<Runtime>::hashed_key();
   assert_eq!(key.len(), 32);
-  let info = <crate::AllPalletsWithSystem as StorageInfoTrait>::storage_info();
-  let list_info = info
-    .iter()
-    .find(|info| info.pallet_name == b"CollatorSelection" && info.storage_name == b"Invulnerables")
-    .expect("CollatorSelection.Invulnerables storage info is declared");
-  assert_eq!(list_info.max_size, Some(641));
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  crate::tests::common::assert_storage_sizes("CollatorSelection", &[("Invulnerables", Some(641))]);
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_ok!(crate::CollatorSelection::remove_invulnerable(
       RuntimeOrigin::root(),
       BOB
@@ -18093,12 +16110,7 @@ fn collator_selection_remove_invulnerable_proves_original_list_domain() {
     assert_ne!(Invulnerables::<Runtime>::get().encode(), old_list);
     assert_eq!(Invulnerables::<Runtime>::get().len(), 1);
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  assert_eq!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &key, None, None).unwrap(),
-    Some(old_list)
-  );
+  assert_eq!(parent_proof.value(&key), Some(old_list));
 }
 
 #[test]
@@ -18107,11 +16119,8 @@ fn collator_selection_bond_increase_proves_bond_and_candidate_list_domains() {
   use crate::pallet_collator_selection::{CandidacyBond, CandidateList};
   use codec::Encode;
   use polkadot_sdk::{
-    frame_support::traits::StorageInfoTrait,
-    pallet_session::NextKeys,
-    sp_consensus_aura::sr25519::AuthorityId as AuraId,
-    sp_core::{Blake2Hasher, H256, sr25519},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
+    frame_support::traits::StorageInfoTrait, pallet_session::NextKeys,
+    sp_consensus_aura::sr25519::AuthorityId as AuraId, sp_core::sr25519,
   };
   let keys = |byte: u8| crate::SessionKeys {
     aura: AuraId::from(sr25519::Public::from_raw([byte; 32])),
@@ -18137,7 +16146,6 @@ fn collator_selection_bond_increase_proves_bond_and_candidate_list_domains() {
     )
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let bond_key = CandidacyBond::<Runtime>::hashed_key();
   let candidates_key = CandidateList::<Runtime>::hashed_key();
   assert_eq!((bond_key.len(), candidates_key.len()), (32, 32));
@@ -18150,8 +16158,7 @@ fn collator_selection_bond_increase_proves_bond_and_candidate_list_domains() {
   assert!(info.iter().any(|info| {
     info.pallet_name == b"CollatorSelection" && info.storage_name == b"CandidateList"
   }));
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_ok!(crate::CollatorSelection::set_candidacy_bond(
       RuntimeOrigin::root(),
       100u128
@@ -18161,12 +16168,8 @@ fn collator_selection_bond_increase_proves_bond_and_candidate_list_domains() {
     assert_eq!(CandidacyBond::<Runtime>::get(), 100u128);
     assert!(CandidateList::<Runtime>::get().is_empty());
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  let read =
-    |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None).unwrap();
-  assert_eq!(read(&bond_key), Some(old_bond));
-  assert_eq!(read(&candidates_key), Some(old_candidates));
+  assert_eq!(parent_proof.value(&bond_key), Some(old_bond));
+  assert_eq!(parent_proof.value(&candidates_key), Some(old_candidates));
 }
 
 #[test]
@@ -18184,9 +16187,8 @@ fn parachain_system_drops_included_ancestor_and_recovers_old_segment_domain() {
     },
     cumulus_primitives_core::PersistedValidationData,
     frame_support::traits::Hooks,
-    sp_core::{Blake2Hasher, H256},
+    sp_core::H256,
     sp_runtime::traits::Hash as _,
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
   };
   let head_bytes = vec![0xaa, 0xbb, 0xcc];
   let mut ext = seeded_test_ext();
@@ -18227,10 +16229,8 @@ fn parachain_system_drops_included_ancestor_and_recovers_old_segment_domain() {
   });
   let old_segment = ext.execute_with(|| UnincludedSegment::<Runtime>::get().encode());
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let segment_key = UnincludedSegment::<Runtime>::hashed_key();
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_ok!(crate::ParachainSystem::set_validation_data(
       RuntimeOrigin::none(),
       basic,
@@ -18240,12 +16240,7 @@ fn parachain_system_drops_included_ancestor_and_recovers_old_segment_domain() {
   ext.execute_with(|| {
     assert!(UnincludedSegment::<Runtime>::get().is_empty());
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  assert_eq!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &segment_key, None, None).unwrap(),
-    Some(old_segment)
-  );
+  assert_eq!(parent_proof.value(&segment_key), Some(old_segment));
 }
 
 #[test]
@@ -18255,8 +16250,8 @@ fn parachain_system_bandwidth_subtraction_preserves_empty_aggregate() {
   use polkadot_sdk::{
     cumulus_pallet_parachain_system::{
       AggregatedUnincludedSegment, HostConfiguration, MessagingStateSnapshot,
-      PendingUpwardMessages, RelevantMessagingState, UnincludedSegment, UpwardDeliveryFeeFactor,
-      UpwardMessages, ValidationData,
+      PendingUpwardMessagesSize, RelevantMessagingState, UnincludedSegment,
+      UpwardDeliveryFeeFactor, UpwardMessages, ValidationData,
       parachain_inherent::{
         BasicParachainInherentData, InboundDownwardMessages, InboundHrmpMessages,
         InboundMessagesData,
@@ -18287,7 +16282,11 @@ fn parachain_system_bandwidth_subtraction_preserves_empty_aggregate() {
       egress_channels: Vec::new(),
     });
     UpwardDeliveryFeeFactor::<Runtime>::put(FixedU128::from_u32(10));
-    PendingUpwardMessages::<Runtime>::put(vec![payload.clone()]);
+    crate::tests::common::put_pending_upward(vec![payload.clone()]);
+    assert_eq!(
+      PendingUpwardMessagesSize::<Runtime>::get(),
+      payload.len() as u64
+    );
     <crate::ParachainSystem as Hooks<u32>>::on_finalize(1);
     let used = AggregatedUnincludedSegment::<Runtime>::get()
       .expect("finalization publishes aggregated segment")
@@ -18299,6 +16298,7 @@ fn parachain_system_bandwidth_subtraction_preserves_empty_aggregate() {
     );
     assert_eq!(UnincludedSegment::<Runtime>::get().len(), 1);
     assert_eq!(UpwardMessages::<Runtime>::get(), vec![payload.clone()]);
+    assert_eq!(PendingUpwardMessagesSize::<Runtime>::get(), 0);
     let parent_hash = <Runtime as polkadot_sdk::frame_system::Config>::Hashing::hash(&head_bytes);
     System::initialize(&2, &parent_hash, &Default::default());
     let _ = <crate::ParachainSystem as Hooks<u32>>::on_initialize(2);
@@ -18354,9 +16354,7 @@ fn parachain_system_go_ahead_applies_pending_code_and_recovers_original_pending_
   use polkadot_sdk::{
     cumulus_pallet_parachain_system::PendingValidationCode,
     cumulus_primitives_core::{PersistedValidationData, relay_chain::UpgradeGoAhead},
-    sp_core::{Blake2Hasher, H256},
     sp_runtime::traits::Header as _,
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
   };
   let new_code = vec![0xde, 0xad, 0xbe, 0xef];
   let mut ext = seeded_test_ext();
@@ -18400,10 +16398,8 @@ fn parachain_system_go_ahead_applies_pending_code_and_recovers_original_pending_
     (basic, inbound, old_pending)
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let pending_key = PendingValidationCode::<Runtime>::hashed_key();
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_ok!(crate::ParachainSystem::set_validation_data(
       RuntimeOrigin::none(),
       basic,
@@ -18427,12 +16423,7 @@ fn parachain_system_go_ahead_applies_pending_code_and_recovers_original_pending_
       )
     )));
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  assert_eq!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &pending_key, None, None).unwrap(),
-    Some(old_pending)
-  );
+  assert_eq!(parent_proof.value(&pending_key), Some(old_pending));
 }
 
 #[test]
@@ -18446,8 +16437,6 @@ fn parachain_system_schedule_code_upgrade_proves_original_new_validation_code() 
       UpgradeRestrictionSignal, ValidationData,
     },
     cumulus_primitives_core::{PersistedValidationData, relay_chain::UpgradeRestriction},
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
   };
   let mut ext = seeded_test_ext();
   let old_code = ext.execute_with(|| {
@@ -18460,12 +16449,10 @@ fn parachain_system_schedule_code_upgrade_proves_original_new_validation_code() 
       .encode()
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let key = NewValidationCode::<Runtime>::hashed_key();
   let did_set_key = DidSetValidationCode::<Runtime>::hashed_key();
   let pending_key = PendingValidationCode::<Runtime>::hashed_key();
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_ok!(crate::ParachainSystem::schedule_code_upgrade(vec![
       0x11, 0x22, 0x33
     ]));
@@ -18481,12 +16468,9 @@ fn parachain_system_schedule_code_upgrade_proves_original_new_validation_code() 
       vec![0x11, 0x22, 0x33]
     );
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  let read = |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None);
-  assert_eq!(read(&key).unwrap(), Some(old_code));
-  assert_eq!(read(&did_set_key).unwrap(), None);
-  assert_eq!(read(&pending_key).unwrap(), None);
+  assert_eq!(parent_proof.value(&key), Some(old_code));
+  assert_eq!(parent_proof.value(&did_set_key), None);
+  assert_eq!(parent_proof.value(&pending_key), None);
 }
 
 #[test]
@@ -18501,8 +16485,7 @@ fn system_apply_authorized_upgrade_proves_original_authorization_and_new_validat
     },
     cumulus_primitives_core::{PersistedValidationData, relay_chain::UpgradeRestriction},
     frame_support::storage::{storage_prefix, unhashed},
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
+    sp_core::H256,
   };
   let bytes = vec![0x44, 0x55, 0x66];
   let mut ext = seeded_test_ext();
@@ -18524,12 +16507,10 @@ fn system_apply_authorized_upgrade_proves_original_authorization_and_new_validat
     (auth_key, old_auth, old_code)
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let code_key = NewValidationCode::<Runtime>::hashed_key();
   let did_key = DidSetValidationCode::<Runtime>::hashed_key();
   let pending_key = PendingValidationCode::<Runtime>::hashed_key();
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_ok!(System::apply_authorized_upgrade(
       RuntimeOrigin::root(),
       bytes.clone()
@@ -18541,13 +16522,10 @@ fn system_apply_authorized_upgrade_proves_original_authorization_and_new_validat
     assert!(DidSetValidationCode::<Runtime>::get());
     assert_eq!(PendingValidationCode::<Runtime>::get(), bytes);
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  let read = |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None);
-  assert_eq!(read(&auth_key).unwrap(), Some(old_auth));
-  assert_eq!(read(&code_key).unwrap(), Some(old_code));
-  assert_eq!(read(&did_key).unwrap(), None);
-  assert_eq!(read(&pending_key).unwrap(), None);
+  assert_eq!(parent_proof.value(&auth_key), Some(old_auth));
+  assert_eq!(parent_proof.value(&code_key), Some(old_code));
+  assert_eq!(parent_proof.value(&did_key), None);
+  assert_eq!(parent_proof.value(&pending_key), None);
 }
 
 #[test]
@@ -18561,8 +16539,6 @@ fn system_set_code_without_checks_proves_original_code_and_absent_flags() {
       UpgradeRestrictionSignal, ValidationData,
     },
     cumulus_primitives_core::{PersistedValidationData, relay_chain::UpgradeRestriction},
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
   };
   let bytes = vec![0x77, 0x88, 0x99];
   let mut ext = seeded_test_ext();
@@ -18576,12 +16552,10 @@ fn system_set_code_without_checks_proves_original_code_and_absent_flags() {
       .encode()
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let code_key = NewValidationCode::<Runtime>::hashed_key();
   let did_key = DidSetValidationCode::<Runtime>::hashed_key();
   let pending_key = PendingValidationCode::<Runtime>::hashed_key();
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_ok!(System::set_code_without_checks(
       RuntimeOrigin::root(),
       bytes.clone()
@@ -18592,12 +16566,9 @@ fn system_set_code_without_checks_proves_original_code_and_absent_flags() {
     assert!(DidSetValidationCode::<Runtime>::get());
     assert_eq!(PendingValidationCode::<Runtime>::get(), bytes);
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  let read = |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None);
-  assert_eq!(read(&code_key).unwrap(), Some(old_code));
-  assert_eq!(read(&did_key).unwrap(), None);
-  assert_eq!(read(&pending_key).unwrap(), None);
+  assert_eq!(parent_proof.value(&code_key), Some(old_code));
+  assert_eq!(parent_proof.value(&did_key), None);
+  assert_eq!(parent_proof.value(&pending_key), None);
 }
 
 #[test]
@@ -18612,11 +16583,10 @@ fn system_set_code_checked_upgrade_proves_original_new_validation_code_and_absen
     },
     cumulus_primitives_core::{PersistedValidationData, relay_chain::UpgradeRestriction},
     sp_core::{
-      Blake2Hasher, H256,
+      H256,
       traits::{ReadRuntimeVersionExt, RuntimeCode, WrappedRuntimeCode},
     },
     sp_state_machine::BasicExternalities,
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
   };
   use sc_executor::{RuntimeVersionOf, WasmExecutor};
   use std::borrow::Cow;
@@ -18650,12 +16620,10 @@ fn system_set_code_checked_upgrade_proves_original_new_validation_code_and_absen
       .encode()
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let code_key = NewValidationCode::<Runtime>::hashed_key();
   let did_key = DidSetValidationCode::<Runtime>::hashed_key();
   let pending_key = PendingValidationCode::<Runtime>::hashed_key();
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_ok!(System::set_code(RuntimeOrigin::root(), code.clone()));
   });
   ext.execute_with(|| {
@@ -18663,31 +16631,22 @@ fn system_set_code_checked_upgrade_proves_original_new_validation_code_and_absen
     assert!(DidSetValidationCode::<Runtime>::get());
     assert_eq!(PendingValidationCode::<Runtime>::get(), code);
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  let read = |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None);
-  assert_eq!(read(&code_key).unwrap(), Some(old_code));
-  assert_eq!(read(&did_key).unwrap(), None);
-  assert_eq!(read(&pending_key).unwrap(), None);
+  assert_eq!(parent_proof.value(&code_key), Some(old_code));
+  assert_eq!(parent_proof.value(&did_key), None);
+  assert_eq!(parent_proof.value(&pending_key), None);
 }
 
 #[test]
 #[cfg(not(feature = "runtime-benchmarks"))]
 fn parachain_system_first_custom_validation_head_data_blindly_inserts() {
-  use polkadot_sdk::{
-    cumulus_pallet_parachain_system::CustomValidationHeadData,
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
+  use polkadot_sdk::cumulus_pallet_parachain_system::CustomValidationHeadData;
   let mut ext = seeded_test_ext();
   ext.execute_with(|| {
     assert!(!CustomValidationHeadData::<Runtime>::exists());
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let key = CustomValidationHeadData::<Runtime>::hashed_key();
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     crate::ParachainSystem::set_custom_validation_head_data(vec![0xaa, 0xbb]);
   });
   ext.execute_with(|| {
@@ -18696,10 +16655,8 @@ fn parachain_system_first_custom_validation_head_data_blindly_inserts() {
       Some(vec![0xaa, 0xbb])
     );
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
   assert!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &key, None, None).is_err(),
+    parent_proof.read(&key).is_err(),
     "first custom head-data put lacks prior-key proof coverage"
   );
 }
@@ -18707,20 +16664,14 @@ fn parachain_system_first_custom_validation_head_data_blindly_inserts() {
 #[test]
 #[cfg(not(feature = "runtime-benchmarks"))]
 fn parachain_system_set_custom_validation_head_data_blindly_overwrites() {
-  use polkadot_sdk::{
-    cumulus_pallet_parachain_system::CustomValidationHeadData,
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
+  use polkadot_sdk::cumulus_pallet_parachain_system::CustomValidationHeadData;
   let mut ext = seeded_test_ext();
   ext.execute_with(|| {
     crate::ParachainSystem::set_custom_validation_head_data(vec![0xaa, 0xbb]);
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let key = CustomValidationHeadData::<Runtime>::hashed_key();
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     crate::ParachainSystem::set_custom_validation_head_data(vec![0xcc, 0xdd, 0xee]);
   });
   ext.execute_with(|| {
@@ -18729,10 +16680,8 @@ fn parachain_system_set_custom_validation_head_data_blindly_overwrites() {
       Some(vec![0xcc, 0xdd, 0xee])
     );
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
   assert!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &key, None, None).is_err(),
+    parent_proof.read(&key).is_err(),
     "set_custom_validation_head_data blind-puts without reading the prior value"
   );
 }
@@ -18754,9 +16703,7 @@ fn parachain_system_first_set_validation_data_authenticates_prior_host_messaging
       },
     },
     cumulus_primitives_core::PersistedValidationData,
-    sp_core::{Blake2Hasher, H256},
     sp_runtime::traits::Header as _,
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
   };
   let mut ext = seeded_test_ext();
   let (basic, inbound) = ext.execute_with(|| {
@@ -18799,7 +16746,6 @@ fn parachain_system_first_set_validation_data_authenticates_prior_host_messaging
     (basic, inbound)
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let host_key = HostConfiguration::<Runtime>::hashed_key();
   let messaging_key = RelevantMessagingState::<Runtime>::hashed_key();
   let proof_key = RelayStateProof::<Runtime>::hashed_key();
@@ -18812,8 +16758,7 @@ fn parachain_system_first_set_validation_data_authenticates_prior_host_messaging
   let go_ahead_key = UpgradeGoAhead::<Runtime>::hashed_key();
   let peer_key = PendingApprovedPeer::<Runtime>::hashed_key();
   let pending_code_key = PendingValidationCode::<Runtime>::hashed_key();
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_ok!(crate::ParachainSystem::set_validation_data(
       RuntimeOrigin::none(),
       basic,
@@ -18825,21 +16770,18 @@ fn parachain_system_first_set_validation_data_authenticates_prior_host_messaging
     assert!(RelevantMessagingState::<Runtime>::exists());
     assert!(ValidationData::<Runtime>::exists());
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  let read = |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None);
-  assert_eq!(read(&host_key).unwrap(), None);
-  assert_eq!(read(&messaging_key).unwrap(), None);
-  assert_eq!(read(&proof_key).unwrap(), None);
-  assert_eq!(read(&validation_key).unwrap(), None);
-  assert_eq!(read(&processed_key).unwrap(), None);
-  assert_eq!(read(&watermark_key).unwrap(), None);
-  assert_eq!(read(&dmq_key).unwrap(), None);
-  assert_eq!(read(&hrmp_heads_key).unwrap(), None);
-  assert_eq!(read(&restriction_key).unwrap(), None);
-  assert_eq!(read(&go_ahead_key).unwrap(), None);
-  assert_eq!(read(&peer_key).unwrap(), None);
-  assert_eq!(read(&pending_code_key).unwrap(), None);
+  assert_eq!(parent_proof.value(&host_key), None);
+  assert_eq!(parent_proof.value(&messaging_key), None);
+  assert_eq!(parent_proof.value(&proof_key), None);
+  assert_eq!(parent_proof.value(&validation_key), None);
+  assert_eq!(parent_proof.value(&processed_key), None);
+  assert_eq!(parent_proof.value(&watermark_key), None);
+  assert_eq!(parent_proof.value(&dmq_key), None);
+  assert_eq!(parent_proof.value(&hrmp_heads_key), None);
+  assert_eq!(parent_proof.value(&restriction_key), None);
+  assert_eq!(parent_proof.value(&go_ahead_key), None);
+  assert_eq!(parent_proof.value(&peer_key), None);
+  assert_eq!(parent_proof.value(&pending_code_key), None);
 }
 
 #[test]
@@ -18858,9 +16800,8 @@ fn parachain_system_set_validation_data_recovers_original_hrmp_head_and_cursor()
     cumulus_primitives_core::{
       InboundHrmpMessage, ParaId, PersistedValidationData, XcmpMessageFormat, relay_chain::HeadData,
     },
-    sp_core::{Blake2Hasher, H256},
+    sp_core::H256,
     sp_runtime::traits::Header as _,
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
     staging_xcm::{
       VersionedXcm,
       latest::{Instruction::ClearOrigin, Xcm},
@@ -18929,11 +16870,9 @@ fn parachain_system_set_validation_data_recovers_original_hrmp_head_and_cursor()
     )
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let heads_key = LastHrmpMqcHeads::<Runtime>::hashed_key();
   let cursor_key = LastProcessedHrmpMessage::<Runtime>::hashed_key();
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_ok!(crate::ParachainSystem::set_validation_data(
       RuntimeOrigin::none(),
       basic.clone(),
@@ -18949,11 +16888,8 @@ fn parachain_system_set_validation_data_recovers_original_hrmp_head_and_cursor()
       old_cursor
     );
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  let read = |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None);
-  assert_eq!(read(&heads_key).unwrap(), Some(old_heads));
-  assert_eq!(read(&cursor_key).unwrap(), Some(old_cursor));
+  assert_eq!(parent_proof.value(&heads_key), Some(old_heads));
+  assert_eq!(parent_proof.value(&cursor_key), Some(old_cursor));
 }
 
 #[test]
@@ -18970,9 +16906,8 @@ fn parachain_system_set_validation_data_recovers_original_dmq_head_and_cursor() 
       },
     },
     cumulus_primitives_core::{InboundDownwardMessage, PersistedValidationData},
-    sp_core::{Blake2Hasher, H256},
+    sp_core::H256,
     sp_runtime::traits::Header as _,
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
   };
   let mut ext = seeded_test_ext();
   let downward = InboundDownwardMessage {
@@ -19030,11 +16965,9 @@ fn parachain_system_set_validation_data_recovers_original_dmq_head_and_cursor() 
     )
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let head_key = LastDmqMqcHead::<Runtime>::hashed_key();
   let cursor_key = LastProcessedDownwardMessage::<Runtime>::hashed_key();
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_ok!(crate::ParachainSystem::set_validation_data(
       RuntimeOrigin::none(),
       basic.clone(),
@@ -19048,11 +16981,8 @@ fn parachain_system_set_validation_data_recovers_original_dmq_head_and_cursor() 
       old_cursor
     );
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  let read = |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None);
-  assert_eq!(read(&head_key).unwrap(), Some(old_head));
-  assert_eq!(read(&cursor_key).unwrap(), Some(old_cursor));
+  assert_eq!(parent_proof.value(&head_key), Some(old_head));
+  assert_eq!(parent_proof.value(&cursor_key), Some(old_cursor));
 }
 
 #[test]
@@ -19244,8 +17174,7 @@ fn parachain_system_initialize_clears_stale_ump_and_validation_domains() {
     },
     cumulus_primitives_core::PersistedValidationData,
     frame_support::traits::Hooks,
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
+    sp_core::H256,
   };
   let mut ext = seeded_test_ext();
   let (old_upward, old_hrmp, old_watermark, old_new_code, old_weight_mode, old_unincluded) = ext
@@ -19282,7 +17211,6 @@ fn parachain_system_initialize_clears_stale_ump_and_validation_domains() {
       )
     });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let validation_key = ValidationData::<Runtime>::hashed_key();
   let processed_key = ProcessedDownwardMessages::<Runtime>::hashed_key();
   let upward_key = UpwardMessages::<Runtime>::hashed_key();
@@ -19306,8 +17234,7 @@ fn parachain_system_initialize_clears_stale_ump_and_validation_domains() {
     ),
     (32, 32, 32, 32, 32, 32, 32, 32, 32)
   );
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     let _ = <crate::ParachainSystem as Hooks<u32>>::on_initialize(1);
   });
   ext.execute_with(|| {
@@ -19321,10 +17248,7 @@ fn parachain_system_initialize_clears_stale_ump_and_validation_domains() {
     assert!(BlockWeightMode::<Runtime>::get().is_none());
     assert_ne!(UnincludedSegment::<Runtime>::get().encode(), old_unincluded);
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  let recover =
-    |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None);
+  let recover = |key: &[u8]| parent_proof.read(key);
   assert!(recover(&validation_key).is_err());
   assert!(recover(&processed_key).is_err());
   assert_eq!(recover(&upward_key).unwrap(), Some(old_upward));
@@ -19334,143 +17258,6 @@ fn parachain_system_initialize_clears_stale_ump_and_validation_domains() {
   assert!(recover(&custom_head_key).is_err());
   assert_eq!(recover(&weight_mode_key).unwrap(), Some(old_weight_mode));
   assert_eq!(recover(&unincluded_key).unwrap(), Some(old_unincluded));
-}
-
-#[test]
-#[cfg(not(feature = "runtime-benchmarks"))]
-fn parachain_system_send_upward_message_append_proves_original_pending_domain() {
-  use codec::Encode;
-  use cumulus_test_relay_sproof_builder::RelayStateSproofBuilder;
-  use polkadot_sdk::{
-    cumulus_pallet_parachain_system::{HostConfiguration, PendingUpwardMessages},
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
-  let mut ext = seeded_test_ext();
-  let old_pending = ext.execute_with(|| {
-    HostConfiguration::<Runtime>::put(RelayStateSproofBuilder::default().host_config);
-    PendingUpwardMessages::<Runtime>::put(vec![vec![0xaa]]);
-    PendingUpwardMessages::<Runtime>::get().encode()
-  });
-  ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
-  let key = PendingUpwardMessages::<Runtime>::hashed_key();
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
-    assert_ok!(crate::ParachainSystem::sudo_send_upward_message(
-      RuntimeOrigin::root(),
-      vec![0xbb, 0xcc]
-    ));
-  });
-  ext.execute_with(|| {
-    assert_eq!(
-      PendingUpwardMessages::<Runtime>::get(),
-      vec![vec![0xaa], vec![0xbb, 0xcc]]
-    );
-  });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  assert_eq!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &key, None, None).unwrap(),
-    Some(old_pending)
-  );
-}
-
-#[test]
-#[cfg(not(feature = "runtime-benchmarks"))]
-fn parachain_system_first_send_upward_message_authenticates_prior_pending_absence() {
-  use cumulus_test_relay_sproof_builder::RelayStateSproofBuilder;
-  use polkadot_sdk::{
-    cumulus_pallet_parachain_system::{HostConfiguration, PendingUpwardMessages},
-    sp_core::{Blake2Hasher, H256},
-    sp_io::storage,
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
-  let mut ext = seeded_test_ext();
-  ext.execute_with(|| {
-    HostConfiguration::<Runtime>::put(RelayStateSproofBuilder::default().host_config);
-    let key = PendingUpwardMessages::<Runtime>::hashed_key();
-    assert!(storage::get(&key).is_none());
-  });
-  ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
-  let key = PendingUpwardMessages::<Runtime>::hashed_key();
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
-    assert_ok!(crate::ParachainSystem::sudo_send_upward_message(
-      RuntimeOrigin::root(),
-      vec![0xbb, 0xcc]
-    ));
-  });
-  ext.execute_with(|| {
-    assert_eq!(
-      PendingUpwardMessages::<Runtime>::get(),
-      vec![vec![0xbb, 0xcc]]
-    );
-  });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  assert_eq!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &key, None, None).unwrap(),
-    None
-  );
-}
-
-#[test]
-#[cfg(not(feature = "runtime-benchmarks"))]
-fn parachain_system_send_upward_message_congestion_proves_original_pending_and_fee_factor_domains()
-{
-  use codec::Encode;
-  use cumulus_test_relay_sproof_builder::RelayStateSproofBuilder;
-  use polkadot_sdk::{
-    cumulus_pallet_parachain_system::{
-      HostConfiguration, PendingUpwardMessages, UpwardDeliveryFeeFactor,
-    },
-    sp_core::{Blake2Hasher, H256},
-    sp_runtime::FixedU128,
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
-  let mut ext = seeded_test_ext();
-  let (old_pending, old_factor) = ext.execute_with(|| {
-    HostConfiguration::<Runtime>::put(RelayStateSproofBuilder::default().host_config);
-    UpwardDeliveryFeeFactor::<Runtime>::put(FixedU128::from_u32(1));
-    PendingUpwardMessages::<Runtime>::put(vec![vec![0xaa; 600]]);
-    (
-      PendingUpwardMessages::<Runtime>::get().encode(),
-      UpwardDeliveryFeeFactor::<Runtime>::get().encode(),
-    )
-  });
-  ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
-  let pending_key = PendingUpwardMessages::<Runtime>::hashed_key();
-  let factor_key = UpwardDeliveryFeeFactor::<Runtime>::hashed_key();
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
-    assert_ok!(crate::ParachainSystem::sudo_send_upward_message(
-      RuntimeOrigin::root(),
-      vec![0xbb; 250]
-    ));
-  });
-  ext.execute_with(|| {
-    assert_eq!(
-      PendingUpwardMessages::<Runtime>::get(),
-      vec![vec![0xaa; 600], vec![0xbb; 250]]
-    );
-    assert_ne!(
-      UpwardDeliveryFeeFactor::<Runtime>::get().encode(),
-      old_factor
-    );
-  });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  assert_eq!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &pending_key, None, None).unwrap(),
-    Some(old_pending)
-  );
-  assert_eq!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &factor_key, None, None).unwrap(),
-    Some(old_factor)
-  );
 }
 
 #[test]
@@ -19487,9 +17274,8 @@ fn parachain_system_finalize_proves_original_upward_and_pending_messages() {
     },
     cumulus_primitives_core::{PersistedValidationData, relay_chain::UpgradeRestriction},
     frame_support::traits::Hooks,
-    sp_core::{Blake2Hasher, H256},
+    sp_core::H256,
     sp_runtime::FixedU128,
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
   };
   let mut ext = seeded_test_ext();
   let (
@@ -19535,7 +17321,7 @@ fn parachain_system_finalize_proves_original_upward_and_pending_messages() {
       polkadot_sdk::cumulus_pallet_parachain_system::Ancestor<H256>,
     >::new());
     UpwardMessages::<Runtime>::put(vec![vec![0xaa, 0xbb]]);
-    PendingUpwardMessages::<Runtime>::put(vec![vec![0xcc, 0xdd]]);
+    crate::tests::common::put_pending_upward(vec![vec![0xcc, 0xdd]]);
     (
       UpwardMessages::<Runtime>::get().encode(),
       PendingUpwardMessages::<Runtime>::get().encode(),
@@ -19553,7 +17339,6 @@ fn parachain_system_finalize_proves_original_upward_and_pending_messages() {
     )
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let upward_key = UpwardMessages::<Runtime>::hashed_key();
   let pending_key = PendingUpwardMessages::<Runtime>::hashed_key();
   let fee_key = UpwardDeliveryFeeFactor::<Runtime>::hashed_key();
@@ -19565,8 +17350,7 @@ fn parachain_system_finalize_proves_original_upward_and_pending_messages() {
   let go_ahead_key = UpgradeGoAhead::<Runtime>::hashed_key();
   let did_set_code_key = DidSetValidationCode::<Runtime>::hashed_key();
   let restriction_key = UpgradeRestrictionSignal::<Runtime>::hashed_key();
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     <crate::ParachainSystem as Hooks<u32>>::on_finalize(1);
   });
   ext.execute_with(|| {
@@ -19593,20 +17377,17 @@ fn parachain_system_finalize_proves_original_upward_and_pending_messages() {
     assert!(!DidSetValidationCode::<Runtime>::get());
     assert!(UpgradeRestrictionSignal::<Runtime>::get().is_none());
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  let read = |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None);
-  assert_eq!(read(&pending_key).unwrap(), Some(old_pending));
-  assert_eq!(read(&upward_key).unwrap(), Some(old_upward));
-  assert_eq!(read(&fee_key).unwrap(), Some(old_fee));
-  assert!(read(&relay_number_key).is_err());
-  assert_eq!(read(&aggregate_key).unwrap(), Some(old_aggregate));
-  assert_eq!(read(&unincluded_key).unwrap(), Some(old_unincluded));
-  assert_eq!(read(&pov_key).unwrap(), Some(old_pov));
-  assert_eq!(read(&hrmp_key).unwrap(), Some(old_hrmp));
-  assert_eq!(read(&go_ahead_key).unwrap(), Some(old_go_ahead));
-  assert!(read(&did_set_code_key).is_err());
-  assert_eq!(read(&restriction_key).unwrap(), Some(old_restriction));
+  assert_eq!(parent_proof.value(&pending_key), Some(old_pending));
+  assert_eq!(parent_proof.value(&upward_key), Some(old_upward));
+  assert_eq!(parent_proof.value(&fee_key), Some(old_fee));
+  assert!(parent_proof.read(&relay_number_key).is_err());
+  assert_eq!(parent_proof.value(&aggregate_key), Some(old_aggregate));
+  assert_eq!(parent_proof.value(&unincluded_key), Some(old_unincluded));
+  assert_eq!(parent_proof.value(&pov_key), Some(old_pov));
+  assert_eq!(parent_proof.value(&hrmp_key), Some(old_hrmp));
+  assert_eq!(parent_proof.value(&go_ahead_key), Some(old_go_ahead));
+  assert!(parent_proof.read(&did_set_code_key).is_err());
+  assert_eq!(parent_proof.value(&restriction_key), Some(old_restriction));
 }
 
 #[test]
@@ -19822,8 +17603,7 @@ fn parachain_system_finalize_appends_original_pending_signals_and_peer() {
     },
     cumulus_primitives_core::PersistedValidationData,
     frame_support::traits::Hooks,
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
+    sp_core::H256,
   };
   let mut ext = seeded_test_ext();
   let (old_signals, old_peer, old_core_count, old_announced) = ext.execute_with(|| {
@@ -19868,13 +17648,11 @@ fn parachain_system_finalize_appends_original_pending_signals_and_peer() {
     )
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let signals_key = PendingUpwardSignals::<Runtime>::hashed_key();
   let peer_key = PendingApprovedPeer::<Runtime>::hashed_key();
   let core_count_key = PreviousCoreCount::<Runtime>::hashed_key();
   let announced_key = AnnouncedHrmpMessagesPerCandidate::<Runtime>::hashed_key();
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     <crate::ParachainSystem as Hooks<u32>>::on_finalize(1);
   });
   ext.execute_with(|| {
@@ -19885,26 +17663,17 @@ fn parachain_system_finalize_appends_original_pending_signals_and_peer() {
     assert!(UpwardMessages::<Runtime>::get().len() >= 3);
     assert!(UpwardMessages::<Runtime>::get().contains(&vec![0x99, 0x88]));
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  let read = |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None);
-  assert_eq!(read(&signals_key).unwrap(), Some(old_signals));
-  assert_eq!(read(&peer_key).unwrap(), Some(old_peer));
-  assert_eq!(read(&core_count_key).unwrap(), Some(old_core_count));
-  assert_eq!(read(&announced_key).unwrap(), Some(old_announced));
+  assert_eq!(parent_proof.value(&signals_key), Some(old_signals));
+  assert_eq!(parent_proof.value(&peer_key), Some(old_peer));
+  assert_eq!(parent_proof.value(&core_count_key), Some(old_core_count));
+  assert_eq!(parent_proof.value(&announced_key), Some(old_announced));
 }
 
 #[test]
 #[cfg(not(feature = "runtime-benchmarks"))]
 fn collator_selection_note_author_updates_last_authored_block_blindly() {
   use crate::pallet_collator_selection::LastAuthoredBlock;
-  use polkadot_sdk::{
-    frame_support::traits::StorageInfoTrait,
-    pallet_authorship::EventHandler,
-    sp_core::{Blake2Hasher, H256},
-    sp_io::storage,
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
+  use polkadot_sdk::{pallet_authorship::EventHandler, sp_io::storage};
   let mut ext = seeded_test_ext();
   let key = LastAuthoredBlock::<Runtime>::hashed_key_for(&ALICE);
   let old_value = ext.execute_with(|| {
@@ -19915,18 +17684,12 @@ fn collator_selection_note_author_updates_last_authored_block_blindly() {
       .to_vec()
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   assert_eq!(key.len(), 72);
-  let info = <crate::AllPalletsWithSystem as StorageInfoTrait>::storage_info();
-  let block_info = info
-    .iter()
-    .find(|info| {
-      info.pallet_name == b"CollatorSelection" && info.storage_name == b"LastAuthoredBlock"
-    })
-    .expect("CollatorSelection.LastAuthoredBlock storage info is declared");
-  assert_eq!(block_info.max_size, Some(44));
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  crate::tests::common::assert_storage_sizes(
+    "CollatorSelection",
+    &[("LastAuthoredBlock", Some(44))],
+  );
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     System::set_block_number(2);
     <crate::CollatorSelection as EventHandler<AccountId, u32>>::note_author(ALICE);
   });
@@ -19937,10 +17700,8 @@ fn collator_selection_note_author_updates_last_authored_block_blindly() {
       old_value.as_slice()
     );
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
   assert!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &key, None, None).is_err(),
+    parent_proof.read(&key).is_err(),
     "note_author overwrote LastAuthoredBlock without proof coverage of its prior value"
   );
 }
@@ -19951,11 +17712,7 @@ fn collator_selection_bond_decrease_proves_original_bond_and_candidate_domains()
   use crate::pallet_collator_selection::{CandidacyBond, CandidateList};
   use codec::Encode;
   use polkadot_sdk::{
-    frame_support::traits::StorageInfoTrait,
-    pallet_session::NextKeys,
-    sp_consensus_aura::sr25519::AuthorityId as AuraId,
-    sp_core::{Blake2Hasher, H256, sr25519},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
+    pallet_session::NextKeys, sp_consensus_aura::sr25519::AuthorityId as AuraId, sp_core::sr25519,
   };
   let keys = |byte: u8| crate::SessionKeys {
     aura: AuraId::from(sr25519::Public::from_raw([byte; 32])),
@@ -19979,18 +17736,11 @@ fn collator_selection_bond_decrease_proves_original_bond_and_candidate_domains()
     )
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let bond_key = CandidacyBond::<Runtime>::hashed_key();
   let candidates_key = CandidateList::<Runtime>::hashed_key();
   assert_eq!((bond_key.len(), candidates_key.len()), (32, 32));
-  let info = <crate::AllPalletsWithSystem as StorageInfoTrait>::storage_info();
-  let bond_info = info
-    .iter()
-    .find(|info| info.pallet_name == b"CollatorSelection" && info.storage_name == b"CandidacyBond")
-    .expect("CollatorSelection.CandidacyBond storage info is declared");
-  assert_eq!(bond_info.max_size, Some(16));
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  crate::tests::common::assert_storage_sizes("CollatorSelection", &[("CandidacyBond", Some(16))]);
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_ok!(crate::CollatorSelection::set_candidacy_bond(
       RuntimeOrigin::root(),
       25u128
@@ -20000,12 +17750,8 @@ fn collator_selection_bond_decrease_proves_original_bond_and_candidate_domains()
     assert_eq!(CandidacyBond::<Runtime>::get(), 25u128);
     assert_eq!(CandidateList::<Runtime>::get().encode(), old_candidates);
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  let read =
-    |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None).unwrap();
-  assert_eq!(read(&bond_key), Some(old_bond));
-  assert_eq!(read(&candidates_key), Some(old_candidates));
+  assert_eq!(parent_proof.value(&bond_key), Some(old_bond));
+  assert_eq!(parent_proof.value(&candidates_key), Some(old_candidates));
 }
 
 #[test]
@@ -20013,9 +17759,7 @@ fn collator_selection_bond_decrease_proves_original_bond_and_candidate_domains()
 fn polkadot_xcm_execution_suspension_is_blind_overwrite_gap() {
   use polkadot_sdk::{
     frame_support::{storage::storage_prefix, traits::StorageInfoTrait},
-    sp_core::{Blake2Hasher, H256},
     sp_io::storage,
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
   };
   let mut ext = seeded_test_ext();
   ext.execute_with(|| {
@@ -20028,14 +17772,12 @@ fn polkadot_xcm_execution_suspension_is_blind_overwrite_gap() {
   let key = storage_prefix(b"PolkadotXcm", b"XcmExecutionSuspended");
   let old_value = ext.execute_with(|| storage::get(&key).expect("suspension flag stored").to_vec());
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   assert_eq!((key.len(), old_value.len()), (32, 1));
   let info = <crate::AllPalletsWithSystem as StorageInfoTrait>::storage_info();
   assert!(info.iter().any(|info| {
     info.pallet_name == b"PolkadotXcm" && info.storage_name == b"XcmExecutionSuspended"
   }));
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_ok!(crate::PolkadotXcm::force_suspension(
       RuntimeOrigin::root(),
       false
@@ -20047,10 +17789,8 @@ fn polkadot_xcm_execution_suspension_is_blind_overwrite_gap() {
       Some(old_value.clone())
     );
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
   assert!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &key, None, None).is_err(),
+    parent_proof.read(&key).is_err(),
     "force_suspension overwrote without proof coverage of the prior flag"
   );
 }
@@ -20061,9 +17801,7 @@ fn preimage_repeat_request_proves_original_counted_status_domain() {
   use codec::Encode;
   use polkadot_sdk::{
     pallet_preimage::{PreimageFor, RequestStatus, RequestStatusFor},
-    sp_core::{Blake2Hasher, H256},
     sp_runtime::traits::Hash,
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
   };
   let bytes = vec![0x6c; 64];
   let mut ext = seeded_test_ext();
@@ -20083,11 +17821,9 @@ fn preimage_repeat_request_proves_original_counted_status_domain() {
     (hash, status)
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let key = RequestStatusFor::<Runtime>::hashed_key_for(hash);
   assert_eq!(key.len(), 64);
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_ok!(crate::Preimage::request_preimage(
       RuntimeOrigin::root(),
       hash
@@ -20105,12 +17841,7 @@ fn preimage_repeat_request_proves_original_counted_status_domain() {
       64
     );
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  assert_eq!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &key, None, None).unwrap(),
-    Some(old_status)
-  );
+  assert_eq!(parent_proof.value(&key), Some(old_status));
 }
 
 #[test]
@@ -20119,9 +17850,7 @@ fn preimage_unrequest_proves_original_requested_status_domain() {
   use codec::Encode;
   use polkadot_sdk::{
     pallet_preimage::{PreimageFor, RequestStatus, RequestStatusFor},
-    sp_core::{Blake2Hasher, H256},
     sp_runtime::traits::Hash,
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
   };
   let bytes = vec![0x7d; 64];
   let mut ext = seeded_test_ext();
@@ -20141,11 +17870,9 @@ fn preimage_unrequest_proves_original_requested_status_domain() {
     (hash, status)
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let key = RequestStatusFor::<Runtime>::hashed_key_for(hash);
   assert_eq!(key.len(), 64);
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_ok!(crate::Preimage::unrequest_preimage(
       RuntimeOrigin::root(),
       hash
@@ -20165,12 +17892,7 @@ fn preimage_unrequest_proves_original_requested_status_domain() {
       64
     );
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  assert_eq!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &key, None, None).unwrap(),
-    Some(old_status)
-  );
+  assert_eq!(parent_proof.value(&key), Some(old_status));
 }
 
 #[test]
@@ -20179,9 +17901,7 @@ fn preimage_unrequest_from_count_two_proves_original_counted_status_domain() {
   use codec::Encode;
   use polkadot_sdk::{
     pallet_preimage::{RequestStatus, RequestStatusFor},
-    sp_core::{Blake2Hasher, H256},
     sp_runtime::traits::Hash,
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
   };
   let bytes = vec![0x8e; 64];
   let mut ext = seeded_test_ext();
@@ -20205,11 +17925,9 @@ fn preimage_unrequest_from_count_two_proves_original_counted_status_domain() {
     (hash, status)
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let key = RequestStatusFor::<Runtime>::hashed_key_for(hash);
   assert_eq!(key.len(), 64);
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_ok!(crate::Preimage::unrequest_preimage(
       RuntimeOrigin::root(),
       hash
@@ -20221,12 +17939,7 @@ fn preimage_unrequest_from_count_two_proves_original_counted_status_domain() {
       _ => panic!("status did not decrement in place"),
     }
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  assert_eq!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &key, None, None).unwrap(),
-    Some(old_status)
-  );
+  assert_eq!(parent_proof.value(&key), Some(old_status));
 }
 
 #[test]
@@ -20234,37 +17947,19 @@ fn preimage_unrequest_from_count_two_proves_original_counted_status_domain() {
 fn assets_set_team_proves_original_class_domain() {
   use crate::pallet_assets::Asset;
   use codec::Encode;
-  use polkadot_sdk::{
-    frame_support::traits::StorageInfoTrait,
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
   let id = 901_221u32;
   let mut ext = seeded_test_ext();
   let old_asset = ext.execute_with(|| {
-    assert_ok!(Assets::force_create(
-      RuntimeOrigin::root(),
-      id,
-      ALICE.into(),
-      true,
-      1
-    ));
+    assert_ok!(crate::tests::common::create_test_asset(id, &ALICE));
     Asset::<Runtime>::get(id)
       .expect("asset class exists")
       .encode()
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let key = Asset::<Runtime>::hashed_key_for(id);
   assert_eq!(key.len(), 52);
-  let info = <crate::AllPalletsWithSystem as StorageInfoTrait>::storage_info();
-  let asset_info = info
-    .iter()
-    .find(|info| info.pallet_name == b"Assets" && info.storage_name == b"Asset")
-    .expect("Assets.Asset storage info is declared");
-  assert_eq!(asset_info.max_size, Some(210));
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  crate::tests::common::assert_storage_sizes("Assets", &[("Asset", Some(210))]);
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_ok!(Assets::set_team(
       RuntimeOrigin::signed(ALICE),
       id,
@@ -20281,12 +17976,7 @@ fn assets_set_team_proves_original_class_domain() {
     );
     assert_ne!(asset.encode(), old_asset);
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  assert_eq!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &key, None, None).unwrap(),
-    Some(old_asset)
-  );
+  assert_eq!(parent_proof.value(&key), Some(old_asset));
 }
 
 #[test]
@@ -20294,37 +17984,19 @@ fn assets_set_team_proves_original_class_domain() {
 fn assets_force_asset_status_proves_original_class_domain() {
   use crate::pallet_assets::{Asset, AssetStatus};
   use codec::Encode;
-  use polkadot_sdk::{
-    frame_support::traits::StorageInfoTrait,
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
   let id = 901_222u32;
   let mut ext = seeded_test_ext();
   let old_asset = ext.execute_with(|| {
-    assert_ok!(Assets::force_create(
-      RuntimeOrigin::root(),
-      id,
-      ALICE.into(),
-      true,
-      1
-    ));
+    assert_ok!(crate::tests::common::create_test_asset(id, &ALICE));
     Asset::<Runtime>::get(id)
       .expect("asset class exists")
       .encode()
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let key = Asset::<Runtime>::hashed_key_for(id);
   assert_eq!(key.len(), 52);
-  let info = <crate::AllPalletsWithSystem as StorageInfoTrait>::storage_info();
-  let asset_info = info
-    .iter()
-    .find(|info| info.pallet_name == b"Assets" && info.storage_name == b"Asset")
-    .expect("Assets.Asset storage info is declared");
-  assert_eq!(asset_info.max_size, Some(210));
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  crate::tests::common::assert_storage_sizes("Assets", &[("Asset", Some(210))]);
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_ok!(Assets::force_asset_status(
       RuntimeOrigin::root(),
       id,
@@ -20348,12 +18020,7 @@ fn assets_force_asset_status_proves_original_class_domain() {
     assert_eq!(asset.status, AssetStatus::Frozen);
     assert_ne!(asset.encode(), old_asset);
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  assert_eq!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &key, None, None).unwrap(),
-    Some(old_asset)
-  );
+  assert_eq!(parent_proof.value(&key), Some(old_asset));
 }
 
 #[test]
@@ -20361,13 +18028,8 @@ fn assets_force_asset_status_proves_original_class_domain() {
 fn timestamp_finalize_proves_original_did_update_domain() {
   use crate::Timestamp;
   use polkadot_sdk::{
-    frame_support::{
-      storage::storage_prefix,
-      traits::{Hooks, StorageInfoTrait},
-    },
-    sp_core::{Blake2Hasher, H256},
+    frame_support::{storage::storage_prefix, traits::Hooks},
     sp_io::storage,
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
   };
   let mut ext = seeded_test_ext();
   ext.execute_with(|| {
@@ -20378,27 +18040,15 @@ fn timestamp_finalize_proves_original_did_update_domain() {
   let key = storage_prefix(b"Timestamp", b"DidUpdate");
   let old_value = ext.execute_with(|| storage::get(&key).expect("DidUpdate true stored").to_vec());
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   assert_eq!((key.len(), old_value.len()), (32, 1));
-  let info = <crate::AllPalletsWithSystem as StorageInfoTrait>::storage_info();
-  let did_update_info = info
-    .iter()
-    .find(|info| info.pallet_name == b"Timestamp" && info.storage_name == b"DidUpdate")
-    .expect("Timestamp.DidUpdate storage info is declared");
-  assert_eq!(did_update_info.max_size, Some(1));
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  crate::tests::common::assert_storage_sizes("Timestamp", &[("DidUpdate", Some(1))]);
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     <Timestamp as Hooks<u32>>::on_finalize(1);
   });
   ext.execute_with(|| {
     assert!(storage::get(&key).is_none());
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  assert_eq!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &key, None, None).unwrap(),
-    Some(old_value)
-  );
+  assert_eq!(parent_proof.value(&key), Some(old_value));
 }
 
 #[test]
@@ -20408,9 +18058,7 @@ fn preimage_first_note_authenticates_prior_status_and_payload_absence() {
     frame_support::traits::StorageInfoTrait,
     pallet_balances::Holds,
     pallet_preimage::{PreimageFor, RequestStatusFor},
-    sp_core::{Blake2Hasher, H256},
     sp_runtime::traits::Hash,
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
   };
   let bytes = vec![0xa6; 64];
   let mut ext = seeded_test_ext();
@@ -20421,7 +18069,6 @@ fn preimage_first_note_authenticates_prior_status_and_payload_absence() {
     (hash, System::account(&ALICE).encode())
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let status_key = RequestStatusFor::<Runtime>::hashed_key_for(hash);
   let payload_key = PreimageFor::<Runtime>::hashed_key_for((hash, 64));
   let alice_holds_key = Holds::<Runtime>::hashed_key_for(&ALICE);
@@ -20432,8 +18079,7 @@ fn preimage_first_note_authenticates_prior_status_and_payload_absence() {
       .iter()
       .any(|info| { info.pallet_name == b"Preimage" && info.storage_name == b"RequestStatusFor" })
   );
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_ok!(crate::Preimage::note_preimage(
       RuntimeOrigin::signed(ALICE),
       bytes
@@ -20451,13 +18097,13 @@ fn preimage_first_note_authenticates_prior_status_and_payload_absence() {
       64
     );
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  let read = |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None);
-  assert_eq!(read(&status_key).unwrap(), None);
-  assert_eq!(read(&payload_key).unwrap(), None);
-  assert_eq!(read(&alice_holds_key).unwrap(), None);
-  assert_eq!(read(&alice_account_key).unwrap(), Some(old_alice_account));
+  assert_eq!(parent_proof.value(&status_key), None);
+  assert_eq!(parent_proof.value(&payload_key), None);
+  assert_eq!(parent_proof.value(&alice_holds_key), None);
+  assert_eq!(
+    parent_proof.value(&alice_account_key),
+    Some(old_alice_account)
+  );
 }
 
 #[test]
@@ -20467,8 +18113,7 @@ fn preimage_ensure_updated_migrates_legacy_status_and_proves_original_domain() {
   use codec::Encode;
   use polkadot_sdk::{
     pallet_preimage::{OldRequestStatus, RequestStatus, RequestStatusFor, StatusFor},
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
+    sp_core::H256,
   };
   let hash = H256::repeat_byte(0x3c);
   let legacy = OldRequestStatus::<crate::AccountId, u128>::Requested {
@@ -20483,11 +18128,9 @@ fn preimage_ensure_updated_migrates_legacy_status_and_proves_original_domain() {
     assert!(!RequestStatusFor::<Runtime>::contains_key(hash));
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let status_key = StatusFor::<Runtime>::hashed_key_for(hash);
   let request_key = RequestStatusFor::<Runtime>::hashed_key_for(hash);
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_ok!(crate::Preimage::ensure_updated(
       RuntimeOrigin::signed(ALICE),
       vec![hash]
@@ -20504,11 +18147,8 @@ fn preimage_ensure_updated_migrates_legacy_status_and_proves_original_domain() {
       })
     ));
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  let read = |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None);
-  assert_eq!(read(&status_key).unwrap(), Some(old_legacy));
-  assert_eq!(read(&request_key).unwrap(), None);
+  assert_eq!(parent_proof.value(&status_key), Some(old_legacy));
+  assert_eq!(parent_proof.value(&request_key), None);
 }
 
 #[test]
@@ -20520,8 +18160,7 @@ fn preimage_ensure_updated_migrates_legacy_unrequested_deposit_and_proves_origin
     frame_support::traits::ReservableCurrency,
     pallet_balances::Holds,
     pallet_preimage::{OldRequestStatus, RequestStatus, RequestStatusFor, StatusFor},
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
+    sp_core::H256,
   };
   let hash = H256::repeat_byte(0x3d);
   let ed = crate::EXISTENTIAL_DEPOSIT;
@@ -20538,11 +18177,9 @@ fn preimage_ensure_updated_migrates_legacy_unrequested_deposit_and_proves_origin
     System::account(&ALICE).encode()
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let status_key = StatusFor::<Runtime>::hashed_key_for(hash);
   let account_key = polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(&ALICE);
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_ok!(crate::Preimage::ensure_updated(
       RuntimeOrigin::signed(ALICE),
       vec![hash]
@@ -20556,11 +18193,8 @@ fn preimage_ensure_updated_migrates_legacy_unrequested_deposit_and_proves_origin
     ));
     assert_eq!(Holds::<Runtime>::get(&ALICE).len(), 1);
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  let read = |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None);
-  assert_eq!(read(&status_key).unwrap(), Some(old_legacy));
-  assert_eq!(read(&account_key).unwrap(), Some(old_account));
+  assert_eq!(parent_proof.value(&status_key), Some(old_legacy));
+  assert_eq!(parent_proof.value(&account_key), Some(old_account));
 }
 
 #[test]
@@ -20572,8 +18206,7 @@ fn preimage_ensure_updated_batch_migrates_requested_and_unrequested_and_proves_o
     frame_support::traits::ReservableCurrency,
     pallet_balances::Holds,
     pallet_preimage::{OldRequestStatus, RequestStatus, RequestStatusFor, StatusFor},
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
+    sp_core::H256,
   };
   let requested_hash = H256::repeat_byte(0x3f);
   let unrequested_hash = H256::repeat_byte(0x40);
@@ -20599,14 +18232,12 @@ fn preimage_ensure_updated_batch_migrates_requested_and_unrequested_and_proves_o
     System::account(&ALICE).encode()
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let requested_status_key = StatusFor::<Runtime>::hashed_key_for(requested_hash);
   let unrequested_status_key = StatusFor::<Runtime>::hashed_key_for(unrequested_hash);
   let requested_new_key = RequestStatusFor::<Runtime>::hashed_key_for(requested_hash);
   let holds_key = Holds::<Runtime>::hashed_key_for(&ALICE);
   let account_key = polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(&ALICE);
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_ok!(crate::Preimage::ensure_updated(
       RuntimeOrigin::signed(ALICE),
       vec![requested_hash, unrequested_hash]
@@ -20629,17 +18260,17 @@ fn preimage_ensure_updated_batch_migrates_requested_and_unrequested_and_proves_o
     ));
     assert_eq!(Holds::<Runtime>::get(&ALICE).len(), 1);
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  let read = |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None);
-  assert_eq!(read(&requested_status_key).unwrap(), Some(old_requested));
   assert_eq!(
-    read(&unrequested_status_key).unwrap(),
+    parent_proof.value(&requested_status_key),
+    Some(old_requested)
+  );
+  assert_eq!(
+    parent_proof.value(&unrequested_status_key),
     Some(old_unrequested)
   );
-  assert_eq!(read(&requested_new_key).unwrap(), None);
-  assert_eq!(read(&holds_key).unwrap(), None);
-  assert_eq!(read(&account_key).unwrap(), Some(old_account));
+  assert_eq!(parent_proof.value(&requested_new_key), None);
+  assert_eq!(parent_proof.value(&holds_key), None);
+  assert_eq!(parent_proof.value(&account_key), Some(old_account));
 }
 
 #[test]
@@ -20651,8 +18282,7 @@ fn preimage_ensure_updated_requested_deposit_ticket_proves_original_domains() {
     frame_support::traits::ReservableCurrency,
     pallet_balances::Holds,
     pallet_preimage::{OldRequestStatus, RequestStatus, RequestStatusFor, StatusFor},
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
+    sp_core::H256,
   };
   let hash = H256::repeat_byte(0x41);
   let ed = crate::EXISTENTIAL_DEPOSIT;
@@ -20671,13 +18301,11 @@ fn preimage_ensure_updated_requested_deposit_ticket_proves_original_domains() {
     System::account(&ALICE).encode()
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let status_key = StatusFor::<Runtime>::hashed_key_for(hash);
   let request_key = RequestStatusFor::<Runtime>::hashed_key_for(hash);
   let holds_key = Holds::<Runtime>::hashed_key_for(&ALICE);
   let account_key = polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(&ALICE);
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_ok!(crate::Preimage::ensure_updated(
       RuntimeOrigin::signed(ALICE),
       vec![hash]
@@ -20695,13 +18323,10 @@ fn preimage_ensure_updated_requested_deposit_ticket_proves_original_domains() {
     ));
     assert_eq!(Holds::<Runtime>::get(&ALICE).len(), 1);
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  let read = |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None);
-  assert_eq!(read(&status_key).unwrap(), Some(old_legacy));
-  assert_eq!(read(&request_key).unwrap(), None);
-  assert_eq!(read(&holds_key).unwrap(), None);
-  assert_eq!(read(&account_key).unwrap(), Some(old_account));
+  assert_eq!(parent_proof.value(&status_key), Some(old_legacy));
+  assert_eq!(parent_proof.value(&request_key), None);
+  assert_eq!(parent_proof.value(&holds_key), None);
+  assert_eq!(parent_proof.value(&account_key), Some(old_account));
 }
 
 #[test]
@@ -20713,8 +18338,7 @@ fn preimage_ensure_updated_requested_deposit_without_len_releases_reserve() {
     frame_support::traits::ReservableCurrency,
     pallet_balances::Holds,
     pallet_preimage::{OldRequestStatus, RequestStatus, RequestStatusFor, StatusFor},
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
+    sp_core::H256,
   };
   let hash = H256::repeat_byte(0x42);
   let ed = crate::EXISTENTIAL_DEPOSIT;
@@ -20733,13 +18357,11 @@ fn preimage_ensure_updated_requested_deposit_without_len_releases_reserve() {
     System::account(&ALICE).encode()
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let status_key = StatusFor::<Runtime>::hashed_key_for(hash);
   let request_key = RequestStatusFor::<Runtime>::hashed_key_for(hash);
   let holds_key = Holds::<Runtime>::hashed_key_for(&ALICE);
   let account_key = polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(&ALICE);
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_ok!(crate::Preimage::ensure_updated(
       RuntimeOrigin::signed(ALICE),
       vec![hash]
@@ -20758,13 +18380,10 @@ fn preimage_ensure_updated_requested_deposit_without_len_releases_reserve() {
     assert!(!Holds::<Runtime>::contains_key(&ALICE));
     assert_ne!(System::account(&ALICE).encode(), old_account);
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  let read = |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None);
-  assert_eq!(read(&status_key).unwrap(), Some(old_legacy));
-  assert_eq!(read(&request_key).unwrap(), None);
-  assert_eq!(read(&holds_key).unwrap(), None);
-  assert_eq!(read(&account_key).unwrap(), Some(old_account));
+  assert_eq!(parent_proof.value(&status_key), Some(old_legacy));
+  assert_eq!(parent_proof.value(&request_key), None);
+  assert_eq!(parent_proof.value(&holds_key), None);
+  assert_eq!(parent_proof.value(&account_key), Some(old_account));
 }
 
 #[test]
@@ -20774,8 +18393,7 @@ fn preimage_ensure_updated_carries_legacy_requested_len_and_proves_original_delt
   use codec::Encode;
   use polkadot_sdk::{
     pallet_preimage::{OldRequestStatus, RequestStatus, RequestStatusFor, StatusFor},
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
+    sp_core::H256,
   };
   let hash = H256::repeat_byte(0x3e);
   let legacy = OldRequestStatus::<crate::AccountId, u128>::Requested {
@@ -20790,11 +18408,9 @@ fn preimage_ensure_updated_carries_legacy_requested_len_and_proves_original_delt
     assert!(!RequestStatusFor::<Runtime>::contains_key(hash));
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let status_key = StatusFor::<Runtime>::hashed_key_for(hash);
   let request_key = RequestStatusFor::<Runtime>::hashed_key_for(hash);
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_ok!(crate::Preimage::ensure_updated(
       RuntimeOrigin::signed(ALICE),
       vec![hash]
@@ -20811,11 +18427,8 @@ fn preimage_ensure_updated_carries_legacy_requested_len_and_proves_original_delt
       })
     ));
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  let read = |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None);
-  assert_eq!(read(&status_key).unwrap(), Some(old_legacy));
-  assert_eq!(read(&request_key).unwrap(), None);
+  assert_eq!(parent_proof.value(&status_key), Some(old_legacy));
+  assert_eq!(parent_proof.value(&request_key), None);
 }
 
 #[test]
@@ -20823,11 +18436,8 @@ fn preimage_ensure_updated_carries_legacy_requested_len_and_proves_original_delt
 fn preimage_request_proves_original_status_and_payload_domains() {
   use codec::Encode;
   use polkadot_sdk::{
-    frame_support::traits::StorageInfoTrait,
     pallet_preimage::{PreimageFor, RequestStatus, RequestStatusFor},
-    sp_core::{Blake2Hasher, H256},
     sp_runtime::traits::Hash,
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
   };
   let bytes = vec![0xa5; 64];
   let mut ext = seeded_test_ext();
@@ -20846,18 +18456,11 @@ fn preimage_request_proves_original_status_and_payload_domains() {
     (hash, status, payload)
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let status_key = RequestStatusFor::<Runtime>::hashed_key_for(hash);
   let payload_key = PreimageFor::<Runtime>::hashed_key_for((hash, 64));
   assert_eq!((status_key.len(), payload_key.len()), (64, 68));
-  let info = <crate::AllPalletsWithSystem as StorageInfoTrait>::storage_info();
-  let status_info = info
-    .iter()
-    .find(|info| info.pallet_name == b"Preimage" && info.storage_name == b"RequestStatusFor")
-    .expect("Preimage.RequestStatusFor storage info is declared");
-  assert_eq!(status_info.max_size, Some(91));
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  crate::tests::common::assert_storage_sizes("Preimage", &[("RequestStatusFor", Some(91))]);
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_ok!(crate::Preimage::request_preimage(
       RuntimeOrigin::root(),
       hash
@@ -20878,12 +18481,7 @@ fn preimage_request_proves_original_status_and_payload_domains() {
       old_payload
     );
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  assert_eq!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &status_key, None, None).unwrap(),
-    Some(old_status)
-  );
+  assert_eq!(parent_proof.value(&status_key), Some(old_status));
 }
 
 #[test]
@@ -20892,10 +18490,6 @@ fn staking_first_stake_proves_original_zero_pool_and_absent_receipt_account() {
   use crate::pallet_assets::{Account as AssetAccount, Asset as AssetClass};
   use codec::Encode;
   use pallet_staking::Pools;
-  use polkadot_sdk::{
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
   let asset = 901_527u32;
   let mut ext = seeded_test_ext();
   let (old_pool, old_receipt_class, receipt) = ext.execute_with(|| {
@@ -20919,12 +18513,10 @@ fn staking_first_stake_proves_original_zero_pool_and_absent_receipt_account() {
     )
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let pool_key = Pools::<Runtime>::hashed_key_for(asset);
   let receipt_class_key = AssetClass::<Runtime>::hashed_key_for(receipt);
   let receipt_key = AssetAccount::<Runtime>::hashed_key_for(receipt, &BOB);
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_ok!(Staking::stake(RuntimeOrigin::signed(BOB), asset, 500));
   });
   ext.execute_with(|| {
@@ -20938,21 +18530,12 @@ fn staking_first_stake_proves_original_zero_pool_and_absent_receipt_account() {
       old_receipt_class
     );
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
+  assert_eq!(parent_proof.value(&pool_key), Some(old_pool));
   assert_eq!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &pool_key, None, None).unwrap(),
-    Some(old_pool)
-  );
-  assert_eq!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &receipt_class_key, None, None)
-      .unwrap(),
+    parent_proof.value(&receipt_class_key),
     Some(old_receipt_class)
   );
-  assert_eq!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &receipt_key, None, None).unwrap(),
-    None
-  );
+  assert_eq!(parent_proof.value(&receipt_key), None);
 }
 
 #[test]
@@ -20961,11 +18544,6 @@ fn staking_pool_stake_update_proves_original_pool_state_and_domain() {
   use crate::pallet_assets::{Account as AssetAccount, Asset as AssetClass};
   use codec::Encode;
   use pallet_staking::Pools;
-  use polkadot_sdk::{
-    frame_support::traits::StorageInfoTrait,
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
   let mut ext = seeded_test_ext();
   let (
     old_pool,
@@ -21004,20 +18582,13 @@ fn staking_pool_stake_update_proves_original_pool_state_and_domain() {
     )
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let pool_key = Pools::<Runtime>::hashed_key_for(0);
   let receipt_class_key = AssetClass::<Runtime>::hashed_key_for(receipt);
   let receipt_account_key = AssetAccount::<Runtime>::hashed_key_for(receipt, &BOB);
   let base_bob_key = AssetAccount::<Runtime>::hashed_key_for(0, &BOB);
   let base_pool_key = AssetAccount::<Runtime>::hashed_key_for(0, &pool_account);
-  let info = <crate::AllPalletsWithSystem as StorageInfoTrait>::storage_info();
-  let pool_info = info
-    .iter()
-    .find(|info| info.pallet_name == b"Staking" && info.storage_name == b"Pools")
-    .expect("Staking.Pools storage info is declared");
-  assert_eq!(pool_info.max_size, Some(52));
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  crate::tests::common::assert_storage_sizes("Staking", &[("Pools", Some(52))]);
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_ok!(Staking::stake(RuntimeOrigin::signed(BOB), 0, 100));
   });
   ext.execute_with(|| {
@@ -21049,27 +18620,23 @@ fn staking_pool_stake_update_proves_original_pool_state_and_domain() {
       old_base_pool
     );
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  let read = |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None);
-  assert_eq!(read(&pool_key).unwrap(), Some(old_pool));
-  assert_eq!(read(&receipt_class_key).unwrap(), Some(old_receipt_class));
+  assert_eq!(parent_proof.value(&pool_key), Some(old_pool));
   assert_eq!(
-    read(&receipt_account_key).unwrap(),
+    parent_proof.value(&receipt_class_key),
+    Some(old_receipt_class)
+  );
+  assert_eq!(
+    parent_proof.value(&receipt_account_key),
     Some(old_receipt_account)
   );
-  assert_eq!(read(&base_bob_key).unwrap(), Some(old_base_bob));
-  assert_eq!(read(&base_pool_key).unwrap(), Some(old_base_pool));
+  assert_eq!(parent_proof.value(&base_bob_key), Some(old_base_bob));
+  assert_eq!(parent_proof.value(&base_pool_key), Some(old_base_pool));
 }
 
 #[test]
 #[cfg(not(feature = "runtime-benchmarks"))]
 fn oracle_first_observation_authenticates_prior_observation_absence() {
   use pallet_oracle::Observations;
-  use polkadot_sdk::{
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
   let pair = (AssetKind::Native, AssetKind::Local(ASSET_A));
   let feed = crate::configs::oracle_config::deos_router_pool_feed(pair.0, pair.1);
   let mut ext = seeded_test_ext();
@@ -21079,10 +18646,8 @@ fn oracle_first_observation_authenticates_prior_observation_absence() {
     assert!(!Observations::<Runtime>::contains_key(feed));
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let key = Observations::<Runtime>::hashed_key_for(feed);
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_ok!(Oracle::publish(
       RuntimeOrigin::signed(deos_router_account()),
       feed,
@@ -21097,23 +18662,13 @@ fn oracle_first_observation_authenticates_prior_observation_absence() {
       100
     );
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  assert_eq!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &key, None, None).unwrap(),
-    None
-  );
+  assert_eq!(parent_proof.value(&key), None);
 }
 
 #[test]
 #[cfg(not(feature = "runtime-benchmarks"))]
 fn oracle_observation_update_proves_original_value_and_storage_domain() {
   use pallet_oracle::{Feeds, Observations};
-  use polkadot_sdk::{
-    frame_support::traits::StorageInfoTrait,
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
   let pair = (AssetKind::Native, AssetKind::Local(ASSET_A));
   let feed = crate::configs::oracle_config::deos_router_pool_feed(pair.0, pair.1);
   let mut ext = seeded_test_ext();
@@ -21126,20 +18681,13 @@ fn oracle_observation_update_proves_original_value_and_storage_domain() {
     (observation.encode(), config.encode())
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let observation_key = Observations::<Runtime>::hashed_key_for(feed);
   let feed_key = Feeds::<Runtime>::hashed_key_for(feed);
-  let info = <crate::AllPalletsWithSystem as StorageInfoTrait>::storage_info();
-  let max_size = |name: &[u8]| {
-    info
-      .iter()
-      .find(|info| info.pallet_name == b"Oracle" && info.storage_name == name)
-      .and_then(|info| info.max_size)
-  };
-  assert_eq!(max_size(b"Feeds"), Some(86));
-  assert_eq!(max_size(b"Observations"), Some(61));
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  crate::tests::common::assert_storage_sizes(
+    "Oracle",
+    &[("Feeds", Some(86)), ("Observations", Some(61))],
+  );
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_ok!(Oracle::publish(
       RuntimeOrigin::signed(deos_router_account()),
       feed,
@@ -21151,12 +18699,8 @@ fn oracle_observation_update_proves_original_value_and_storage_domain() {
     assert_eq!(observation.revision, 2);
     assert_ne!(observation.value, 100);
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  let read =
-    |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None).unwrap();
-  assert_eq!(read(&observation_key), Some(old_observation));
-  assert_eq!(read(&feed_key), Some(old_feed));
+  assert_eq!(parent_proof.value(&observation_key), Some(old_observation));
+  assert_eq!(parent_proof.value(&feed_key), Some(old_feed));
 }
 
 #[test]
@@ -21164,10 +18708,6 @@ fn oracle_observation_update_proves_original_value_and_storage_domain() {
 fn oracle_publish_from_update_proves_original_observation_and_feed_domains() {
   use codec::Encode;
   use pallet_oracle::{Feeds, Observations};
-  use polkadot_sdk::{
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
   let pair = (AssetKind::Native, AssetKind::Local(ASSET_A));
   let feed = crate::configs::oracle_config::deos_router_pool_feed(pair.0, pair.1);
   let mut ext = seeded_test_ext();
@@ -21181,11 +18721,9 @@ fn oracle_publish_from_update_proves_original_observation_and_feed_domains() {
     )
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let observation_key = Observations::<Runtime>::hashed_key_for(feed);
   let feed_key = Feeds::<Runtime>::hashed_key_for(feed);
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_ok!(Oracle::publish_from(deos_router_account(), feed, 101));
   });
   ext.execute_with(|| {
@@ -21193,12 +18731,8 @@ fn oracle_publish_from_update_proves_original_observation_and_feed_domains() {
     assert_eq!(observation.revision, 2);
     assert_ne!(observation.value, 100);
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  let read =
-    |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None).unwrap();
-  assert_eq!(read(&observation_key), Some(old_observation));
-  assert_eq!(read(&feed_key), Some(old_feed));
+  assert_eq!(parent_proof.value(&observation_key), Some(old_observation));
+  assert_eq!(parent_proof.value(&feed_key), Some(old_feed));
 }
 
 #[test]
@@ -22398,11 +19932,6 @@ fn system_stake_reclassified_receipt_does_not_impose_a_user_fee_floor() {
 fn assets_approval_spend_proves_original_approval_and_account_domains() {
   use crate::pallet_assets::{Account as AssetAccount, Approvals};
   use codec::Encode;
-  use polkadot_sdk::{
-    frame_support::traits::StorageInfoTrait,
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
   let mut ext = seeded_test_ext();
   let id = 901_212;
   let owner = AccountId::new([72; 32]);
@@ -22422,12 +19951,7 @@ fn assets_approval_spend_proves_original_approval_and_account_domains() {
       owner.clone().into(),
       2 * ed
     ));
-    assert_ok!(Assets::mint(
-      RuntimeOrigin::signed(ALICE),
-      id,
-      owner.clone().into(),
-      100
-    ));
+    assert_ok!(crate::tests::common::mint_tokens(id, &ALICE, &owner, 100));
     assert_ok!(Assets::approve_transfer(
       RuntimeOrigin::signed(owner.clone()),
       id,
@@ -22445,23 +19969,16 @@ fn assets_approval_spend_proves_original_approval_and_account_domains() {
     (approval, account)
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let approval_key = Approvals::<Runtime>::hashed_key_for(approval_entry);
   let account_key = AssetAccount::<Runtime>::hashed_key_for(id, &owner);
   let dest_key = AssetAccount::<Runtime>::hashed_key_for(id, &dest);
   let dest_system_key = polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(&dest);
   assert_eq!((approval_key.len(), account_key.len()), (148, 100));
-  let info = <crate::AllPalletsWithSystem as StorageInfoTrait>::storage_info();
-  let max_size = |name: &[u8]| {
-    info
-      .iter()
-      .find(|info| info.pallet_name == b"Assets" && info.storage_name == name)
-      .and_then(|info| info.max_size)
-  };
-  assert_eq!(max_size(b"Approvals"), Some(148));
-  assert_eq!(max_size(b"Account"), Some(134));
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  crate::tests::common::assert_storage_sizes(
+    "Assets",
+    &[("Approvals", Some(148)), ("Account", Some(134))],
+  );
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_ok!(Assets::transfer_approved(
       RuntimeOrigin::signed(BOB),
       id,
@@ -22481,14 +19998,10 @@ fn assets_approval_spend_proves_original_approval_and_account_domains() {
     assert_eq!(Assets::balance(id, &dest), 20);
     assert!(System::account_exists(&dest));
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  let read =
-    |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None).unwrap();
-  assert_eq!(read(&approval_key), Some(old_approval));
-  assert_eq!(read(&account_key), Some(old_account));
-  assert_eq!(read(&dest_key), None);
-  assert_eq!(read(&dest_system_key), None);
+  assert_eq!(parent_proof.value(&approval_key), Some(old_approval));
+  assert_eq!(parent_proof.value(&account_key), Some(old_account));
+  assert_eq!(parent_proof.value(&dest_key), None);
+  assert_eq!(parent_proof.value(&dest_system_key), None);
 }
 
 #[test]
@@ -22496,11 +20009,6 @@ fn assets_approval_spend_proves_original_approval_and_account_domains() {
 fn assets_approval_exact_spend_proves_original_approval_and_removal_domain() {
   use crate::pallet_assets::{Account as AssetAccount, Approvals, Asset as AssetClass};
   use codec::Encode;
-  use polkadot_sdk::{
-    frame_support::traits::StorageInfoTrait,
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
   let mut ext = seeded_test_ext();
   let id = 901_223;
   let owner = AccountId::new([74; 32]);
@@ -22520,12 +20028,7 @@ fn assets_approval_exact_spend_proves_original_approval_and_removal_domain() {
       owner.clone().into(),
       2 * ed
     ));
-    assert_ok!(Assets::mint(
-      RuntimeOrigin::signed(ALICE),
-      id,
-      owner.clone().into(),
-      100
-    ));
+    assert_ok!(crate::tests::common::mint_tokens(id, &ALICE, &owner, 100));
     assert_ok!(Assets::approve_transfer(
       RuntimeOrigin::signed(owner.clone()),
       id,
@@ -22545,7 +20048,6 @@ fn assets_approval_exact_spend_proves_original_approval_and_removal_domain() {
     (approval, account, class, owner_native)
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let approval_key = Approvals::<Runtime>::hashed_key_for(approval_entry);
   let account_key = AssetAccount::<Runtime>::hashed_key_for(id, &owner);
   let class_key = AssetClass::<Runtime>::hashed_key_for(id);
@@ -22553,17 +20055,11 @@ fn assets_approval_exact_spend_proves_original_approval_and_removal_domain() {
   let dest_key = AssetAccount::<Runtime>::hashed_key_for(id, &dest);
   let dest_system_key = polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(&dest);
   assert_eq!((approval_key.len(), account_key.len()), (148, 100));
-  let info = <crate::AllPalletsWithSystem as StorageInfoTrait>::storage_info();
-  let max_size = |name: &[u8]| {
-    info
-      .iter()
-      .find(|info| info.pallet_name == b"Assets" && info.storage_name == name)
-      .and_then(|info| info.max_size)
-  };
-  assert_eq!(max_size(b"Approvals"), Some(148));
-  assert_eq!(max_size(b"Account"), Some(134));
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  crate::tests::common::assert_storage_sizes(
+    "Assets",
+    &[("Approvals", Some(148)), ("Account", Some(134))],
+  );
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_ok!(Assets::transfer_approved(
       RuntimeOrigin::signed(BOB),
       id,
@@ -22585,16 +20081,15 @@ fn assets_approval_exact_spend_proves_original_approval_and_removal_domain() {
     assert_ne!(System::account(&owner).encode(), old_owner_native);
     assert!(System::account_exists(&dest));
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  let read =
-    |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None).unwrap();
-  assert_eq!(read(&approval_key), Some(old_approval));
-  assert_eq!(read(&account_key), Some(old_account));
-  assert_eq!(read(&class_key), Some(old_class));
-  assert_eq!(read(&owner_native_key), Some(old_owner_native));
-  assert_eq!(read(&dest_key), None);
-  assert_eq!(read(&dest_system_key), None);
+  assert_eq!(parent_proof.value(&approval_key), Some(old_approval));
+  assert_eq!(parent_proof.value(&account_key), Some(old_account));
+  assert_eq!(parent_proof.value(&class_key), Some(old_class));
+  assert_eq!(
+    parent_proof.value(&owner_native_key),
+    Some(old_owner_native)
+  );
+  assert_eq!(parent_proof.value(&dest_key), None);
+  assert_eq!(parent_proof.value(&dest_system_key), None);
 }
 
 #[test]
@@ -22602,11 +20097,6 @@ fn assets_approval_exact_spend_proves_original_approval_and_removal_domain() {
 fn assets_approval_topup_proves_original_approval_and_class_domains() {
   use crate::pallet_assets::{Approvals, Asset as AssetClass};
   use codec::Encode;
-  use polkadot_sdk::{
-    frame_support::traits::StorageInfoTrait,
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
   let mut ext = seeded_test_ext();
   let id = 901_227;
   let owner = AccountId::new([77; 32]);
@@ -22624,12 +20114,7 @@ fn assets_approval_topup_proves_original_approval_and_class_domains() {
       owner.clone().into(),
       2 * ed
     ));
-    assert_ok!(Assets::mint(
-      RuntimeOrigin::signed(ALICE),
-      id,
-      owner.clone().into(),
-      100
-    ));
+    assert_ok!(crate::tests::common::mint_tokens(id, &ALICE, &owner, 100));
     assert_ok!(Assets::approve_transfer(
       RuntimeOrigin::signed(owner.clone()),
       id,
@@ -22646,21 +20131,14 @@ fn assets_approval_topup_proves_original_approval_and_class_domains() {
     )
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let approval_key = Approvals::<Runtime>::hashed_key_for((id, &owner, &BOB));
   let class_key = AssetClass::<Runtime>::hashed_key_for(id);
   assert_eq!((approval_key.len(), class_key.len()), (148, 52));
-  let info = <crate::AllPalletsWithSystem as StorageInfoTrait>::storage_info();
-  let max_size = |name: &[u8]| {
-    info
-      .iter()
-      .find(|info| info.pallet_name == b"Assets" && info.storage_name == name)
-      .and_then(|info| info.max_size)
-  };
-  assert_eq!(max_size(b"Approvals"), Some(148));
-  assert_eq!(max_size(b"Asset"), Some(210));
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  crate::tests::common::assert_storage_sizes(
+    "Assets",
+    &[("Approvals", Some(148)), ("Asset", Some(210))],
+  );
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_ok!(Assets::approve_transfer(
       RuntimeOrigin::signed(owner.clone()),
       id,
@@ -22682,12 +20160,8 @@ fn assets_approval_topup_proves_original_approval_and_class_domains() {
       old_class
     );
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  let read =
-    |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None).unwrap();
-  assert_eq!(read(&approval_key), Some(old_approval));
-  assert_eq!(read(&class_key), Some(old_class));
+  assert_eq!(parent_proof.value(&approval_key), Some(old_approval));
+  assert_eq!(parent_proof.value(&class_key), Some(old_class));
 }
 
 #[test]
@@ -22731,12 +20205,7 @@ fn asset_approval_shares_reserve_consumer_but_not_sponsor_deposit() {
       owner.clone().into(),
       4 * ed
     ));
-    assert_ok!(Assets::mint(
-      RuntimeOrigin::signed(ALICE),
-      id,
-      owner.clone().into(),
-      25
-    ));
+    assert_ok!(crate::tests::common::mint_tokens(id, &ALICE, &owner, 25));
     assert_ok!(Assets::touch_other(signed(), id, dest.clone().into()));
     check(None, 1);
     let approve = |amount| Assets::approve_transfer(signed(), id, ALICE.into(), amount);
@@ -27504,7 +24973,7 @@ fn xcmp_status_wasm_matches_native_benchmark_api() {
   });
 
   for (name, _, original) in XCMP_STATUS_CASES {
-    guest.check_componentless(&parent, pallet, instance, name, |verify, row| {
+    guest.check_case(&parent, pallet, instance, name, &[], |verify, row| {
       if verify {
         assert!(
           row.keys.iter().any(|(key, ..)| key == &status),
@@ -27604,9 +25073,7 @@ fn xcmp_opaque_status_update_proves_original_status_domain() {
     cumulus_pallet_xcmp_queue::{Config, OutboundChannelDetails, WeightInfoExt},
     cumulus_primitives_core::{ParaId, XcmpMessageFormat, XcmpMessageHandler},
     frame_support::storage::storage_prefix,
-    sp_core::{Blake2Hasher, H256},
     sp_io::storage,
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
     staging_xcm::{
       VersionedXcm,
       latest::{Instruction::ClearOrigin, Xcm},
@@ -27627,9 +25094,7 @@ fn xcmp_opaque_status_update_proves_original_status_domain() {
     }
     ext.execute_with(|| storage::set(&key, &old_status));
     ext.commit_all().unwrap();
-    let root: H256 = *ext.as_backend().root();
-    let recorder = Recorder::<Blake2Hasher>::default();
-    ext.execute_with_recorder(recorder.clone(), || {
+    let parent_proof = crate::tests::common::record_parent(&mut ext, || {
       let pages = [(ParaId::from(128), 1, double.as_slice())];
       assert_eq!(
         <XcmpQueue as XcmpMessageHandler>::handle_xcmp_messages(
@@ -27641,9 +25106,7 @@ fn xcmp_opaque_status_update_proves_original_status_domain() {
       );
     });
     ext.execute_with(|| assert_ne!(storage::get(&key).unwrap(), old_status));
-    let proof = recorder.to_storage_proof();
-    let db = proof.to_memory_db::<Blake2Hasher>();
-    let read = read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &key, None, None);
+    let read = parent_proof.read(&key);
     assert_eq!(read.unwrap(), Some(old_status));
   }
 }
@@ -30885,7 +28348,7 @@ fn saturate_user_base_with_remarks(
       remark: marker.to_le_bytes().to_vec(),
     });
     let extrinsic = signed_extrinsic(signer, crate::Nonce::from(*nonce), call);
-    let next_weight = polkadot_sdk::frame_system::calculate_consumed_extrinsic_weight::<RuntimeCall>(
+    let next_weight = polkadot_sdk::frame_system::extrinsic_pre_dispatch_weight::<Runtime>(
       &crate::configs::RuntimeBlockWeights::get(),
       &extrinsic.get_dispatch_info(),
       extrinsic.encoded_size(),
@@ -32927,7 +30390,7 @@ fn saturate_user_base_with_router_swaps(
       deadline: marker.saturating_add(1),
     });
     let extrinsic = signed_extrinsic(signer, crate::Nonce::from(*nonce), call);
-    let next_weight = polkadot_sdk::frame_system::calculate_consumed_extrinsic_weight::<RuntimeCall>(
+    let next_weight = polkadot_sdk::frame_system::extrinsic_pre_dispatch_weight::<Runtime>(
       &crate::configs::RuntimeBlockWeights::get(),
       &extrinsic.get_dispatch_info(),
       extrinsic.encoded_size(),
@@ -36994,9 +34457,7 @@ fn message_queue_reap_page_proves_original_book_and_page_domains() {
       traits::{EnqueueMessage, ServiceQueues},
     },
     pallet_message_queue::{BookStateFor, MaxMessageLenOf, Pages},
-    sp_core::{Blake2Hasher, H256},
     sp_io::storage,
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
   };
   let origin = AggregateMessageOrigin::Parent;
   let payload = vec![255; 105_467];
@@ -37015,11 +34476,9 @@ fn message_queue_reap_page_proves_original_book_and_page_domains() {
     )
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let book_key = BookStateFor::<Runtime>::hashed_key_for(&origin);
   let page_key = Pages::<Runtime>::hashed_key_for(&origin, 0);
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_ok!(MessageQueue::reap_page(
       RuntimeOrigin::signed(ALICE),
       origin.clone(),
@@ -37030,11 +34489,8 @@ fn message_queue_reap_page_proves_original_book_and_page_domains() {
     assert!(!Pages::<Runtime>::contains_key(&origin, 0));
     assert_ne!(BookStateFor::<Runtime>::get(&origin).encode(), old_book);
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  let read = |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None);
-  assert_eq!(read(&book_key).unwrap(), Some(old_book));
-  assert_eq!(read(&page_key).unwrap(), Some(old_page));
+  assert_eq!(parent_proof.value(&book_key), Some(old_book));
+  assert_eq!(parent_proof.value(&page_key), Some(old_page));
 }
 
 #[test]
@@ -37045,8 +34501,6 @@ fn message_queue_execute_overweight_removes_page_and_proves_original_book_and_pa
     cumulus_primitives_core::AggregateMessageOrigin,
     frame_support::{BoundedSlice, traits::EnqueueMessage},
     pallet_message_queue::{BookStateFor, MaxMessageLenOf, Pages},
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
   };
   let origin = AggregateMessageOrigin::Parent;
   let payload = [255u8];
@@ -37062,11 +34516,9 @@ fn message_queue_execute_overweight_removes_page_and_proves_original_book_and_pa
     )
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let book_key = BookStateFor::<Runtime>::hashed_key_for(&origin);
   let page_key = Pages::<Runtime>::hashed_key_for(&origin, 0);
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_ok!(MessageQueue::execute_overweight(
       RuntimeOrigin::signed(ALICE),
       origin.clone(),
@@ -37079,11 +34531,8 @@ fn message_queue_execute_overweight_removes_page_and_proves_original_book_and_pa
     assert!(!Pages::<Runtime>::contains_key(&origin, 0));
     assert_ne!(BookStateFor::<Runtime>::get(&origin).encode(), old_book);
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  let read = |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None);
-  assert_eq!(read(&book_key).unwrap(), Some(old_book));
-  assert_eq!(read(&page_key).unwrap(), Some(old_page));
+  assert_eq!(parent_proof.value(&book_key), Some(old_book));
+  assert_eq!(parent_proof.value(&page_key), Some(old_page));
 }
 
 #[test]
@@ -37094,8 +34543,6 @@ fn message_queue_execute_overweight_updates_page_and_proves_original_book_and_pa
     cumulus_primitives_core::AggregateMessageOrigin,
     frame_support::{BoundedSlice, traits::EnqueueMessage},
     pallet_message_queue::{BookStateFor, MaxMessageLenOf, Pages},
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
   };
   let origin = AggregateMessageOrigin::Parent;
   let payload = [255u8];
@@ -37110,11 +34557,9 @@ fn message_queue_execute_overweight_updates_page_and_proves_original_book_and_pa
     )
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let book_key = BookStateFor::<Runtime>::hashed_key_for(&origin);
   let page_key = Pages::<Runtime>::hashed_key_for(&origin, 0);
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     assert_ok!(MessageQueue::execute_overweight(
       RuntimeOrigin::signed(ALICE),
       origin.clone(),
@@ -37132,11 +34577,8 @@ fn message_queue_execute_overweight_updates_page_and_proves_original_book_and_pa
     );
     assert_ne!(BookStateFor::<Runtime>::get(&origin).encode(), old_book);
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  let read = |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None);
-  assert_eq!(read(&book_key).unwrap(), Some(old_book));
-  assert_eq!(read(&page_key).unwrap(), Some(old_page));
+  assert_eq!(parent_proof.value(&book_key), Some(old_book));
+  assert_eq!(parent_proof.value(&page_key), Some(old_page));
 }
 
 #[test]
@@ -37149,8 +34591,6 @@ fn message_queue_first_enqueue_authenticates_old_absence_of_book_page_and_head()
       traits::{EnqueueMessage, QueueFootprintQuery},
     },
     pallet_message_queue::{BookStateFor, MaxMessageLenOf, Pages, ServiceHead},
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
   };
   let mut ext = seeded_test_ext();
   let origin = AggregateMessageOrigin::Parent;
@@ -37158,11 +34598,9 @@ fn message_queue_first_enqueue_authenticates_old_absence_of_book_page_and_head()
   let page_key = Pages::<Runtime>::hashed_key_for(&origin, 0);
   let head_key = ServiceHead::<Runtime>::hashed_key();
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let item = [1u8];
   let bounded: BoundedSlice<'_, u8, MaxMessageLenOf<Runtime>> = item.as_slice().try_into().unwrap();
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     MessageQueue::enqueue_messages(core::iter::once(bounded), origin.clone());
   });
   ext.execute_with(|| {
@@ -37170,12 +34608,9 @@ fn message_queue_first_enqueue_authenticates_old_absence_of_book_page_and_head()
     assert_eq!((footprint.storage.count, footprint.pages), (1, 1));
     assert_eq!(ServiceHead::<Runtime>::get(), Some(origin));
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  let read = |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None);
-  assert_eq!(read(&book_key).unwrap(), None);
-  assert_eq!(read(&page_key).unwrap(), None);
-  assert_eq!(read(&head_key).unwrap(), None);
+  assert_eq!(parent_proof.value(&book_key), None);
+  assert_eq!(parent_proof.value(&page_key), None);
+  assert_eq!(parent_proof.value(&head_key), None);
 }
 
 #[test]
@@ -37188,8 +34623,6 @@ fn message_queue_second_enqueue_proves_previous_book_and_page_domains() {
       traits::{EnqueueMessage, QueueFootprintQuery},
     },
     pallet_message_queue::{BookStateFor, MaxMessageLenOf, Pages},
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
   };
   let mut ext = seeded_test_ext();
   let origin = AggregateMessageOrigin::Parent;
@@ -37208,12 +34641,10 @@ fn message_queue_second_enqueue_proves_previous_book_and_page_domains() {
     )
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   assert_eq!(book_key.len(), 41);
   let second_item: BoundedSlice<'_, u8, MaxMessageLenOf<Runtime>> =
     second.as_slice().try_into().unwrap();
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     MessageQueue::enqueue_messages(core::iter::once(second_item), origin.clone());
   });
   ext.execute_with(|| {
@@ -37226,12 +34657,8 @@ fn message_queue_second_enqueue_proves_previous_book_and_page_domains() {
       old_page
     );
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  let read =
-    |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None).unwrap();
-  assert_eq!(read(&book_key), Some(old_book));
-  assert_eq!(read(&page_key), Some(old_page));
+  assert_eq!(parent_proof.value(&book_key), Some(old_book));
+  assert_eq!(parent_proof.value(&page_key), Some(old_page));
 }
 
 #[test]
@@ -37244,8 +34671,6 @@ fn message_queue_page_rollover_proves_previous_book_and_page_domains() {
       traits::{EnqueueMessage, QueueFootprintQuery},
     },
     pallet_message_queue::{BookStateFor, MaxMessageLenOf, Pages},
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
   };
   let mut ext = seeded_test_ext();
   let origin = AggregateMessageOrigin::Parent;
@@ -37261,12 +34686,10 @@ fn message_queue_page_rollover_proves_previous_book_and_page_domains() {
     )
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let book_key = BookStateFor::<Runtime>::hashed_key_for(&origin);
   let page0_key = Pages::<Runtime>::hashed_key_for(&origin, 0);
   let page1_key = Pages::<Runtime>::hashed_key_for(&origin, 1);
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     MessageQueue::enqueue_messages(core::iter::once(item), origin.clone());
   });
   ext.execute_with(|| {
@@ -37275,13 +34698,9 @@ fn message_queue_page_rollover_proves_previous_book_and_page_domains() {
     assert!(Pages::<Runtime>::contains_key(&origin, 1));
     assert_ne!(BookStateFor::<Runtime>::get(&origin).encode(), old_book);
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  let read =
-    |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None).unwrap();
-  assert_eq!(read(&book_key), Some(old_book));
-  assert_eq!(read(&page0_key), Some(old_page));
-  assert_eq!(read(&page1_key), None);
+  assert_eq!(parent_proof.value(&book_key), Some(old_book));
+  assert_eq!(parent_proof.value(&page0_key), Some(old_page));
+  assert_eq!(parent_proof.value(&page1_key), None);
 }
 
 #[test]
@@ -37296,8 +34715,6 @@ fn message_queue_service_bump_proves_original_head_book_domains() {
     pallet_message_queue::{
       BookStateFor, MaxMessageLenOf, ServiceHead, WeightInfo as MqWeightInfo,
     },
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
   };
   let mut ext = seeded_test_ext();
   let first_origin = AggregateMessageOrigin::Parent;
@@ -37313,12 +34730,10 @@ fn message_queue_service_bump_proves_original_head_book_domains() {
     )
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
   let head_key = ServiceHead::<Runtime>::hashed_key();
   let first_book_key = BookStateFor::<Runtime>::hashed_key_for(&first_origin);
   let bump = <<Runtime as polkadot_sdk::pallet_message_queue::Config>::WeightInfo as MqWeightInfo>::bump_service_head();
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     let used = MessageQueue::service_queues(bump);
     assert_eq!(used, bump);
   });
@@ -37333,12 +34748,8 @@ fn message_queue_service_bump_proves_original_head_book_domains() {
       1
     );
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  let read =
-    |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None).unwrap();
-  assert_eq!(read(&head_key), Some(old_head));
-  assert_eq!(read(&first_book_key), Some(old_first_book));
+  assert_eq!(parent_proof.value(&head_key), Some(old_head));
+  assert_eq!(parent_proof.value(&first_book_key), Some(old_first_book));
 }
 
 #[test]
@@ -37351,8 +34762,6 @@ fn message_queue_second_origin_enqueue_proves_previous_head_book_domains() {
       traits::{EnqueueMessage, QueueFootprintQuery},
     },
     pallet_message_queue::{BookStateFor, MaxMessageLenOf, ServiceHead},
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
   };
   let mut ext = seeded_test_ext();
   let first_origin = AggregateMessageOrigin::Parent;
@@ -37369,9 +34778,7 @@ fn message_queue_second_origin_enqueue_proves_previous_head_book_domains() {
     )
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
     MessageQueue::enqueue_messages(core::iter::once(item), second_origin.clone());
   });
   ext.execute_with(|| {
@@ -37385,12 +34792,8 @@ fn message_queue_second_origin_enqueue_proves_previous_head_book_domains() {
       1
     );
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  let read =
-    |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None).unwrap();
-  assert_eq!(read(&head_key), Some(old_head));
-  assert_eq!(read(&first_book_key), Some(old_first_book));
+  assert_eq!(parent_proof.value(&head_key), Some(old_head));
+  assert_eq!(parent_proof.value(&first_book_key), Some(old_first_book));
 }
 
 // The service path consumes the old head, book and page through a recorded proof.

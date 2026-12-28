@@ -1,7 +1,13 @@
 //! Parent reserve delivery and fee refusal through consecutive complete blocks.
 
 use super::*;
-use crate::MessageQueue;
+use crate::{
+  AssetRegistry, Assets, MessageQueue,
+  tests::{
+    asset_registry_integration_tests::{assert_demo_collateral, assert_preset_assets},
+    common::assert_parent_backing,
+  },
+};
 use cumulus_primitives_parachain_inherent::MessageQueueChain;
 use polkadot_sdk::{
   cumulus_pallet_parachain_system::LastDmqMqcHead,
@@ -57,31 +63,125 @@ fn ticket(amount: u128) -> H256 {
   BlakeTwo256::hash_of(&(Location::parent(), VersionedAssets::from(reserve(amount))))
 }
 
-fn first_service(preset: &str, mut storage: Storage, wasm: &[u8]) {
-  use super::super::asset_registry_integration_tests::{
-    assert_demo_collateral, assert_preset_assets,
-  };
+fn unpaid() -> Instruction<RuntimeCall> {
+  UnpaidExecution {
+    weight_limit: Unlimited,
+    check_origin: Some(Location::parent()),
+  }
+}
+
+fn deposit(who: &crate::AccountId) -> Instruction<RuntimeCall> {
+  DepositAsset {
+    assets: AllCounted(1).into(),
+    beneficiary: Location::new(
+      0,
+      [AccountId32 {
+        network: None,
+        id: who.clone().into(),
+      }],
+    ),
+  }
+}
+
+// Carry the authored state, parent header and downward chain together. The
+// inspector observes imported storage after native and optional guest replay.
+struct ParentChain<'a> {
+  preset: &'a str,
+  wasm: &'a [u8],
+  storage: Storage,
+  parent: Header,
+  dmq: MessageQueueChain,
+}
+
+impl<'a> ParentChain<'a> {
+  fn new(preset: &'a str, storage: Storage, wasm: &'a [u8]) -> Self {
+    Self {
+      preset,
+      wasm,
+      parent: parent_header_for(storage.clone(), wasm, 0),
+      storage,
+      dmq: MessageQueueChain::default(),
+    }
+  }
+
+  fn advance<'b>(
+    &mut self,
+    signer: &sr25519::Pair,
+    case: &str,
+    bodies: impl IntoIterator<Item = &'b [u8]>,
+    inspect: impl FnOnce(&Block, H256),
+  ) {
+    let number = *self.parent.number() + 1;
+    let previous = self.dmq.head();
+    let data = inherent(&self.parent, number, &mut self.dmq, bodies);
+    let authored = author_complete_block_after_with_context(
+      core::mem::take(&mut self.storage),
+      self.wasm,
+      &self.parent,
+      number,
+      UserDemand::ActorOnly,
+      signer,
+      0,
+      &BTreeMap::new(),
+      &[],
+      data,
+    );
+    check_custody_block(&authored, self.wasm, &self.parent, self.preset, case);
+    let mut post = externalities_with_bound_code(authored.post_state.clone());
+    assert_eq!(post.backend.root(), authored.block.header.state_root());
+    post.execute_with(|| {
+      assert_eq!(LastDmqMqcHead::<Runtime>::get().head(), self.dmq.head());
+      inspect(&authored.block, previous);
+    });
+    self.parent = authored.block.header;
+    self.storage = authored.post_state;
+  }
+}
+
+// The same caller-boundary check runs in the native suite and the production guest replay.
+fn replay_unpaid_split(preset: &str, storage: Storage, wasm: &[u8]) {
+  let signer = sr25519::Pair::from_seed(&[0; 32]);
+  let mut chain = ParentChain::new(preset, storage, wasm);
+  let batch = [RELAY_SPLIT_PAYLOAD; 2];
+  for number in 1..=3 {
+    let incoming = if number == 1 { &batch[..] } else { &[] };
+    chain.advance(&signer, "unpaid split", incoming.iter().copied(), |_, _| {
+      let id = AssetRegistry::location_to_asset(Location::parent()).unwrap();
+      assert_pending(0, &batch);
+      assert_fee_custody(id, 0, 0);
+      assert!(
+        !System::events().iter().any(|r| matches!(
+          r.event,
+          RuntimeEvent::MessageQueue(
+            QueueEvent::Processed { .. } | QueueEvent::ProcessingFailed { .. }
+          ) | RuntimeEvent::PolkadotXcm(
+            XcmEvent::ProcessXcmError { .. }
+              | XcmEvent::AssetsTrapped { .. }
+              | XcmEvent::AssetsTrapFailed { .. }
+          )
+        )),
+        "{preset} block {number}"
+      );
+    });
+  }
+}
+
+#[test]
+fn parent_queue_keeps_both_relay_splits_if_the_trader_skips_principal() {
+  for preset in crate::genesis_config_presets::preset_names() {
+    replay_unpaid_split(&preset, preset_genesis_storage(&[], &preset), &[]);
+  }
+}
+fn first_service(preset: &str, storage: Storage, wasm: &[u8]) {
   let relay = Location::parent();
   let recipient = crate::AccountId::new([77; 32]);
   let (id, native) = externalities_with_bound_code(storage.clone()).execute_with(|| {
     assert!(!System::account_exists(&recipient));
     (assert_preset_assets(preset), Balances::total_issuance())
   });
-  let deposit = DepositAsset {
-    assets: AllCounted(1).into(),
-    beneficiary: Location::new(
-      0,
-      [AccountId32 {
-        network: None,
-        id: recipient.clone().into(),
-      }],
-    ),
-  };
+  let deposit = deposit(&recipient);
   let delivery = VersionedXcm::from(Xcm::<RuntimeCall>(vec![
-    UnpaidExecution {
-      weight_limit: Unlimited,
-      check_origin: Some(relay.clone()),
-    },
+    unpaid(),
     ReserveAssetDeposited(reserve(1)),
     deposit.clone(),
   ]))
@@ -110,38 +210,18 @@ fn first_service(preset: &str, mut storage: Storage, wasm: &[u8]) {
   ]))
   .encode();
   let signer = sr25519::Pair::from_seed(&[0; 32]);
-  let mut parent = parent_header_for(storage.clone(), wasm, 0);
-  let mut dmq = MessageQueueChain::default();
-  let messages = [(delivery, true), (paid, false), (split, false)];
+  let mut chain = ParentChain::new(preset, storage, wasm);
+  let messages = [(delivery, Some(true)), (paid, Some(false)), (split, None)];
   // Initialization services the previous item before this block's inherent enqueues the next.
   let mut previous = None;
-  for number in 1..=4 {
+  for number in 1u32..=4 {
     let next = messages.get(number as usize - 1);
     let payload = next.map(|(msg, _)| msg.as_slice());
-    let data = inherent(&parent, number, &mut dmq, payload);
-    let authored = author_complete_block_after_with_context(
-      storage,
-      wasm,
-      &parent,
-      number,
-      UserDemand::ActorOnly,
-      &signer,
-      0,
-      &BTreeMap::new(),
-      &[],
-      data,
-    );
-    check_custody_block(&authored, wasm, &parent, preset, "service");
-    let mut post = externalities_with_bound_code(authored.post_state.clone());
-    assert_eq!(post.backend.root(), authored.block.header.state_root());
-    post.execute_with(|| {
-      assert_eq!(LastDmqMqcHead::<Runtime>::get().head(), dmq.head());
-      let queue = MessageQueue::footprint(AggregateMessageOrigin::Parent);
-      assert_eq!(queue.storage.count, u64::from(payload.is_some()));
-      assert_eq!(queue.storage.size, payload.map_or(0, |p| p.len() as u64));
-      if payload.is_none() {
-        assert_eq!(queue, Default::default());
-      }
+    chain.advance(&signer, "service", payload, |_, _| {
+      // Single-leg payment refusal traps its entire value. Split refusal keeps
+      // both legs and the original destination together on the third page.
+      let pending = payload.unwrap_or(&messages[2].0);
+      assert_pending((number - 1).min(2), &[pending]);
       let mut processed = Vec::new();
       let mut errors = Vec::new();
       let mut traps = Vec::new();
@@ -176,8 +256,8 @@ fn first_service(preset: &str, mut storage: Storage, wasm: &[u8]) {
         }
       }
       let credited = u128::from(number >= 2);
-      let refusals = number.saturating_sub(2);
-      let refused = refusals != 0;
+      let refusals = u32::from(number >= 3);
+      let refused = number == 3;
       assert_eq!(processed.as_slice(), previous.as_slice());
       assert_eq!(
         errors.as_slice(),
@@ -187,12 +267,7 @@ fn first_service(preset: &str, mut storage: Storage, wasm: &[u8]) {
         traps.as_slice(),
         refused.then(|| ticket(crate::UNIT)).as_slice()
       );
-      assert_eq!(crate::PolkadotXcm::asset_trap(&ticket(principal)), 0);
-      assert_eq!(crate::PolkadotXcm::asset_trap(&ticket(1)), 0);
-      assert_eq!(
-        crate::PolkadotXcm::asset_trap(&ticket(crate::UNIT)),
-        refusals
-      );
+      assert_parent_backing(id, u128::from(refusals) * crate::UNIT);
       assert_eq!(
         crate::Assets::total_issuance(id),
         credited + u128::from(refusals) * crate::UNIT
@@ -205,9 +280,7 @@ fn first_service(preset: &str, mut storage: Storage, wasm: &[u8]) {
       assert_eq!(Balances::total_issuance(), native);
       assert_demo_collateral();
     });
-    previous = next.map(|(msg, success)| (BlakeTwo256::hash(msg), *success));
-    parent = authored.block.header;
-    storage = authored.post_state;
+    previous = next.and_then(|(msg, success)| success.map(|ok| (BlakeTwo256::hash(msg), ok)));
   }
 }
 
@@ -245,71 +318,33 @@ fn check_custody_block(
 
 // Synthetic Parent indications exercise the destination, not a funded relay sender.
 // The named presets start empty: no local mint, Root call or minimum override.
-fn reserve_only_claim(preset: &str, mut storage: Storage, wasm: &[u8], amount: u128, exact: bool) {
-  use super::super::asset_registry_integration_tests::{
-    assert_demo_collateral, assert_preset_assets,
-  };
-  use crate::{AssetRegistry, Assets, PolkadotXcm};
+fn reserve_only_claim(preset: &str, storage: Storage, wasm: &[u8], amount: u128) {
   let relay = Location::parent();
   let who = crate::AccountId::new([77; 32]);
-  let assets = polkadot_sdk::staging_xcm::latest::Assets::from((relay.clone(), amount));
-  let ticket = BlakeTwo256::hash_of(&(relay.clone(), VersionedAssets::from(assets.clone())));
-  let unpaid = UnpaidExecution {
-    weight_limit: Unlimited,
-    check_origin: Some(relay.clone()),
-  };
+  let assets = reserve(amount);
+  let ticket = ticket(amount);
   let incoming = VersionedXcm::from(Xcm::<RuntimeCall>(vec![
-    unpaid.clone(),
+    unpaid(),
     ReserveAssetDeposited(assets.clone()),
     Trap(0),
   ]))
   .encode();
   let claim = VersionedXcm::from(Xcm::<RuntimeCall>(vec![
-    unpaid,
+    unpaid(),
     ClaimAsset {
       assets,
       ticket: Location::here(),
     },
-    DepositAsset {
-      assets: AllCounted(1).into(),
-      beneficiary: Location::new(
-        0,
-        [AccountId32 {
-          network: None,
-          id: who.clone().into(),
-        }],
-      ),
-    },
+    deposit(&who),
   ]))
   .encode();
   let id =
     externalities_with_bound_code(storage.clone()).execute_with(|| assert_preset_assets(preset));
-  let mut parent = parent_header_for(storage.clone(), wasm, 0);
+  let mut chain = ParentChain::new(preset, storage, wasm);
   let signer = sr25519::Pair::from_seed(&[0; 32]);
-  let mut dmq = MessageQueueChain::default();
-  let headroom = u128::MAX - amount;
-  let refused = exact && amount > headroom;
-  let delivered = if refused { 0 } else { amount.min(headroom) };
-  for (index, payload) in [Some(incoming.as_slice()), Some(claim.as_slice()), None]
-    .into_iter()
-    .enumerate()
-  {
-    let number = u32::try_from(index + 1).unwrap();
-    let data = inherent(&parent, number, &mut dmq, payload);
-    let authored = author_complete_block_after_with_context(
-      storage,
-      wasm,
-      &parent,
-      number,
-      UserDemand::ActorOnly,
-      &signer,
-      0,
-      &BTreeMap::new(),
-      &[],
-      data,
-    );
-    check_custody_block(&authored, wasm, &parent, preset, "claim");
-    externalities_with_bound_code(authored.post_state.clone()).execute_with(|| {
+  for payload in [Some(incoming.as_slice()), Some(claim.as_slice()), None] {
+    chain.advance(&signer, "claim", payload, |block, _| {
+      let number = *block.header.number();
       assert_eq!(AssetRegistry::location_to_asset(relay.clone()), Some(id));
       assert_eq!(AssetRegistry::asset_to_location(id), Some(relay.clone()));
       assert_demo_collateral();
@@ -317,13 +352,10 @@ fn reserve_only_claim(preset: &str, mut storage: Storage, wasm: &[u8], amount: u
         Assets::total_issuance(id),
         if number == 1 { 0 } else { amount }
       );
-      assert_eq!(
-        PolkadotXcm::asset_trap(&ticket),
-        u32::from(number == 2 || number == 3 && refused)
-      );
+      assert_parent_backing(id, if number == 2 { amount } else { 0 });
       assert_eq!(
         Assets::balance(id, &who),
-        if number == 3 { delivered } else { 0 }
+        if number == 3 { amount } else { 0 }
       );
       if number == 3 {
         assert_eq!(
@@ -350,35 +382,120 @@ fn reserve_only_claim(preset: &str, mut storage: Storage, wasm: &[u8], amount: u
             _ => (),
           }
         }
-        assert_eq!(outcomes, [!refused]);
-        assert_eq!(claimed.as_slice(), (!refused).then_some(ticket).as_slice());
-        assert_eq!(
-          errors.as_slice(),
-          refused.then_some(XcmError::UnknownClaim).as_slice()
-        );
-        let accounted =
-          Assets::balance(id, &who) + amount * u128::from(PolkadotXcm::asset_trap(&ticket));
-        if exact || amount <= headroom {
-          assert_eq!(accounted, amount);
-        } else {
-          assert_eq!(amount - accounted, amount - headroom);
-        }
+        assert_eq!(outcomes, [true]);
+        assert_eq!(claimed, [ticket]);
+        assert!(errors.is_empty());
       }
     });
-    parent = authored.block.header;
-    storage = authored.post_state;
   }
 }
 
 #[test]
-fn reserve_only_claim_preserves_value_or_ticket_at_the_issuance_boundary() {
+fn reserve_only_claim_delivers_at_the_issuance_boundary() {
   for preset in crate::genesis_config_presets::preset_names() {
     for amount in [100, u128::MAX / 2, u128::MAX / 2 + 1, u128::MAX] {
       let storage = preset_genesis_storage(&[], &preset);
-      reserve_only_claim(&preset, storage.clone(), &[], amount, false);
-      <Runtime as polkadot_sdk::pallet_xcm::Config>::XcmExecutor::with_exact_claim(|| {
-        reserve_only_claim(&preset, storage, &[], amount, true);
-      });
+      reserve_only_claim(&preset, storage, &[], amount);
+    }
+  }
+}
+
+// Reach the boundary through earlier DMP service on an unmodified preset.
+// The first transfer of the second item succeeds before issue of its second
+// transfer runs out of room. A retry must retain both destinations and amounts.
+fn replay_late_reserve(preset: &str, storage: Storage, wasm: &[u8], room: u128) {
+  let id =
+    externalities_with_bound_code(storage.clone()).execute_with(|| assert_preset_assets(preset));
+  let signer = sr25519::Pair::from_seed(&[0; 32]);
+  let funded = crate::AccountId::new([76; 32]);
+  let first = crate::AccountId::new([77; 32]);
+  let second = crate::AccountId::new([78; 32]);
+  let initial = u128::MAX - room;
+  let funding = VersionedXcm::from(Xcm::<RuntimeCall>(vec![
+    unpaid(),
+    ReserveAssetDeposited(reserve(initial)),
+    deposit(&funded),
+  ]))
+  .encode();
+  let pair = VersionedXcm::from(Xcm::<RuntimeCall>(vec![
+    unpaid(),
+    ReserveAssetDeposited(reserve(100)),
+    deposit(&first),
+    ReserveAssetDeposited(reserve(100)),
+    deposit(&second),
+  ]))
+  .encode();
+  let mut chain = ParentChain::new(preset, storage, wasm);
+  for body in [Some(funding.as_slice()), Some(pair.as_slice()), None, None] {
+    chain.advance(&signer, "late reserve", body, |block, _| {
+      let number = *block.header.number();
+      let paid = number >= 3 && room == 200;
+      let funding_balance = if number >= 2 { initial } else { 0 };
+      assert_eq!(Assets::balance(id, &funded), funding_balance);
+      for who in [&first, &second] {
+        assert_eq!(
+          Assets::balance(id, who),
+          if paid { 100 } else { 0 },
+          "{preset} block {number} room {room} beneficiary {who:?}"
+        );
+        assert_eq!(System::account(who).sufficients, u32::from(paid));
+      }
+      assert_eq!(
+        Assets::total_issuance(id),
+        funding_balance + 200 * u128::from(paid)
+      );
+      assert_parent_backing(id, 0);
+      if number == 1 {
+        assert_pending(0, &[&funding]);
+      } else if paid {
+        assert_pending(1, &[]);
+      } else {
+        assert_pending(1, &[&pair]);
+      }
+      let expected = match number {
+        2 => Some(BlakeTwo256::hash(&funding)),
+        3 if paid => Some(BlakeTwo256::hash(&pair)),
+        _ => None,
+      };
+      let mut processed = Vec::new();
+      for record in System::events() {
+        match record.event {
+          RuntimeEvent::MessageQueue(QueueEvent::Processed {
+            origin,
+            success,
+            id,
+            ..
+          }) => {
+            assert_eq!(origin, AggregateMessageOrigin::Parent);
+            assert!(success);
+            processed.push(id);
+          }
+          RuntimeEvent::MessageQueue(QueueEvent::ProcessingFailed { .. })
+          | RuntimeEvent::PolkadotXcm(
+            XcmEvent::ProcessXcmError { .. }
+            | XcmEvent::AssetsTrapped { .. }
+            | XcmEvent::AssetsTrapFailed { .. },
+          ) => {
+            panic!("unexpected retired or trapped item for {preset}, room {room}, block {number}")
+          }
+          _ => (),
+        }
+      }
+      assert_eq!(
+        processed,
+        expected.as_slice(),
+        "{preset} block {number} room {room}"
+      );
+      assert_demo_collateral();
+    });
+  }
+}
+
+#[test]
+fn parent_late_reserve_keeps_the_complete_item_until_both_credits_fit() {
+  for preset in crate::genesis_config_presets::preset_names() {
+    for room in [199, 200] {
+      replay_late_reserve(&preset, preset_genesis_storage(&[], &preset), &[], room);
     }
   }
 }
@@ -485,10 +602,6 @@ fn signed_parent_holder_cannot_remap_rebind_or_destroy() {
 }
 
 fn check_signed_parent_holder(wasm: &[u8]) {
-  use super::super::asset_registry_integration_tests::{
-    assert_demo_collateral, assert_preset_assets,
-  };
-  use crate::{AssetRegistry, Assets};
   use polkadot_sdk::{
     pallet_assets, pallet_transaction_payment::Event as PaymentEvent, sp_keyring::Sr25519Keyring,
   };
@@ -498,13 +611,8 @@ fn check_signed_parent_holder(wasm: &[u8]) {
   let relay = Location::parent();
   let moved = Location::new(1, [Parachain(7001)]);
   let demo = 0xF000_0001;
-  let reserve = |n: u128| polkadot_sdk::staging_xcm::latest::Assets::from((relay.clone(), n));
-  let ticket = BlakeTwo256::hash_of(&(relay.clone(), VersionedAssets::from(reserve(100))));
   let payload = VersionedXcm::from(Xcm::<RuntimeCall>(vec![
-    UnpaidExecution {
-      weight_limit: Unlimited,
-      check_origin: Some(relay.clone()),
-    },
+    unpaid(),
     ReserveAssetDeposited(reserve(102)),
     DepositAsset {
       assets: Definite(reserve(2)),
@@ -520,34 +628,19 @@ fn check_signed_parent_holder(wasm: &[u8]) {
   .encode();
 
   for preset in crate::genesis_config_presets::preset_names() {
-    let mut storage = preset_genesis_storage(wasm, &preset);
+    let storage = preset_genesis_storage(wasm, &preset);
     let id =
       externalities_with_bound_code(storage.clone()).execute_with(|| assert_preset_assets(&preset));
-    let mut parent = parent_header_for(storage.clone(), wasm, 0);
-    let mut dmq = MessageQueueChain::default();
-    for number in 1..=2 {
-      let data = inherent(
-        &parent,
-        number,
-        &mut dmq,
-        (number == 1).then_some(payload.as_slice()),
-      );
-      let authored = author_complete_block_after_with_context(
-        storage,
-        wasm,
-        &parent,
-        number,
-        UserDemand::ActorOnly,
-        &signer,
-        0,
-        &BTreeMap::new(),
-        &[],
-        data,
-      );
-      check_custody_block(&authored, wasm, &parent, &preset, "funding");
-      storage = authored.post_state;
-      parent = authored.block.header;
+    let mut chain = ParentChain::new(&preset, storage, wasm);
+    for incoming in [Some(payload.as_slice()), None] {
+      chain.advance(&signer, "funding", incoming, |_, _| {});
     }
+    let ParentChain {
+      storage,
+      parent,
+      mut dmq,
+      ..
+    } = chain;
     let check = |sent: u128| {
       assert_eq!(AssetRegistry::location_to_asset(relay.clone()), Some(id));
       assert_eq!(AssetRegistry::asset_to_location(id), Some(relay.clone()));
@@ -562,7 +655,7 @@ fn check_signed_parent_holder(wasm: &[u8]) {
       assert_eq!(class.supply, 102);
       assert_eq!(Assets::balance(id, &alice), 2 - sent);
       assert_eq!(Assets::balance(id, &bob), sent);
-      assert_eq!(crate::PolkadotXcm::asset_trap(&ticket), 1);
+      assert_parent_backing(id, 100);
       assert_eq!(
         pallet_assets::Asset::<Runtime>::get(demo).unwrap().status,
         pallet_assets::AssetStatus::Live
@@ -643,7 +736,7 @@ fn check_signed_parent_holder(wasm: &[u8]) {
       assert_eq!(AssetRegistry::asset_to_location(demo), Some(relay.clone()));
       assert_eq!(AssetRegistry::location_to_asset(moved.clone()), Some(id));
       assert_eq!(AssetRegistry::asset_to_location(id), Some(moved.clone()));
-      assert_eq!(crate::PolkadotXcm::asset_trap(&ticket), 1);
+      assert_parent_backing(id, 100);
       assert_eq!(Assets::total_issuance(id), 102);
     });
     externalities_with_bound_code(authored.post_state).execute_with(|| {
@@ -654,18 +747,15 @@ fn check_signed_parent_holder(wasm: &[u8]) {
       assert_eq!(Assets::total_issuance(id), 102);
       assert_eq!(AssetRegistry::asset_to_location(id), Some(relay.clone()));
       assert_eq!(AssetRegistry::location_to_asset(relay.clone()), Some(id));
-      assert_eq!(crate::PolkadotXcm::asset_trap(&ticket), 1);
+      assert_parent_backing(id, 100);
     });
   }
 }
 
 // Each small batch fits one fresh Parent page and drains before the next enqueue.
 fn assert_fee_transport(block: &Block, previous_head: H256, queued: &[&[u8]]) {
-  use polkadot_sdk::{
-    cumulus_pallet_parachain_system::{
-      Call, LastProcessedDownwardMessage, ProcessedDownwardMessages,
-    },
-    pallet_message_queue::Pages,
+  use polkadot_sdk::cumulus_pallet_parachain_system::{
+    Call, LastProcessedDownwardMessage, ProcessedDownwardMessages,
   };
   let number = *block.header.number();
   let RuntimeCall::ParachainSystem(Call::set_validation_data {
@@ -681,19 +771,11 @@ fn assert_fee_transport(block: &Block, previous_head: H256, queued: &[&[u8]]) {
   let count = u32::try_from(full.len()).unwrap();
   assert_eq!(ProcessedDownwardMessages::<Runtime>::get(), count);
   let mut prefix = MessageQueueChain::new(previous_head);
-  let mut heap = Vec::new();
-  let mut size = 0u32;
-  let mut last = 0u32;
   for (message, &body) in full.iter().zip(queued) {
     assert_eq!((message.sent_at, message.msg.as_slice()), (number, body));
     let before = prefix.head();
     prefix.extend_downward(message);
     assert_ne!(prefix.head(), before);
-    last = u32::try_from(heap.len()).unwrap();
-    let len = u32::try_from(body.len()).unwrap();
-    (len, false).encode_to(&mut heap);
-    heap.extend_from_slice(body);
-    size += len;
   }
   assert_eq!(LastDmqMqcHead::<Runtime>::get().head(), prefix.head());
   let cursor = LastProcessedDownwardMessage::<Runtime>::get().unwrap();
@@ -702,6 +784,22 @@ fn assert_fee_transport(block: &Block, previous_head: H256, queued: &[&[u8]]) {
     (cursor.sent_at, cursor.reverse_idx),
     (2 * page_index + 1, 0)
   );
+  assert_pending(page_index, queued);
+}
+
+fn assert_pending(page_index: u32, queued: &[&[u8]]) {
+  use polkadot_sdk::pallet_message_queue::Pages;
+  let count = u32::try_from(queued.len()).unwrap();
+  let mut heap = Vec::new();
+  let mut size = 0u32;
+  let mut last = 0u32;
+  for body in queued {
+    last = u32::try_from(heap.len()).unwrap();
+    let len = u32::try_from(body.len()).unwrap();
+    (len, false).encode_to(&mut heap);
+    heap.extend_from_slice(body);
+    size += len;
+  }
   let origin = AggregateMessageOrigin::Parent;
   let queue = MessageQueue::footprint(origin.clone());
   let page = Pages::<Runtime>::get(origin, page_index);
@@ -719,31 +817,40 @@ fn assert_fee_transport(block: &Block, previous_head: H256, queued: &[&[u8]]) {
   }
 }
 
+// Remove only the distinct principal leg. This models an independently
+// recoverable fee, not a way to settle any part of a pending relay split.
+pub(crate) fn fee_only_payment() -> Vec<u8> {
+  let VersionedXcm::V5(mut message) =
+    VersionedXcm::<()>::decode_all_with_mem_and_depth_limit(&mut &RELAY_SPLIT_PAYLOAD[..]).unwrap()
+  else {
+    panic!("expected relay v5 program")
+  };
+  assert!(matches!(message.0.remove(2), ReserveAssetDeposited(_)));
+  VersionedXcm::V5(message).encode()
+}
+
 enum FeeService {
-  SplitRefused(u8),
+  FeeRefused(u8),
   RetryPaid,
   RetryExhausted,
 }
-use FeeService::{RetryExhausted, RetryPaid, SplitRefused};
+use FeeService::{FeeRefused, RetryExhausted, RetryPaid};
 
 pub(crate) const SPLIT_FEE: u128 = 10_000_000_000;
 
-pub(crate) fn assert_split_custody(id: u32, fees_in: u32, credited: u32) {
-  use crate::AssetRegistry;
+pub(crate) fn assert_fee_custody(id: u32, fees_in: u32, credited: u32) {
   let relay = Location::parent();
   assert_eq!(AssetRegistry::location_to_asset(relay.clone()), Some(id));
   assert_eq!(AssetRegistry::asset_to_location(id), Some(relay));
   let recipient = crate::AccountId::new([9; 32]);
   let delivered = credited != 0;
-  let count = crate::PolkadotXcm::asset_trap(&ticket(SPLIT_FEE));
+  let outstanding = SPLIT_FEE * u128::from(fees_in - credited);
   let balance = crate::Assets::balance(id, &recipient);
   let supply = crate::Assets::total_issuance(id);
-  assert_eq!(count, fees_in - credited);
+  assert_parent_backing(id, outstanding);
   assert_eq!(balance, SPLIT_FEE * u128::from(credited));
   assert_eq!(supply, SPLIT_FEE * u128::from(fees_in));
-  assert_eq!(balance + SPLIT_FEE * u128::from(count), supply);
-  let principal = 3_000_000_000_000;
-  assert_eq!(crate::PolkadotXcm::asset_trap(&ticket(principal)), 0);
+  assert_eq!(balance + outstanding, supply);
   assert_eq!(System::account_exists(&recipient), delivered);
   assert_eq!(
     System::account(&recipient).sufficients,
@@ -758,35 +865,16 @@ fn covered_parent_splits_drain_one_per_block_without_resubmission() {
 }
 
 fn replay_covered_splits() {
-  use crate::{AssetRegistry, Assets};
   let signer = sr25519::Pair::from_seed(&[0; 32]);
   let fee_sink = <Runtime as pallet_deos_actors::Config>::FeeSink::get();
   let recipient = crate::AccountId::new([9; 32]);
   let principal = 3_000_000_000_000u128;
   for preset in crate::genesis_config_presets::preset_names() {
-    let mut storage = preset_genesis_storage(&[], &preset);
-    let mut parent = parent_header_for(storage.clone(), &[], 0);
-    let mut dmq = MessageQueueChain::default();
-    for number in 1..=4 {
+    let mut chain = ParentChain::new(&preset, preset_genesis_storage(&[], &preset), &[]);
+    for number in 1u32..=4 {
       let batch = [RELAY_SPLIT_PAYLOAD; 2];
       let bodies = if number == 1 { &batch[..] } else { &[] };
-      let data = inherent(&parent, number, &mut dmq, bodies.iter().copied());
-      let authored = author_complete_block_after_with_context(
-        storage,
-        &[],
-        &parent,
-        number,
-        UserDemand::ActorOnly,
-        &signer,
-        0,
-        &BTreeMap::new(),
-        &[],
-        data,
-      );
-      assert_complete_block_replays_natively(&authored, &[]);
-      storage = authored.post_state;
-      parent = authored.block.header;
-      externalities_with_bound_code(storage.clone()).execute_with(|| {
+      chain.advance(&signer, "covered", bodies.iter().copied(), |_, _| {
         let id = AssetRegistry::location_to_asset(Location::parent()).unwrap();
         let paid = u128::from((number - 1).min(2));
         let queue = MessageQueue::footprint(AggregateMessageOrigin::Parent);
@@ -794,8 +882,7 @@ fn replay_covered_splits() {
         assert_eq!(Assets::balance(id, &recipient), paid * principal);
         assert_eq!(Assets::balance(id, &fee_sink), paid * SPLIT_FEE);
         assert_eq!(Assets::total_issuance(id), paid * (principal + SPLIT_FEE));
-        assert_eq!(crate::PolkadotXcm::asset_trap(&ticket(SPLIT_FEE)), 0);
-        assert_eq!(crate::PolkadotXcm::asset_trap(&ticket(principal)), 0);
+        assert_parent_backing(id, 0);
         let mut results = Vec::new();
         for record in System::events() {
           match record.event {
@@ -817,166 +904,147 @@ fn replay_covered_splits() {
   }
 }
 
-fn replay_split_fees(preset: &polkadot_sdk::sp_genesis_builder::PresetId, steps: &[FeeService]) {
-  use super::super::asset_registry_integration_tests::{
-    assert_demo_collateral, assert_preset_assets,
-  };
+fn replay_fee_claims(preset: &polkadot_sdk::sp_genesis_builder::PresetId, steps: &[FeeService]) {
   let wasm = &[];
-  let mut storage = preset_genesis_storage(wasm, preset);
+  let storage = preset_genesis_storage(wasm, preset);
   let relay = Location::parent();
   let (id, native) = externalities_with_bound_code(storage.clone()).execute_with(|| {
     let id = assert_preset_assets(preset);
-    assert_split_custody(id, 0, 0);
+    assert_fee_custody(id, 0, 0);
     (id, Balances::total_issuance())
   });
   let signer = sr25519::Pair::from_seed(&[0; 32]);
-  let mut parent = parent_header_for(storage.clone(), wasm, 0);
-  let mut dmq = MessageQueueChain::default();
+  let mut chain = ParentChain::new(preset, storage, wasm);
   let fee_ticket = ticket(SPLIT_FEE);
-  let split_id = H256::from_slice(&RELAY_SPLIT_PAYLOAD[RELAY_SPLIT_PAYLOAD.len() - 32..]);
+  let fee_body = fee_only_payment();
+  let fee_id = H256::from_slice(&fee_body[fee_body.len() - 32..]);
   let retry_id = H256::from([42; 32]);
   // Copies in one batch share sent_at as well as the entire pinned body.
   let blocks = steps.iter().flat_map(|step| {
     let (body, copies) = match step {
-      SplitRefused(n) => (RELAY_SPLIT_PAYLOAD, usize::from(*n)),
+      FeeRefused(n) => (fee_body.as_slice(), usize::from(*n)),
       RetryPaid | RetryExhausted => (ROOT_FEE_RETRY_PAYLOAD, 1),
     };
     [(Some(body), None, copies), (None, Some(step), copies)]
   });
   let mut fees_in = 0u32;
   let mut credited = 0u32;
-  for (index, (payload, service, copies)) in blocks.enumerate() {
-    let number = u32::try_from(index + 1).unwrap();
-    let previous_head = dmq.head();
+  for (payload, service, copies) in blocks {
     let queued = payload.as_slice().repeat(copies);
-    let data = inherent(&parent, number, &mut dmq, queued.iter().copied());
-    let authored = author_complete_block_after_with_context(
-      storage,
-      wasm,
-      &parent,
-      number,
-      UserDemand::ActorOnly,
+    chain.advance(
       &signer,
-      0,
-      &BTreeMap::new(),
-      &[],
-      data,
+      "fee claims",
+      queued.iter().copied(),
+      |block, previous_head| {
+        let number = *block.header.number();
+        assert_fee_transport(block, previous_head, &queued);
+        let mut processed = Vec::new();
+        let mut errors = Vec::new();
+        let mut traps = Vec::new();
+        let mut claims = Vec::new();
+        for record in System::events() {
+          match record.event {
+            RuntimeEvent::MessageQueue(QueueEvent::Processed {
+              origin,
+              success,
+              id,
+              ..
+            }) => {
+              assert_eq!(origin, AggregateMessageOrigin::Parent);
+              processed.push((id, success));
+            }
+            RuntimeEvent::MessageQueue(QueueEvent::ProcessingFailed { error, .. }) => {
+              panic!("{error:?}")
+            }
+            RuntimeEvent::PolkadotXcm(XcmEvent::ProcessXcmError {
+              origin,
+              error,
+              message_id,
+            }) => {
+              assert_eq!(origin, relay);
+              errors.push((H256::from(message_id), error));
+            }
+            RuntimeEvent::PolkadotXcm(XcmEvent::AssetsTrapped {
+              hash,
+              origin,
+              assets,
+            }) => {
+              assert_eq!(origin, relay);
+              assert_eq!(assets, VersionedAssets::from(reserve(SPLIT_FEE)));
+              traps.push(hash);
+            }
+            RuntimeEvent::PolkadotXcm(XcmEvent::AssetsClaimed {
+              hash,
+              origin,
+              assets,
+            }) => {
+              assert_eq!(origin, relay);
+              assert_eq!(assets, VersionedAssets::from(reserve(SPLIT_FEE)));
+              claims.push(hash);
+            }
+            _ => (),
+          }
+        }
+        let (outcome, error) = match service {
+          Some(FeeRefused(n)) => {
+            fees_in += u32::from(*n);
+            (
+              Some((fee_id, false)),
+              Some((fee_id, XcmError::TooExpensive)),
+            )
+          }
+          Some(RetryPaid) => {
+            credited += 1;
+            (Some((retry_id, true)), None)
+          }
+          Some(RetryExhausted) => (
+            Some((retry_id, false)),
+            Some((retry_id, XcmError::UnknownClaim)),
+          ),
+          None => (None, None),
+        };
+        assert_eq!(
+          processed,
+          outcome.as_slice().repeat(copies),
+          "{preset} block {number}"
+        );
+        assert_eq!(errors, error.as_slice().repeat(copies));
+        let trapped = matches!(service, Some(FeeRefused(_))).then_some(fee_ticket);
+        let claimed = matches!(service, Some(RetryPaid)).then_some(fee_ticket);
+        assert_eq!(traps, trapped.as_slice().repeat(copies));
+        assert_eq!(claims.as_slice(), claimed.as_slice());
+
+        assert_fee_custody(id, fees_in, credited);
+        assert_eq!(Balances::total_issuance(), native);
+        assert_demo_collateral();
+      },
     );
-    assert_complete_block_replays_natively(&authored, wasm);
-    let mut post = externalities_with_bound_code(authored.post_state.clone());
-    assert_eq!(post.backend.root(), authored.block.header.state_root());
-    post.execute_with(|| {
-      assert_fee_transport(&authored.block, previous_head, &queued);
-      let mut processed = Vec::new();
-      let mut errors = Vec::new();
-      let mut traps = Vec::new();
-      let mut claims = Vec::new();
-      for record in System::events() {
-        match record.event {
-          RuntimeEvent::MessageQueue(QueueEvent::Processed {
-            origin,
-            success,
-            id,
-            ..
-          }) => {
-            assert_eq!(origin, AggregateMessageOrigin::Parent);
-            processed.push((id, success));
-          }
-          RuntimeEvent::MessageQueue(QueueEvent::ProcessingFailed { error, .. }) => {
-            panic!("{error:?}")
-          }
-          RuntimeEvent::PolkadotXcm(XcmEvent::ProcessXcmError {
-            origin,
-            error,
-            message_id,
-          }) => {
-            assert_eq!(origin, relay);
-            errors.push((H256::from(message_id), error));
-          }
-          RuntimeEvent::PolkadotXcm(XcmEvent::AssetsTrapped {
-            hash,
-            origin,
-            assets,
-          }) => {
-            assert_eq!(origin, relay);
-            assert_eq!(assets, VersionedAssets::from(reserve(SPLIT_FEE)));
-            traps.push(hash);
-          }
-          RuntimeEvent::PolkadotXcm(XcmEvent::AssetsClaimed {
-            hash,
-            origin,
-            assets,
-          }) => {
-            assert_eq!(origin, relay);
-            assert_eq!(assets, VersionedAssets::from(reserve(SPLIT_FEE)));
-            claims.push(hash);
-          }
-          _ => (),
-        }
-      }
-      let (outcome, error) = match service {
-        Some(SplitRefused(n)) => {
-          fees_in += u32::from(*n);
-          (
-            Some((split_id, false)),
-            Some((split_id, XcmError::TooExpensive)),
-          )
-        }
-        Some(RetryPaid) => {
-          credited += 1;
-          (Some((retry_id, true)), None)
-        }
-        Some(RetryExhausted) => (
-          Some((retry_id, false)),
-          Some((retry_id, XcmError::UnknownClaim)),
-        ),
-        None => (None, None),
-      };
-      assert_eq!(
-        processed,
-        outcome.as_slice().repeat(copies),
-        "{preset} block {number}"
-      );
-      assert_eq!(errors, error.as_slice().repeat(copies));
-      let trapped = matches!(service, Some(SplitRefused(_))).then_some(fee_ticket);
-      let claimed = matches!(service, Some(RetryPaid)).then_some(fee_ticket);
-      assert_eq!(traps, trapped.as_slice().repeat(copies));
-      assert_eq!(claims.as_slice(), claimed.as_slice());
-
-      assert_split_custody(id, fees_in, credited);
-      assert_eq!(Balances::total_issuance(), native);
-      assert_demo_collateral();
-    });
-    parent = authored.block.header;
-    storage = authored.post_state;
   }
 }
 
-fn check_split_fees(steps: &[FeeService]) {
+fn check_fee_claims(steps: &[FeeService]) {
   for preset in crate::genesis_config_presets::preset_names() {
-    <Runtime as polkadot_sdk::pallet_xcm::Config>::XcmExecutor::with_exact_claim(|| {
-      replay_split_fees(&preset, steps);
-    });
+    replay_fee_claims(&preset, steps);
   }
 }
 
 #[test]
-fn relay_split_payload_skips_principal_on_both_named_presets() {
-  check_split_fees(&[SplitRefused(1), RetryPaid, RetryExhausted]);
+fn parent_fee_only_payment_can_be_claimed_once_on_both_named_presets() {
+  check_fee_claims(&[FeeRefused(1), RetryPaid, RetryExhausted]);
 }
 
 #[test]
-fn equal_parent_fees_share_a_count_across_identical_retries() {
+fn equal_parent_fees_preserve_the_total_across_identical_retries() {
   // The repeated topic does not select an occurrence. Two credits conserve the
   // aggregate, but the fixture beneficiary is not evidence of entitlement to either.
-  check_split_fees(&[
-    SplitRefused(1),
-    SplitRefused(1),
+  check_fee_claims(&[
+    FeeRefused(1),
+    FeeRefused(1),
     RetryPaid,
     RetryPaid,
     RetryExhausted,
   ]);
-  check_split_fees(&[SplitRefused(2), RetryPaid, RetryPaid, RetryExhausted]);
+  check_fee_claims(&[FeeRefused(2), RetryPaid, RetryPaid, RetryExhausted]);
 }
 
 #[test]
@@ -991,7 +1059,10 @@ fn first_parent_delivery_and_fee_refusal() {
 #[ignore = "requires DEOS_DIAGNOSTIC_WASM and DEOS_DIAGNOSTIC_WASM_SHA256"]
 fn first_parent_delivery_and_fee_refusal_wasm() {
   let wasm = hash_bound_diagnostic_wasm();
-  check_wasm_presets(&wasm, |id, guest| first_service(id, guest, &wasm));
+  check_wasm_presets(&wasm, |id, guest| {
+    first_service(id, guest.clone(), &wasm);
+    replay_unpaid_split(id, guest, &wasm);
+  });
 }
 
 #[cfg(not(feature = "benchmark-authority-scaffolding"))]
@@ -1000,14 +1071,12 @@ fn first_parent_delivery_and_fee_refusal_wasm() {
 fn parent_custody_refusals_wasm() {
   let wasm = hash_bound_diagnostic_wasm();
   check_wasm_presets(&wasm, |preset, guest| {
-    // Only the native oracle needs the opt-in. The selected guest must enforce
-    // exact reconstruction itself, on both sides of the issuance boundary.
-    for amount in [u128::MAX / 2, u128::MAX / 2 + 1] {
-      <Runtime as polkadot_sdk::pallet_xcm::Config>::XcmExecutor::with_exact_claim(|| {
-        reserve_only_claim(preset, guest.clone(), &wasm, amount, true);
-      });
-      let retained = amount > u128::MAX / 2;
-      println!("parent_claim preset={preset} amount={amount} retained={retained}");
+    for room in [199, 200] {
+      replay_late_reserve(preset, guest.clone(), &wasm, room);
+    }
+    for amount in [u128::MAX / 2, u128::MAX / 2 + 1, u128::MAX] {
+      reserve_only_claim(preset, guest.clone(), &wasm, amount);
+      println!("parent_claim preset={preset} amount={amount} retained=false");
     }
   });
   // Both native genesis states above were byte-checked against the guest.

@@ -827,7 +827,6 @@ impl<T: Config> Pallet<T> {
 
 		// Consume the extra weight that it took to decode this message.
 		// This depends on the message len in bytes.
-		// Saturates if it's over the limit.
 		let extra_weight = T::WeightInfo::take_first_concatenated_xcm(xcm_data.len() as u32)
 			.saturating_sub(base_weight);
 		// DEOS correction: settle the byte-scaled decode through the fallible path so a page
@@ -1249,7 +1248,7 @@ impl<T: Config> XcmpMessageSource for Pallet<T> {
 					let page = <SignalMessages<T>>::get(*para_id);
 					defensive_assert!(!page.is_empty(), "Signals must exist");
 
-					if page.len() < max_size_now {
+					if page.len() <= max_size_now {
 						<SignalMessages<T>>::remove(*para_id);
 						*signals_exist = false;
 						break 'page_fetch page;
@@ -1266,7 +1265,7 @@ impl<T: Config> XcmpMessageSource for Pallet<T> {
 
 				if last_index > first_index {
 					let page = <OutboundXcmpMessages<T>>::get(*para_id, *first_index);
-					if page.len() < max_size_now {
+					if page.len() <= max_size_now {
 						<OutboundXcmpMessages<T>>::remove(*para_id, *first_index);
 						*first_index += 1;
 						*queued_bytes = queued_bytes.saturating_sub(page.len() as u32);
@@ -1415,6 +1414,33 @@ impl<T: Config> SendXcm for Pallet<T> {
 				Err(SendError::Transport(e.into()))
 			},
 		}
+	}
+
+	/// Given an open channel, sets up the most expensive delivery scenario for benchmarking.
+	#[cfg(feature = "runtime-benchmarks")]
+	fn ensure_successful_delivery(destination: Option<Location>) {
+		let Some((1, [Parachain(id)])) = destination.as_ref().map(|d| d.unpack()) else { return };
+		let recipient = ParaId::from(*id);
+		let Some(channel_info) = T::ChannelInfo::get_channel_info(recipient) else { return };
+		let max_page_size = channel_info.max_message_size.min(T::MaxPageSize::get()) as usize;
+
+		let new_mock_message = |len: usize| {
+			VersionedXcm::from(Xcm::<()>(vec![Transact {
+				origin_kind: OriginKind::SovereignAccount,
+				fallback_max_weight: None,
+				call: vec![0u8; len].into(),
+			}]))
+		};
+
+		let overhead = XcmpMessageFormat::max_encoded_len() +
+			new_mock_message(max_page_size).encode().encoded_size() -
+			max_page_size;
+		let padding_xcm = new_mock_message(max_page_size.saturating_sub(overhead));
+
+		// The padding xcm doesn't fit in a partially filled last page, so it gets a page of its
+		// own. The benchmarked send then reads that full page.
+		Self::deliver((recipient, padding_xcm))
+			.expect("The channel is open and the filler fits in a page; qed");
 	}
 }
 

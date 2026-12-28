@@ -4,10 +4,11 @@ set -euo pipefail
 usage() {
   local modes='[--discovery|--slot|--recovery|--replacement|--compound|--direct|--deposit|--signed-size]'
   printf '%s\n' "Usage: check-wasm-body.sh --legacy-2609-2 $modes CANDIDATE_WASM" \
+    '       check-wasm-body.sh --check-2612-host NEW_STAGE_DIRECTORY' \
     '       check-wasm-body.sh --check-2611-host CANDIDATE_WASM NEW_STAGE_DIRECTORY' \
     "       check-wasm-body.sh --diagnostic-2611 $modes RELAY_CLI CANDIDATE_WASM" \
     'Diagnostic 2611: verify pinned inputs and run the selected checks with the locked host. Omit the mode for body checks.' \
-    'Host check only: check the ordinary guest digest and stage only the offline host graph (Rust 1.94.1).' \
+    'Host checks stage the locked offline host graph (Rust 1.94.1). Only 2611 also checks its historical guest.' \
     'Retains the new stage, including a link to the repository crypto-bigint patch. No CLI, compilation or replay.' \
     'Legacy mode requires an explicit DEOS_BINARY_DIR containing the pinned 2609-2 stock executable(s).' \
     'Checks body/queue admission, candidate counts and HRMP notification rollback on synthetic relay states.' \
@@ -30,7 +31,10 @@ source "$profile/_profile.sh"
 stage_body_host() (
   local manifest=$1 expected=$2
   cp "$profile/$manifest" "$work/Cargo.toml"
-  cp "$profile/${manifest%.toml}.rs" "$work/sdk.rs"
+  # The notification error index and open-step events are identical in both published profiles.
+  local abi=${manifest%.toml}
+  if [[ $abi == wasm-call-2612 ]]; then abi=wasm-call-2611; fi
+  cp "$profile/$abi.rs" "$work/sdk.rs"
   cp "$profile/wasm-body.rs" "$profile/wasm-discovery.rs" "$profile/wasm-hrmp.rs" "$profile/request-reads.rs" "$profile/wasm-scheduling.rs" "$profile/wasm-slot.rs" "$profile/wasm-backing.rs" "$profile/wasm-replacement.rs" "$profile/wasm-signed-size.rs" "$repo/template/Cargo.lock" "$work/"
   cd "$work"
   cargo +1.94.1 metadata --offline --format-version 1 >/dev/null
@@ -38,19 +42,31 @@ stage_body_host() (
   cargo +1.94.1 metadata --offline --locked --format-version 1 >/dev/null
 )
 
-stage_2611_body_host() {
+stage_published_body_host() {
+  local generation=$1 expected
+  case $generation in
+    2611) expected=e097a158bcc793aca6b78fcc3f6dac77f88bf8bf939893796448cd2dbad57b0c ;;
+    2612) expected=b36db9529d6e231fe8a9b0416c5bd3a1272754fd61e3a02f46bb97dc936771af ;;
+    *) usage >&2; exit 2 ;;
+  esac
   mkdir "$work/vendor"
   ln -s "$repo/template/vendor/crypto-bigint" "$work/vendor/crypto-bigint"
-  stage_body_host wasm-call-2611.toml e097a158bcc793aca6b78fcc3f6dac77f88bf8bf939893796448cd2dbad57b0c
+  stage_body_host "wasm-call-$generation.toml" "$expected"
 }
 
-if [[ ${1:-} == --check-2611-host ]]; then
-  [[ $# == 3 && -f $2 && $3 != -* && ! -e $3 && ! -L $3 ]] || { usage >&2; exit 2; }
-  [[ $(sha256sum < "$2") == "$ordinary_2611_sha  -" ]] || { echo '2611 ordinary guest SHA256 mismatch' >&2; exit 2; }
-  work=$(realpath -m -- "$3")
+if [[ ${1:-} == --check-2611-host || ${1:-} == --check-2612-host ]]; then
+  generation=${1:8:4}
+  shift
+  if [[ $generation == 2611 ]]; then
+    [[ $# == 2 && -f $1 ]] || { usage >&2; exit 2; }
+    [[ $(sha256sum < "$1") == "$ordinary_2611_sha  -" ]] || { echo '2611 ordinary guest SHA256 mismatch' >&2; exit 2; }
+    shift
+  fi
+  [[ $# == 1 && $1 != -* && ! -e $1 && ! -L $1 ]] || { usage >&2; exit 2; }
+  work=$(realpath -m -- "$1")
   mkdir -- "$work"
-  stage_2611_body_host
-  printf 'PASS 2611 ordinary guest digest and locked offline host metadata; no compilation or replay. Stage: %s\n' "$work"
+  stage_published_body_host "$generation"
+  printf 'PASS %s locked offline host metadata. No compilation or replay. Stage: %s\n' "$generation" "$work"
   exit 0
 fi
 sdk=${1:-}
@@ -76,7 +92,7 @@ if [[ $sdk == --diagnostic-2611 ]]; then
   [[ $# == 2 && -f $1 && -f $2 ]] || { usage >&2; exit 2; }
   copy_2611_diagnostic_inputs "$1" "$2" "$work"
   cli=$bin
-  stage_2611_body_host
+  stage_published_body_host 2611
 else
   [[ $# == 1 && -f $1 ]] || { usage >&2; exit 2; }
   "$repo/scripts/01-download-binaries.sh" --legacy-2609-2 --check --only polkadot >/dev/null

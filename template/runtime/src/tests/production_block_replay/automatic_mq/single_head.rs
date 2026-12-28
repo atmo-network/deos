@@ -395,8 +395,6 @@ fn equal_parent_splits_keep_mqc_positions_across_cursor_reoffer() {
         let (full, hashes) = actual.messages();
         let mut chain =
           TestExternalities::new(block.pre_state).execute_with(LastDmqMqcHead::<Runtime>::get);
-        // Service precedes this context: only previously enqueued bodies have minted fees.
-        let serviced = links.len() as u32;
         for message in full {
           links.push(chain.extend_downward(message).head());
         }
@@ -416,9 +414,11 @@ fn equal_parent_splits_keep_mqc_positions_across_cursor_reoffer() {
           assert_eq!((cursor.sent_at, cursor.reverse_idx), (1, u32::from(cut)));
           assert_eq!(ProcessedDownwardMessages::<Runtime>::get(), keep as u32);
           let queue = crate::MessageQueue::footprint(AggregateMessageOrigin::Parent);
-          assert_eq!(queue.storage.count, keep as u64);
-          assert_eq!(queue.storage.size, (keep * pair[0].msg.len()) as u64);
-          parent_dmp::assert_split_custody(id, serviced, 0);
+          // A fee refusal stops at the original split. Cursor reoffer must
+          // append only new links, including when both bodies are identical.
+          assert_eq!(queue.storage.count, links.len() as u64);
+          assert_eq!(queue.storage.size, (links.len() * pair[0].msg.len()) as u64);
+          parent_dmp::assert_fee_custody(id, 0, 0);
         });
       }
       assert_eq!(links, [first, end]);

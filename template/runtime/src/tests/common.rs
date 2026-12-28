@@ -34,6 +34,89 @@ pub(super) fn ensure_artifact_profile() -> Result<(), &'static str> {
   }
 }
 
+/// Materialize the exact TOP writes, including clears, same-value puts and
+/// appends. Only entries are cloned, leaving the live proof tracker untouched.
+pub(super) fn detached_top_overlay(
+  ext: &TestExternalities,
+) -> polkadot_sdk::sp_state_machine::OverlayedChanges<polkadot_sdk::sp_core::Blake2Hasher> {
+  let overlay = ext.overlayed_changes();
+  assert!(overlay.children().next().is_none());
+  let mut detached = polkadot_sdk::sp_state_machine::OverlayedChanges::default();
+  for (key, entry) in overlay.changes() {
+    detached.set_storage(key.clone(), entry.clone().value().cloned());
+  }
+  detached
+}
+
+type ParentLayout = polkadot_sdk::sp_trie::LayoutV1<polkadot_sdk::sp_core::Blake2Hasher>;
+type ParentRead = Result<Option<Vec<u8>>, Box<polkadot_sdk::sp_trie::TrieError<ParentLayout>>>;
+
+/// Read the pre-operation state only from the proof produced by the operation.
+/// Keep an authenticated absence distinct from an incomplete proof.
+pub(crate) struct ParentProof {
+  root: polkadot_sdk::sp_core::H256,
+  nodes: polkadot_sdk::sp_trie::MemoryDB<polkadot_sdk::sp_core::Blake2Hasher>,
+}
+
+pub(crate) fn record_parent(ext: &mut TestExternalities, apply: impl FnOnce()) -> ParentProof {
+  use polkadot_sdk::{sp_core::Blake2Hasher, sp_trie::recorder::Recorder};
+
+  let root = *ext.as_backend().root();
+  let recorder = Recorder::<Blake2Hasher>::default();
+  ext.execute_with_recorder(recorder.clone(), apply);
+  ParentProof {
+    root,
+    nodes: recorder.to_storage_proof().to_memory_db::<Blake2Hasher>(),
+  }
+}
+
+impl ParentProof {
+  pub(crate) fn read(&self, key: &[u8]) -> ParentRead {
+    polkadot_sdk::sp_trie::read_trie_value::<ParentLayout, _>(
+      &self.nodes,
+      &self.root,
+      key,
+      None,
+      None,
+    )
+  }
+
+  #[track_caller]
+  pub(crate) fn value(&self, key: &[u8]) -> Option<Vec<u8>> {
+    self
+      .read(key)
+      .expect("recorded operation must authenticate this key against the parent root")
+  }
+}
+
+/// FRAME reports a map's hashed suffix plus its value. Require the named
+/// declaration even when the expected maximum itself is unknown.
+#[track_caller]
+pub(crate) fn assert_storage_sizes(pallet: &str, items: &[(&str, Option<u32>)]) {
+  use polkadot_sdk::frame_support::traits::StorageInfoTrait;
+  let info = crate::AllPalletsWithSystem::storage_info();
+  for &(item, expected) in items {
+    let owner = info
+      .iter()
+      .find(|row| row.pallet_name == pallet.as_bytes() && row.storage_name == item.as_bytes())
+      .unwrap_or_else(|| panic!("missing storage declaration for {pallet}.{item}"));
+    assert_eq!(owner.max_size, expected, "{pallet}.{item}");
+  }
+}
+
+/// Keep the SDK byte counter and vector coherent in hand-prepared relay states.
+pub(crate) fn put_pending_upward(messages: Vec<Vec<u8>>) {
+  use polkadot_sdk::cumulus_pallet_parachain_system::{
+    PendingUpwardMessages, PendingUpwardMessagesSize,
+  };
+  let bytes = messages
+    .iter()
+    .map(|message| message.len() as u64)
+    .sum::<u64>();
+  PendingUpwardMessagesSize::<Runtime>::put(bytes);
+  PendingUpwardMessages::<Runtime>::put(messages);
+}
+
 pub fn set_consensus_timestamp(timestamp_millis: u64) {
   polkadot_sdk::pallet_aura::CurrentSlot::<Runtime>::put(
     polkadot_sdk::sp_consensus_slots::Slot::from(timestamp_millis / SLOT_DURATION),
@@ -194,6 +277,25 @@ pub fn new_test_ext() -> TestExternalities {
   build_test_ext(ActorTestGenesis::Reference)
 }
 
+/// Inspect the current-version entitlement. Event hashes do not identify storage records.
+#[cfg(not(feature = "runtime-benchmarks"))]
+pub(crate) fn held(
+  claimer: &polkadot_sdk::staging_xcm::latest::Location,
+  asset: polkadot_sdk::staging_xcm::latest::Location,
+) -> Balance {
+  crate::PolkadotXcm::held_asset_trap(claimer, &polkadot_sdk::staging_xcm::latest::AssetId(asset))
+}
+
+/// For fixtures in which Parent is the sole claimer of this class, check both books.
+#[cfg(not(feature = "runtime-benchmarks"))]
+pub(crate) fn assert_parent_backing(id: u32, amount: Balance) {
+  use polkadot_sdk::staging_xcm::latest::Location;
+  let trap = crate::configs::fixture_trap_account();
+  assert_eq!(held(&Location::parent(), Location::parent()), amount);
+  assert_eq!(Assets::balance(id, &trap), amount);
+  assert_ok!(crate::PolkadotXcm::try_state_trap_account());
+}
+
 enum ActorTestGenesis {
   Reference,
   SyntheticCapacity,
@@ -217,11 +319,7 @@ fn build_test_ext(actor_genesis: ActorTestGenesis) -> TestExternalities {
     (DAVE, INITIAL_BALANCE),
     (EVE, INITIAL_BALANCE),
   ];
-  initial_balances.extend(
-    crate::configs::actor_config::TmctolGenesisSystemActors::native_flow_anchor_accounts()
-      .into_iter()
-      .map(|account| (account, EXISTENTIAL_DEPOSIT)),
-  );
+  initial_balances.extend(crate::genesis_config_presets::native_anchors());
   polkadot_sdk::pallet_balances::GenesisConfig::<Runtime> {
     balances: initial_balances,
     ..Default::default()

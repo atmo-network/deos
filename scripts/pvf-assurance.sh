@@ -17,7 +17,7 @@ usage() {
     cat <<'EOF'
 Usage: pvf-assurance.sh --fixtures DIR --para-id ID [OPTIONS]
 
-Validate exported PVF candidates with the exact-tag Git polkadot-stable2611 ValidationHost
+Validate exported PVF candidates with the exact-tag Git polkadot-stable2612 ValidationHost
 and the downloader's pinned prepare/execute workers.
 
 Options:
@@ -32,12 +32,12 @@ Options:
 
 Inputs:
   Isolated locked Host workspace at template/tools/pvf-validation (exact Git
-  polkadot-stable2611 tag ab6dc252..., source node version 1.26.0; not the runtime
+  polkadot-stable2612 tag a0a6e984..., source node version 1.27.0; not the runtime
   registry graph); exported SCALE inputs and complete results;
   CARGO_TARGET_DIR may select an absolute host build/output directory (default: tool/target).
   The native compiler host triple is passed explicitly to Cargo and used for execution;
   ambient CARGO_BUILD_TARGET or Cargo build.target cannot select a stale native output.
-  Checksum-pinned stock polkadot-stable2611 prepare/execute workers (version 1.26.0).
+  Checksum-pinned stock polkadot-stable2612 prepare/execute workers (version 1.27.0).
   Acquire them with 01-download-binaries.sh --only polkadot-prepare-worker
   --only polkadot-execute-worker using the same DEOS_BINARY_DIR if set.
   The wrapper checks those pins without downloading. Historical --legacy-2609-2

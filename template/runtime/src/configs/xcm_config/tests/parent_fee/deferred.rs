@@ -29,25 +29,13 @@ pub(crate) fn retained() -> Option<(crate::Hash, u32, Vec<u8>)> {
   pending().map(|p| (p.head, p.class, p.body.into_inner()))
 }
 
-// Decode the destination only after the shared recognizer accepted the complete program.
-// This is an instruction to replay, not an authority to claim or change the destination.
-fn recipient(mut body: &[u8]) -> Option<AccountId> {
-  let VersionedXcm::V5(msg) =
-    VersionedXcm::<()>::decode_all_with_mem_and_depth_limit(&mut body).ok()?
-  else {
-    return None;
-  };
-  let DepositAsset { beneficiary, .. } = msg.inner().get(4)? else {
-    return None;
-  };
-  LocationToAccountId::convert_location(beneficiary)
-}
-
-fn room(class: u32, after: Balance, offer: Balance, principal: Balance, quote: Balance) -> bool {
+// Admission must leave room to issue both legs once. Delivery of an already
+// issued credit, including fee revenue, does not require more issuance room.
+fn room(class: u32, after: Balance, offer: Balance, principal: Balance) -> bool {
   (Balance::MAX - Assets::total_issuance(class))
     .checked_sub(after)
     .and_then(|left| left.checked_sub(offer))
-    .is_some_and(|left| left >= offer.min(quote) && left / 2 >= principal)
+    .is_some_and(|left| left >= principal)
 }
 
 // Only the stamped ingress profile invokes this adapter. MessageQueue owns the
@@ -88,7 +76,9 @@ pub(in crate::configs) fn process_deferred(
       return Some(Err(ProcessMessageError::Unsupported));
     };
     // Never use wake bytes as a Parent program. The sole source is the sealed record.
-    if recipient(&p.body).is_none_or(|who| crate::Actors::sovereign_index(&who).is_some()) {
+    if parent_split::split(&p.body)
+      .is_none_or(|(_, _, who)| crate::Actors::sovereign_index(&who).is_some())
+    {
       return retry;
     }
     let mut original_id = blake2_256(&p.body);
@@ -105,11 +95,8 @@ pub(in crate::configs) fn process_deferred(
     return retry;
   };
   let head = crate::Hash::from_slice(stamp);
-  let Some((offer, principal)) = parent_split::split(body) else {
+  let Some((offer, principal, who)) = parent_split::split(body) else {
     return if stored.is_some() { retry } else { None };
-  };
-  let Some(who) = recipient(body) else {
-    return retry;
   };
   let blocked =
     Assets::can_deposit(class, &who, principal, Provenance::Extant) == DepositConsequence::Blocked;
@@ -120,22 +107,19 @@ pub(in crate::configs) fn process_deferred(
     return retry;
   }
   if let Some(p) = &stored {
-    let Some((fee, amount)) = parent_split::split(&p.body) else {
+    let Some((fee, amount, prior)) = parent_split::split(&p.body) else {
       return retry;
     };
     let Some(after) = offer.checked_add(principal) else {
       return retry;
     };
-    if p.head == head
-      || recipient(&p.body).is_none_or(|prior| prior == who)
-      || !room(class, after, fee, amount, p.quote)
-    {
+    if p.head == head || prior == who || !room(class, after, fee, amount) {
       return retry;
     }
   }
   if blocked {
     if stored.is_some()
-      || !room(class, 0, offer, principal, trial.price)
+      || !room(class, 0, offer, principal)
       || MessageQueue::footprint(here.clone()) != Default::default()
       || meter.try_consume(CHECK).is_err()
       || reserve_shortfall::<QueueWeights>(meter, budget, CHECK, COLLECTION, execution()).is_none()

@@ -82,12 +82,12 @@ pub(super) fn record_delta(
   let overlay = state.overlayed_changes();
   assert!(overlay.children().next().is_none());
   assert!(overlay.changes().count() < 10_000);
-  // Materialize a clone so observing Append values cannot change the executed overlay.
-  let mut copy = overlay.clone();
-  let rows = copy
-    .changes_mut() // deos-bypass: bounded-iter -- guarded fixed-block overlay, outside Recorder
+  // Materialize each Append on a detached entry, leaving the executed overlay unchanged.
+  let rows = overlay
+    .changes() // deos-bypass: bounded-iter -- guarded fixed-block overlay, outside Recorder
     .map(|(key, entry)| {
       let original = state.backend.storage(key).unwrap();
+      let mut entry = entry.clone();
       let value = entry.value();
       json!({"key": polkadot_sdk::sp_core::hexdisplay::HexDisplay::from(key).to_string(),
         "originalPresent": original.is_some(), "resultPresent": value.is_some(),

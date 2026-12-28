@@ -34,6 +34,99 @@ fn with_drain(f: impl FnOnce()) {
   with_single_head(f);
 }
 
+fn closing_notice(sent_at: u32, sender: u32, recipient: u32) -> InboundDownwardMessage {
+  InboundDownwardMessage {
+    sent_at,
+    msg: VersionedXcm::from(Xcm::<()>(vec![HrmpChannelClosing {
+      initiator: recipient,
+      sender,
+      recipient,
+    }]))
+    .encode(),
+  }
+}
+
+// Receive in block 1 and process the closing notice in block 2. External
+// witnesses supply their own previous chain head and exact message bytes.
+fn close_parent(genesis: Storage, notice: InboundDownwardMessage, head: H256) -> AuthoredBlock {
+  let parent = parent_header_for(genesis.clone(), &[], 0);
+  let binding = Some((1000, Some(head)));
+  let one = author(
+    genesis,
+    &parent,
+    1,
+    context(&parent, 1, vec![notice], binding, head),
+  );
+  author(
+    one.post_state,
+    &one.block.header,
+    2,
+    context(&one.block.header, 2, vec![], binding, head),
+  )
+}
+
+fn guarded_close() -> (AuthoredBlock, H256) {
+  GuardSends::set(true);
+  let notice = closing_notice(1, 2000, 1000);
+  let head = MessageQueueChain::default().extend_downward(&notice).head();
+  (
+    close_parent(reference_genesis_storage(&[]), notice, head),
+    head,
+  )
+}
+
+fn set_signal_thresholds() {
+  assert_ok!(crate::XcmpQueue::update_resume_threshold(
+    RuntimeOrigin::root(),
+    1
+  ));
+  assert_ok!(crate::XcmpQueue::update_suspend_threshold(
+    RuntimeOrigin::root(),
+    2
+  ));
+}
+
+fn two_page_payload() -> (Vec<u8>, Weight) {
+  use polkadot_sdk::{
+    cumulus_pallet_xcmp_queue::WeightInfoExt, frame_support::traits::BatchFootprint,
+  };
+  type X = <Runtime as polkadot_sdk::cumulus_pallet_xcmp_queue::Config>::WeightInfo;
+  // Each opaque body fits one MQ page. The pair needs two ready pages.
+  let body = vec![0u8; 60_000];
+  let allowance = X::uncached_enqueue_xcmp_messages()
+    + X::enqueue_xcmp_messages(
+      0,
+      &BatchFootprint {
+        msgs_count: 2,
+        size_in_bytes: body.len() * 2,
+        new_pages_count: 2,
+      },
+      true,
+    );
+  (body, allowance)
+}
+
+fn relay_witness(input_env: &str) -> (H256, InboundDownwardMessage, H256) {
+  let input = std::env::var_os(input_env).unwrap_or_else(|| panic!("missing {input_env}"));
+  let raw = std::fs::read(input).expect("read relay witness");
+  let (prior, sent_at, body, final_head): (H256, u32, Vec<u8>, H256) =
+    codec::Decode::decode(&mut &raw[..]).expect("decode relay witness");
+  (
+    prior,
+    InboundDownwardMessage { sent_at, msg: body },
+    final_head,
+  )
+}
+
+fn relay_close_parent(prior: H256, notice: InboundDownwardMessage, head: H256) -> AuthoredBlock {
+  let mut genesis = reference_genesis_storage(&[]);
+  genesis.top.insert(
+    parachain_system::LastDmqMqcHead::<Runtime>::hashed_key().to_vec(),
+    MessageQueueChain::new(prior).encode(),
+  );
+  close_parent(genesis, notice, head)
+}
+
 fn assert_rows(pending: Option<H256>, ingested: bool, executed: bool, admitted: bool) {
   assert_eq!(
     peers().as_slice(),
@@ -222,15 +315,7 @@ fn replay_retained_pages(guarded: bool) {
     GuardSends::set(guarded);
     let genesis = reference_genesis_storage(&[]);
     let initial_parent = parent_header_for(genesis.clone(), &[], 0);
-    let notice = InboundDownwardMessage {
-      sent_at: 2,
-      msg: VersionedXcm::from(Xcm::<()>(vec![HrmpChannelClosing {
-        initiator: 1000,
-        sender: 2000,
-        recipient: 1000,
-      }]))
-      .encode(),
-    };
+    let notice = closing_notice(2, 2000, 1000);
     let report = |sent_at, query_id| InboundDownwardMessage {
       sent_at,
       msg: VersionedXcm::from(Xcm::<()>(vec![
@@ -526,42 +611,10 @@ fn admitted_close_does_not_block_sdk_queue_signals() {
   };
 
   with_drain(|| {
-    GuardSends::set(true);
-    let genesis = reference_genesis_storage(&[]);
-    let parent = parent_header_for(genesis.clone(), &[], 0);
-    let notice = InboundDownwardMessage {
-      sent_at: 1,
-      msg: VersionedXcm::from(Xcm::<()>(vec![HrmpChannelClosing {
-        initiator: 1000,
-        sender: 2000,
-        recipient: 1000,
-      }]))
-      .encode(),
-    };
-    let head = MessageQueueChain::default().extend_downward(&notice).head();
-    let binding = Some((1000, Some(head)));
-    let one = author(
-      genesis,
-      &parent,
-      1,
-      context(&parent, 1, vec![notice], binding, head),
-    );
-    let two = author(
-      one.post_state.clone(),
-      &one.block.header,
-      2,
-      context(&one.block.header, 2, vec![], binding, head),
-    );
+    let (two, head) = guarded_close();
     TestExternalities::new(two.post_state.clone()).execute_with(|| {
       assert_rows(Some(head), true, true, true);
-      assert_ok!(crate::XcmpQueue::update_resume_threshold(
-        RuntimeOrigin::root(),
-        1
-      ));
-      assert_ok!(crate::XcmpQueue::update_suspend_threshold(
-        RuntimeOrigin::root(),
-        2
-      ));
+      set_signal_thresholds();
       let origin = || AggregateMessageOrigin::Sibling(ParaId::from(1000u32));
       let body = vec![0u8; 60_000];
       let enqueue = || {
@@ -769,121 +822,88 @@ fn jit_delivery_fee_is_restored_when_sibling_delivery_fails() {
 
 #[test]
 fn authored_blocks_emit_sdk_queue_signals_through_close_binding() {
-  use crate::tests::production_block_replay::automatic_mq::channel_snapshot::opaque_hrmp_packet;
-  use polkadot_sdk::{
-    cumulus_pallet_xcmp_queue::{ChannelSignal, InboundXcmpSuspended, WeightInfoExt},
-    frame_support::traits::BatchFootprint,
-  };
-
-  type X = <Runtime as polkadot_sdk::cumulus_pallet_xcmp_queue::Config>::WeightInfo;
-  // Each opaque body fits one MQ page; the pair crosses the heap and needs two ready pages.
-  let body = vec![0u8; 60_000];
-  let allowance = X::uncached_enqueue_xcmp_messages()
-    + X::enqueue_xcmp_messages(
-      0,
-      &BatchFootprint {
-        msgs_count: 2,
-        size_in_bytes: body.len() * 2,
-        new_pages_count: 2,
-      },
-      true,
-    );
   with_drain(|| {
-    GuardSends::set(true);
-    let genesis = reference_genesis_storage(&[]);
-    let parent = parent_header_for(genesis.clone(), &[], 0);
-    let notice = InboundDownwardMessage {
-      sent_at: 1,
-      msg: VersionedXcm::from(Xcm::<()>(vec![HrmpChannelClosing {
-        initiator: 1000,
-        sender: 2000,
-        recipient: 1000,
-      }]))
-      .encode(),
-    };
-    let head = MessageQueueChain::default().extend_downward(&notice).head();
-    let binding = Some((1000, Some(head)));
-    let one = author(
-      genesis,
-      &parent,
-      1,
-      context(&parent, 1, vec![notice], binding, head),
-    );
-    let two = author(
-      one.post_state.clone(),
-      &one.block.header,
-      2,
-      context(&one.block.header, 2, vec![], binding, head),
-    );
-    let origin = ParaId::from(1000u32);
-    let suspend_state = TestExternalities::new(two.post_state.clone()).execute_with(|| {
-      assert_rows(Some(head), true, true, true);
-      assert_ok!(crate::XcmpQueue::update_resume_threshold(
-        RuntimeOrigin::root(),
-        1
-      ));
-      assert_ok!(crate::XcmpQueue::update_suspend_threshold(
-        RuntimeOrigin::root(),
-        2
-      ));
-      parachain_system::ReservedXcmpWeightOverride::<Runtime>::put(allowance);
-      assert_eq!(
-        crate::MessageQueue::footprint(AggregateMessageOrigin::Sibling(origin)).ready_pages,
-        0
-      );
-      current_top_storage()
-    });
-    let mut suspend_parent = two.block.header.clone();
-    suspend_parent.set_state_root(*parent_header_for(suspend_state.clone(), &[], 2).state_root());
-    // The real inbound HRMP page lands during authored block 3, after MQ initialization.
-    let inbound = opaque_hrmp_packet(3, [body.as_slice(), body.as_slice()]);
-    let three = author(
-      suspend_state,
-      &suspend_parent,
-      3,
-      context_with_inbound_page(&suspend_parent, 3, binding, head, (1000, inbound)),
-    );
-    TestExternalities::new(three.post_state.clone()).execute_with(|| {
-      assert_rows(Some(head), true, true, true);
-      assert!(InboundXcmpSuspended::<Runtime>::get().contains(&origin));
-      let fp = crate::MessageQueue::footprint(AggregateMessageOrigin::Sibling(origin));
-      assert_eq!((fp.ready_pages, fp.storage.count), (2, 2));
-      let info = crate::ParachainSystem::collect_collation_info(&three.block.header);
-      assert_eq!(
-        info.horizontal_messages,
-        vec![polkadot_sdk::cumulus_primitives_core::OutboundHrmpMessage {
-          recipient: origin,
-          data: (XcmpMessageFormat::Signals, ChannelSignal::Suspend).encode(),
-        }]
-      );
-      assert_eq!(
-        info.upward_messages,
-        vec![(*b"DEOSHACK", 1000u32, head).encode()]
-      );
-      assert!(parachain_system::PendingUpwardMessages::<Runtime>::get().is_empty());
-    });
-    // Block 4's stock MQ service drops the two diagnostic bodies, crossing the resume threshold.
-    let four = author(
-      three.post_state.clone(),
-      &three.block.header,
-      4,
-      context(&three.block.header, 4, vec![], binding, head),
-    );
-    TestExternalities::new(four.post_state.clone()).execute_with(|| {
-      assert_rows(Some(head), true, true, true);
-      assert!(!InboundXcmpSuspended::<Runtime>::get().contains(&origin));
-      let info = crate::ParachainSystem::collect_collation_info(&four.block.header);
-      assert_eq!(
-        info.horizontal_messages,
-        vec![polkadot_sdk::cumulus_primitives_core::OutboundHrmpMessage {
-          recipient: origin,
-          data: (XcmpMessageFormat::Signals, ChannelSignal::Resume).encode(),
-        }]
-      );
-      assert!(info.upward_messages.is_empty());
-      assert!(parachain_system::PendingUpwardMessages::<Runtime>::get().is_empty());
-    });
+    let (two, head) = guarded_close();
+    sender_signals(two, head, true);
   });
+}
+
+fn sender_signals(
+  two: AuthoredBlock,
+  head: H256,
+  resume: bool,
+) -> Vec<polkadot_sdk::cumulus_primitives_core::OutboundHrmpMessage> {
+  use crate::tests::production_block_replay::automatic_mq::channel_snapshot::opaque_hrmp_packet;
+  use polkadot_sdk::cumulus_pallet_xcmp_queue::{ChannelSignal, InboundXcmpSuspended};
+
+  let (body, allowance) = two_page_payload();
+  let binding = Some((1000, Some(head)));
+  let origin = ParaId::from(1000u32);
+  let suspend_state = TestExternalities::new(two.post_state.clone()).execute_with(|| {
+    assert_rows(Some(head), true, true, true);
+    set_signal_thresholds();
+    parachain_system::ReservedXcmpWeightOverride::<Runtime>::put(allowance);
+    assert_eq!(
+      crate::MessageQueue::footprint(AggregateMessageOrigin::Sibling(origin)).ready_pages,
+      0
+    );
+    current_top_storage()
+  });
+  let mut suspend_parent = two.block.header.clone();
+  suspend_parent.set_state_root(*parent_header_for(suspend_state.clone(), &[], 2).state_root());
+  // The real inbound HRMP page lands during authored block 3, after MQ initialization.
+  let inbound = opaque_hrmp_packet(3, [body.as_slice(), body.as_slice()]);
+  let three = author(
+    suspend_state,
+    &suspend_parent,
+    3,
+    context_with_inbound_page(&suspend_parent, 3, binding, head, (1000, inbound)),
+  );
+  let suspended = TestExternalities::new(three.post_state.clone()).execute_with(|| {
+    assert_rows(Some(head), true, true, true);
+    assert!(InboundXcmpSuspended::<Runtime>::get().contains(&origin));
+    let fp = crate::MessageQueue::footprint(AggregateMessageOrigin::Sibling(origin));
+    assert_eq!((fp.ready_pages, fp.storage.count), (2, 2));
+    let info = crate::ParachainSystem::collect_collation_info(&three.block.header);
+    assert_eq!(
+      info.horizontal_messages,
+      vec![polkadot_sdk::cumulus_primitives_core::OutboundHrmpMessage {
+        recipient: origin,
+        data: (XcmpMessageFormat::Signals, ChannelSignal::Suspend).encode(),
+      }]
+    );
+    assert_eq!(
+      info.upward_messages,
+      vec![(*b"DEOSHACK", 1000u32, head).encode()]
+    );
+    assert!(parachain_system::PendingUpwardMessages::<Runtime>::get().is_empty());
+    info.horizontal_messages.to_vec()
+  });
+  if !resume {
+    return suspended;
+  }
+  // Block 4's stock MQ service drops the two diagnostic bodies, crossing the resume threshold.
+  let four = author(
+    three.post_state.clone(),
+    &three.block.header,
+    4,
+    context(&three.block.header, 4, vec![], binding, head),
+  );
+  TestExternalities::new(four.post_state.clone()).execute_with(|| {
+    assert_rows(Some(head), true, true, true);
+    assert!(!InboundXcmpSuspended::<Runtime>::get().contains(&origin));
+    let info = crate::ParachainSystem::collect_collation_info(&four.block.header);
+    assert_eq!(
+      info.horizontal_messages,
+      vec![polkadot_sdk::cumulus_primitives_core::OutboundHrmpMessage {
+        recipient: origin,
+        data: (XcmpMessageFormat::Signals, ChannelSignal::Resume).encode(),
+      }]
+    );
+    assert!(info.upward_messages.is_empty());
+    assert!(parachain_system::PendingUpwardMessages::<Runtime>::get().is_empty());
+    info.horizontal_messages.to_vec()
+  })
 }
 
 fn context_with_peer_activity(
@@ -1071,40 +1091,12 @@ fn context_with_inbound_page(
 #[test]
 #[ignore = "driven by research relay inclusion link"]
 fn relay_sender_link_emits_collation_output() {
-  let input = std::env::var_os("DEOS_RELAY_LINK_IN").expect("relay witness input");
+  let (prior, notice, final_head) = relay_witness("DEOS_RELAY_LINK_IN");
   let output = std::env::var_os("DEOS_RELAY_LINK_OUT").expect("sender output path");
-  let raw = std::fs::read(input).expect("read relay witness");
-  let (prior, sent_at, body, final_head): (H256, u32, Vec<u8>, H256) =
-    codec::Decode::decode(&mut &raw[..]).expect("decode relay witness");
-  let notice = InboundDownwardMessage { sent_at, msg: body };
+
   with_drain(|| {
-    let mut genesis = reference_genesis_storage(&[]);
-    genesis.top.insert(
-      parachain_system::LastDmqMqcHead::<Runtime>::hashed_key().to_vec(),
-      MessageQueueChain::new(prior).encode(),
-    );
-    let initial_parent = parent_header_for(genesis.clone(), &[], 0);
+    let two = relay_close_parent(prior, notice, final_head);
     let binding = Some((1000, Some(final_head)));
-    let one = author(
-      genesis,
-      &initial_parent,
-      1,
-      context_capacity(
-        &initial_parent,
-        1,
-        vec![notice.clone()],
-        binding,
-        final_head,
-        (8, 1024 * 1024),
-      ),
-    );
-    let parent = &one.block.header;
-    let two = author(
-      one.post_state.clone(),
-      parent,
-      2,
-      context_capacity(parent, 2, vec![], binding, final_head, (8, 1024 * 1024)),
-    );
     TestExternalities::new(two.post_state.clone()).execute_with(|| {
       assert_eq!(
         parachain_system::LastDmqMqcHead::<Runtime>::get().head(),
@@ -1138,234 +1130,23 @@ fn relay_sender_link_emits_collation_output() {
 #[test]
 #[ignore = "driven by research relay horizontal inclusion link"]
 fn relay_sender_link_emits_horizontal_suspend() {
-  use crate::tests::production_block_replay::automatic_mq::channel_snapshot::opaque_hrmp_packet;
-  use polkadot_sdk::{
-    cumulus_pallet_xcmp_queue::{ChannelSignal, InboundXcmpSuspended, WeightInfoExt},
-    frame_support::traits::BatchFootprint,
-  };
-
-  type X = <Runtime as polkadot_sdk::cumulus_pallet_xcmp_queue::Config>::WeightInfo;
-  let input = std::env::var_os("DEOS_RELAY_LINK_IN").expect("relay witness input");
-  let output =
-    std::env::var_os("DEOS_RELAY_LINK_HORIZONTAL_OUT").expect("sender horizontal output path");
-  let raw = std::fs::read(input).expect("read relay witness");
-  let (prior, sent_at, body, final_head): (H256, u32, Vec<u8>, H256) =
-    codec::Decode::decode(&mut &raw[..]).expect("decode relay witness");
-  let notice = InboundDownwardMessage { sent_at, msg: body };
-  let body = vec![0u8; 60_000];
-  let allowance = X::uncached_enqueue_xcmp_messages()
-    + X::enqueue_xcmp_messages(
-      0,
-      &BatchFootprint {
-        msgs_count: 2,
-        size_in_bytes: body.len() * 2,
-        new_pages_count: 2,
-      },
-      true,
-    );
-  with_drain(|| {
-    GuardSends::set(true);
-    let mut genesis = reference_genesis_storage(&[]);
-    genesis.top.insert(
-      parachain_system::LastDmqMqcHead::<Runtime>::hashed_key().to_vec(),
-      MessageQueueChain::new(prior).encode(),
-    );
-    let initial_parent = parent_header_for(genesis.clone(), &[], 0);
-    let binding = Some((1000, Some(final_head)));
-    let one = author(
-      genesis,
-      &initial_parent,
-      1,
-      context_capacity(
-        &initial_parent,
-        1,
-        vec![notice],
-        binding,
-        final_head,
-        (8, 1024 * 1024),
-      ),
-    );
-    let two = author(
-      one.post_state.clone(),
-      &one.block.header,
-      2,
-      context_capacity(
-        &one.block.header,
-        2,
-        vec![],
-        binding,
-        final_head,
-        (8, 1024 * 1024),
-      ),
-    );
-    let origin = ParaId::from(1000u32);
-    let suspend_state = TestExternalities::new(two.post_state.clone()).execute_with(|| {
-      assert_rows(Some(final_head), true, true, true);
-      assert_ok!(crate::XcmpQueue::update_resume_threshold(
-        RuntimeOrigin::root(),
-        1
-      ));
-      assert_ok!(crate::XcmpQueue::update_suspend_threshold(
-        RuntimeOrigin::root(),
-        2
-      ));
-      parachain_system::ReservedXcmpWeightOverride::<Runtime>::put(allowance);
-      current_top_storage()
-    });
-    let mut suspend_parent = two.block.header.clone();
-    suspend_parent.set_state_root(*parent_header_for(suspend_state.clone(), &[], 2).state_root());
-    let inbound = opaque_hrmp_packet(3, [body.as_slice(), body.as_slice()]);
-    let three = author(
-      suspend_state,
-      &suspend_parent,
-      3,
-      context_with_inbound_page(&suspend_parent, 3, binding, final_head, (1000, inbound)),
-    );
-    TestExternalities::new(three.post_state).execute_with(|| {
-      assert_rows(Some(final_head), true, true, true);
-      assert!(InboundXcmpSuspended::<Runtime>::get().contains(&origin));
-      let info = crate::ParachainSystem::collect_collation_info(&three.block.header);
-      assert_eq!(
-        info.horizontal_messages,
-        vec![polkadot_sdk::cumulus_primitives_core::OutboundHrmpMessage {
-          recipient: origin,
-          data: (XcmpMessageFormat::Signals, ChannelSignal::Suspend).encode(),
-        }]
-      );
-      std::fs::write(output, info.horizontal_messages.encode())
-        .expect("write sender horizontal output");
-    });
-  });
+  run_sender_horizontal_fixture("DEOS_RELAY_LINK_HORIZONTAL_OUT", false);
 }
 
 #[test]
 #[ignore = "driven by research relay horizontal resume inclusion link"]
 fn relay_sender_link_emits_horizontal_resume() {
-  use crate::tests::production_block_replay::automatic_mq::channel_snapshot::opaque_hrmp_packet;
-  use polkadot_sdk::{
-    cumulus_pallet_xcmp_queue::{ChannelSignal, InboundXcmpSuspended, WeightInfoExt},
-    frame_support::traits::BatchFootprint,
-  };
+  run_sender_horizontal_fixture("DEOS_RELAY_LINK_RESUME_OUT", true);
+}
 
-  type X = <Runtime as polkadot_sdk::cumulus_pallet_xcmp_queue::Config>::WeightInfo;
-  let input = std::env::var_os("DEOS_RELAY_LINK_IN").expect("relay witness input");
-  let output =
-    std::env::var_os("DEOS_RELAY_LINK_RESUME_OUT").expect("sender horizontal resume output path");
-  let raw = std::fs::read(input).expect("read relay witness");
-  let (prior, sent_at, body, final_head): (H256, u32, Vec<u8>, H256) =
-    codec::Decode::decode(&mut &raw[..]).expect("decode relay witness");
-  let notice = InboundDownwardMessage { sent_at, msg: body };
-  let body = vec![0u8; 60_000];
-  let allowance = X::uncached_enqueue_xcmp_messages()
-    + X::enqueue_xcmp_messages(
-      0,
-      &BatchFootprint {
-        msgs_count: 2,
-        size_in_bytes: body.len() * 2,
-        new_pages_count: 2,
-      },
-      true,
-    );
+fn run_sender_horizontal_fixture(output_env: &str, resume: bool) {
+  let (prior, notice, head) = relay_witness("DEOS_RELAY_LINK_IN");
+  let output = std::env::var_os(output_env).expect("sender horizontal output path");
   with_drain(|| {
     GuardSends::set(true);
-    let mut genesis = reference_genesis_storage(&[]);
-    genesis.top.insert(
-      parachain_system::LastDmqMqcHead::<Runtime>::hashed_key().to_vec(),
-      MessageQueueChain::new(prior).encode(),
-    );
-    let initial_parent = parent_header_for(genesis.clone(), &[], 0);
-    let binding = Some((1000, Some(final_head)));
-    let one = author(
-      genesis,
-      &initial_parent,
-      1,
-      context_capacity(
-        &initial_parent,
-        1,
-        vec![notice],
-        binding,
-        final_head,
-        (8, 1024 * 1024),
-      ),
-    );
-    let two = author(
-      one.post_state.clone(),
-      &one.block.header,
-      2,
-      context_capacity(
-        &one.block.header,
-        2,
-        vec![],
-        binding,
-        final_head,
-        (8, 1024 * 1024),
-      ),
-    );
-    let origin = ParaId::from(1000u32);
-    let suspend_state = TestExternalities::new(two.post_state.clone()).execute_with(|| {
-      assert_rows(Some(final_head), true, true, true);
-      assert_ok!(crate::XcmpQueue::update_resume_threshold(
-        RuntimeOrigin::root(),
-        1
-      ));
-      assert_ok!(crate::XcmpQueue::update_suspend_threshold(
-        RuntimeOrigin::root(),
-        2
-      ));
-      parachain_system::ReservedXcmpWeightOverride::<Runtime>::put(allowance);
-      current_top_storage()
-    });
-    let mut suspend_parent = two.block.header.clone();
-    suspend_parent.set_state_root(*parent_header_for(suspend_state.clone(), &[], 2).state_root());
-    let inbound = opaque_hrmp_packet(3, [body.as_slice(), body.as_slice()]);
-    let three = author(
-      suspend_state,
-      &suspend_parent,
-      3,
-      context_with_inbound_page(&suspend_parent, 3, binding, final_head, (1000, inbound)),
-    );
-    TestExternalities::new(three.post_state.clone()).execute_with(|| {
-      assert_rows(Some(final_head), true, true, true);
-      assert!(InboundXcmpSuspended::<Runtime>::get().contains(&origin));
-      let info = crate::ParachainSystem::collect_collation_info(&three.block.header);
-      assert_eq!(
-        info.horizontal_messages,
-        vec![polkadot_sdk::cumulus_primitives_core::OutboundHrmpMessage {
-          recipient: origin,
-          data: (XcmpMessageFormat::Signals, ChannelSignal::Suspend).encode(),
-        }]
-      );
-    });
-    // The next quiet block services both queued bodies and crosses the resume threshold.
-    let four = author(
-      three.post_state.clone(),
-      &three.block.header,
-      4,
-      context_capacity(
-        &three.block.header,
-        4,
-        vec![],
-        binding,
-        final_head,
-        (8, 1024 * 1024),
-      ),
-    );
-    TestExternalities::new(four.post_state).execute_with(|| {
-      assert_rows(Some(final_head), true, true, true);
-      assert!(!InboundXcmpSuspended::<Runtime>::get().contains(&origin));
-      let info = crate::ParachainSystem::collect_collation_info(&four.block.header);
-      assert_eq!(
-        info.horizontal_messages,
-        vec![polkadot_sdk::cumulus_primitives_core::OutboundHrmpMessage {
-          recipient: origin,
-          data: (XcmpMessageFormat::Signals, ChannelSignal::Resume).encode(),
-        }]
-      );
-      assert!(info.upward_messages.is_empty());
-      assert!(parachain_system::PendingUpwardMessages::<Runtime>::get().is_empty());
-      std::fs::write(output, info.horizontal_messages.encode())
-        .expect("write sender horizontal resume output");
-    });
+    let two = relay_close_parent(prior, notice, head);
+    let pages = sender_signals(two, head, resume);
+    std::fs::write(output, pages.encode()).expect("write sender horizontal output");
   });
 }
 
@@ -1460,14 +1241,7 @@ fn horizontal_multi_peer_fixture(
   );
   let suspend_state = TestExternalities::new(two.post_state.clone()).execute_with(|| {
     assert_eq!(peers().as_slice(), expected_peers.as_slice());
-    assert_ok!(crate::XcmpQueue::update_resume_threshold(
-      RuntimeOrigin::root(),
-      1
-    ));
-    assert_ok!(crate::XcmpQueue::update_suspend_threshold(
-      RuntimeOrigin::root(),
-      2
-    ));
+    set_signal_thresholds();
     parachain_system::ReservedXcmpWeightOverride::<Runtime>::put(allowance);
     current_top_storage()
   });
@@ -1529,13 +1303,10 @@ fn horizontal_multi_peer_fixture(
 #[test]
 #[ignore = "driven by research relay horizontal multi-peer inclusion link"]
 fn relay_sender_link_emits_horizontal_multi_peer() {
-  let input = std::env::var_os("DEOS_RELAY_LINK_IN").expect("relay witness input");
+  let (prior, notice, final_head) = relay_witness("DEOS_RELAY_LINK_IN");
   let output = std::env::var_os("DEOS_RELAY_LINK_MULTI_OUT")
     .expect("sender horizontal multi-peer output path");
-  let raw = std::fs::read(input).expect("read relay witness");
-  let (prior, sent_at, body, final_head): (H256, u32, Vec<u8>, H256) =
-    codec::Decode::decode(&mut &raw[..]).expect("decode relay witness");
-  let notice = InboundDownwardMessage { sent_at, msg: body };
+
   with_drain(|| {
     GuardSends::set(true);
     let pages = horizontal_multi_peer_fixture(
@@ -1552,14 +1323,10 @@ fn relay_sender_link_emits_horizontal_multi_peer() {
 #[test]
 #[ignore = "driven by research relay response horizontal multi-peer inclusion link"]
 fn relay_sender_link_emits_response_horizontal_multi_peer() {
-  let input =
-    std::env::var_os("DEOS_RELAY_RESPONSE_LINK_IN").expect("relay response witness input");
+  let (prior, notice, final_head) = relay_witness("DEOS_RELAY_RESPONSE_LINK_IN");
   let output = std::env::var_os("DEOS_RELAY_RESPONSE_LINK_MULTI_OUT")
     .expect("sender response horizontal multi-peer output path");
-  let raw = std::fs::read(input).expect("read relay response witness");
-  let (prior, sent_at, body, final_head): (H256, u32, Vec<u8>, H256) =
-    codec::Decode::decode(&mut &raw[..]).expect("decode relay response witness");
-  let notice = InboundDownwardMessage { sent_at, msg: body };
+
   with_drain(|| {
     GuardSends::set(true);
     let pages = horizontal_multi_peer_fixture(
@@ -1577,14 +1344,10 @@ fn relay_sender_link_emits_response_horizontal_multi_peer() {
 #[test]
 #[ignore = "driven by research relay response horizontal four-peer inclusion link"]
 fn relay_sender_link_emits_response_horizontal_four_peer() {
-  let input =
-    std::env::var_os("DEOS_RELAY_RESPONSE_LINK_IN").expect("relay response witness input");
+  let (prior, notice, final_head) = relay_witness("DEOS_RELAY_RESPONSE_LINK_IN");
   let output = std::env::var_os("DEOS_RELAY_RESPONSE_LINK_FOUR_OUT")
     .expect("sender response horizontal four-peer output path");
-  let raw = std::fs::read(input).expect("read relay response witness");
-  let (prior, sent_at, body, final_head): (H256, u32, Vec<u8>, H256) =
-    codec::Decode::decode(&mut &raw[..]).expect("decode relay response witness");
-  let notice = InboundDownwardMessage { sent_at, msg: body };
+
   with_drain(|| {
     GuardSends::set(true);
     let pages = horizontal_multi_peer_fixture(
@@ -1608,42 +1371,10 @@ fn sdk_queue_signal_writer_replaces_pending_tag_under_close_binding() {
   };
 
   with_drain(|| {
-    GuardSends::set(true);
-    let genesis = reference_genesis_storage(&[]);
-    let parent = parent_header_for(genesis.clone(), &[], 0);
-    let notice = InboundDownwardMessage {
-      sent_at: 1,
-      msg: VersionedXcm::from(Xcm::<()>(vec![HrmpChannelClosing {
-        initiator: 1000,
-        sender: 2000,
-        recipient: 1000,
-      }]))
-      .encode(),
-    };
-    let head = MessageQueueChain::default().extend_downward(&notice).head();
-    let binding = Some((1000, Some(head)));
-    let one = author(
-      genesis,
-      &parent,
-      1,
-      context(&parent, 1, vec![notice], binding, head),
-    );
-    let two = author(
-      one.post_state.clone(),
-      &one.block.header,
-      2,
-      context(&one.block.header, 2, vec![], binding, head),
-    );
+    let (two, head) = guarded_close();
     TestExternalities::new(two.post_state).execute_with(|| {
       assert_rows(Some(head), true, true, true);
-      assert_ok!(crate::XcmpQueue::update_resume_threshold(
-        RuntimeOrigin::root(),
-        1
-      ));
-      assert_ok!(crate::XcmpQueue::update_suspend_threshold(
-        RuntimeOrigin::root(),
-        2
-      ));
+      set_signal_thresholds();
       let origin = ParaId::from(1000u32);
       let body = vec![0u8; 60_000];
       let enqueue = || {
@@ -1674,14 +1405,7 @@ fn sdk_queue_signal_writer_replaces_pending_tag_under_close_binding() {
       enqueue();
       assert!(!InboundXcmpSuspended::<Runtime>::get().contains(&origin));
       // Cross Suspend again; the writer replaces the pending Resume tag at the same key.
-      assert_ok!(crate::XcmpQueue::update_resume_threshold(
-        RuntimeOrigin::root(),
-        1
-      ));
-      assert_ok!(crate::XcmpQueue::update_suspend_threshold(
-        RuntimeOrigin::root(),
-        2
-      ));
+      set_signal_thresholds();
       enqueue();
       assert!(InboundXcmpSuspended::<Runtime>::get().contains(&origin));
       assert_eq!(
@@ -1729,32 +1453,7 @@ fn raw_signal_pages_and_mixed_payloads_share_xcmp_meter() {
   let generous = Weight::from_parts(1_000_000_000_000_000, 1_000_000_000);
 
   with_drain(|| {
-    GuardSends::set(true);
-    let genesis = reference_genesis_storage(&[]);
-    let parent = parent_header_for(genesis.clone(), &[], 0);
-    let notice = InboundDownwardMessage {
-      sent_at: 1,
-      msg: VersionedXcm::from(Xcm::<()>(vec![HrmpChannelClosing {
-        initiator: 1000,
-        sender: 2000,
-        recipient: 1000,
-      }]))
-      .encode(),
-    };
-    let head = MessageQueueChain::default().extend_downward(&notice).head();
-    let binding = Some((1000, Some(head)));
-    let one = author(
-      genesis,
-      &parent,
-      1,
-      context(&parent, 1, vec![notice], binding, head),
-    );
-    let two = author(
-      one.post_state.clone(),
-      &one.block.header,
-      2,
-      context(&one.block.header, 2, vec![], binding, head),
-    );
+    let (two, head) = guarded_close();
     TestExternalities::new(two.post_state).execute_with(|| {
       assert_rows(Some(head), true, true, true);
       let sender = ParaId::from(1000u32);
@@ -1896,32 +1595,7 @@ fn authored_raw_sibling_signal_pages_are_meter_bounded() {
       .unwrap_or_default()
   };
   with_drain(|| {
-    GuardSends::set(true);
-    let genesis = reference_genesis_storage(&[]);
-    let parent = parent_header_for(genesis.clone(), &[], 0);
-    let notice = InboundDownwardMessage {
-      sent_at: 1,
-      msg: VersionedXcm::from(Xcm::<()>(vec![HrmpChannelClosing {
-        initiator: 1000,
-        sender: 2000,
-        recipient: 1000,
-      }]))
-      .encode(),
-    };
-    let head = MessageQueueChain::default().extend_downward(&notice).head();
-    let binding = Some((1000, Some(head)));
-    let one = author(
-      genesis,
-      &parent,
-      1,
-      context(&parent, 1, vec![notice], binding, head),
-    );
-    let two = author(
-      one.post_state.clone(),
-      &one.block.header,
-      2,
-      context(&one.block.header, 2, vec![], binding, head),
-    );
+    let (two, head) = guarded_close();
     let egress = [(1000u32, Some(head))];
     let prepare = |limit: Option<Weight>| {
       let state = TestExternalities::new(two.post_state.clone()).execute_with(|| {
@@ -2369,32 +2043,7 @@ fn authored_arbitrary_raw_peer_signal_packets_cover_maximum_ingress_geometry() {
   };
 
   with_drain(|| {
-    GuardSends::set(true);
-    let genesis = reference_genesis_storage(&[]);
-    let parent = parent_header_for(genesis.clone(), &[], 0);
-    let notice = InboundDownwardMessage {
-      sent_at: 1,
-      msg: VersionedXcm::from(Xcm::<()>(vec![HrmpChannelClosing {
-        initiator: 1000,
-        sender: 2000,
-        recipient: 1000,
-      }]))
-      .encode(),
-    };
-    let head = MessageQueueChain::default().extend_downward(&notice).head();
-    let binding = Some((1000, Some(head)));
-    let one = author(
-      genesis,
-      &parent,
-      1,
-      context(&parent, 1, vec![notice], binding, head),
-    );
-    let two = author(
-      one.post_state.clone(),
-      &one.block.header,
-      2,
-      context(&one.block.header, 2, vec![], binding, head),
-    );
+    let (two, head) = guarded_close();
     let egress = [
       (1000u32, Some(head)),
       (1001u32, None),
@@ -2621,32 +2270,7 @@ fn stock_zero_proof_signal_page_is_refused_without_advancing_mqc() {
       .unwrap_or_default()
   };
   with_drain(|| {
-    GuardSends::set(true);
-    let genesis = reference_genesis_storage(&[]);
-    let parent = parent_header_for(genesis.clone(), &[], 0);
-    let notice = InboundDownwardMessage {
-      sent_at: 1,
-      msg: VersionedXcm::from(Xcm::<()>(vec![HrmpChannelClosing {
-        initiator: 1000,
-        sender: 2000,
-        recipient: 1000,
-      }]))
-      .encode(),
-    };
-    let head = MessageQueueChain::default().extend_downward(&notice).head();
-    let binding = Some((1000, Some(head)));
-    let one = author(
-      genesis,
-      &parent,
-      1,
-      context(&parent, 1, vec![notice], binding, head),
-    );
-    let two = author(
-      one.post_state.clone(),
-      &one.block.header,
-      2,
-      context(&one.block.header, 2, vec![], binding, head),
-    );
+    let (two, head) = guarded_close();
     let egress = [(1000u32, Some(head))];
     let packet = InboundHrmpMessage {
       sent_at: 3,
@@ -2850,15 +2474,7 @@ fn response_sender_blocks(
 
 #[test]
 fn response_sender_runtime_para_1000_emits_exact_upward_ack_for_2000() {
-  let notice = InboundDownwardMessage {
-    sent_at: 1,
-    msg: VersionedXcm::from(Xcm::<()>(vec![HrmpChannelClosing {
-      initiator: 2000,
-      sender: 1000,
-      recipient: 2000,
-    }]))
-    .encode(),
-  };
+  let notice = closing_notice(1, 1000, 2000);
   let prior = H256::default();
   let head = MessageQueueChain::new(prior)
     .extend_downward(&notice)
@@ -2872,14 +2488,10 @@ fn response_sender_runtime_para_1000_emits_exact_upward_ack_for_2000() {
 #[test]
 #[ignore = "driven by research relay response inclusion link"]
 fn relay_sender_link_emits_response_collation_output() {
-  let input =
-    std::env::var_os("DEOS_RELAY_RESPONSE_LINK_IN").expect("relay response witness input");
+  let (prior, notice, final_head) = relay_witness("DEOS_RELAY_RESPONSE_LINK_IN");
   let output =
     std::env::var_os("DEOS_RELAY_RESPONSE_LINK_OUT").expect("sender response output path");
-  let raw = std::fs::read(input).expect("read relay response witness");
-  let (prior, sent_at, body, final_head): (H256, u32, Vec<u8>, H256) =
-    codec::Decode::decode(&mut &raw[..]).expect("decode relay response witness");
-  let notice = InboundDownwardMessage { sent_at, msg: body };
+
   with_drain(|| {
     let emitted = response_sender_blocks(prior, notice, final_head);
     assert_eq!(emitted.len(), 1);
@@ -2894,26 +2506,11 @@ fn response_sender_horizontal_fixture(
   resume: bool,
 ) -> Vec<polkadot_sdk::cumulus_primitives_core::OutboundHrmpMessage> {
   use crate::tests::production_block_replay::automatic_mq::channel_snapshot::opaque_hrmp_packet;
-  use polkadot_sdk::{
-    cumulus_pallet_xcmp_queue::{ChannelSignal, InboundXcmpSuspended, WeightInfoExt},
-    frame_support::traits::BatchFootprint,
-  };
-
-  type X = <Runtime as polkadot_sdk::cumulus_pallet_xcmp_queue::Config>::WeightInfo;
+  use polkadot_sdk::cumulus_pallet_xcmp_queue::{ChannelSignal, InboundXcmpSuspended};
   let response_para = ParaId::from(1000u32);
   let peer = 2000u32;
   let peer_id = ParaId::from(peer);
-  let body = vec![0u8; 60_000];
-  let allowance = X::uncached_enqueue_xcmp_messages()
-    + X::enqueue_xcmp_messages(
-      0,
-      &BatchFootprint {
-        msgs_count: 2,
-        size_in_bytes: body.len() * 2,
-        new_pages_count: 2,
-      },
-      true,
-    );
+  let (body, allowance) = two_page_payload();
   let mut genesis = genesis_storage_for_para_id(1000);
   genesis.top.insert(
     parachain_system::LastDmqMqcHead::<Runtime>::hashed_key().to_vec(),
@@ -2960,14 +2557,7 @@ fn response_sender_horizontal_fixture(
         admitted: true,
       }]
     );
-    assert_ok!(crate::XcmpQueue::update_resume_threshold(
-      RuntimeOrigin::root(),
-      1
-    ));
-    assert_ok!(crate::XcmpQueue::update_suspend_threshold(
-      RuntimeOrigin::root(),
-      2
-    ));
+    set_signal_thresholds();
     parachain_system::ReservedXcmpWeightOverride::<Runtime>::put(allowance);
     current_top_storage()
   });
@@ -3057,15 +2647,7 @@ fn response_sender_horizontal_fixture(
 #[test]
 fn response_sender_runtime_para_1000_emits_exact_horizontal_pages_for_2000() {
   use polkadot_sdk::cumulus_pallet_xcmp_queue::ChannelSignal;
-  let notice = InboundDownwardMessage {
-    sent_at: 1,
-    msg: VersionedXcm::from(Xcm::<()>(vec![HrmpChannelClosing {
-      initiator: 2000,
-      sender: 1000,
-      recipient: 2000,
-    }]))
-    .encode(),
-  };
+  let notice = closing_notice(1, 1000, 2000);
   let prior = H256::default();
   let head = MessageQueueChain::new(prior)
     .extend_downward(&notice)
@@ -3086,12 +2668,9 @@ fn response_sender_runtime_para_1000_emits_exact_horizontal_pages_for_2000() {
 }
 
 fn run_response_horizontal_fixture(input_env: &str, output_env: &str, resume: bool) {
-  let input = std::env::var_os(input_env).expect("relay response witness input");
+  let (prior, notice, final_head) = relay_witness(input_env);
   let output = std::env::var_os(output_env).expect("sender response horizontal output path");
-  let raw = std::fs::read(input).expect("read relay response witness");
-  let (prior, sent_at, body, final_head): (H256, u32, Vec<u8>, H256) =
-    codec::Decode::decode(&mut &raw[..]).expect("decode relay response witness");
-  let notice = InboundDownwardMessage { sent_at, msg: body };
+
   with_drain(|| {
     GuardSends::set(true);
     let emitted = response_sender_horizontal_fixture(prior, notice, final_head, resume);
@@ -3122,15 +2701,7 @@ fn relay_sender_link_emits_response_horizontal_resume() {
 #[test]
 fn response_sender_runtime_para_1000_emits_exact_horizontal_multi_peer_pages_for_2000_and_2001() {
   use polkadot_sdk::cumulus_pallet_xcmp_queue::ChannelSignal;
-  let notice = InboundDownwardMessage {
-    sent_at: 1,
-    msg: VersionedXcm::from(Xcm::<()>(vec![HrmpChannelClosing {
-      initiator: 2000,
-      sender: 1000,
-      recipient: 2000,
-    }]))
-    .encode(),
-  };
+  let notice = closing_notice(1, 1000, 2000);
   let prior = H256::default();
   let head = MessageQueueChain::new(prior)
     .extend_downward(&notice)
@@ -3160,15 +2731,7 @@ fn response_sender_runtime_para_1000_emits_exact_horizontal_multi_peer_pages_for
 fn response_sender_runtime_para_1000_emits_exact_horizontal_four_peer_pages_for_2000_through_2003()
 {
   use polkadot_sdk::cumulus_pallet_xcmp_queue::ChannelSignal;
-  let notice = InboundDownwardMessage {
-    sent_at: 1,
-    msg: VersionedXcm::from(Xcm::<()>(vec![HrmpChannelClosing {
-      initiator: 2000,
-      sender: 1000,
-      recipient: 2000,
-    }]))
-    .encode(),
-  };
+  let notice = closing_notice(1, 1000, 2000);
   let prior = H256::default();
   let head = MessageQueueChain::new(prior)
     .extend_downward(&notice)

@@ -4,7 +4,7 @@ set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/_common.sh"
 
 # Pin the published executable bundle independently of source/worker qualification.
-POLKADOT_SDK_RELEASE="polkadot-stable2611"
+POLKADOT_SDK_RELEASE="polkadot-stable2612"
 LEGACY_2609=0
 REPOSITORY="paritytech/polkadot-sdk"
 BINARY_NAMES=(
@@ -15,14 +15,17 @@ BINARY_NAMES=(
     frame-omni-bencher
 )
 # Published Omni is not a corrected-node selection on either supported platform.
-OMNI_LINUX_SHA256=3dccb6d15953d932f130410912befaa149ae0ac82410ff6a7aa65ba4061c18f4
-OMNI_MACOS_SHA256=5ad9ab1fe8263495b81ccb9290a1a3160d9887f64dd53dbc526865e50e8d0937
+OMNI_LINUX_SHA256=fd10071732fd6209732837edfb9250ff701f487db7bfea1da42ece02049c0c7b
+OMNI_MACOS_SHA256=a2b5c5050bd345759c6d398741fd62a591e24ff263a4710c7092f039c52c6136
 PRIOR_OMNI_SHA256=(
     # stable2609-2, Linux and macOS
     2066854bdaf9a2cdfb4a331f9684953e4a8000a1aa96bb684e112f50fbc91c4e
     abb5b18beb1fdf148c117dcf7564336a3d80b3e83b19b9e6fe16060854ee4d41
     a30cc63c7794eec8c22d92bbb103c6757b8dcab6c6f550eb480bec0edd5716cb
     2cd1ddb414bc6bba46be19052ff8f4b95172761ff8b465d8c5a506e9c9b4f0ce
+    # stable2611, Linux and macOS
+    3dccb6d15953d932f130410912befaa149ae0ac82410ff6a7aa65ba4061c18f4
+    5ad9ab1fe8263495b81ccb9290a1a3160d9887f64dd53dbc526865e50e8d0937
 )
 ASSET_SUFFIX=""
 CHECKSUMS=()
@@ -83,12 +86,12 @@ Inputs:
   bundle is absent or checksum-mismatched, plus a supported host platform.
 
 Authority:
-  GitHub release: paritytech/polkadot-sdk polkadot-stable2611
-  DEOS runtime package line: Polkadot SDK 2611; local corrections remain separate
+  GitHub release: paritytech/polkadot-sdk polkadot-stable2612
+  DEOS runtime package line: Polkadot SDK 2612; local corrections remain separate
   Worker/node qualification is separate from download/checksum verification.
   Full and partial downloads check installed Omni SDK bindings before writing.
   Legacy reference acceptance stays bound to its original SDK and cannot be
-  selected against the stock 2611 bundle.
+  selected against the stock 2612 bundle.
   Supported hosts: Linux x86_64 and macOS arm64 (checksum-pinned release assets)
 
 Outputs:
@@ -229,17 +232,17 @@ select_release() {
 }
 
 resolve_platform() {
-    # GitHub release 459342320: binary digests cross-checked against .sha256 assets.
+    # GitHub release 487685320: binary digests cross-checked against .sha256 assets.
     case "$(uname -s):$(uname -m)" in
         Linux:x86_64)
             require_commands sha256sum
             CHECKSUM_COMMAND=(sha256sum)
             CHECKSUMS=(
-                5a37c2fd8f5183a1ce450dd972622d1eefe0d2424c86e2cfc42a84f5c7751df8
+                19aa4fd22b407501d0f398de40c09c345646fc5f856a8fd85d08032659e283d4
                 "$OMNI_LINUX_SHA256"
-                66f7e93a9556e2c97c00fa8aedbbba3baa50a9027024d3059b693b03821170d4
-                c13404c56157f68a1c544dfe556e0e92affb597ab664237df41f590d57cd507c
-                0603e5c3910aa8a7e901705cfa111ba367f5ba0464ca3df1bac9cd51ae6b9fae
+                bc057e5b11059f9f4cd154fa0b667ad69dcfa19e52c1e96c41b76402fa8e5a59
+                4a1b0b6bd923ce95c987922426a707754380cb8209cc1ef2d010067b102a134d
+                9b12cba88124b4d8eb27cde9c7fd93c6d7f0e74754ac10969cdaf87634a50f7d
             )
             if (( LEGACY_2609 )); then
                 CHECKSUMS=(
@@ -256,11 +259,11 @@ resolve_platform() {
             CHECKSUM_COMMAND=(shasum -a 256)
             ASSET_SUFFIX="-aarch64-apple-darwin"
             CHECKSUMS=(
-                f48a2d94224bcfc35b6ba0b2c55af48eaf39fc682c5bc215a731bf1becdd9418
+                4021464632936a487e116f5156fff9222a8137b91bf75de68d836ea552b3cb7e
                 "$OMNI_MACOS_SHA256"
-                a7fbff54f980e7f0b6502820e6176809f8762dd50f9d78e0480528a606e75e94
-                4c2edd54dde92ae6bbf02499f44898702c8814939d54bded1ae7f5b7758b50fc
-                f77835a2d0536f896c1a729146ddc0db88889c7db28d79fc1613f217895991c7
+                56e72b5be4a69bcce3a6692ce132f6a862731e1ac06376394f8ec519467eaf93
+                7c7564a74f0fb3820f7a3f9ba50c4756e98b0dea65b923d74667757139ba8fdd
+                d741aa0a09539ada1aae5a95205939df5296707a3582ab9363a8296b9143e604
             )
             if (( LEGACY_2609 )); then
                 CHECKSUMS=(
@@ -584,7 +587,7 @@ self_test() (
             [[ ! -e "$fixture/calls" && ! -e "$BIN_DIR/.downloads" && ! -e "$BIN_DIR/.polkadot-sdk-release" ]]
             (POLKADOT_SDK_RELEASE=polkadot-stable2609-2; check_bundle_root write)
         done
-        printf '{"sdk_release":"polkadot-stable2611"}\n' >"$receipt"
+        printf '{"sdk_release":"polkadot-stable2612"}\n' >"$receipt"
         if check_bundle_root write >/dev/null 2>&1; then exit 1; fi
         rm "$acceptance"
         check_bundle_root write
@@ -608,7 +611,7 @@ self_test() (
         select_release
         [[ "$POLKADOT_SDK_RELEASE" == polkadot-stable2609-2 && "$BIN_DIR" == "$fixture/legacy" && ! -e "$BIN_DIR" ]]
     )
-    [[ "$POLKADOT_SDK_RELEASE" == polkadot-stable2611 ]]
+    [[ "$POLKADOT_SDK_RELEASE" == polkadot-stable2612 ]]
     if (OMNI_NODE_PATH="fixture"; select_args --only frame-omni-bencher) >/dev/null 2>&1; then
         log_error "Partial selection accepted corrected-node environment"
         exit 1

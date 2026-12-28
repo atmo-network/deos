@@ -217,8 +217,8 @@ fn independent_delivery_must_leave_the_original_deposit_room() {
       let next = AccountId::new([10; 32]);
       let holder = AccountId::new([17; 32]);
       block_credit(class, &first);
-      // After the second transfer the first would be one unit short of its deposit check.
-      let funding = u128::MAX - (2 * SPLIT_FEE + 3 * PRINCIPAL);
+      // After the opening credit to the blocked account the two transfers are one unit short.
+      let funding = u128::MAX - 2 * (SPLIT_FEE + PRINCIPAL);
       assert_eq!(Assets::mint_into(class, &holder, funding), Ok(funding));
       let mut chain = MessageQueueChain::default();
       let head = queue(&mut chain, RELAY_SPLIT_PAYLOAD.to_vec());
@@ -250,7 +250,7 @@ fn independent_delivery_must_leave_the_original_deposit_room() {
       service();
       assert_eq!(crate::configs::retained_parent(), None);
       assert_eq!(Assets::balance(class, &first), 1 + PRINCIPAL);
-      assert_eq!(Assets::total_issuance(class), u128::MAX - PRINCIPAL);
+      assert_eq!(Assets::total_issuance(class), u128::MAX);
     });
   });
 }

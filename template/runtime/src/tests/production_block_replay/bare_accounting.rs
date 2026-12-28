@@ -252,7 +252,7 @@ fn signed_assets_transfer_all_at_max_issuance() {
       assert!(paid > 0);
       assert_eq!(Balances::free_balance(&fee_sink) - sink_before, paid);
       let after = Actors::block_resource_state().unwrap();
-      let reserved = frame_system::calculate_consumed_extrinsic_weight::<RuntimeCall>(
+      let reserved = frame_system::extrinsic_pre_dispatch_weight::<Runtime>(
         &crate::configs::RuntimeBlockWeights::get(),
         &info,
         len,
@@ -277,13 +277,13 @@ fn signed_assets_transfer_all_at_max_issuance() {
         }
         other => panic!("unexpected Executive outcome event: {other:?}"),
       };
-      assert_eq!(
-        applied_info.weight.ref_time(),
-        reserved.ref_time() - refund.ref_time()
-      );
+      // System events include the fixed base but omit the per-byte decode charge.
+      let charged =
+        applied_info.weight.ref_time() + System::decode_extrinsic_weight(len).ref_time();
+      assert_eq!(charged, reserved.ref_time() - refund.ref_time());
       assert_eq!(
         System::block_weight().get(info.class).ref_time() - frame_before.get(info.class).ref_time(),
-        applied_info.weight.ref_time()
+        charged
       );
       assert_eq!(System::events().iter().filter(|record| matches!(
         &record.event,
@@ -334,11 +334,7 @@ fn reviewed_unsigned_does_not_replace_signed_shared_accounting() {
     let class = signed.get_dispatch_info().class;
     assert_ok!(Executive::apply_extrinsic(signed));
     let after = Actors::block_resource_state().unwrap();
-    let retained = crate::configs::RuntimeBlockWeights::get()
-      .get(class)
-      .base_extrinsic
-      .checked_add(&Weight::from_parts(0, u64::try_from(len).unwrap()))
-      .unwrap();
+    let retained = frame_overhead(class, len);
     let delta = after
       .usage()
       .user_dispatch_used()
@@ -379,6 +375,7 @@ fn reviewed_unsigned_rejects_bare_upgrade_even_when_system_authorizes_code() {
 fn reviewed_unsigned_signed_upgrade_obeys_prepass_and_shared_settlement() {
   let code = vec![1u8, 2, 3, 4];
   let code_hash = BlakeTwo256::hash(&code);
+  let code_len = code.len();
   let call = RuntimeCall::System(frame_system::Call::apply_authorized_upgrade { code });
   with_prepass_boundary(
     |signer| {
@@ -415,15 +412,11 @@ fn reviewed_unsigned_signed_upgrade_obeys_prepass_and_shared_settlement() {
       let signed =
         actors_integration_tests::signed_extrinsic_in_current_context(signer, nonce, call.clone());
       let info = signed.get_dispatch_info();
-      let len = u64::try_from(signed.encode().len()).unwrap();
+      let len = signed.encode().len();
       let minimum = info
         .call_weight
-        .checked_add(
-          &crate::configs::RuntimeBlockWeights::get()
-            .get(info.class)
-            .base_extrinsic,
-        )
-        .and_then(|weight| weight.checked_add(&Weight::from_parts(0, len)))
+        .checked_add(&System::base_extrinsic_weight(info.class, len - code_len))
+        .and_then(|weight| weight.checked_add(&Weight::from_parts(0, len as u64)))
         .unwrap();
       let code_before = polkadot_sdk::sp_io::storage::get(well_known_keys::CODE);
       assert_ok!(Executive::apply_extrinsic(signed));

@@ -1,6 +1,6 @@
 # Closed relay delta on SDK 2611 — isolated diagnostics
 
-Run `bash research/relay-2611-overlay/check-source.sh CARGO_REGISTRY_ARCHIVES` with the directory containing the published `polkadot-runtime-parachains-31.0.0.crate`. The checker uses the repository’s `_profile.sh::check_2611_source` in a disposable tree, then checks the extra input hashes, verifies and applies `closed-2611.patch` and checks all ten resulting sources. It neither stages a producer nor selects a runtime. Do not apply this delta to a pristine crate, a benchmark tree or the historical consolidated tree.
+Run `bash research/relay-2611-overlay/check-source.sh CARGO_REGISTRY_ARCHIVES` with the directory containing the published `polkadot-runtime-parachains-31.0.0.crate`. The checker uses the repository’s `_profile.sh::check_published_source` in a disposable tree, then checks the extra input hashes, verifies and applies `closed-2611.patch` and checks all ten resulting sources. It neither stages a producer nor selects a runtime. Do not apply this delta to a pristine crate, a benchmark tree or the historical consolidated tree.
 
 ## Derivation
 

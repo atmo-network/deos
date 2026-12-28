@@ -11,6 +11,8 @@ mod signed_envelope;
 #[path = "actor_retention_hole_domain/signed_pair.rs"]
 mod signed_pair;
 
+#[path = "../src/tests/typed_keys.rs"]
+mod typed_keys;
 use actor_retention_corpus::{INPUT_SHA256, PAGES, WATCHES, digest, fixed_pages};
 use codec::{Encode, MaxEncodedLen};
 use deos_runtime::Runtime;
@@ -23,9 +25,9 @@ use polkadot_sdk::{
   sp_trie::{LayoutV1, TrieLayout},
 };
 use serde_json::json;
+use typed_keys::{FOREIGN_NODE, TYPED_STORAGE_OWNERS};
 
 const CAP: usize = 63;
-const CURRENT_NATIVE_TYPED_STORAGE_OWNERS: usize = 242;
 
 fn nibble<const N: usize>(key: &[u8; N], depth: usize) -> u8 {
   assert!(depth < 2 * N);
@@ -144,7 +146,7 @@ fn runtime_namespace_stems() -> std::collections::BTreeSet<Vec<u8>> {
       }
     }
   }
-  assert_eq!(storage_count, CURRENT_NATIVE_TYPED_STORAGE_OWNERS);
+  assert_eq!(storage_count, TYPED_STORAGE_OWNERS);
   assert!(
     stems.insert(
       polkadot_sdk::frame_support::storage::storage_prefix(b"XcmpQueue", b"InboundXcmpStatus")
@@ -204,12 +206,12 @@ fn actor_suffix_owner(
     let read = (global_nodes + source_nodes) * 650
       + costs[queries]
       + queries * (24 + 37 + value_blob)
-      + 1284
+      + FOREIGN_NODE
       + 5;
     // At most one sibling is needed per removed terminal; an additional foreign
     // sibling covers final destruction of this complete protected prefix.
     json!({"queries": queries, "readInputBytes": read,
-      "readAndAllSelectedDeletedInputBytes": read + queries * 558 + 1284})
+      "readAndAllSelectedDeletedInputBytes": read + queries * 558 + FOREIGN_NODE})
   });
   json!({"owner": name, "prefixBytes": prefix_bytes,
     "keyBytes": prefix_bytes + 24, "checkedActorIds": ACTOR_ID_END,
@@ -408,7 +410,7 @@ fn actor_domain() {
       "runtimeNamespaceStemCount": stems.len(),
       "namespaceStemsSha256": digest(&stems.encode()),
       "leafAndRoundingOverheadBytes": 37, "typedDeletionSiblingBytes": 558,
-      "foreignSiblingBytes": 1284, "ancestorNodeBytes": 650,
+      "foreignSiblingBytes": FOREIGN_NODE, "ancestorNodeBytes": 650,
       "branchHeaderBitmapVectorReferenceBytes": costs, "checkedOwners": owners}),
   );
   actor_prefix_witness(&owners[2]);
@@ -440,7 +442,7 @@ fn absence_witness(pages: &[u64]) {
   }
   let costs = curve(suffixes.clone());
   suffixes.sort_unstable();
-  let bound = (5 + 48) * 650 + costs[32] + 32 * 39 + 1284 + 5;
+  let bound = (5 + 48) * 650 + costs[32] + 32 * 39 + FOREIGN_NODE + 5;
   let queries = (0..32)
     .map(|slot| {
       Indices::<Runtime>::hashed_key_for(
@@ -555,7 +557,7 @@ fn runtime_storage_catalog() -> serde_json::Value {
       }
     }
   }
-  assert_eq!(entries.len(), CURRENT_NATIVE_TYPED_STORAGE_OWNERS);
+  assert_eq!(entries.len(), TYPED_STORAGE_OWNERS);
   let complete_stems = runtime_namespace_stems();
   let outside_metadata = complete_stems
     .difference(&stems)
@@ -587,7 +589,7 @@ fn main() {
       "Usage: actor_retention_hole_domain --storage-catalog\nReports every current native metadata storage owner, its StorageInfo and nonmetadata stems without corpus enumeration, block execution or production metadata binding."
     );
     println!(
-      "Fixed-corpus hole-prefix diagnostic.\nUsage: actor_retention_hole_domain FIXED_PAGE_JSON [--absence-witness|--actor-domain|--signed-pair-input|--birth-input|--frame-kernel-input|--quiet-hook-input|--parachain-input|--inherent-length-input|--session-successor-witness|--session-input|--session-successor-interval|--economic-effect-input]\nDefault enumerates finite typed hash images and maximizes up to 63 terminal-path unions. --absence-witness separately records/replays 32 absent reads in full/sparse/empty first-source V1 tries. Bounds reads of arbitrary absent keys inside a coherent subset of the same protected source prefix. The forward offsets include the provisional retirement slot; reverse keys contain only permanent corpus pages/slots 1..31. --actor-domain separately checks all Actor IDs 0..9989 under nineteen typed owners and reports branch unions and conditional per-prefix read/net-delete inputs with typed values and guarded ancestors. Its range requires the closed recipe allocator premise and the declared coherent namespace/key inventory. --signed-pair-input selects the fixed recipe's distinct one-StopCycle Manual Actors, four retained scanning sources and Block-only review/heap roles; it reports Actors-owned read/net-delete inputs, with the separately qualified hole-table read supplied explicitly as an external input, plus twenty currency/FRAME storage roles after Executive initialization, Events reset and consensus inherents. --birth-input reports the additional typed reads, coded declaration and conservative signed length for ordinary Manual/Parked creation replacing activation; it also reports maximum-width Close-target codecs, whose shared-read reuse requires the separately audited initial Parked publication path. --frame-kernel-input separately reports eighteen direct System/Executive initialization/finalization roles for at most five extrinsics, with three empty-EventTopics V1 prefix recording/replay witnesses. --quiet-hook-input separately reports twenty-eight ordinary nonrotating consensus, Timestamp and quiet Governance/message hook storage roles under fixed TrustedSet and empty-state premises. --parachain-input separately reports thirty-five Parachain inherent/finalization, consensus callback and empty outbound roles, plus bounded synthetic V1 overwrite/deletion root replays. --inherent-length-input reuses the selected constructor and reports a seven-key relay-trie/SCALE length upper with finite Compact/header witnesses; it creates and encodes three inherents without applying blocks. --session-successor-witness compares empty prefixed seek and global next-key geometry under two bounded synthetic neighbor spines. --session-input separately reports sixteen scheduled TrustedSet Session roles and a source-bounded global-successor input with one possible overlay skip. --session-successor-interval bounds the global seek through the live genesis Asset(0) key, native metadata widths and both named presets; it preserves the original closed-recipe conditions. --economic-effect-input separately reports twenty-two ledger, predicate, Dormant recipient and active LP-source publication roles for the four producers and TrustedSet Fee Sink. Actor scheduler bodies, full PVF/host composition, physical admission and repetition remain separate. This is conditional input arithmetic, not a history replay, public chronology, whole FRAME/Close proof, physical Weight, tariff or production binding."
+      "Fixed-corpus hole-prefix diagnostic.\nUsage: actor_retention_hole_domain FIXED_PAGE_JSON [--absence-witness|--actor-domain|--signed-pair-input|--birth-input|--frame-kernel-input|--quiet-hook-input|--parachain-input|--inherent-length-input|--session-successor-witness|--session-input|--session-successor-interval|--economic-effect-input]\nDefault enumerates finite typed hash images and maximizes up to 63 terminal-path unions. --absence-witness separately records/replays 32 absent reads in full/sparse/empty first-source V1 tries. Bounds reads of arbitrary absent keys inside a coherent subset of the same protected source prefix. The forward offsets include the provisional retirement slot; reverse keys contain only permanent corpus pages/slots 1..31. --actor-domain separately checks all Actor IDs 0..9989 under nineteen typed owners and reports branch unions and conditional per-prefix read/net-delete inputs with typed values and guarded ancestors. Its range requires the closed recipe allocator premise and the declared coherent namespace/key inventory. --signed-pair-input selects the fixed recipe's distinct one-StopCycle Manual Actors, four retained scanning sources and Block-only review/heap roles; it reports Actors-owned read/net-delete inputs, with the separately qualified hole-table read supplied explicitly as an external input, plus twenty currency/FRAME storage roles after Executive initialization, Events reset and consensus inherents. --birth-input reports the additional typed reads, coded declaration and conservative signed length for ordinary Manual/Parked creation replacing activation; it also reports maximum-width Close-target codecs, whose shared-read reuse requires the separately audited initial Parked publication path. --frame-kernel-input separately reports eighteen direct System/Executive initialization/finalization roles for at most five extrinsics, with three empty-EventTopics V1 prefix recording/replay witnesses. --quiet-hook-input separately reports twenty-eight ordinary nonrotating consensus, Timestamp and quiet Governance/message hook storage roles under fixed TrustedSet and empty-state premises. --parachain-input separately reports thirty-six Parachain inherent/finalization, consensus callback and empty outbound roles, plus bounded synthetic V1 overwrite/deletion root replays. --inherent-length-input reuses the selected constructor and reports a seven-key relay-trie/SCALE length upper with finite Compact/header witnesses; it creates and encodes three inherents without applying blocks. --session-successor-witness compares empty prefixed seek and global next-key geometry under two bounded synthetic neighbor spines. --session-input separately reports sixteen scheduled TrustedSet Session roles and a source-bounded global-successor input with one possible overlay skip. --session-successor-interval bounds the global seek through the live genesis Asset(0) key, native metadata widths and both named presets; it preserves the original closed-recipe conditions. --economic-effect-input separately reports twenty-two ledger, predicate, Dormant recipient and active LP-source publication roles for the four producers and TrustedSet Fee Sink. Actor scheduler bodies, full PVF/host composition, physical admission and repetition remain separate. This is conditional input arithmetic, not a history replay, public chronology, whole FRAME/Close proof, physical Weight, tariff or production binding."
     );
     return;
   }
@@ -838,11 +840,12 @@ fn main() {
   assert_eq!(reverse.len(), WATCHES);
   let shared_source_ancestors = (5 + 48 * WATCHES) * 650 + 5;
   for queries in [1, 32, 63] {
-    let forward_read = shared_source_ancestors + WATCHES * (forward[queries] + queries * 39 + 1284);
+    let forward_read =
+      shared_source_ancestors + WATCHES * (forward[queries] + queries * 39 + FOREIGN_NODE);
     let reverse_read = shared_source_ancestors
       + reverse
         .iter() // deos-bypass: bounded-iter -- four source-domain curves
-        .map(|costs| costs[queries] + queries * 39 + 1284)
+        .map(|costs| costs[queries] + queries * 39 + FOREIGN_NODE)
         .sum::<usize>();
     println!(
       "{}",

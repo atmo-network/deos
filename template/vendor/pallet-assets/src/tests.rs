@@ -2850,6 +2850,35 @@ fn fungibles_transfer_should_never_burn_above_unit_min_balance() {
 }
 
 #[test]
+fn resolving_an_issued_credit_needs_no_second_issuance() {
+	use frame_support::traits::{fungibles::Balanced, tokens::Precision::Exact};
+
+	build_and_execute(|| {
+		assert_ok!(Assets::force_create(RuntimeOrigin::root(), 0, 1, true, 10));
+		let credit = Assets::issue(0, u64::MAX);
+		assert_eq!(credit.peek(), u64::MAX);
+		// A bare deposit can create a debt and must still check issuance capacity.
+		assert!(<Assets as Balanced<_>>::deposit(0, &2, 10, Exact).is_err());
+		let before = System::events();
+		let (credit, error) = Assets::resolve_credit_with(&2, credit, || {
+			assert_eq!(Assets::balance(0, 2), u64::MAX);
+			storage::set(b"partial", &[1]);
+			Err(DispatchError::Other("late refusal"))
+		}).unwrap_err();
+		assert_eq!(error, DispatchError::Other("late refusal"));
+		assert_eq!(credit.peek(), u64::MAX);
+		assert_eq!(credit.asset(), 0);
+		assert_eq!(System::events(), before);
+		assert!(!storage::exists(b"partial"));
+		assert_eq!(Assets::maybe_balance(0, 2), None);
+		assert_eq!(Assets::total_supply(0), u64::MAX);
+		assert!(Assets::resolve_credit_with(&2, credit, || Ok(())).is_ok());
+		assert_eq!(Assets::balance(0, 2), u64::MAX);
+		assert_eq!(Assets::total_supply(0), u64::MAX);
+	});
+}
+
+#[test]
 fn fungibles_transfer_credits_swept_dust_at_max_issuance() {
 	use frame_support::traits::tokens::Preservation::Expendable;
 

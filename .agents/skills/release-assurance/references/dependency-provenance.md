@@ -12,6 +12,45 @@ The JSON source proofs under `config/` intentionally keep absolute paths in each
 
 ### Installed Root Verification
 
+#### SDK 2612 Root intake
+
+The provisional source tree `33185e52c110658d09b00e898f912241d5e421f6` came from a separate Git index on `5a1fe47c`. Reproduce the input identities on the final selection. The network-disabled Linux x86_64 namespace mounted the source read-only at `/repo`, with Cargo 1.94.1 under `/root`. The workspace lock contains 1,625 identities. Locked offline all-feature metadata resolves 1,624 packages. Five local sources have a registry counterpart in the deterministic version projection. The SHA-256 values bind file bytes.
+
+| Input | SHA-256 |
+| --- | --- |
+| Root Cargo.lock | `96faba1ae0dd5671be0d6e0c1e7672612d9e6fd1b0d5347467fc73a7be457e80` |
+| Metadata | `6012f5fc37f1e7dde5dcad42b6fe0c6e5418e6068e0194f7ab0b386627e47817` |
+| Version projection | `01545043b60915b6ca3eea7d16ee4429c4a7512f9f39b38becbd85a4319a2fbb` |
+| Actual report | `22f7eed53b240881544bfe0ca82371a68d18a57ded67f8244a3774f3ebb69a9e` |
+| Version report | `04c95871bb3f3dd4c0bd66cd6ae0ec1b3cf5eb78b38165d5451f77ac777db460` |
+
+Both unfiltered `cargo audit 0.22.2` runs used a clean private RustSec checkout at `a2b2d223778c83426a56eee2f20ae3eb3127c50e` (1,695 advisories), checked before and after each run. Both returned 1. Actual and version views have 12 and 26 vulnerabilities respectively, each with 13 unsound and 13 unmaintained warnings. The additional vulnerability rows concern Hickory Proto 0.24.4 (12), WebPKI Roots 0.25.4 and crypto-bigint 0.5.5 (one each). The prior Wasmtime rows `0691/0693` are absent at 36.0.25. The `0620` row remains at curve25519-dalek 4.1.4.
+
+The all-target, all-feature workspace normal/build tree includes affected zstd-safe 6.0.6 and both packages in the `0620` and `0387` rows. The last two also occur in the no-default-feature runtime normal tree for `wasm32v1-none`. These are package associations. Recheck exact caller slots, build outputs, versions, linked code, excluded features and each source rationale before disposition. The remaining vulnerability rows do not occur in that normal/build tree.
+
+The separate `cargo deny` licenses and sources check passed. The installed `--root` route stopped at the expired Source-A horizon. Direct comparison with the installed ledger also rejected stale decisions and changed identity. No date, policy entry, caller proof or authorization was changed.
+
+#### SDK 2612 caller selection
+
+A second isolated checkout of provisional tree `6a46725def08f1e4d4fdfeb765c867c279e22ed1` reproduced the [Root intake](#sdk-2612-root-intake) lock, metadata and projected lock byte-for-byte. The following comparison uses Cargo 1.94.1 in the network-disabled namespace without a build override. Use the six `rootCallerTreeArgs` in [the validator](../scripts/dependency-provenance.mjs). Count nonblank package lines and distinct resolved identities separately. Hash the entire depth-prefixed `{p}|{f}` output, replacing `/repo` with literal `$REPO` including in workspace paths. Both Wasm targets were run independently.
+
+| Root selection | Lines | Packages | Normalized tree SHA-256 |
+| --- | ---: | ---: | --- |
+| All targets, all features, workspace normal/build | 2,749 | 641 | `2e4160f5c66fcdf0a2cc80e5e0b106bb6c06234b00d006b9c4fc4eea34f9e2e9` |
+| Linux x86_64 runtime normal/build | 2,142 | 498 | `525083fb06ed184621e51c9a180445f97967b247d7d90db6a38758d38e9393e4` |
+| wasm32v1-none and wasm32-unknown-unknown, normal each | 1,672 | 357 | `55556d40e9d51a8f563b9b721984604cff5276cc1c88b3868bd13577ac85abd9` |
+| Same targets with runtime-benchmarks and try-runtime, each | 1,739 | 360 | `26b39f1a93ab5383f606bfa9a1e200f88821d3c0b6d3338eaceb4b5d1acea6a9` |
+
+Resolve each reported name and version to the single metadata owner with its actual registry or path identity. The sole all-tree exception is the locked `cxxbridge-cmd 1.0.206`. For the diagnostic compare the eleven prior seeds with the selected owners. Five change to sp-core 45.0.0, sp-runtime 51.0.0, sp-io 51.0.0, frame-support 51.0.0 and substrate-wasm-builder 37.0.0. The induced normal/build reverse closure has 125 members. Adding workspace members and the full forward implementation closure gives 635. Six remain outside traversal, namely anstyle, clap, clap_builder, clap_lex, cxxbridge-cmd and strsim. The installed seeds and digests remain unchanged and cannot accept this graph.
+
+The intake checked all 625 selected registry archives against Cargo.lock, extracted them separately and compared path, file bytes and executable bits to the read-only review inputs, including the synthesized Cargo unpack marker. The registry held 24,258 files. The 16 local owners supplied 429 files under the validator's workspace/vendor inventory rules. Of 641 identities, 509 recur with the same inventory as the expired policy, 132 are new and 135 previous identities are absent. Version changes count as removal and addition. The project lock, manifest and production build script changed. Rust toolchain, shared script library and local CI script matched. Recompute file counts and rebind all six inputs on the final tree.
+
+Joining both reports on advisory ID, reported source, package and version gives 39 distinct material tuples under 37 IDs. The [earlier grouping](#root-decision-reconciliation) is unchanged in these six trees. Two tuples occur in all six, nine zstd-safe 6.0.6 tuples occur only in the workspace and native runtime, and 28 tuples occur in none. The 36 installed Cargo decision IDs still appear. The additional `0620` ID has no installed decision. Projected findings on local sources keep their actual path ownership. Absence from the six selections does not imply absence from development, external workspaces or separate binaries.
+
+**Disposition.** This is a package, feature and file inventory only. Reconcile the independent decisions for `0620`, `0387`, the affected zstd build and all caller prerequisites. Reissue an independently reviewed complete binding on the actual inputs before invoking any accepted verdict. The [scope and expiry checks](../scripts/dependency-provenance.mjs) remain enforced.
+
+#### Earlier Root evidence
+
 **Baseline for historical comparisons.** “Installed” in the earlier comparisons below means the expired ledger at `f78d977c` (49 Cargo decisions, caller digest `3f64b10c…`). The [candidate](#root-decision-reconciliation) replaces the absence entries at `357dd1f4` and the caller inventory at `ef6551cb`. Its 36 Cargo entries do not cover `0620`; `0387` still binds the earlier advisory. Neither change renews Source-A.
 
 **2611 namespace preflight, not a Root pass.** At `eda53f8c` (tree `7d66b8d129b0b61e0fad68ef6f9bef024d10ed50`), a clean index checkout including the installed policy matched Git before and after the check. Network-disabled rootless Podman (local Linux/amd64 image ID `1f1453fb64adc905678ae5cbd13e2c99b48c9513ba7726b3126b4b0090700e2d`) mounted it read-only at `/repo`. Private default homes supplied Cargo/Rust 1.94.1 with the pinned `rustc -vV` digest, cargo-audit 0.22.2 and cargo-deny 0.20.2; Node was 22.23.5. Pre-create Rustup's empty `update-hashes/` directory before a read-only mount. UID, home, real paths and absent Cargo configs were checked separately: `--check-cargo-environment` exits at the Source-A expiry **before** its configuration check. No dependency cache, reports or full gate were exercised in that namespace.

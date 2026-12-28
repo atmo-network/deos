@@ -10,7 +10,10 @@
 //! discovers that at startup. Nothing else in this workspace executes them, so this module is the
 //! gate that keeps those invariants inside ordinary local validation.
 
-use super::common::new_test_ext;
+use super::{
+  common::new_test_ext,
+  typed_keys::{FOREIGN_NODE, MAX_TYPED_KEY, TYPED_STORAGE_OWNERS},
+};
 use crate::AllPalletsWithSystem;
 use polkadot_sdk::frame_support::traits::IntegrityTest;
 
@@ -519,7 +522,11 @@ fn runtime_typed_storage_key_widths_cover_empty_actor_prefix_proofs() {
       "typed_key_catalogue all_owners={} actor_owners={actor_key_owners} actor_key_maximum={actor_key_maximum} domain=compiled_schema_not_raw_state",
       owners.len(),
     );
-    assert_eq!(owners.len(), 243);
+    assert_eq!(owners.len(), TYPED_STORAGE_OWNERS);
+    assert_eq!(owners["ParachainSystem::PendingUpwardMessagesSize"], 32);
+    // Two Blake2_128Concat keys for fungibles. An instance adds a third for NFTs.
+    assert_eq!(owners["PolkadotXcm::HeldAssetTraps"], 32 + 2 * 16 + 603 + 604);
+    assert_eq!(owners["PolkadotXcm::RemoteLockedFungibles"], 712);
     assert_eq!(owners["Governance::ExpiryArrivalReservations"], 32);
     assert_eq!(owners["Governance::ProposalMaturityReservedAt"], 32 + 2 * (16 + 4));
     // Denied administration does not remove the SDK per-pool fee key from the schema.
@@ -627,7 +634,7 @@ fn runtime_typed_storage_key_widths_cover_empty_actor_prefix_proofs() {
           key.len() <= bound,
           "{preset:?}: key exceeds its typed bound"
         );
-        assert!(key.len() <= 712);
+        assert!(key.len() <= MAX_TYPED_KEY);
       }
     }
     assert_eq!(raw_key_owners, 1);
@@ -635,8 +642,9 @@ fn runtime_typed_storage_key_widths_cover_empty_actor_prefix_proofs() {
     assert!(!fixed_key_owners.contains("Actors::ActorWaitingOccupancies"));
     assert_eq!(owners["Session::KeyOwner"], 77);
     let maximum = owners.iter().max_by_key(|(_, bytes)| *bytes).unwrap();
-    assert_eq!(maximum.0, "PolkadotXcm::RemoteLockedFungibles");
-    assert_eq!(*maximum.1, 712);
+    assert_eq!(maximum.0, "PolkadotXcm::HeldNonFungibleAssetTraps");
+    assert_eq!(*maximum.1, MAX_TYPED_KEY);
+    assert_eq!((MAX_TYPED_KEY, FOREIGN_NODE), (1_320, 1_897));
     let matching_nodes_for_prefix = |target: &[u8]| {
       let depths = namespace_stems
         .iter()
@@ -709,7 +717,7 @@ fn runtime_typed_storage_key_widths_cover_empty_actor_prefix_proofs() {
         assert!(deleted_tails == 0 || deleted_tails == tails);
         let collapse_nodes = deleted - deleted_tails + usize::from(deleted_tails > 0);
         let coarse = (globals + shared_ancestors + suffixes + tail_nodes) * 650
-          + (foreign_reads + collapse_nodes) * 1284
+          + (foreign_reads + collapse_nodes) * FOREIGN_NODE
           + payload
           + 5;
         // Fixed-length map keys forbid branch values below their own namespace. Limit this
@@ -844,9 +852,9 @@ fn runtime_typed_storage_key_widths_cover_empty_actor_prefix_proofs() {
       let expected = if user {
         // The declarative sidecar's extra Balance component widens the retained hold record by 16
         // bytes, which appears once in each Close point-proof input above.
-        (438_148, 454_119, 566_453, 315, 11_752, 630)
+        (448_569, 465_153, 581_165, 315, 11_752, 630)
       } else {
-        (404_900, 420_871, 495_854, 185, 11_622, 297)
+        (414_095, 430_679, 508_114, 185, 11_622, 297)
       };
       assert_eq!(
         (
@@ -891,12 +899,12 @@ fn runtime_typed_storage_key_widths_cover_empty_actor_prefix_proofs() {
     let mut loading_queries = loading.to_vec();
     loading_queries.extend(std::iter::repeat_n("ActorContractTailChunk", tail_count));
     for (name, extra_queries, extra_payload, expected) in [
-      ("L Service/Disabled", vec![], 0, (15, 11_829, 451_026)),
+      ("L Service/Disabled", vec![], 0, (15, 11_829, 458_995)),
       (
         "L Deadline",
         vec!["DeadlinePages"],
         deadline_payload,
-        (16, 12_413, 519_844),
+        (16, 12_413, 528_426),
       ),
       (
         "L Parked",
@@ -906,7 +914,7 @@ fn runtime_typed_storage_key_widths_cover_empty_actor_prefix_proofs() {
           "ParkedBalanceEpisodes",
         ],
         deadline_payload + parked_payload,
-        (18, 12_535, 591_434),
+        (18, 12_535, 601_242),
       ),
       (
         "L policy/monitor superset",
@@ -918,7 +926,7 @@ fn runtime_typed_storage_key_widths_cover_empty_actor_prefix_proofs() {
           "ActorBehaviorMonitors",
         ],
         deadline_payload + parked_payload + policy_payload,
-        (20, 12_832, 663_849),
+        (20, 12_832, 674_883),
       ),
       (
         "L waiting Service",
@@ -928,7 +936,7 @@ fn runtime_typed_storage_key_widths_cover_empty_actor_prefix_proofs() {
           "ActorFinancialWaits",
         ],
         policy_payload + financial_payload,
-        (18, 12_459, 559_508),
+        (18, 12_459, 569_316),
       ),
       (
         "L waiting Deadline",
@@ -939,7 +947,7 @@ fn runtime_typed_storage_key_widths_cover_empty_actor_prefix_proofs() {
           "ActorFinancialWaits",
         ],
         deadline_payload + policy_payload + financial_payload,
-        (19, 13_043, 628_326),
+        (19, 13_043, 638_747),
       ),
     ] {
       let mut queries = loading_queries.clone();
@@ -967,7 +975,7 @@ fn runtime_typed_storage_key_widths_cover_empty_actor_prefix_proofs() {
       + blob(pallet_deos_actors::ServiceHeaderRecord::<crate::BlockNumber>::max_encoded_len())
       + blob(pallet_deos_actors::ActorProcessOf::<crate::Runtime>::max_encoded_len());
     let service_bound = package_proof(&service_queries, 1, 0, service_payload);
-    assert_eq!((service_payload, service_bound), (239, 214_616));
+    assert_eq!((service_payload, service_bound), (239, 219_520));
     close_proof_bounds.insert(("shared", "S"), service_bound);
     let mut waiting_service_queries = service_queries.to_vec();
     waiting_service_queries.extend([
@@ -993,7 +1001,7 @@ fn runtime_typed_storage_key_widths_cover_empty_actor_prefix_proofs() {
         waiting_service_payload,
         waiting_service_bound
       ),
-      (17, 12_526, 516_691),
+      (17, 12_526, 525_886),
     );
     close_proof_bounds.insert(("shared", "S waiting"), waiting_service_bound);
     // One member bucket and one clock index have independently shared first-key prefixes.
@@ -1102,10 +1110,10 @@ fn runtime_typed_storage_key_widths_cover_empty_actor_prefix_proofs() {
         let bound =
           package_proof_with_prefixes(&queries, deleted, 0, payload, &shared_deadline_prefixes);
         let expected = match (owner, branch) {
-          ("T", "surviving key") => (20, 5_771, 745_124),
-          ("T", "last member") => (43, 6_416, 1_516_253),
-          ("B", "surviving key") => (20, 5_401, 744_754),
-          ("B", "last member") => (43, 6_046, 1_515_883),
+          ("T", "surviving key") => (20, 5_771, 758_610),
+          ("T", "last member") => (43, 6_416, 1_545_677),
+          ("B", "surviving key") => (20, 5_401, 758_240),
+          ("B", "last member") => (43, 6_046, 1_545_307),
           _ => unreachable!(),
         };
         assert_eq!(
@@ -1137,8 +1145,8 @@ fn runtime_typed_storage_key_widths_cover_empty_actor_prefix_proofs() {
           let bound =
             package_proof_with_prefixes(&queries, deleted, 0, payload, &shared_deadline_prefixes);
           let expected = match branch {
-            "surviving key" => (23, 5_494, 852_049),
-            "last member" => (46, 6_139, 1_623_178),
+            "surviving key" => (23, 5_494, 867_374),
+            "last member" => (46, 6_139, 1_654_441),
             _ => unreachable!(),
           };
           assert_eq!(
@@ -1280,7 +1288,7 @@ fn runtime_typed_storage_key_widths_cover_empty_actor_prefix_proofs() {
         .iter()
         .map(|name| {
           assert_eq!(matching_nodes(name), 5);
-          (matching_nodes(name) + watches * (48 + 63)) * 650 + watches * 1284 + 5
+          (matching_nodes(name) + watches * (48 + 63)) * 650 + watches * FOREIGN_NODE + 5
         })
         .sum()
       } else {
@@ -1298,22 +1306,22 @@ fn runtime_typed_storage_key_widths_cover_empty_actor_prefix_proofs() {
           if name.ends_with("Positions") {
             // The dense stack's bounded index image shares actual branch paths and fanout.
             (matching_nodes(name) + watches * 48) * 650
-              + watches * (DENSE_DEPENDENCY_HOLE_STACK_BRANCH_BOUND + 63 * 39 + 31 * 558 + 1284)
+              + watches * (DENSE_DEPENDENCY_HOLE_STACK_BRANCH_BOUND + 63 * 39 + 31 * 558 + FOREIGN_NODE)
               + 5
           } else {
             // Monotone page IDs retain the full suffix domain, but every source row is typed.
             (matching_nodes(name) + watches * 48) * 650
-              + watches * (PARTIAL_DEPENDENCY_HOLE_REVERSE_READ_BOUND + 31 * 559 + 1284)
+              + watches * (PARTIAL_DEPENDENCY_HOLE_REVERSE_READ_BOUND + 31 * 559 + FOREIGN_NODE)
               + 5
           }
         })
         .sum()
       };
       let expected = match branch {
-        "retained page" => (14, 8, 1_976, 602_879, 135_173, 738_052),
-        "interior page" => (17, 9, 4_165, 769_454, 1_901_256, 2_670_710),
-        "last source" => (19, 14, 2_076, 751_653, 153_378, 905_031),
-        "mixed-source superset" => (21, 14, 4_230, 881_175, 1_901_256, 2_782_431),
+        "retained page" => (14, 8, 1_976, 616_365, 136_399, 752_764),
+        "interior page" => (17, 9, 4_165, 785_392, 1_902_482, 2_687_874),
+        "last source" => (19, 14, 2_076, 771_882, 154_604, 926_486),
+        "mixed-source superset" => (21, 14, 4_230, 902_630, 1_902_482, 2_805_112),
         _ => unreachable!(),
       };
       assert_eq!(
@@ -1352,10 +1360,10 @@ fn runtime_typed_storage_key_widths_cover_empty_actor_prefix_proofs() {
       currency_matching += matching_nodes_for_prefix(&prefix) + 2 * (80 - 32);
     }
     let currency_payload = blob(holds_bytes) + blob(account_bytes);
-    let currency_bound = currency_matching * 650 + 2 * 1284 + currency_payload + 5;
+    let currency_bound = currency_matching * 650 + 2 * FOREIGN_NODE + currency_payload + 5;
     assert_eq!(
       (currency_matching, currency_payload, currency_bound),
-      (200, 157, 132_730),
+      (200, 157, 133_956),
       "native currency release proof inputs need requalification",
     );
     let event_owners = ["Number", "ExecutionPhase", "EventCount", "Events"];
@@ -1377,10 +1385,10 @@ fn runtime_typed_storage_key_widths_cover_empty_actor_prefix_proofs() {
     assert_eq!(event_payload, 21);
     // Executive's reset keeps Events append authority in the overlay. Its old external
     // value is never fetched; inline bytes or its hash fit the matching-node allowance.
-    let event_bound = event_matching * 650 + 5 * 1284 + event_payload + 5;
+    let event_bound = event_matching * 650 + 5 * FOREIGN_NODE + event_payload + 5;
     assert_eq!(
       (event_matching, event_payload, event_bound),
-      (23, 21, 21_396),
+      (23, 21, 24_461),
       "FRAME event/transaction key proof inputs need requalification",
     );
     // Compose justified node/payload uppers, including overlap conservatively. This is
@@ -1393,12 +1401,12 @@ fn runtime_typed_storage_key_widths_cover_empty_actor_prefix_proofs() {
         true,
         // The declarative hold component widens the retained hold record by 16 bytes on the User
         // class only, which appears once in every composed Close point-proof input.
-        [592_274, 2_790_140, 4_160_225, 7_121_541, 4_416_564, 1_796_778, 2_864_788],
+        [606_986, 2_847_762, 4_242_980, 7_230_042, 4_505_449, 1_834_784, 2_923_636],
       ),
       (
         "SystemSovereigns",
         false,
-        [426_296, 2_624_162, 3_994_247, 6_955_563, 4_213_235, 0, 0],
+        [438_556, 2_679_332, 4_074_550, 7_061_612, 4_298_442, 0, 0],
       ),
     ] {
       let host = common_host + if user { currency_bound } else { 0 };
@@ -1496,9 +1504,9 @@ fn runtime_typed_storage_key_widths_cover_empty_actor_prefix_proofs() {
       assert_eq!(
         (service_union_queries.len(), service_union_payload, service_union),
         if user {
-          (62, 18_070, 2_238_033)
+          (62, 18_070, 2_287_073)
         } else {
-          (62, 17_940, 2_072_055)
+          (62, 17_940, 2_118_643)
         },
         "{class}: shared Service Close proof inputs need requalification",
       );
@@ -1549,10 +1557,10 @@ fn runtime_typed_storage_key_widths_cover_empty_actor_prefix_proofs() {
           deadline_union_queries.len(),
         );
         let expected_deadline_union = match (user, *branch) {
-          (true, "last member") => (98, 23_857, 3_516_530),
-          (true, _) => (75, 23_212, 2_745_401),
-          (false, "last member") => (98, 23_727, 3_350_552),
-          (false, _) => (75, 23_082, 2_579_423),
+          (true, "last member") => (98, 23_857, 3_590_090),
+          (true, _) => (75, 23_212, 2_803_023),
+          (false, "last member") => (98, 23_727, 3_421_660),
+          (false, _) => (75, 23_082, 2_634_593),
         };
         assert_eq!(
           (deadline_union_queries.len(), deadline_union_payload, deadline_union),
@@ -1577,7 +1585,7 @@ fn runtime_typed_storage_key_widths_cover_empty_actor_prefix_proofs() {
         assert_eq!(
           (policy_deadline_queries.len(), policy_deadline_payload, policy_deadline_union),
           (expected_deadline_union.0 + 2, expected_deadline_union.1 + 297,
-            expected_deadline_union.2 + 74_983),
+            expected_deadline_union.2 + 77_435),
           "{class} {branch}: policy Deadline proof inputs need requalification",
         );
         assert!(deadline_union < policy_deadline_union && policy_deadline_union < optional);
@@ -1598,14 +1606,14 @@ fn runtime_typed_storage_key_widths_cover_empty_actor_prefix_proofs() {
           assert_eq!(
             (policy_deadline_queries.len(), policy_deadline_payload, financial_capable_deadline_union),
             (expected_deadline_union.0 + 3, expected_deadline_union.1 + 297,
-              expected_deadline_union.2 + 74_983 + 37_018),
+              expected_deadline_union.2 + 77_435 + 38_244),
             "{class} {branch}: financial-capable Deadline proof inputs need requalification",
           );
           assert!(policy_deadline_union < financial_capable_deadline_union);
           assert!(financial_capable_deadline_union < optional);
         }
       }
-      assert_eq!(ordinary_deadline_maximum, if user { 3_516_530 } else { 3_350_552 });
+      assert_eq!(ordinary_deadline_maximum, if user { 3_590_090 } else { 3_421_660 });
       assert!(ordinary_deadline_maximum < deadline);
       if !user {
         // System pause retains the independent Trigger, without a Service/primary residence.
@@ -1629,7 +1637,7 @@ fn runtime_typed_storage_key_widths_cover_empty_actor_prefix_proofs() {
           "Conditional Disabled Close union: {class}; queries={}, payload={disabled_payload}, bytes={disabled_union}",
           disabled_queries.len(),
         );
-        assert_eq!((disabled_queries.len(), disabled_payload, disabled_union), (59, 17_778, 2_001_107));
+        assert_eq!((disabled_queries.len(), disabled_payload, disabled_union), (59, 17_778, 2_045_243));
         assert!(disabled_union < service_union);
         disabled_queries.extend(["ActorBehaviorPolicies", "ActorBehaviorMonitors"]);
         let disabled_policy_payload = disabled_payload + policy_payload;
@@ -1646,9 +1654,9 @@ fn runtime_typed_storage_key_widths_cover_empty_actor_prefix_proofs() {
         );
         assert_eq!(
           (disabled_queries.len(), disabled_policy_payload, disabled_policy_union),
-          (61, 18_075, 2_076_090),
+          (61, 18_075, 2_122_678),
         );
-        assert_eq!(disabled_policy_union - disabled_union, 74_983);
+        assert_eq!(disabled_policy_union - disabled_union, 77_435);
       }
       let (park_primary_queries, park_primary_deletions, park_primary_payload) =
         parked_primary_input.as_ref().unwrap();
@@ -1701,17 +1709,17 @@ fn runtime_typed_storage_key_widths_cover_empty_actor_prefix_proofs() {
           parked_queries.len(),
         );
         let (expected_queries, user_payload, user_ordinary, user_union) = match *branch {
-          "retained page" => (109, 25_495, 4_011_864, 4_147_037),
-          "interior page" => (112, 27_684, 4_178_439, 6_079_695),
-          "last source" => (114, 25_595, 4_160_638, 4_314_016),
-          "mixed-source superset" => (116, 27_749, 4_290_160, 6_191_416),
+          "retained page" => (109, 25_495, 4_097_071, 4_233_470),
+          "interior page" => (112, 27_684, 4_266_098, 6_168_580),
+          "last source" => (114, 25_595, 4_252_588, 4_407_192),
+          "mixed-source superset" => (116, 27_749, 4_383_336, 6_285_818),
           _ => unreachable!(),
         };
         assert_eq!(
           (parked_queries.len(), parked_payload, parked_ordinary, parked_union),
           (expected_queries, user_payload - if user { 0 } else { 130 },
-            user_ordinary - if user { 0 } else { 165_978 },
-            user_union - if user { 0 } else { 165_978 }),
+            user_ordinary - if user { 0 } else { 168_430 },
+            user_union - if user { 0 } else { 168_430 }),
           "{class} {branch}: shared Parked proof inputs need requalification",
         );
         assert!(parked_union < parked);
@@ -1731,15 +1739,15 @@ fn runtime_typed_storage_key_widths_cover_empty_actor_prefix_proofs() {
             "Conditional financial-capable Parked Close union: {class}; branch={branch}, queries={}, payload={parked_payload}, bytes={financial_capable_parked_union}",
             parked_queries.len(),
           );
-          assert_eq!(financial_capable_parked_union - parked_union, 37_018);
-          assert!(financial_capable_parked_union < parked + 37_018);
+          assert_eq!(financial_capable_parked_union - parked_union, 38_244);
+          assert!(financial_capable_parked_union < parked + 38_244);
           parked_financial_capable_maximum =
             parked_financial_capable_maximum.max(financial_capable_parked_union);
         }
       }
       assert_eq!(parked_suffix_inputs.len(), 4);
-      assert_eq!(parked_union_maximum, if user { 6_191_416 } else { 6_025_438 });
-      assert_eq!(parked_financial_capable_maximum, if user { 6_228_434 } else { 0 });
+      assert_eq!(parked_union_maximum, if user { 6_285_818 } else { 6_117_388 });
+      assert_eq!(parked_financial_capable_maximum, if user { 6_324_062 } else { 0 });
       assert!(parked_union_maximum < parked);
       // Optional companions use the same Actor ID across authentication, cancellation and
       // destruction. Their bytes are counted once; every deletion sibling remains reserved.
@@ -1759,7 +1767,7 @@ fn runtime_typed_storage_key_widths_cover_empty_actor_prefix_proofs() {
       );
       assert_eq!(
         (policy_service_queries.len(), policy_service_payload, policy_service),
-        if user { (64, 18_367, 2_313_016) } else { (64, 18_237, 2_147_038) },
+        if user { (64, 18_367, 2_364_508) } else { (64, 18_237, 2_196_078) },
         "{class}: shared policy Service Close proof inputs need requalification",
       );
       assert!(policy_service < optional);
@@ -1780,7 +1788,7 @@ fn runtime_typed_storage_key_widths_cover_empty_actor_prefix_proofs() {
         );
         assert_eq!(
           (policy_service_queries.len(), policy_service_payload, financial_capable_service),
-          (65, 18_367, 2_350_034),
+          (65, 18_367, 2_402_752),
           "{class}: Serving financial-capable Close proof inputs need requalification",
         );
         assert!(policy_service < financial_capable_service && financial_capable_service < optional);
@@ -1804,7 +1812,7 @@ fn runtime_typed_storage_key_widths_cover_empty_actor_prefix_proofs() {
         );
         assert_eq!(
           (shared_service_queries.len(), waiting_payload, waiting_union),
-          (26, 12_716, 977_487),
+          (26, 12_716, 1_003_233),
           "{class}: shared waiting Service Close proof inputs need requalification",
         );
         assert!(waiting_union < waiting_service);
@@ -1839,13 +1847,13 @@ fn runtime_typed_storage_key_widths_cover_empty_actor_prefix_proofs() {
           );
           assert_eq!(
             (waiting_deadline_queries.len(), waiting_deadline_payload, waiting_deadline_union),
-            if *branch == "last member" { (62, 18_538, 2_279_419) } else { (39, 17_893, 1_508_290) },
+            if *branch == "last member" { (62, 18_538, 2_329_685) } else { (39, 17_893, 1_542_618) },
             "{branch}: shared waiting Deadline Close proof inputs need requalification",
           );
           waiting_deadline_maximum = waiting_deadline_maximum.max(waiting_deadline_union);
         }
         assert_eq!(primary_deadline_inputs.len(), 2);
-        assert_eq!(waiting_deadline_maximum, 2_279_419);
+        assert_eq!(waiting_deadline_maximum, 2_329_685);
         assert!(waiting_deadline_maximum < waiting_deadline);
       }
     }
@@ -1940,8 +1948,6 @@ fn runtime_typed_storage_key_widths_cover_empty_actor_prefix_proofs() {
     let first_count_prefix = codec::Compact::<u32>::max_encoded_len();
     assert_eq!((first_count_prefix, 206 + first_count_prefix), (5, 211));
     assert_eq!(endowed + released + closed, 131);
-    // `polkadot-stable2611` no longer adds a variant byte on top of the widest `AssetId`:
-    // the versioned width equals the encoded width, and the total key width stays 712.
     let asset_id_bytes = VersionedAssetId::max_encoded_len();
     assert_eq!(712, 32 + 8 + 4 + 16 + 32 + 16 + asset_id_bytes);
     let junction = polkadot_sdk::staging_xcm::v3::Junction::AccountId32 {
@@ -1975,6 +1981,17 @@ fn runtime_typed_storage_key_widths_cover_empty_actor_prefix_proofs() {
       &asset_id.encode(),
     ));
     assert_eq!(key.len(), 712);
+    use polkadot_sdk::staging_xcm::{VersionedLocation, latest::AssetInstance};
+    let VersionedAssetId::V3(polkadot_sdk::staging_xcm::v3::AssetId::Concrete(location)) = &asset_id else {
+      unreachable!()
+    };
+    let claimer = VersionedLocation::V3(*location);
+    let instance = AssetInstance::Array32([0xff; 32]);
+    assert_eq!((claimer.encoded_size(), instance.encoded_size()), (603, 33));
+    let key = polkadot_sdk::pallet_xcm::HeldNonFungibleAssetTraps::<crate::Runtime>::hashed_key_for(
+      (claimer, asset_id, instance),
+    );
+    assert_eq!(key.len(), MAX_TYPED_KEY);
   });
 }
 
@@ -1987,7 +2004,7 @@ fn system_raw_storage_requires_root_and_can_exceed_the_ordinary_key_domain() {
   };
 
   new_test_ext().execute_with(|| {
-    let key = vec![0xfe; 713];
+    let key = vec![0xfe; MAX_TYPED_KEY + 1];
     let items = vec![(key.clone(), vec![7])];
     let calls = [
       RuntimeCall::System(polkadot_sdk::frame_system::Call::set_storage {
@@ -2205,7 +2222,7 @@ fn runtime_partial_dependency_hole_reverse_proof_uses_typed_subtrees() {
   let branch = Layout::trie_root_unhashed(fanout);
   assert_eq!((branch.len(), branch.encoded_size()), (555, 557));
   assert!(branch.encoded_size() <= 2 + 25 + 2 + 16 * 33 + 2);
-  let per_source = 48 * 650 + PARTIAL_DEPENDENCY_HOLE_REVERSE_READ_BOUND + 31 * 559 + 1284;
+  let per_source = 48 * 650 + PARTIAL_DEPENDENCY_HOLE_REVERSE_READ_BOUND + 31 * 559 + FOREIGN_NODE;
   let watches =
     <crate::Runtime as pallet_deos_actors::Config>::MaxParkedBalanceWatches::get() as usize;
   assert_eq!(watches, 1);
@@ -2215,7 +2232,7 @@ fn runtime_partial_dependency_hole_reverse_proof_uses_typed_subtrees() {
       per_source,
       5 * 650 + watches * per_source + 5,
     ),
-    (1_687_707, 1_737_520, 1_740_775),
+    (1_687_707, 1_738_133, 1_741_388),
   );
 
   // The new slot-zero hole is popped first; the 31 old local holes pull 31 outside tail rows.
@@ -2269,7 +2286,7 @@ fn runtime_partial_dependency_hole_reverse_proof_uses_typed_subtrees() {
     + DENSE_DEPENDENCY_HOLE_STACK_BRANCH_BOUND
     + 63 * 39
     + PARTIAL_DEPENDENCY_HOLE_REVERSE_READ_BOUND
-    + 2 * 1284
+    + 2 * FOREIGN_NODE
     + 5;
   assert!(read_proof.encoded_size() <= read_bound);
   let mut after = before.clone();
@@ -2370,7 +2387,7 @@ fn runtime_dense_dependency_hole_stack_bounds_partial_prefix_proof() {
   // Shared partial-key bytes sum to at most 24 per queried path. Leaves add at most 15 bytes.
   // A selected-key deletion may load one typed sibling; complete-prefix loss adds one foreign node.
   let read = costs[63] + 63 * (24 + 15);
-  let per_source = 48 * 650 + read + 31 * 558 + 1284;
+  let per_source = 48 * 650 + read + 31 * 558 + FOREIGN_NODE;
   let watches =
     <crate::Runtime as pallet_deos_actors::Config>::MaxParkedBalanceWatches::get() as usize;
   assert_eq!(watches, 1);
@@ -2380,8 +2397,8 @@ fn runtime_dense_dependency_hole_stack_bounds_partial_prefix_proof() {
     (
       DENSE_DEPENDENCY_HOLE_STACK_BRANCH_BOUND,
       107_444,
-      157_226,
-      160_481
+      157_839,
+      161_094
     ),
     "the dense hole-stack key-domain proof needs requalification",
   );
@@ -2412,7 +2429,7 @@ fn runtime_dense_dependency_hole_stack_bounds_partial_prefix_proof() {
       .all(|(tight, coarse)| tight <= coarse)
   );
   let coherent_read = coherent_costs[63] + 63 * (24 + 15);
-  let coherent_per_source = 48 * 650 + coherent_read + 31 * 558 + 1284;
+  let coherent_per_source = 48 * 650 + coherent_read + 31 * 558 + FOREIGN_NODE;
   let coherent_table = 5 * 650 + watches * coherent_per_source + 5;
   eprintln!(
     "Coherent dense hole-stack proof: branch={} read={coherent_read} per_source={coherent_per_source} watched_sources={watches} table={coherent_table}; coarse_table={table}",
@@ -2425,7 +2442,7 @@ fn runtime_dense_dependency_hole_stack_bounds_partial_prefix_proof() {
       coherent_per_source,
       coherent_table
     ),
-    (104_430, 106_887, 156_669, 159_924),
+    (104_430, 106_887, 157_282, 160_537),
     "the coherent/transient dense hole-stack proof needs requalification",
   );
 
@@ -2467,7 +2484,7 @@ fn runtime_dense_dependency_hole_stack_bounds_partial_prefix_proof() {
     }
   }
   let read_proof = StorageProof::new(recorder.drain().into_iter().map(|record| record.data));
-  assert!(read_proof.encoded_size() <= (65 + 48) * 650 + read + 1284 + 5);
+  assert!(read_proof.encoded_size() <= (65 + 48) * 650 + read + FOREIGN_NODE + 5);
   let mut after = before.clone();
   let mut delta = Vec::new();
   for index in 0..31u64 {
@@ -2493,7 +2510,7 @@ fn runtime_dense_dependency_hole_stack_bounds_partial_prefix_proof() {
       .cloned()
       .chain(recorder.drain().into_iter().map(|record| record.data)),
   );
-  assert!(proof.encoded_size() <= (65 + 48) * 650 + read + 31 * 558 + 1284 + 5);
+  assert!(proof.encoded_size() <= (65 + 48) * 650 + read + 31 * 558 + FOREIGN_NODE + 5);
   let mut replay = proof.into_memory_db::<Blake2Hasher>();
   assert_eq!(
     delta_trie_root::<Layout, _, _, _, _, _>(&mut replay, root, delta, None, None).unwrap(),
@@ -3161,15 +3178,15 @@ fn runtime_deadline_index_page_domain_bounds_partial_prefix_proof() {
   // can load one foreign witness; namespace/clock ancestors and net deletion witnesses
   // remain separately charged by the caller. Aliasing two clocks never enlarges this sum.
   for queries in [4, 18] {
-    let finite_read = costs[queries] + queries * (61 + value_blob) + 1284;
-    let coarse_read = queries * (48 * 650 + 1284 + value_blob);
+    let finite_read = costs[queries] + queries * (61 + value_blob) + FOREIGN_NODE;
+    let coarse_read = queries * (48 * 650 + FOREIGN_NODE + value_blob);
     assert!(finite_read < coarse_read);
     assert_eq!(
       (finite_read, coarse_read - finite_read),
       if queries == 4 {
-        (5_640, 125_460)
+        (6_253, 127_299)
       } else {
-        (16_645, 573_305)
+        (17_258, 583_726)
       },
       "the finite Deadline index page read bound needs requalification",
     );
@@ -3219,7 +3236,8 @@ fn runtime_deadline_index_page_domain_bounds_partial_prefix_proof() {
       }
     }
     let read_proof = StorageProof::new(recorder.drain().into_iter().map(|record| record.data));
-    let read_bound = (65 + 34) * 650 + costs[queries] + queries * (61 + value_blob) + 1284 + 5;
+    let read_bound =
+      (65 + 34) * 650 + costs[queries] + queries * (61 + value_blob) + FOREIGN_NODE + 5;
     assert!(read_proof.encoded_size() <= read_bound);
     let mut after = before.clone();
     let delta = (0..4u64)
@@ -3250,7 +3268,7 @@ fn runtime_deadline_index_page_domain_bounds_partial_prefix_proof() {
         .chain(recorder.drain().into_iter().map(|record| record.data)),
     );
     let proof_bytes = proof.encoded_size();
-    assert!(proof_bytes <= read_bound + 3 * 1284);
+    assert!(proof_bytes <= read_bound + 3 * FOREIGN_NODE);
     let mut replay = proof.into_memory_db::<Blake2Hasher>();
     assert_eq!(
       delta_trie_root::<Layout, _, _, _, _, _>(&mut replay, root, delta, None, None).unwrap(),
@@ -3260,7 +3278,7 @@ fn runtime_deadline_index_page_domain_bounds_partial_prefix_proof() {
       "Deadline index page primitive: stride={retained_stride} read={} read_root={} bound={}",
       read_proof.encoded_size(),
       proof_bytes,
-      read_bound + 3 * 1284
+      read_bound + 3 * FOREIGN_NODE
     );
   }
 }

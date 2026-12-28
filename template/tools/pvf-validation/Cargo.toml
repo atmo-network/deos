@@ -94,7 +94,7 @@ zero-prefixed-literal = { level = "allow", priority = 2 }
 [workspace.dependencies]
 codec = { package = "parity-scale-codec", version = "3.6", default-features = false, features = ["derive"] }
 serde_json = { version = "1.0", default-features = false, features = ["alloc"] }
-polkadot-sdk = { git = "https://github.com/paritytech/polkadot-sdk", rev = "ab6dc25243abd566abec27f3024e80b104759edc", version = "=2611.0.0", default-features = false }
+polkadot-sdk = { git = "https://github.com/paritytech/polkadot-sdk", rev = "a0a6e984ba5698211e67ce7c4fd350f794737a83", version = "=2612.0.0", default-features = false }
 
 [patch.crates-io]
 # Reuse the project-owned compatible sources; package notes retain advisory limits.

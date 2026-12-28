@@ -142,7 +142,9 @@ stage_runtime_source() {
     trap 'exit 130' INT
     trap 'exit 143' TERM
 
-    if ! (cd "$PROJECT_ROOT" && tar --exclude='template/target' --exclude='template/chain_spec.json' -cf - template) \
+    # Vendor and tool packages can own independent Cargo targets. Exclude them
+    # at every depth so a developer build never becomes a staging input.
+    if ! (cd "$PROJECT_ROOT" && tar --exclude='*/target' --exclude='template/chain_spec.json' -cf - template) \
         | (cd "$CANONICAL_BUILD_ROOT" && tar -xf -); then
         log_error "Unable to stage the template workspace at the canonical build root"
         exit 1
@@ -251,7 +253,7 @@ print_summary() {
 }
 
 run_self_test() (
-    require_commands mktemp mkdir rmdir rm cp mv link dirname basename cmp ln
+    require_commands mktemp mkdir rmdir rm cp mv link dirname basename cmp ln tar
     local fixture
     fixture="$(mktemp -d)"
     trap 'rm -rf "$fixture"' EXIT
@@ -336,6 +338,18 @@ run_self_test() (
         [[ "$WASM_BUILD_WORKSPACE_HINT" == "$BUILD_TEMPLATE_DIR" ]]
         [[ "$FORCE_WASM_BUILD" == "$WASM_BUILD_WORKSPACE_HINT" ]]
     )
+    (
+        PROJECT_ROOT="$fixture/source"
+        CANONICAL_BUILD_ROOT="$fixture/build"
+        mkdir -p "$PROJECT_ROOT/template/"{target,vendor/asset/target,tools/host/target}
+        printf 'locked\n' >"$PROJECT_ROOT/template/vendor/asset/Cargo.lock"
+        printf 'local\n' >"$PROJECT_ROOT/template/chain_spec.json"
+        stage_runtime_source
+        cmp "$PROJECT_ROOT/template/vendor/asset/Cargo.lock" "$BUILD_TEMPLATE_DIR/vendor/asset/Cargo.lock"
+        [[ ! -e "$BUILD_TEMPLATE_DIR/target" && ! -e "$BUILD_TEMPLATE_DIR/chain_spec.json" ]]
+        [[ ! -e "$BUILD_TEMPLATE_DIR/vendor/asset/target" && ! -e "$BUILD_TEMPLATE_DIR/tools/host/target" ]]
+    )
+    [[ ! -e "$fixture/build" ]]
     local target_mode
     for target_mode in default absolute relative; do
         (

@@ -15,7 +15,7 @@ use tracing::{
 use tracing_subscriber::{Layer, layer::Context, prelude::*};
 
 // Recheck child CPU accounting and the execute queue events before moving this pin.
-pub(crate) const TIMING_CONTRACT_SDK_COMMIT: &str = "ab6dc25243abd566abec27f3024e80b104759edc";
+pub(crate) const TIMING_CONTRACT_SDK_COMMIT: &str = "a0a6e984ba5698211e67ce7c4fd350f794737a83";
 const TARGET: &str = "parachain::pvf";
 const MODULE: &str = "polkadot_node_core_pvf::execute::queue";
 const ASSIGNED: &str = "assigning the execute worker";

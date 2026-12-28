@@ -24,13 +24,14 @@ archives=$(cd "$1" && pwd -P)
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 profile=$(cd "$here/../../template/tools/deos-bounded-dmp" && pwd -P)
 source "$profile/_profile.sh"
+select_published_relay 2611
 work=$(mktemp -d); trap 'rm -rf -- "$work"' EXIT
 work=$(cd "$work" && pwd -P)
 if [[ -n $native ]]; then
   export CARGO_NET_OFFLINE=true SKIP_WASM_BUILD=1
-  check_2611_lock "$profile" "$archives" "$work"
+  check_published_lock "$profile" "$archives" "$work"
 else
-  check_2611_source "$profile" "$archives" "$work"
+  check_published_source "$profile" "$archives" "$work"
 fi
 cd "$work"
 src=polkadot/runtime/parachains/src
@@ -69,7 +70,11 @@ fi
 # Use the historical fixture verbatim, not its 2609 manifest, locks or receipts.
 cp "$here/hrmp_close_drain_guard_audit.rs" formation_checks.rs
 printf '%s  formation_checks.rs\n' fec4a2db737315808aa4b5938d5aa4393ddc60ad1ee8894d1c94e953ff5305a2 | sha256sum --check
-sed -i '/^\[\[test\]\]$/i [dev-dependencies]\nsp-genesis-builder = "=0.26.0"\nserde_json = "=1.0.150"' Cargo.toml
+# The closed fixture predates the signed-sender target and its five direct dependencies.
+# Recover the reviewed manifest exactly before comparing the lock and graph.
+sed -i -e '/^frame-system = /,/^sp-core = /d' \
+  -e '/^path = "formation_checks.rs"$/,/^\[patch.crates-io\]$/{ /^path = "formation_checks.rs"$/b; /^\[patch.crates-io\]$/b; d; }' \
+  -e '/^\[\[test\]\]$/i [dev-dependencies]\nsp-genesis-builder = "=0.26.0"\nserde_json = "=1.0.150"' Cargo.toml
 printf '%s  Cargo.toml\n' 8e0641e44b180163ef70cee1d595a8c9d0b5b09bb7f55d89c50b0398edfbe3a2 | sha256sum --check
 cargo +1.94.1 update --offline --workspace
 printf '%s  Cargo.lock\n' a62fd3eeacf92bef968b132651700fd048a5c102549ad43fcf58cba9af2e622d | sha256sum --check
@@ -87,7 +92,7 @@ cargo +1.94.1 metadata --offline --locked --format-version 1 | jq -e --arg dir "
 ' >/dev/null || { echo 'Unexpected 2611 close/drain dependency graph' >&2; exit 1; }
 control=real_rococo_bound_close_ack_rejects_unacked_inflight_and_reopen_replay
 if [[ $native == --native-close ]]; then
-  run_2611_suite "$work" 1 '' "$control"
+  run_published_suite "$work" bounded_dmp 1 '' "$control"
   printf '%s\n' 'PASS 2611 native close/drain fixture only'
   exit 0
 fi
@@ -96,7 +101,7 @@ if [[ $native == --native-rollback ]]; then
   cp "$here/close_rollback.rs" .
   printf '%s  close_rollback.rs\n' 35bb9bc7be34942b90c639ed4610b49f5f0a6c98d16dd21ac8a1eda9515ffe69 | sha256sum --check
   printf '\n#[cfg(test)]\nmod close_rollback;\n' >> formation_checks.rs
-  run_2611_suite "$work" 3 '' "$control" \
+  run_published_suite "$work" bounded_dmp 3 '' "$control" \
     close_rollback::sender_second_notice_rolls_back_then_retries_once \
     close_rollback::recipient_single_notice_rolls_back_then_retries_once
   printf '%s\n' 'PASS 2611 native close rollback and retry only'
@@ -107,7 +112,7 @@ if [[ $native == --native-inclusion ]]; then
   cp "$here/ack_inclusion.rs" .
   printf '%s  ack_inclusion.rs\n' 61928178802778c4665d796475a6bb1e7fbd0e7f4f268a0b64b614e08c8311b3 | sha256sum --check
   printf '\n#[cfg(test)]\nmod ack_inclusion;\n' >> formation_checks.rs
-  run_2611_suite "$work" 7 '' "$control" \
+  run_published_suite "$work" bounded_dmp 7 '' "$control" \
     ack_inclusion::matching_ack_is_consumed_only_at_inclusion \
     ack_inclusion::ordinary_ump_is_enqueued_without_acknowledging \
     ack_inclusion::mixed_ump_preserves_both_neighbors \
@@ -222,7 +227,7 @@ e951e9dfdf366e47b0a31282f7e97b6f7b3374357bf3ba7fd470fb80a8df4e03  polkadot/runti
 dd0c46b776781f4d186170696f8087dd5be8497a19c7f2e1740675d3e3d01235  release_counts.rs
 EOF
 printf '\n#[cfg(test)]\nmod release_counts;\n' >> formation_checks.rs
-run_2611_suite "$work" 6 '' "$control" \
+run_published_suite "$work" bounded_dmp 6 '' "$control" \
   release_counts::deferred_until_ack_and_drain_then_released_once \
   release_counts::sender_offboards release_counts::recipient_offboards \
   release_counts::both_offboard release_counts::session_apply_owners_are_outside_initialize_weight

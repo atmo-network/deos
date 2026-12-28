@@ -1,5 +1,6 @@
 //! Additional read and codec inputs for a Manual/Parked birth replacing activation.
 //! These are conditional inputs; the signed complete-block witness is a separate owner.
+use crate::typed_keys::FOREIGN_NODE;
 use codec::{Decode, Encode, MaxEncodedLen};
 use deos_runtime::{
   AccountId, Address, Nonce, Runtime, RuntimeCall, Signature, TxExtension, UncheckedExtrinsic,
@@ -60,7 +61,7 @@ fn row(
     })
     .collect::<BTreeSet<_>>();
   let global = depths.len() + 1;
-  let read = 650 * (global + 2 * queries * (key.len() - 32)) + queries * (1284 + blob) + 5;
+  let read = 650 * (global + 2 * queries * (key.len() - 32)) + queries * (FOREIGN_NODE + blob) + 5;
   json!({"owner": format!("Actors::{}", String::from_utf8(info.storage_name.clone()).unwrap()),
     "namespacePrefix": info.prefix.iter().map(|byte| format!("{byte:02x}")).collect::<String>(), // deos-bypass: bounded-iter -- fixed 32-byte storage prefix
     "maxKeyBytes": key.len(), "queries": queries, "globalAncestorNodes": global,

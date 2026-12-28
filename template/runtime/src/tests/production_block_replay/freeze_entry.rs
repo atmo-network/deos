@@ -192,12 +192,7 @@ fn canonical_prepass_entry_prototype_rejects_unowned_normalization() {
       let entry = observe_entry(&staged_key, &stored);
       assert_eq!(System::extrinsic_data(2).encode(), stored);
       let normalized = normalize_entry(&entry, 2, info.total_weight(), ceiling).unwrap();
-      let base = crate::configs::RuntimeBlockWeights::get()
-        .get(info.class)
-        .base_extrinsic;
-      let overhead = base
-        .checked_add(&Weight::from_parts(0, u64::try_from(len).unwrap()))
-        .unwrap();
+      let overhead = frame_overhead(info.class, len);
       assert_eq!(Some(normalized), before.checked_add(&overhead));
       assert_eq!(
         polkadot_sdk::sp_io::storage::root(crate::VERSION.state_version()),

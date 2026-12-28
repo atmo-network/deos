@@ -217,14 +217,7 @@ fn entry_input(block: &Block) -> EntryInput {
   let index = u32::try_from(index).unwrap().encode();
   staged_key.extend(polkadot_sdk::sp_io::hashing::twox_64(&index));
   staged_key.extend(index);
-  let retained_overhead = crate::configs::RuntimeBlockWeights::get()
-    .get(info.class)
-    .base_extrinsic
-    .checked_add(&Weight::from_parts(
-      0,
-      u64::try_from(encoded.len()).unwrap(),
-    ))
-    .unwrap();
+  let retained_overhead = frame_overhead(info.class, encoded.len());
   EntryInput {
     staged_key,
     stored_extrinsic: encoded.encode(),

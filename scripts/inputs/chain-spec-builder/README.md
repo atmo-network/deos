@@ -40,7 +40,7 @@ sha256sum scripts/materialize-builder23-candidate.sh scripts/_common.sh \
   scripts/inputs/builder23-hickory.patch scripts/inputs/wasmtime-36.0.24.toml .node-version | sha256sum
 ```
 
-The materializer imports the whole Omni helper for inventory, copying and projection. The [historical compiler identities](../wasmtime-36.0.24.toml) replace `template/Cargo.lock` in this stream. Both graph projections still require the same 29 registry tuples and exact output digests. With Node 22.23.5 the stream above gives `f1b8a7a74d281c4f3b9c8b35f146694c17215994b9ec0131418f36a0a87a7744`; extraction from the published archive reproduced the [staged manifest and lock](#builder23-source-comparison) at `cb82c498` byte-for-byte. This reproduces the older graph, not the workspace security update or approval to build it.
+The materializer imports the Omni helper for inventory, copying and projection. Builder23 still pins [Wasmtime 36.0.24](../wasmtime-36.0.24.toml) and the original 29 registry tuples. The SDK 2612 Omni selection uses its own projection. With Node 22.23.5 the ordered Builder23 stream above gives `733a3760b0f38f74dd554002d7012cafefb3236d81d56607a362fd5303822e9e`. Re-extracting the published archive reproduced the [staged manifest and lock](#builder23-source-comparison) at `cb82c498` byte for byte. The result gives no build authority. The new SDK tag carries `staging-chain-spec-builder 24.0.0`, a separate candidate.
 
 For construction review bind both file sets at their actual paths, the archive, provider trees, tools, environment and resulting stage. Recompute the final execution map when the producer or invocation changes. Equal outputs do not transfer review to changed code; the source materializer is not the installed producer.
 

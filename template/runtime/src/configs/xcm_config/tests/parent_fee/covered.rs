@@ -26,7 +26,7 @@ fn coverage_requires_the_exact_parent_split_shape() {
   let encode = |msg| VersionedXcm::V5(msg).encode();
   let mut msg = small_split();
   let body = encode(msg.clone());
-  assert_eq!(split(&body), Some((1, PRINCIPAL)));
+  assert_eq!(split(&body), Some((1, PRINCIPAL, AccountId::new([9; 32]))));
   // A sibling cannot enter the fee path even with the same bytes and a full meter.
   let mut meter = WeightMeter::new();
   let mut id = [1; 32];
@@ -203,17 +203,19 @@ fn earlier_paid_work_closes_the_window_but_later_paid_work_can_still_run() {
 }
 
 #[test]
-fn both_credits_require_exact_deposit_room_before_collection() {
+fn parent_split_needs_only_combined_issuance_room_before_collection() {
   use frame_support::traits::{
     fungibles::Mutate,
     tokens::{Fortitude, Preservation},
   };
-  // Exercise both limiting deposits and a surplus still in the fees register.
-  for (principal, price, required) in [
-    (PRINCIPAL, SPLIT_FEE + 1, SPLIT_FEE + 2 * PRINCIPAL),
-    (1, SPLIT_FEE + 1, 2 * SPLIT_FEE),
-    (1, SPLIT_FEE - 1, 2 * SPLIT_FEE - 1),
+  // Resolve both credits at full issuance, including surplus in the fees register.
+  for (principal, price) in [
+    (PRINCIPAL, SPLIT_FEE + 1),
+    (1, SPLIT_FEE + 1),
+    (1, SPLIT_FEE),
+    (1, SPLIT_FEE - 1),
   ] {
+    let required = SPLIT_FEE + principal;
     let mut msg = relay_split();
     msg.0[2] = ReserveAssetDeposited((Location::parent(), principal).into());
     let body = VersionedXcm::V5(msg).encode();
@@ -244,16 +246,10 @@ fn both_credits_require_exact_deposit_room_before_collection() {
       );
       run_service(price, false, Some(attempt()));
       assert_eq!(MessageQueue::footprint(parent), Default::default());
-      assert_eq!(
-        Assets::total_issuance(id),
-        funding - 1 + SPLIT_FEE + principal
-      );
+      assert_eq!(Assets::total_issuance(id), Balance::MAX);
       assert_eq!(Assets::balance(id, &sink()), price.min(SPLIT_FEE));
       assert_eq!(Assets::balance(id, &AccountId::new([9; 32])), principal);
-      assert_eq!(
-        PolkadotXcm::asset_trap(&ticket_key(Location::parent(), 1)),
-        u32::from(price < SPLIT_FEE)
-      );
+      assert_parent_backing(id, u128::from(price < SPLIT_FEE));
     });
   }
 }
@@ -279,11 +275,8 @@ fn failed_foreign_credit_rolls_back_both_legs_but_not_the_attempt() {
             Assets::balance(id, &who),
             u128::from(who == blocked) + n * value
           );
-          assert_eq!(
-            PolkadotXcm::asset_trap(&ticket_key(Location::parent(), value)),
-            0
-          );
         }
+        assert_parent_backing(id, 0);
       };
       let (refused, baseline) =
         with_trial(SPLIT_FEE + 1, false, Some(Weight::zero()), service_queues);

@@ -245,7 +245,7 @@ pub(crate) fn run(preset: &PresetId, wasm: Option<&[u8]>, pvf_output: Option<&st
   // extensions, plus FRAME base and actual encoded length. Outer proof reclaim is separate.
   let block_weights = <<Runtime as polkadot_sdk::frame_system::Config>::BlockWeights as
     polkadot_sdk::frame_support::traits::Get<polkadot_sdk::frame_system::limits::BlockWeights>>::get();
-  let expected_inner = polkadot_sdk::frame_system::calculate_consumed_extrinsic_weight::<RuntimeCall>(
+  let expected_inner = polkadot_sdk::frame_system::extrinsic_pre_dispatch_weight::<Runtime>(
     &block_weights,
     &call_info,
     signed.encoded_size(),

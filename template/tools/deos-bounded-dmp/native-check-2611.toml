@@ -23,6 +23,6 @@ name = "bounded_dmp"
 path = "formation_checks.rs"
 [[test]]
 name = "signed_sender"
-path = "signed_sender_2611.rs"
+path = "signed_sender.rs"
 [patch.crates-io]
 polkadot-runtime-parachains = { path = "polkadot/runtime/parachains" }

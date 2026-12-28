@@ -1112,14 +1112,15 @@ where
   )
 }
 
-// Fund the entire electorate before casting so every prefix ballot observes the
-// same supply. No direct ballot or custody writes and no prefix work in the mark.
+// Fund the entire electorate before casting. A replacing voter gets an incremental
+// transfer target only after all prefix ballots have observed the same supply.
 fn prepare_funded_pass_prefix<T: Config>(
   voter: &T::AccountId,
   domain: T::DomainId,
   item_id: T::WinningVoteItemId,
   companions: bool,
   full_target: bool,
+  replace_at: Option<u32>,
 ) -> Result<impl FnOnce() + use<T>, BenchmarkError> {
   let Some(lock_id) = T::VotePowerCustody::lock_id(domain, ProposalTrackFamily::Veto) else {
     return Err(BenchmarkError::Skip);
@@ -1141,8 +1142,13 @@ fn prepare_funded_pass_prefix<T: Config>(
       ("urgent-veto", ProposalVoteKind::Veto),
     ] {
       for index in 0..maximum {
-        let peer = account::<T::AccountId>(label, index, 0);
-        assert_ne!(&peer, voter);
+        let peer = if kind == ProposalVoteKind::Veto && replace_at == Some(index) {
+          voter.clone()
+        } else {
+          let peer = account::<T::AccountId>(label, index, 0);
+          assert_ne!(&peer, voter);
+          peer
+        };
         Pallet::<T>::cast_vote(RawOrigin::Signed(peer).into(), domain, item_id, kind)?;
       }
     }
@@ -1178,17 +1184,35 @@ fn prepare_funded_pass_prefix<T: Config>(
     });
     assert_eq!(ballot.exact_backing, backing);
   }
-  assert_eq!(T::VotePowerCustody::custodied_amount(lock_id), Some(locked));
-  assert!(!VotePowerCustodyByAccount::<T>::contains_key(
-    voter, lock_id
-  ));
+  let previous = if let Some(index) = replace_at {
+    let source = &votes.vetoes[index as usize];
+    assert_eq!(&source.account, voter);
+    assert!(source.raw_power > 0);
+    assert!(source.exact_backing.is_none());
+    let position = VotePowerCustodyByAccount::<T>::get(voter, lock_id).expect("Veto position");
+    assert!(!position.amount.is_zero());
+    assert_eq!(T::BenchmarkHelper::prepare_protection_voter(voter)?, domain);
+    position.amount
+  } else {
+    assert!(!VotePowerCustodyByAccount::<T>::contains_key(
+      voter, lock_id
+    ));
+    BalanceOf::<T>::zero()
+  };
+  assert_eq!(
+    T::VotePowerCustody::custodied_amount(lock_id),
+    locked.checked_add(&previous)
+  );
+  let target =
+    T::VotePowerCustody::target_amount(domain, ProposalTrackFamily::Veto, voter, previous)?;
+  assert!(target > previous);
   assert!(!ProposalUrgentAuthorizedAt::<T>::contains_key(
     domain, item_id
   ));
   let last = voter.clone();
   Ok(move || {
     let position = VotePowerCustodyByAccount::<T>::get(last, lock_id).expect("final position");
-    assert!(!position.amount.is_zero());
+    assert_eq!(position.amount, target);
     let total = locked.checked_add(&position.amount).expect("custody fits");
     assert_eq!(T::VotePowerCustody::custodied_amount(lock_id), Some(total));
   })
@@ -1280,6 +1304,96 @@ where
         ProposalExecutionSuccessDetail::RuntimeUpgradeAuthorized { code_hash }
       )) if code_hash == authorization.code_hash
     ));
+  }))
+}
+
+// Reuse the same calendar, receipt and rollback assertions for fresh and replacing voters.
+fn prepare_urgent_expiry<T: Config>(
+  voter: &T::AccountId,
+  item_id: T::WinningVoteItemId,
+  c: u32,
+  replace_at: Option<u32>,
+) -> Result<
+  (
+    T::DomainId,
+    impl FnOnce(DispatchResult) -> Result<(), BenchmarkError> + use<T>,
+  ),
+  BenchmarkError,
+>
+where
+  T::WinningVoteItemId: From<u32>,
+  T::Epoch: From<u32>,
+  BlockNumberFor<T>: From<u32>,
+{
+  let full_urgent = (c / 2) % 2;
+  let full_expiry = c % 2;
+  let companions = c >= 8;
+  let full_target = c == 12;
+  let (domain, verify_upgrade) =
+    prepare_urgent_upgrade::<T>(voter, item_id, full_urgent, companions)?;
+  let verify_custody = if c >= 4 {
+    Some(prepare_funded_pass_prefix::<T>(
+      voter,
+      domain,
+      item_id,
+      companions,
+      full_target,
+      replace_at,
+    )?)
+  } else {
+    None
+  };
+  let expiry = Pallet::<T>::add_epochs(
+    T::EpochProvider::current_epoch(),
+    T::FinalizedProposalOutcomeRetentionEpochs::get().into(),
+  )?;
+  let capacity = T::MaxFinalizedProposalOutcomesPerEpoch::get();
+  assert!(capacity > 0);
+  // Reserve item 1 and every possible maturity peer in both pairs.
+  let first_peer = T::MaxMaturingProposalsPerEpoch::get()
+    .checked_add(2)
+    .expect("distinct expiry peers fit");
+  let mut peers = BoundedVec::default();
+  for index in 0..(capacity - 1 + full_expiry) {
+    peers
+      .try_push(FinalizedProposalTouch {
+        domain,
+        item_id: benchmark_item_id::<T>(index.checked_add(first_peer).expect("expiry peers fit")),
+      })
+      .expect("terminal peers fit");
+  }
+  FinalizedProposalOutcomeExpiryBuckets::<T>::insert(expiry, &peers);
+  let root_before = polkadot_sdk::sp_io::storage::root(polkadot_sdk::sp_runtime::StateVersion::V1);
+  Ok((domain, move |result| {
+    if !full_target && full_expiry == 0 {
+      result?;
+      verify_upgrade();
+      if let Some(verify) = verify_custody {
+        verify();
+      }
+      peers
+        .try_push(FinalizedProposalTouch { domain, item_id })
+        .unwrap();
+    } else {
+      assert_eq!(
+        result,
+        Err(if full_target {
+          Error::<T>::ProposalVoteSetFull.into()
+        } else {
+          Error::<T>::FinalizedProposalOutcomeExpiryBucketFull.into()
+        })
+      );
+      assert_eq!(
+        polkadot_sdk::sp_io::storage::root(polkadot_sdk::sp_runtime::StateVersion::V1),
+        root_before
+      );
+      assert!(Pallet::<T>::authorized_runtime_upgrade().is_none());
+    }
+    assert_eq!(
+      FinalizedProposalOutcomeExpiryBuckets::<T>::get(expiry),
+      peers
+    );
+    Ok(())
   }))
 }
 
@@ -1663,45 +1777,7 @@ mod benches {
   fn cast_vote_urgent_expiry(c: Linear<0, 12>) -> Result<(), BenchmarkError> {
     let voter: T::AccountId = whitelisted_caller();
     let item_id = benchmark_item_id::<T>(1);
-    let full_urgent = (c / 2) % 2;
-    let full_expiry = c % 2;
-    let companions = c >= 8;
-    let full_target = c == 12;
-    let (domain, verify_upgrade) =
-      prepare_urgent_upgrade::<T>(&voter, item_id, full_urgent, companions)?;
-    let verify_custody = if c >= 4 {
-      Some(prepare_funded_pass_prefix::<T>(
-        &voter,
-        domain,
-        item_id,
-        companions,
-        full_target,
-      )?)
-    } else {
-      None
-    };
-    let expiry = Pallet::<T>::add_epochs(
-      T::EpochProvider::current_epoch(),
-      T::FinalizedProposalOutcomeRetentionEpochs::get().into(),
-    )?;
-    let capacity = T::MaxFinalizedProposalOutcomesPerEpoch::get();
-    assert!(capacity > 0);
-    // Reserve item 1 and every possible maturity peer in both pairs.
-    let first_peer = T::MaxMaturingProposalsPerEpoch::get()
-      .checked_add(2)
-      .expect("distinct expiry peers fit");
-    let mut peers = BoundedVec::default();
-    for index in 0..(capacity - 1 + full_expiry) {
-      peers
-        .try_push(FinalizedProposalTouch {
-          domain,
-          item_id: benchmark_item_id::<T>(index.checked_add(first_peer).expect("expiry peers fit")),
-        })
-        .expect("terminal peers fit");
-    }
-    FinalizedProposalOutcomeExpiryBuckets::<T>::insert(expiry, &peers);
-    let root_before =
-      polkadot_sdk::sp_io::storage::root(polkadot_sdk::sp_runtime::StateVersion::V1);
+    let (domain, verify_expiry) = prepare_urgent_expiry::<T>(&voter, item_id, c, None)?;
     let result;
     #[block]
     {
@@ -1712,34 +1788,31 @@ mod benches {
         ProposalVoteKind::Pass,
       );
     }
-    if !full_target && full_expiry == 0 {
-      result?;
-      verify_upgrade();
-      if let Some(verify) = verify_custody {
-        verify();
-      }
-      peers
-        .try_push(FinalizedProposalTouch { domain, item_id })
-        .unwrap();
-    } else {
-      assert_eq!(
-        result,
-        Err(if full_target {
-          Error::<T>::ProposalVoteSetFull.into()
-        } else {
-          Error::<T>::FinalizedProposalOutcomeExpiryBucketFull.into()
-        })
+    verify_expiry(result)?;
+    Ok(())
+  }
+
+  // Probe search and ordered removal together at every possible Veto source index.
+  // c=0..3 reproduces the four calendar outcomes. c=4 refuses a full Pass vector.
+  #[benchmark(extra)]
+  fn cast_vote_urgent_replacement(
+    i: Linear<0, { T::MaxWinningVoteAccountsPerCall::get().saturating_sub(1) }>,
+    c: Linear<0, 4>,
+  ) -> Result<(), BenchmarkError> {
+    let voter: T::AccountId = whitelisted_caller();
+    let item_id = benchmark_item_id::<T>(1);
+    let (domain, verify_expiry) = prepare_urgent_expiry::<T>(&voter, item_id, 8 + c, Some(i))?;
+    let result;
+    #[block]
+    {
+      result = Pallet::<T>::cast_vote(
+        RawOrigin::Signed(voter).into(),
+        domain,
+        item_id,
+        ProposalVoteKind::Pass,
       );
-      assert_eq!(
-        polkadot_sdk::sp_io::storage::root(polkadot_sdk::sp_runtime::StateVersion::V1),
-        root_before
-      );
-      assert!(Pallet::<T>::authorized_runtime_upgrade().is_none());
     }
-    assert_eq!(
-      FinalizedProposalOutcomeExpiryBuckets::<T>::get(expiry),
-      peers
-    );
+    verify_expiry(result)?;
     Ok(())
   }
 

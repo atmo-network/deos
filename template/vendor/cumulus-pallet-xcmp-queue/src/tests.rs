@@ -342,6 +342,59 @@ fn xcm_handling_starts_dropping_on_overflow() {
 }
 
 #[test]
+fn decoder_refuses_unfunded_byte_charge() {
+	let wire = generate_mock_xcm(0).encode();
+	let base = <<Test as Config>::WeightInfo>::take_first_concatenated_xcm(0);
+	let full = <<Test as Config>::WeightInfo>::take_first_concatenated_xcm(wire.len() as u32);
+	assert!(full.ref_time() > base.ref_time());
+	let mut meter = WeightMeter::with_limit(full - Weight::from_parts(1, 0));
+	assert!(matches!(
+		XcmpQueue::take_first_concatenated_xcm(&mut wire.as_slice(), &mut meter),
+		Err(TakeXcmError::OutOfWeight)
+	));
+	assert_eq!(meter.consumed(), base);
+	let mut meter = WeightMeter::with_limit(full);
+	let decoded = XcmpQueue::take_first_concatenated_xcm(&mut wire.as_slice(), &mut meter).unwrap();
+	assert_eq!(&decoded[..], wire.as_slice());
+	assert_eq!(meter.consumed(), full);
+}
+
+#[test]
+fn empty_selection_settles_without_calling_the_queue() {
+	new_test_ext().execute_with(|| {
+		let sender = ParaId::from(1000);
+		let wire = generate_mock_xcm(0).encode();
+		let batch = [wire.as_slice().try_into().unwrap()];
+		// Call the batch helper outside the page transaction. Even an empty iterator
+		// writes the mock queue's storage key, which is absent on entry.
+		assert!(!sp_io::storage::exists(b"TestEnqueuedMessages"));
+		for position in [0, 7] {
+			FirstPagePos::set(BTreeMap::from([(sender, position)]));
+			let empty = <<Test as Config>::WeightInfo>::enqueue_xcmp_messages(
+				position as u32, &BatchFootprint::default(), true,
+			);
+			let check = |limit, expected| {
+				let mut meter = WeightMeter::with_limit(limit);
+				let result = XcmpQueue::enqueue_xcmp_messages(sender, &batch, true, &mut meter);
+				assert!(result.has_out_of_weight_msgs && !result.has_dropped_msgs);
+				assert_eq!(meter.consumed(), expected);
+				assert!(!sp_io::storage::exists(b"TestEnqueuedMessages"));
+			};
+			check(empty, empty);
+			if position > 0 {
+				assert!(empty.ref_time() > 0 && empty.proof_size() > 0);
+				check(empty - Weight::from_parts(1, 0), Weight::zero());
+				check(empty - Weight::from_parts(0, 1), Weight::zero());
+			}
+		}
+		let mut meter = WeightMeter::with_limit(Weight::MAX);
+		let result = XcmpQueue::enqueue_xcmp_messages(sender, &batch, true, &mut meter);
+		assert!(!result.has_out_of_weight_msgs && !result.has_dropped_msgs);
+		assert_eq!(EnqueuedMessages::get(), vec![(sender, wire)]);
+	})
+}
+
+#[test]
 fn xcm_enqueueing_starts_dropping_on_out_of_weight() {
 	// Our mocked queue enqueues 1 message per page.
 	// Let's make sure we don't hit the drop threshold.
@@ -575,8 +628,11 @@ fn test_xcm_handling_rolls_back_first_page_on_out_of_weight(xcm_encoding: XcmEnc
 			Weight::MAX,
 		);
 		assert_eq!(num_processed_pages, 1);
-		assert_eq!(EnqueuedMessages::get().len(), 15);
-		let _ = page_1_xcms;
+		assert_eq!(
+			EnqueuedMessages::get(),
+			generate_mock_xcm_batch(0, 15).into_iter()
+				.map(|xcm| (1000.into(), xcm.encode())).collect::<Vec<_>>(),
+		);
 	})
 }
 
@@ -1016,6 +1072,80 @@ fn hrmp_signals_are_prioritized() {
 				(XcmpMessageFormat::Signals, ChannelSignal::Suspend).encode()
 			)]
 		);
+	});
+}
+
+#[test]
+fn messages_page_is_sent_only_if_it_fits() {
+	new_test_ext().execute_with(|| {
+		let peer = ParaId::from(1000);
+		let page = generate_mock_xcm_page(0, 1, XcmEncoding::Simple);
+		let stored_page =
+			WeakBoundedVec::<_, <Test as Config>::MaxPageSize>::try_from(page.clone())
+				.expect("test page fits the storage bound");
+		OutboundXcmpMessages::<Test>::insert(peer, 0, stored_page);
+		OutboundXcmpStatus::<Test>::mutate(|statuses| {
+			let mut details = OutboundChannelDetails::new(peer);
+			details.last_index = 1;
+			details.queued_bytes = page.len() as u32;
+			// Otherwise the opaque notification would be sent instead when the page doesn't fit.
+			details.flags.notice_concatenated_opaque_versioned_xcm_notification_sent();
+			statuses.try_push(details).expect("one channel fits");
+		});
+
+		// The channel is one byte short of fitting the page.
+		open_opaque_notification_test_channel(peer, page.len() as u32 - 1, 0);
+		let status = <Test as Config>::ChannelInfo::get_channel_status(peer);
+		assert!(matches!(status, ChannelStatus::Ready(now, _) if now == page.len() - 1));
+
+		assert!(XcmpQueue::take_outbound_messages(1, &[]).is_empty());
+		assert_eq!(&OutboundXcmpMessages::<Test>::get(peer, 0)[..], page.as_slice());
+		let after = get_outbound_status(peer).expect("open channel remains");
+		assert_eq!((after.first_index, after.last_index), (0, 1));
+		assert_eq!(after.queued_bytes, page.len() as u32);
+
+		// The channel has exactly enough space left for the page.
+		open_opaque_notification_test_channel(peer, page.len() as u32, 0);
+		let status = <Test as Config>::ChannelInfo::get_channel_status(peer);
+		assert!(matches!(status, ChannelStatus::Ready(now, _) if now == page.len()));
+
+		assert_eq!(XcmpQueue::take_outbound_messages(1, &[]), vec![(peer, page)]);
+		assert!(OutboundXcmpMessages::<Test>::get(peer, 0).is_empty());
+		let after = get_outbound_status(peer).expect("open channel remains");
+		assert_eq!((after.first_index, after.last_index), (0, 0));
+		assert_eq!(after.queued_bytes, 0);
+	});
+}
+
+#[test]
+fn signals_page_is_sent_only_if_it_fits() {
+	new_test_ext().execute_with(|| {
+		let peer = ParaId::from(1000);
+		let signal_page = (XcmpMessageFormat::Signals, ChannelSignal::Suspend).encode();
+		assert_ok!(XcmpQueue::send_signal(peer, ChannelSignal::Suspend));
+
+		// The channel is one byte short of fitting the signal page.
+		open_opaque_notification_test_channel(peer, signal_page.len() as u32 - 1, 0);
+		let status = <Test as Config>::ChannelInfo::get_channel_status(peer);
+		assert!(matches!(status, ChannelStatus::Ready(now, _) if now == signal_page.len() - 1));
+
+		// Signals are expected to always fit, so this triggers a defensive failure, which panics
+		// only when debug assertions are enabled.
+		if let Ok(res) = std::panic::catch_unwind(|| XcmpQueue::take_outbound_messages(1, &[])) {
+			assert_eq!(res, vec![]);
+		}
+		let after = get_outbound_status(peer).expect("open channel remains");
+		assert!(after.signals_exist);
+
+		// The channel has exactly enough space left for the signal page.
+		open_opaque_notification_test_channel(peer, signal_page.len() as u32, 0);
+		let status = <Test as Config>::ChannelInfo::get_channel_status(peer);
+		assert!(matches!(status, ChannelStatus::Ready(now, _) if now == signal_page.len()));
+
+		assert_eq!(XcmpQueue::take_outbound_messages(1, &[]), vec![(peer, signal_page)]);
+		assert!(SignalMessages::<Test>::get(peer).is_empty());
+		let after = get_outbound_status(peer).expect("open channel remains");
+		assert!(!after.signals_exist);
 	});
 }
 

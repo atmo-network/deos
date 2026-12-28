@@ -325,7 +325,7 @@ fn signed_caller_probes() -> Value {
           let quoted_fee = TransactionPayment::compute_fee(len as u32, &info, 0);
           declared = declared
             .checked_add(
-              &polkadot_sdk::frame_system::calculate_consumed_extrinsic_weight::<RuntimeCall>(
+              &polkadot_sdk::frame_system::extrinsic_pre_dispatch_weight::<Runtime>(
                 &<Runtime as polkadot_sdk::frame_system::Config>::BlockWeights::get(),
                 &info,
                 len,

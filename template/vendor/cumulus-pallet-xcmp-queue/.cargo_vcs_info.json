@@ -1,6 +1,7 @@
 {
   "git": {
-    "sha1": "0ef46015315b7fb3579422d3ce0f20951dc36d7d"
+    "sha1": "a0a6e984ba5698211e67ce7c4fd350f794737a83",
+    "dirty": true
   },
   "path_in_vcs": "cumulus/pallets/xcmp-queue"
 }

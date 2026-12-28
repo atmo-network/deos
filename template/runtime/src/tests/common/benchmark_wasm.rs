@@ -2,7 +2,9 @@
 
 use codec::{DecodeAll, Encode};
 use polkadot_sdk::{
-  frame_benchmarking::{BenchmarkBatch, BenchmarkConfig, BenchmarkList, BenchmarkResult},
+  frame_benchmarking::{
+    BenchmarkBatch, BenchmarkConfig, BenchmarkList, BenchmarkParameter, BenchmarkResult,
+  },
   frame_support::traits::StorageInfo,
   sp_core::traits::{CallContext, RuntimeCode, WrappedRuntimeCode},
   sp_externalities::Extensions,
@@ -192,12 +194,13 @@ impl BenchmarkWasm {
 
   /// Compare fresh API backends on the same parent and whitelist, never SDK timings.
   /// Only the verification-off row describes body access; both must save the same proof.
-  pub(crate) fn check_componentless(
+  pub(crate) fn check_case(
     &self,
     parent: &polkadot_sdk::sp_core::storage::Storage,
     pallet: &[u8],
     instance: &[u8],
     name: &str,
+    components: &[(BenchmarkParameter, u32)],
     check: impl Fn(bool, &BenchmarkResult),
   ) {
     use polkadot_sdk::frame_benchmarking::runtime_decl_for_benchmark::Benchmark;
@@ -208,7 +211,7 @@ impl BenchmarkWasm {
         pallet: pallet.to_vec(),
         instance: instance.to_vec(),
         benchmark: name.as_bytes().to_vec(),
-        selected_components: vec![],
+        selected_components: components.to_vec(),
         verify,
         internal_repeats: 1,
       };
@@ -225,7 +228,7 @@ impl BenchmarkWasm {
           super::assert_benchmark_parent(host, parent, name);
           assert_eq!(rows.len(), 1, "{name}");
           let mut row = rows.pop().unwrap();
-          assert!(row.components.is_empty());
+          assert_eq!(row.components, components, "{name}");
           check(verify, &row);
           row.keys.sort_unstable();
           (
@@ -247,7 +250,7 @@ impl BenchmarkWasm {
       } else {
         body_proof = Some(observed.0);
         println!(
-          "WASM_BENCHMARK_BODY {name} proof={} db={:?} prefixes={}",
+          "WASM_BENCHMARK_BODY {name} proof={} db={:?} prefixes={} components={components:?}",
           observed.0,
           observed.1,
           observed.2.len()

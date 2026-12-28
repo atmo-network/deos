@@ -55,7 +55,7 @@ struct PreworkReserveAudit {
   retained: Weight,
   governance_common: Weight,
   governance_maturity: Weight,
-  inherent_lengths_proof: Weight,
+  inherent_bytes_charge: Weight,
   parachain_init_registered_db: Weight,
   context_registered_leaves: Weight,
   context_uncharged_db_and_bounded_proof: Weight,
@@ -245,11 +245,19 @@ fn evaluate_prework_reserve(
   // The actual hook adds one explicit scan DB read beyond the generated maturity leaf.
   let governance_maturity = W::service_maturing_proposals(opening.maturity_visits) + db.reads(1);
 
-  // CheckWeight charges each mandatory inherent's encoded length once into ProofSize.
-  // Relay proof bytes are inside `context_call_bytes` and are not added a second time.
-  let inherent_lengths_proof = Weight::from_parts(
-    0,
-    u64::try_from(opening.total_inherent_length_bytes).unwrap(),
+  // Mandatory bases are already in the retained envelope. Add each inherent's
+  // decoding time and full proof length once, including its embedded relay proof.
+  let inherent_bytes_charge = [
+    opening.context_call_bytes,
+    opening.timestamp_call_bytes,
+    opening.prepass_call_bytes,
+  ]
+  .into_iter()
+  .map(|len| System::decode_extrinsic_weight(len).saturating_add_proof_size(len as u64))
+  .fold(Weight::zero(), |a, b| a + b);
+  assert_eq!(
+    inherent_bytes_charge.proof_size(),
+    opening.total_inherent_length_bytes as u64
   );
 
   // Exact DB formula registered by `ParachainSystem::on_initialize` (which prepays `on_finalize`
@@ -293,7 +301,7 @@ fn evaluate_prework_reserve(
 
   let governance_only_total = retained + governance_common + governance_maturity;
   let known_total = governance_only_total
-    + inherent_lengths_proof
+    + inherent_bytes_charge
     + parachain_init_registered_db
     + context_registered_leaves
     + context_uncharged_db_and_bounded_proof
@@ -308,7 +316,7 @@ fn evaluate_prework_reserve(
     let remaining_for_unpriced = quarter.checked_sub(&known_total).unwrap();
     // Compare against the runtime's sole complete `set_validation_data` benchmark.
     let with_max_context = governance_only_total
-      + inherent_lengths_proof
+      + inherent_bytes_charge
       + parachain_init_registered_db
       + MaximumContextMeasuredWeight::get();
     PreworkVerdict::BlockedUnpricedOwners {
@@ -323,7 +331,7 @@ fn evaluate_prework_reserve(
     retained,
     governance_common,
     governance_maturity,
-    inherent_lengths_proof,
+    inherent_bytes_charge,
     parachain_init_registered_db,
     context_registered_leaves,
     context_uncharged_db_and_bounded_proof,
@@ -393,7 +401,7 @@ fn first_mixed_calendar_block_binds_the_one_item_prework_screen() {
   });
   TestExternalities::new(storage.clone()).execute_with(|| {
     assert_eq!(evaluate_prework_reserve(&parent, &changed_wire), None);
-    PendingUpwardMessages::<Runtime>::put(vec![vec![1u8; 8]]);
+    crate::tests::common::put_pending_upward(vec![vec![1u8; 8]]);
     assert_eq!(evaluate_prework_reserve(&parent, &inherents), None);
   });
 
@@ -432,27 +440,33 @@ fn first_mixed_calendar_block_binds_the_one_item_prework_screen() {
       audit.opening.parachain_measured_proof_upper,
       audit.opening.rpsr_digest_bytes,
     ),
-    // polkadot-stable2611 coordinates; the 2609-2 selection recorded 1_260/16_605.
-    (31, 1_252, 16_597, 42)
+    // PendingUpwardMessagesSize adds an eight-byte StorageValue and 495 bytes of trie overhead.
+    (32, 1_260, 17_100, 42)
   );
   assert_eq!(
     audit.parachain_measured_and_digest_proof,
-    // polkadot-stable2611 coordinate; 2609-2 recorded 16_647.
-    Weight::from_parts(0, 16_639)
+    Weight::from_parts(0, 17_142)
   );
   assert_eq!(
     audit.known_total,
-    // polkadot-stable2611 coordinate; 2609-2 recorded 2_448_987 proof bytes.
-    Weight::from_parts(442_905_364_252, 2_448_979)
+    Weight::from_parts(
+      442_905_364_252 + audit.inherent_bytes_charge.ref_time(),
+      2_449_482
+    )
   );
   assert_eq!(
     remaining_for_unpriced,
-    // polkadot-stable2611 coordinate; 2609-2 recorded 172_453 proof bytes.
-    Weight::from_parts(57_094_635_748, 172_461)
+    Weight::from_parts(
+      57_094_635_748 - audit.inherent_bytes_charge.ref_time(),
+      171_958
+    )
   );
   // Even on 1 maturity visit, substituting the sole existing complete `set_validation_data`
   // benchmark (`MaximumContextMeasuredWeight`) exceeds the system quarter on RefTime.
-  assert_eq!(max_context_benchmark_excess, [143_994_637_144, 0]);
+  assert_eq!(
+    max_context_benchmark_excess,
+    [143_994_637_144 + audit.inherent_bytes_charge.ref_time(), 0]
+  );
 
   // Separate diagnostic cross-check (NOT a pre-execution credit or calibrated price): confirm our
   // registered ParachainSystem/context DB formulas, `rpsr_digest` BlockSize delta and parent-bound
@@ -526,13 +540,9 @@ fn first_mixed_calendar_block_binds_the_one_item_prework_screen() {
       .sum();
     (weight_delta, size_delta, added_bytes)
   };
-  let mandatory_base = crate::configs::RuntimeBlockWeights::get()
-    .get(DispatchClass::Mandatory)
-    .base_extrinsic;
   assert_eq!(
     actual_context_delta,
-    mandatory_base
-      + Weight::from_parts(0, u64::try_from(audit.opening.context_call_bytes).unwrap())
+    frame_overhead(DispatchClass::Mandatory, audit.opening.context_call_bytes)
       + audit.context_registered_leaves
   );
   assert_eq!(
@@ -551,14 +561,14 @@ fn first_mixed_calendar_block_binds_the_one_item_prework_screen() {
   );
 
   println!(
-    "CALENDAR_PREWORK_1VISIT block={FIRST} parent={:?} contextXtHash={:?} opening={:?} retained={:?} govCommon={:?} govMaturity={:?} inherentLenProof={:?} paraInitDb={:?} contextRegLeaves={:?} contextUnchargedDbAndBoundedProof={:?} paraMeasuredAndDigestProof={:?} knownTotal={:?} remainingForUnpriced={remaining_for_unpriced:?} maxContextBenchExcess={max_context_benchmark_excess:?} diagParaInitRawProof={para_init_raw_proof} diagParaInitCompactProof={para_init_compact_proof} diagContextAddedNodeBytes={context_added_nodes_bytes} verdict=blocked_unpriced_owners",
+    "CALENDAR_PREWORK_1VISIT block={FIRST} parent={:?} contextXtHash={:?} opening={:?} retained={:?} govCommon={:?} govMaturity={:?} inherentBytesCharge={:?} paraInitDb={:?} contextRegLeaves={:?} contextUnchargedDbAndBoundedProof={:?} paraMeasuredAndDigestProof={:?} knownTotal={:?} remainingForUnpriced={remaining_for_unpriced:?} maxContextBenchExcess={max_context_benchmark_excess:?} diagParaInitRawProof={para_init_raw_proof} diagParaInitCompactProof={para_init_compact_proof} diagContextAddedNodeBytes={context_added_nodes_bytes} verdict=blocked_unpriced_owners",
     parent.hash(),
     BlakeTwo256::hash(&inherents[0].encode()),
     audit.opening,
     audit.retained,
     audit.governance_common,
     audit.governance_maturity,
-    audit.inherent_lengths_proof,
+    audit.inherent_bytes_charge,
     audit.parachain_init_registered_db,
     audit.context_registered_leaves,
     audit.context_uncharged_db_and_bounded_proof,
@@ -605,8 +615,13 @@ fn reachable_two_visit_maturity_block_refuses_the_one_visit_prework_reserve() {
   };
   // Even with zero context/length/ParachainSystem cost, 2 maturity visits already exceed both axes.
   assert_eq!(governance_only_excess, [5_654_879_724, 358_679]);
-  // polkadot-stable2611 coordinate; the 2609-2 selection recorded 493_915 proof bytes.
-  assert_eq!(known_total_excess, [10_581_914_832, 493_907]);
+  assert_eq!(
+    known_total_excess,
+    [
+      10_581_914_832 + audit.inherent_bytes_charge.ref_time(),
+      494_410
+    ]
+  );
 
   println!(
     "CALENDAR_PREWORK_2VISIT block={FIRST} parent={:?} contextXtHash={:?} opening={:?} govMaturity={:?} knownTotal={:?} govOnlyExcess={governance_only_excess:?} knownTotalExcess={known_total_excess:?} verdict=refused_over_quarter",

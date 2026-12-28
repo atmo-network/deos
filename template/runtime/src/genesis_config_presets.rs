@@ -90,17 +90,15 @@ fn local_web_client_curves() -> Vec<(AssetKind, AssetKind, u128, u128)> {
   )]
 }
 
-fn local_native_balances(endowed_accounts: Vec<AccountId>) -> Vec<(AccountId, u128)> {
-  let mut balances = endowed_accounts
+/// The XCM trap account must retain an ED even when all entitlements are withdrawn.
+pub(crate) fn native_anchors() -> impl Iterator<Item = (AccountId, u128)> {
+  use sp_runtime::traits::AccountIdConversion;
+  TmctolGenesisSystemActors::native_flow_anchor_accounts()
     .into_iter()
-    .map(|account| (account, 1u128 << 60))
-    .collect::<Vec<_>>();
-  balances.extend(
-    TmctolGenesisSystemActors::native_flow_anchor_accounts()
-      .into_iter()
-      .map(|account| (account, EXISTENTIAL_DEPOSIT)),
-  );
-  balances
+    .chain(core::iter::once(
+      pallet_xcm::TRAP_PALLET_ID.into_account_truncating(),
+    ))
+    .map(|account| (account, EXISTENTIAL_DEPOSIT))
 }
 
 fn testnet_genesis(
@@ -111,7 +109,11 @@ fn testnet_genesis(
 ) -> Value {
   let mut patch = build_struct_json_patch!(RuntimeGenesisConfig {
     balances: BalancesConfig {
-      balances: local_native_balances(endowed_accounts),
+      balances: endowed_accounts
+        .into_iter()
+        .map(|account| (account, 1u128 << 60))
+        .chain(native_anchors())
+        .collect::<Vec<_>>(),
     },
     assets: pallet_assets::GenesisConfig {
       assets: local_web_client_assets(&bootstrap_asset_owner),
@@ -253,7 +255,11 @@ mod tests {
       let balances = genesis["balances"]["balances"]
         .as_array()
         .expect("native balances must be a JSON array");
-      for account in TmctolGenesisSystemActors::native_flow_anchor_accounts() {
+      let trap = crate::configs::fixture_trap_account();
+      let mut accounts = TmctolGenesisSystemActors::native_flow_anchor_accounts();
+      assert!(!accounts.contains(&trap));
+      accounts.push(trap);
+      for account in accounts {
         let account = serde_json::to_value(account).expect("account id must serialize");
         let matching_entries = balances
           .iter(/* deos-bypass: bounded-iter — fixed development genesis balances */)

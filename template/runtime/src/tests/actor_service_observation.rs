@@ -310,7 +310,18 @@ impl Externalities for HostRecorder<'_> {
     self.record("append", &key, Some(value), before);
     self.written.insert(key);
   }
-  // 0.35 splits the root into a configured-version call and an explicit-version call.
+  fn storage_append_v2(&mut self, key: Vec<u8>, value: Vec<u8>) {
+    let before = self.inner.read_write_count();
+    // Only the new host call invalidates the cached root on append.
+    self.inner.storage_append_v2(key.clone(), value.clone());
+    self.record("append", &key, Some(value), before);
+    self.written.insert(key);
+  }
+  fn record_proof_for_dirty_keys(&mut self) {
+    let before = self.inner.read_write_count();
+    self.inner.record_proof_for_dirty_keys();
+    self.record("record_proof_for_dirty_keys", &[], None, before);
+  }
   fn storage_root(&mut self) -> Vec<u8> {
     let before = self.inner.read_write_count();
     let root = self.inner.storage_root();
@@ -368,6 +379,9 @@ impl Externalities for HostRecorder<'_> {
     panic!("child storage outside selected consumer")
   }
   fn child_storage_root(&mut self, _: &ChildInfo) -> Vec<u8> {
+    panic!("child storage outside selected consumer")
+  }
+  fn child_storage_root_v3(&mut self, _: &ChildInfo) -> Vec<u8> {
     panic!("child storage outside selected consumer")
   }
   fn child_storage_root_with_version(&mut self, _: &ChildInfo, _: StateVersion) -> Vec<u8> {
