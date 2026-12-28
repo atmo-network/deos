@@ -12,7 +12,7 @@
 [package]
 edition = "2021"
 name = "pallet-assets"
-version = "54.1.0"
+version = "55.0.0"
 authors = ["Parity Technologies <admin@parity.io>"]
 build = false
 autolib = false
@@ -63,16 +63,16 @@ default-features = false
 package = "parity-scale-codec"
 
 [dependencies.frame-benchmarking]
-version = "50.0.0"
+version = "51.0.0"
 optional = true
 default-features = false
 
 [dependencies.frame-support]
-version = "49.1.0"
+version = "50.0.0"
 default-features = false
 
 [dependencies.frame-system]
-version = "49.0.0"
+version = "50.0.0"
 default-features = false
 
 [dependencies.impl-trait-for-tuples]
@@ -88,21 +88,20 @@ features = ["derive"]
 default-features = false
 
 [dependencies.sp-core]
-version = "43.0.0"
+version = "44.0.0"
 default-features = false
 
 [dependencies.sp-runtime]
-version = "49.0.0"
+version = "50.0.0"
 default-features = false
 
 [dev-dependencies]
-pallet-balances = "=51.0.2"
-sp-io = "=49.0.0"
+pallet-balances = "=52.0.0"
+sp-io = "=50.0.0"
 
-# Retain the workspace backports when validating this package independently.
+# Retain the workspace security backports when validating this package independently.
 [patch.crates-io]
 crypto-bigint = { path = "../crypto-bigint" }
-sp-api-proc-macro = { path = "../sp-api-proc-macro" }
 
 [lints.clippy.all]
 level = "allow"
@@ -215,4 +214,5 @@ check-cfg = [
     "cfg(ignore_flaky_test)",
     "cfg(revive_debug)",
     "cfg(substrate_runtime)",
+    "cfg(without_inherent_upgrade_pallet)",
 ]

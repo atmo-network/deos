@@ -3,11 +3,40 @@
 set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/_common.sh"
 
-readonly GOVERNANCE_DIAGNOSTICS=(
-    service_pending_enactments_full_topology service_finalized_proposal_outcomes_diverse
-    on_initialize_finalized_cleanup on_initialize_finalized_cleanup_diverse
-    on_initialize_full_index_value_classes cast_vote_invoice
-    cast_vote_urgent_upgrade requeue_full_window_refusal
+readonly XCM_PROCESSOR_EXTRAS=(
+    mixed_deposit_success mixed_deposit_retry_refusal
+    exact_claim_success exact_claim_missing_leg
+    parent_split_covered parent_split_rollback parent_split_deferred
+)
+readonly REGISTRY_DESTRUCTION_EXTRAS=(
+    destruction_guard_present destruction_guard_absent
+    start_destroy_owner_success start_destroy_owner_refusal
+    start_destroy_root_success start_destroy_root_refusal
+    link_destroying_asset_refusal
+)
+readonly XCMP_STATUS_EXTRAS=(
+    suspend_channel_full_tail
+    resume_channel_full_remove_tail
+    resume_channel_full_remove_head
+    resume_channel_full_retain_tail
+    refuse_double_full_tail
+    refuse_double_last_slot
+    refuse_double_full_miss
+    refuse_simple_full_tail
+)
+# Use the bencher's qualified names for both selection guards and bulk exclusions.
+readonly RAW_ONLY_PALLET_EXTRAS=(
+    "${XCMP_STATUS_EXTRAS[@]/#/cumulus_pallet_xcmp_queue::}"
+    "${REGISTRY_DESTRUCTION_EXTRAS[@]/#/pallet_asset_registry::}"
+    pallet_governance::service_pending_enactments_full_topology
+    pallet_governance::service_finalized_proposal_outcomes_diverse
+    pallet_governance::on_initialize_finalized_cleanup
+    pallet_governance::on_initialize_finalized_cleanup_diverse
+    pallet_governance::on_initialize_full_index_value_classes
+    pallet_governance::cast_vote_invoice
+    pallet_governance::cast_vote_urgent_upgrade
+    pallet_governance::cast_vote_urgent_expiry
+    pallet_governance::requeue_full_window_refusal
 )
 
 WEIGHTS_DIR="$TEMPLATE_DIR/runtime/src/weights"
@@ -111,9 +140,19 @@ Options:
   mandatory_prepass_deadline_control is exact/raw-only, c=0 populated/1 deep retry
   mandatory_prepass_dependency_control is exact/raw-only, c=0 empty/1 member/2 completion
   scheduler_resource_pass_control is exact/raw-only, c=0 no-Action/1 zero/2 RefTime/3 ProofSize
+                  cumulus_pallet_xcmp_queue: signal and bootstrap refusal diagnostics (see --list);
+                  require exact --extra --raw-only --json-file; no generation or merge
+                  pallet_asset_registry: reverse-key, guarded start and link refusal diagnostics (see --list)
+                  require exact --extra --raw-only --json-file; no components, generation or merge
                   cast_vote_invoice is exact/raw-only; c=0..4 selects Invoice paths
-                  cast_vote_urgent_upgrade (c=0 last slot, 1 full) and
-                  requeue_full_window_refusal require exact --extra --raw-only --json-file
+                  cast_vote_urgent_upgrade (c=0 last urgent slot, 1 full),
+                  cast_vote_urgent_expiry (c=0..3 one voter, 4..7 funded maximum,
+                  8..11 also full Binary companions; each group: last urgent slot
+                  then full, even=last expiry slot, odd=full expiry; c=12 full
+                  Pass target) and requeue_full_window_refusal
+                  require exact --extra --raw-only --json-file
+                  runtime_xcm_deposit is exact/raw-only; mixed deposit, exact claim
+                  and covered Parent split processor cases (see --list)
                   runtime_authorship is exact/raw-only; c,d are categorical
                   (pin --low C,D --high C,D for one corner); see --list
   --extrinsic NAME
@@ -434,6 +473,27 @@ parse_args() {
         log_error "--runtime requires exact --skip-build --raw-only --extrinsic --json-file selection, not another action"
         exit 2
     fi
+    if [[ "$TARGET_PALLET" == cumulus_pallet_xcmp_queue ]] \
+        && [[ " ${XCMP_STATUS_EXTRAS[*]} " != *" $EXTRINSIC_PATTERN "* \
+            || "$INCLUDE_EXTRA_BENCHMARKS" != 1 || "$RAW_ONLY" != 1 || -n "$MERGE_INPUT$COMPONENT_LOW$COMPONENT_HIGH" ]]; then
+        log_error "cumulus_pallet_xcmp_queue requires one exact status diagnostic with --extra --raw-only --json-file and no components"
+        exit 2
+    fi
+    if [[ "$TARGET_PALLET" == pallet_asset_registry && -n "$COMPONENT_LOW$COMPONENT_HIGH" \
+        && " ${REGISTRY_DESTRUCTION_EXTRAS[*]} " == *" $EXTRINSIC_PATTERN "* ]]; then
+        log_error "Registry destruction diagnostics take no component bounds"
+        exit 2
+    fi
+    if [[ "$TARGET_PALLET" == runtime_xcm_deposit ]]; then
+        local processor_case matched=0
+        for processor_case in "${XCM_PROCESSOR_EXTRAS[@]}"; do
+            if [[ "$EXTRINSIC_PATTERN" == "$processor_case" ]]; then matched=1; fi
+        done
+        if [[ "$matched" != 1 || "$INCLUDE_EXTRA_BENCHMARKS" != 1 || "$RAW_ONLY" != 1 || -n "$MERGE_INPUT$COMPONENT_LOW$COMPONENT_HIGH" ]]; then
+            log_error "runtime_xcm_deposit requires --extra --raw-only --json-file and one exact processor case without components"
+            exit 2
+        fi
+    fi
     if [[ "$TARGET_PALLET" == runtime_authorship ]] \
         && [[ ( "$EXTRINSIC_PATTERN" != authorship_complete && "$EXTRINSIC_PATTERN" != authorship_with_initialize \
             && "$EXTRINSIC_PATTERN" != authorship_initialize_root ) \
@@ -452,11 +512,11 @@ parse_args() {
         log_error "Actors scheduler_on_initialize_cutoff, scheduler_on_idle_base and block_resource_finalize are source-unqualified: bulk generation and exact collection/merge are refused; source controls remain diagnostic-only"
         exit 2
     fi
-    if [[ "$TARGET_PALLET" == pallet_governance && ( "$RAW_ONLY" != 1 || "$INCLUDE_EXTRA_BENCHMARKS" != 1 ) ]]; then
-        local governance_diagnostic
-        for governance_diagnostic in "${GOVERNANCE_DIAGNOSTICS[@]}"; do
-            if [[ "$EXTRINSIC_PATTERN" == "$governance_diagnostic" ]]; then
-                log_error "$EXTRINSIC_PATTERN requires --extra --raw-only --json-file; unqualified topology is not a production Weight binding"
+    if [[ "$RAW_ONLY" != 1 || "$INCLUDE_EXTRA_BENCHMARKS" != 1 ]]; then
+        local diagnostic
+        for diagnostic in "${RAW_ONLY_PALLET_EXTRAS[@]}"; do
+            if [[ "$diagnostic" == "${TARGET_PALLET}::${EXTRINSIC_PATTERN}" ]]; then
+                log_error "$diagnostic requires --extra --raw-only --json-file; no Weight generation or merge"
                 exit 2
             fi
         done
@@ -1599,6 +1659,18 @@ EOF
         grep -Fxq "cd '$TEMPLATE_DIR' && CARGO_TARGET_DIR='$TEMPLATE_DIR/target/benchmarks' cargo test --release --locked --features 'runtime-benchmarks,benchmark-authority-scaffolding' -p deos-runtime -- benchmark --nocapture" "$fixture/profile-command" || return 1
     ) || return 1
 
+    for extrinsic in "${XCM_PROCESSOR_EXTRAS[@]}"; do
+        (
+            parse_args --extra --raw-only --extrinsic "$extrinsic" --json-file "$fixture/xcm.json" runtime_xcm_deposit
+            is_known_pallet "$TARGET_PALLET" && [[ " ${PALLETS[*]} " != *" runtime_xcm_deposit "* ]]
+        ) || return 1
+    done
+    if (parse_args --extra --extrinsic mixed_deposit_success --output "$fixture/xcm.rs" runtime_xcm_deposit) >/dev/null 2>&1; then return 1; fi
+    if (parse_args --raw-only --extrinsic mixed_deposit_success --json-file "$fixture/xcm.json" runtime_xcm_deposit) >/dev/null 2>&1; then return 1; fi
+    if (parse_args --extra --raw-only --extrinsic "exact_claim_success exact_claim_missing_leg" --json-file "$fixture/xcm.json" runtime_xcm_deposit) >/dev/null 2>&1; then return 1; fi
+    if (parse_args --extra --raw-only --extrinsic exact_claim_success --low 1 --high 2 --json-file "$fixture/xcm.json" runtime_xcm_deposit) >/dev/null 2>&1; then return 1; fi
+    if (parse_args --extra --raw-only --extrinsic other --json-file "$fixture/xcm.json" runtime_xcm_deposit) >/dev/null 2>&1; then return 1; fi
+
     # Runtime hook diagnostics are exact/raw-only and never join bulk weight generation.
     for extrinsic in authorship_complete authorship_with_initialize authorship_initialize_root; do
         (
@@ -1729,9 +1801,60 @@ EOF
             if [[ "$raw_behavior" == changed ]]; then printf 'mutated runtime\n' > "$fixture/runtime.wasm"; fi
             if [[ "$raw_behavior" == success || "$raw_behavior" == changed ]]; then printf '[{"samples":1}]\n' > "$json"; fi
         }
+        # Capture bulk argv with the raw stub: it refuses --output before writing weights.
+        (
+            WEIGHTS_DIR="$fixture"
+            parse_args --skip-build --extra pallet_asset_registry
+            if run_pallet_benchmark pallet_asset_registry > "$fixture/registry-log" 2>&1; then return 1; fi
+            grep -Fxq -- '--output' "$fixture/raw-args" || return 1
+            grep -Fxq -- '--extra' "$fixture/raw-args" || return 1
+            [[ "$(grep -A1 -Fx -- '--extrinsic' "$fixture/raw-args")" == $'--extrinsic\n*' ]] || return 1
+            for extrinsic in "${REGISTRY_DESTRUCTION_EXTRAS[@]}"; do
+                if ! grep -A1 -Fx -- '--exclude-extrinsics' "$fixture/raw-args" | grep -Fxq "pallet_asset_registry::$extrinsic"; then
+                    log_error "Bulk registry --extra did not exclude $extrinsic"
+                    return 1
+                fi
+            done
+        ) || return 1
+        local raw_behavior status
+        for extrinsic in "${XCMP_STATUS_EXTRAS[@]}"; do
+            (
+                raw_behavior=success
+                parse_args --skip-build --extra --raw-only --json-file "$fixture/$extrinsic.json" \
+                    --extrinsic "$extrinsic" cumulus_pallet_xcmp_queue
+                is_known_pallet "$TARGET_PALLET" && [[ " ${PALLETS[*]} " != *" $TARGET_PALLET "* ]] || return 1
+                run_pallet_benchmark "$TARGET_PALLET" > "$fixture/xcmp-log" 2>&1 || return 1
+                grep -Fxq -- '--extra' "$fixture/raw-args" || return 1
+                ! grep -Exq -- '--(low|high|output)' "$fixture/raw-args" || return 1
+                [[ "$(grep -A1 -Fx -- '--extrinsic' "$fixture/raw-args")" == $'--extrinsic\n'"$extrinsic" ]] || return 1
+                ! grep -Fxq "$TARGET_PALLET::$extrinsic" "$fixture/raw-args" || return 1
+                local other
+                for other in "${XCMP_STATUS_EXTRAS[@]}"; do
+                    [[ "$other" == "$extrinsic" ]] && continue
+                    grep -Fxq "$TARGET_PALLET::$other" "$fixture/raw-args" || return 1
+                done
+            ) || return 1
+        done
+        for extrinsic in "${REGISTRY_DESTRUCTION_EXTRAS[@]}"; do
+            (
+                local other
+                raw_behavior=success
+                parse_args --skip-build --extra --raw-only --json-file "$fixture/$extrinsic.json" \
+                    --extrinsic "$extrinsic" pallet_asset_registry
+                run_pallet_benchmark pallet_asset_registry > "$fixture/registry-log" 2>&1 || return 1
+                [[ "$(grep -A1 -Fx -- '--extrinsic' "$fixture/raw-args")" == $'--extrinsic\n'"$extrinsic" ]] || return 1
+                grep -Fxq -- '--extra' "$fixture/raw-args" || return 1
+                ! grep -Fxq "pallet_asset_registry::$extrinsic" "$fixture/raw-args" || return 1
+                for other in "${REGISTRY_DESTRUCTION_EXTRAS[@]}"; do
+                    [[ "$other" == "$extrinsic" ]] && continue
+                    grep -Fxq "pallet_asset_registry::$other" "$fixture/raw-args" || return 1
+                done
+                ! grep -Fxq -- '--low' "$fixture/raw-args" || return 1
+                ! grep -Fxq -- '--high' "$fixture/raw-args" || return 1
+            ) || return 1
+        done
         parse_args --raw-only --json-file "$fixture/samples.json" \
             --extrinsic close_detach_user --low 2 --high 2 pallet_deos_actors
-        local raw_behavior status
         for raw_behavior in failure empty changed success; do
             printf 'archived runtime\n' > "$fixture/runtime.wasm"
             status=0
@@ -1839,6 +1962,7 @@ EOF
         grep -Fxq -- 'pallet_governance::on_initialize_full_index_value_classes' "$fixture/raw-args" || return 1
         grep -Fxq -- 'pallet_governance::cast_vote_invoice' "$fixture/raw-args" || return 1
         grep -Fxq -- 'pallet_governance::cast_vote_urgent_upgrade' "$fixture/raw-args" || return 1
+        grep -Fxq -- 'pallet_governance::cast_vote_urgent_expiry' "$fixture/raw-args" || return 1
         grep -Fxq -- 'pallet_governance::requeue_full_window_refusal' "$fixture/raw-args" || return 1
         parse_args --skip-build --extra --raw-only --json-file "$fixture/governance.json" \
             --extrinsic cast_vote_invoice --low 4 --high 4 pallet_governance
@@ -1964,13 +2088,42 @@ EOF
     assert_route 2 '' --raw-only --json-file "$fixture/samples.json" --output "$fixture/weights.rs" --extrinsic close_detach_user pallet_deos_actors
     assert_route 2 '' --raw-only --json-file "$fixture/samples.json" pallet_deos_actors
     assert_route 0 benchmark --skip-build --raw-only --json-file "$fixture/samples.json" --extrinsic close_detach_user --low 2 --high 2 pallet_deos_actors
-    local diagnostic
-    for diagnostic in cast_vote_urgent_upgrade requeue_full_window_refusal; do
+    local diagnostic endpoint
+    for diagnostic in suspend_channel_full_tail resume_channel_full_remove_tail resume_channel_full_remove_head resume_channel_full_retain_tail \
+        refuse_double_full_tail refuse_double_last_slot refuse_double_full_miss refuse_simple_full_tail; do
+        assert_route 2 '' --extra --extrinsic "$diagnostic" --output "$fixture/focused.rs" cumulus_pallet_xcmp_queue
+        assert_route 2 '' --extra --merge-candidate "$fixture/slice.rs" --base "$fixture/base.rs" --extrinsic "$diagnostic" --output "$fixture/merged.rs" cumulus_pallet_xcmp_queue
+        assert_route 2 '' --skip-build --raw-only --json-file "$fixture/samples.json" --extrinsic "$diagnostic" cumulus_pallet_xcmp_queue
+        assert_route 2 '' --extra --raw-only --extrinsic "$diagnostic" cumulus_pallet_xcmp_queue
+        assert_route 0 benchmark --skip-build --extra --raw-only --json-file "$fixture/samples.json" --extrinsic "$diagnostic" cumulus_pallet_xcmp_queue
+    done
+    assert_route 2 '' --skip-build --extra cumulus_pallet_xcmp_queue
+    assert_route 2 '' --extra --raw-only --json-file "$fixture/samples.json" --extrinsic suspend_channel_full_tail --low 0 --high 1 cumulus_pallet_xcmp_queue
+    assert_route 2 '' --extra --raw-only --json-file "$fixture/samples.json" --extrinsic refuse_double_last_slot --low 0 --high 1 cumulus_pallet_xcmp_queue
+    for diagnostic in '*' all 'refuse_double*' 'resume_channel*' 'resume_channel_full_remove_tail,suspend_channel_full_tail' resume_channel unknown; do
+        assert_route 2 '' --extra --raw-only --json-file "$fixture/samples.json" --extrinsic "$diagnostic" cumulus_pallet_xcmp_queue
+    done
+    for diagnostic in "${REGISTRY_DESTRUCTION_EXTRAS[@]}"; do
+        assert_route 2 '' --extra --raw-only --json-file "$fixture/samples.json" --low 0 --high 1 --extrinsic "$diagnostic" pallet_asset_registry
+        assert_route 2 '' --extra --extrinsic "$diagnostic" --output "$fixture/focused.rs" pallet_asset_registry
+        assert_route 2 '' --extra --merge-candidate "$fixture/slice.rs" --base "$fixture/base.rs" --extrinsic "$diagnostic" --output "$fixture/merged.rs" pallet_asset_registry
+        assert_route 2 '' --skip-build --raw-only --json-file "$fixture/samples.json" --extrinsic "$diagnostic" pallet_asset_registry
+        assert_route 2 '' --extra --raw-only --extrinsic "$diagnostic" pallet_asset_registry
+        assert_route 0 benchmark --skip-build --extra --raw-only --json-file "$fixture/samples.json" --extrinsic "$diagnostic" pallet_asset_registry
+    done
+    assert_route 2 '' --extra --raw-only --json-file "$fixture/samples.json" --extrinsic 'destruction_guard_*' pallet_asset_registry
+    assert_route 0 benchmark --skip-build --extra pallet_asset_registry
+    assert_route 0 benchmark --skip-build --extrinsic link_existing_asset --output "$fixture/focused.rs" pallet_asset_registry
+    assert_route 0 merge --merge-candidate "$fixture/slice.rs" --base "$fixture/base.rs" --extrinsic link_existing_asset --output "$fixture/merged.rs" pallet_asset_registry
+    for diagnostic in cast_vote_urgent_upgrade cast_vote_urgent_expiry requeue_full_window_refusal; do
         assert_route 2 '' --extra --extrinsic "$diagnostic" --output "$fixture/focused.rs" pallet_governance
         assert_route 2 '' --skip-build --raw-only --json-file "$fixture/samples.json" --extrinsic "$diagnostic" pallet_governance
         assert_route 0 benchmark --skip-build --extra --raw-only --json-file "$fixture/samples.json" --extrinsic "$diagnostic" pallet_governance
     done
     assert_route 2 '' --extrinsic cast_vote_invoice --output "$fixture/focused.rs" pallet_governance
+    for endpoint in 3 7 11 12; do
+        assert_route 0 benchmark --skip-build --extra --raw-only --json-file "$fixture/samples.json" --extrinsic cast_vote_urgent_expiry --low "$endpoint" --high "$endpoint" pallet_governance
+    done
     assert_route 2 '' --extra --extrinsic cast_vote_invoice --output "$fixture/focused.rs" pallet_governance
     assert_route 2 '' --skip-build --raw-only --json-file "$fixture/samples.json" --extrinsic cast_vote_invoice pallet_governance
     assert_route 2 '' --extra --merge-candidate "$fixture/slice.rs" --base "$fixture/base.rs" --extrinsic cast_vote_invoice --output "$fixture/merged.rs" pallet_governance
@@ -2596,14 +2749,12 @@ run_pallet_benchmark() {
         fi
     fi
 
-    if [[ "$pallet_name" == pallet_governance ]]; then
-        local governance_diagnostic
-        for governance_diagnostic in "${GOVERNANCE_DIAGNOSTICS[@]}"; do
-            if [[ "$EXTRINSIC_PATTERN" != "$governance_diagnostic" ]]; then
-                exclude_args+=(--exclude-extrinsics "pallet_governance::${governance_diagnostic}")
-            fi
-        done
-    fi
+    local diagnostic
+    for diagnostic in "${RAW_ONLY_PALLET_EXTRAS[@]}"; do
+        if [[ "$diagnostic" == "${pallet_name}::"* && "$diagnostic" != "${pallet_name}::${EXTRINSIC_PATTERN}" ]]; then
+            exclude_args+=(--exclude-extrinsics "$diagnostic")
+        fi
+    done
 
     log_info "Benchmarking: $pallet_name (steps=$STEPS, repeat=$REPEAT)"
 
@@ -2784,6 +2935,12 @@ list_pallets() {
             echo "  - $pallet (no weight file)"
         fi
     done
+    echo "  - pallet_asset_registry diagnostics (--extra --raw-only --json-file FILE --extrinsic NAME)"
+    printf '      %s\n' "${REGISTRY_DESTRUCTION_EXTRAS[@]}"
+    echo "  - cumulus_pallet_xcmp_queue (diagnostic only: --extra --raw-only --json-file FILE --extrinsic NAME)"
+    printf '      %s\n' "${XCMP_STATUS_EXTRAS[@]}"
+    echo "  - runtime_xcm_deposit (diagnostic only: --extra --raw-only --extrinsic NAME --json-file FILE)"
+    printf '      %s\n' "${XCM_PROCESSOR_EXTRAS[@]}"
     echo "  - runtime_authorship (diagnostic only: --extra --raw-only --extrinsic authorship_complete|authorship_with_initialize|authorship_initialize_root --json-file FILE)"
 }
 
@@ -2791,7 +2948,11 @@ is_known_pallet() {
     local candidate="$1"
     local pallet
 
-    if [[ "$candidate" == runtime_authorship && "$RAW_ONLY" == 1 ]]; then return 0; fi
+    if [[ "$RAW_ONLY" == 1 ]]; then
+        case "$candidate" in
+            runtime_authorship|runtime_xcm_deposit|cumulus_pallet_xcmp_queue) return 0 ;;
+        esac
+    fi
     for pallet in "${PALLETS[@]}"; do
         if [[ "$pallet" == "$candidate" ]]; then
             return 0

@@ -6,7 +6,10 @@ Excludes: SCALE metadata conformance, generated descriptors, runtime execution, 
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { projectActorEligibility } from '../src/lib/automation/eligibility.ts';
+import {
+  ACTOR_CLOSE_REASONS,
+  projectActorEligibility,
+} from '../src/lib/automation/eligibility.ts';
 
 function active(residence, executionPhase = { type: 'Ready' }) {
   return {
@@ -26,8 +29,24 @@ function active(residence, executionPhase = { type: 'Ready' }) {
   };
 }
 
-test('prepared eligibility retains both Service kinds and Disabled', () => {
-  for (const kind of ['Pending', 'Live']) {
+test('terminal reasons accept only payload-free variants', () => {
+  const input = active({ type: 'Disabled' });
+  const classification = input.value.value.eligibility;
+  for (const type of ACTOR_CLOSE_REASONS) {
+    classification.terminal_reason = { type };
+    assert.equal(projectActorEligibility(input).terminalReason, type);
+    for (const value of [1, 0, false, null, {}]) {
+      classification.terminal_reason = { type, value };
+      assert.throws(
+        () => projectActorEligibility(input),
+        /Unsupported runtime close reason/,
+      );
+    }
+  }
+});
+
+test('prepared eligibility retains all Service kinds and Disabled', () => {
+  for (const kind of ['Pending', 'Live', 'Closing']) {
     const view = projectActorEligibility(
       active({ type: 'Service', value: { type: kind } }),
     );
@@ -59,7 +78,10 @@ test('prepared eligibility keeps Deadline payloads distinct and exact', () => {
 });
 
 test('prepared eligibility retains typed Park reasons and optional review block', () => {
-  for (const reason of ['ParkedBalanceBelowThreshold']) {
+  for (const reason of [
+    'ParkedBalanceBelowThreshold',
+    'OpeningFundingInsufficient',
+  ]) {
     for (const reviewAt of [undefined, 104]) {
       const view = projectActorEligibility(
         active({
@@ -103,8 +125,13 @@ test('prepared eligibility refuses obsolete placement and malformed residences',
     { type: 'Queue', value: 9n },
     { type: 'Wakeup', value: { type: 'Tick', value: 21n } },
     { type: 'Service', value: { type: 'Unknown' } },
+    { type: 'Service', value: { type: 'Closing', value: 1 } },
     { type: 'Deadline', value: { type: 'Unknown', value: 1 } },
     { type: 'Parked', value: { reason: { type: 'Unknown' } } },
+    {
+      type: 'Parked',
+      value: { reason: { type: 'OpeningFundingInsufficient', value: 1 } },
+    },
     {
       type: 'Parked',
       value: { reason: { type: 'ParkedBalanceBelowThreshold' }, review_at: -1 },

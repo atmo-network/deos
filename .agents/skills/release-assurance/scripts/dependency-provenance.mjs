@@ -71,6 +71,8 @@ function assertRootAbsence(entries, cargoFindings, metadata, tree, proof, root) 
       const matches = metadata.packages.filter(p => p.name === pkg.name && p.version === pkg.version);
       assert.equal(matches.length, 1, 'root absence package identity mismatch');
       assert.equal(matches[0].source, pkg.source, 'root absence metadata source identity mismatch');
+      assert.equal(metadata.resolve.nodes.filter(node => node.id === matches[0].id).length, 1,
+        'root absence resolve node mismatch');
       assert.ok(!lines.some(line => {
         const match = /^\d+([^ |]+) v([^ |]+)/.exec(line);
         return match[1] === pkg.name && match[2] === pkg.version;
@@ -902,14 +904,17 @@ async function enforceHostSources(entries, reference, findings, metadata, repoRo
 // A finite public-input/initialization source case, never package-wide crypto or
 // Native artifact clearance. Updating this reviewed identity requires a new review;
 // neither a caller-supplied digest nor an environment override can bless a snapshot.
-const rootCallerProofSha256 = '3f64b10cbdce1d08f012e5c1fa9d55fa1665c5f71830efc62784c7b04743ef97';
+// Candidate integrity is not Source-A approval. The previous advisory pin is
+// deliberately retained until independent reassessment of the changed notice.
+const rootCallerProofSha256 = '0f542ef415f24d7d5114b1069e64871ee2f68a4d9ce550780acab3a1f33b4e7c';
+const rootTreeOnly = `${registrySource}#cxxbridge-cmd@1.0.206`;
 const rootCallerRole = { ...rootRole, purpose: 'finite-public-operand-source-case', toolchain: '1.94.1',
   profile: 'release: opt3, unwind; production: fat LTO, codegen-units 1',
   support: 'Root source roles; both Wasm targets; native runtime; isolated PVF host excluded; macOS acquisition retained; no native binary clearance' };
 const rootCallerRoots = ['crypto-bigint@0.5.5', 'ctutils@0.4.8', 'cmov@0.5.4',
   'elliptic-curve@0.13.8', 'k256@0.13.4', 'ecdsa@0.16.9',
-  'sp-core@43.0.0', 'sp-runtime@49.0.0', 'sp-io@49.0.0', 'frame-support@49.1.0',
-  'substrate-wasm-builder@35.0.0'];
+  'sp-core@44.0.0', 'sp-runtime@50.0.0', 'sp-io@50.0.0', 'frame-support@50.0.0',
+  'substrate-wasm-builder@36.0.0'];
 const rootCallerInputs = ['template/Cargo.toml', 'template/Cargo.lock', 'template/rust-toolchain.toml',
   'scripts/03-build-runtime.sh', 'scripts/_common.sh', 'scripts/ci-local.sh'];
 const rootCallerTrees = ['all', 'wasm-v1-normal', 'wasm-v1-extended', 'wasm-unknown-normal',
@@ -976,7 +981,7 @@ async function checkRootCallerFiles(root, files, paths) {
 function validateRootCallerProof(proof, externalWorkspace) {
   assert.equal(externalWorkspace, false, 'Root source proof cannot transfer to external Native workspace');
   exactKeys(proof, [...Object.keys(rootCallerRole), 'workspaceRoot', 'compilerSha256', 'advisory',
-    'inputs', 'packages', 'trees'], 'Root caller proof');
+    'inputs', 'packages', 'outsideTraversal', 'trees'], 'Root caller proof');
   for (const [key, value] of Object.entries(rootCallerRole)) assert.equal(proof[key], value, `unsupported Root caller ${key}`);
   assert.deepEqual(Object.keys(proof.trees).sort(), [...rootCallerTrees].sort(), 'Root exact separate feature trees required');
   assert.equal(sha256(canonical(proof)), rootCallerProofSha256, 'unreviewed Root caller proof identity');
@@ -999,8 +1004,7 @@ function assertRootCallerTree(role, tree, proof, root) {
   for (const line of tree.trimEnd().split('\n').filter(Boolean)) assert.match(line, /^\d+[^ |]+ v[^ |]+(?: .*?)?\|[^|]*$/, 'unsupported Root caller tree');
   if (role === 'all') assert.ok(!/^\d+(?:p256|sc-network|polkadot-node-core-pvf) v/m.test(tree),
     'Root selected isolated host/secret network role');
-  // Do not join/drop all-tree rows against unified metadata: cxxbridge-cmd is
-  // unrelated and absent there. The entire raw tree identity still binds it.
+  // Raw role membership is independent of unified metadata reachability.
   if (role.startsWith('wasm-')) {
     assert.ok(!/^\d+(?:p256|sc-network) v/m.test(tree), 'Root guest selected secret network role');
     const core = tree.split('\n').filter(line => /^\d+sp-core v/.test(line));
@@ -1009,23 +1013,29 @@ function assertRootCallerTree(role, tree, proof, root) {
 }
 function rootCallerSelection(metadata, trees) {
   const selected = new Set();
-  for (const tree of Object.values(trees)) {
+  for (const [role, tree] of Object.entries(trees)) {
     for (const line of tree.trimEnd().split('\n').filter(Boolean)) {
       const match = /^\d+([^\s]+) v(\S+)(?: \(proc-macro\))?(?: \(([^)]+)\))?\|[^|]*$/.exec(line);
       assert.ok(match, 'unsupported Root selection tree');
       const [, name, version, source] = match;
       const matches = metadata.packages.filter(p => p.name === name && p.version === version &&
         (source?.startsWith('/') ? dirname(p.manifest_path) === source : p.source === registrySource));
-      // This unrelated Cargo-internal tool is absent from metadata. It remains
-      // whole-tree bound, never silently joined to a different package/source.
-      if (name === 'cxxbridge-cmd' && version === '1.0.196' && source === undefined && matches.length === 0) continue;
+      if (`${registrySource}#${name}@${version}` === rootTreeOnly) {
+        assert.ok(role === 'all' && source === undefined && !selected.has(rootTreeOnly) &&
+          !metadata.packages.some(p => p.name === name && p.version === version) &&
+          !metadata.resolve.nodes.some(n => n.id === rootTreeOnly), 'Root tree-only identity drift');
+        selected.add(rootTreeOnly);
+        continue;
+      }
       assert.equal(matches.length, 1, `Root selected package/source identity mismatch: ${name}@${version}`);
       selected.add(matches[0].id);
     }
   }
   return selected;
 }
-function rootCallerBoundary(metadata, selected, roots = rootCallerRoots) {
+function rootCallerBoundary(metadata, raw, roots = rootCallerRoots) {
+  const selected = new Set(raw);
+  selected.delete(rootTreeOnly);
   const packages = new Map(metadata.packages.map(p => [p.id, p]));
   const nodes = new Map(metadata.resolve.nodes.map(n => [n.id, n]));
   const normalBuild = d => d.dep_kinds.some(k => k.kind === null || k.kind === 'build');
@@ -1049,31 +1059,108 @@ function rootCallerBoundary(metadata, selected, roots = rootCallerRoots) {
   const required = new Set([...consumers, ...metadata.workspace_members]);
   // Proc macros/build scripts AND ordinary reexported macro_rules providers can
   // emit caller tokens without importing crypto themselves. Bind the forward
-  // implementation closure, not just packages labelled proc-macro. On this graph
-  // the workspace umbrella reaches every metadata-joined selected package.
+  // implementation closure, not just packages labelled proc-macro. Bind
+  // selected packages outside that closure separately, not as callers.
   for (const id of required) for (const d of deps(id)) required.add(d.pkg);
   return required;
 }
 function assertRootCallerCoverage(proof, required) {
   assert.deepEqual(proof.packages.map(p => p.id).sort(), [...required].sort(), 'Root complete caller package coverage required');
 }
-async function checkRootCallerPackages(proof, metadata, root, selected) {
-  assertRootCallerCoverage(proof, rootCallerBoundary(metadata, selected));
-  for (const review of proof.packages) {
-    exactKeys(review, ['id', 'name', 'version', 'source', 'manifest', 'files'], 'Root caller package');
-    const pkg = metadata.packages.find(p => p.id === review.id);
-    assert.ok(pkg, 'Root package ID missing');
-    assert.deepEqual([pkg.name, pkg.version, pkg.source, pkg.manifest_path],
-      [review.name, review.version, review.source, review.manifest], 'Root caller source/manifest substitution');
-    const owner = dirname(review.manifest);
-    assert.equal(await realpath(owner), owner, 'Root caller owner substitution');
-    if (metadata.workspace_members.includes(pkg.id)) assert.ok(owner.startsWith(`${root}/template/`), 'Root workspace caller outside owner');
-    else if (pkg.name === 'crypto-bigint') assert.equal(owner, join(root, 'template/vendor/crypto-bigint'), 'Root maintained source substitution');
-    else if (pkg.source === null) assert.ok(owner.startsWith(`${root}/template/vendor/`), 'Root local dependency outside vendor owner');
-    else assert.equal(pkg.source, registrySource, 'Root registry caller replacement');
-    await checkRootCallerFiles(owner, review.files, await rootCallerInventory(owner, metadata.workspace_members.includes(pkg.id)));
+function assertRootOutside(outside, selected, required) {
+  const difference = [...selected].filter(id => !required.has(id)).sort();
+  assert.ok(difference.includes(rootTreeOnly), 'Root tree-only owner missing');
+  assert.deepEqual(outside.map(p => p.id).sort(), difference, 'Root outside traversal coverage drift');
+  for (const p of outside) {
+    assert.equal(p.source, registrySource, 'Root outside registry substitution');
+    assert.equal(p.id, `${registrySource}#${p.name}@${p.version}`, 'Root outside identity drift');
+    assert.equal(p.manifest, join(nativeHome, '.cargo/registry/src/index.crates.io-1949cf8c6b5b557f',
+      `${p.name}-${p.version}`, 'Cargo.toml'), 'Root outside manifest substitution');
   }
 }
+async function checkRootCallerPackages(proof, metadata, root, selected) {
+  const required = rootCallerBoundary(metadata, selected);
+  assertRootCallerCoverage(proof, required);
+  assertRootOutside(proof.outsideTraversal, selected, required);
+  for (const review of [...proof.packages, ...proof.outsideTraversal]) {
+    exactKeys(review, ['id', 'name', 'version', 'source', 'manifest', 'files'], 'Root caller package');
+    if (review.id !== rootTreeOnly) {
+      const pkg = metadata.packages.find(p => p.id === review.id);
+      assert.ok(pkg, 'Root package ID missing');
+      assert.deepEqual([pkg.name, pkg.version, pkg.source, pkg.manifest_path],
+        [review.name, review.version, review.source, review.manifest], 'Root caller source/manifest substitution');
+    }
+    const owner = dirname(review.manifest);
+    assert.equal(await realpath(owner), owner, 'Root caller owner substitution');
+    if (metadata.workspace_members.includes(review.id)) assert.ok(owner.startsWith(`${root}/template/`), 'Root workspace caller outside owner');
+    else if (review.name === 'crypto-bigint') assert.equal(owner, join(root, 'template/vendor/crypto-bigint'), 'Root maintained source substitution');
+    else if (review.source === null) assert.ok(owner.startsWith(`${root}/template/vendor/`), 'Root local dependency outside vendor owner');
+    else assert.equal(review.source, registrySource, 'Root registry caller replacement');
+    await checkRootCallerFiles(owner, review.files, await rootCallerInventory(owner, metadata.workspace_members.includes(review.id)));
+  }
+}
+// Unapproved maintenance evidence. Exact report bytes bind the database,
+// finding (including checksum and patched range) and view; never filter findings.
+const rootDalekId = `${registrySource}#curve25519-dalek@4.1.4`;
+const dalekArchive = '00ec63202285a38b173f6a32e4d8accb41002d00329bffad4e59b9f2741dc8e2';
+const dalekNotice = 'b8f10a5494324da9df47439ae7bd2c3f23b98e0847c6e0bb3a54ef0c481c5150';
+const dalekDirectory = 'registry/src/index.crates.io-1949cf8c6b5b557f/curve25519-dalek-4.1.4';
+const dalekCratePath = 'registry/cache/index.crates.io-1949cf8c6b5b557f/curve25519-dalek-4.1.4.crate';
+const dalekNoticePath = 'crates/curve25519-dalek/RUSTSEC-2026-0620.md';
+async function checkRootDalek({ reports, lock, projectedLock, metadata, proof, home, db, entries }) {
+  assert.ok(!entries.some(e => e.id === 'RUSTSEC-2026-0620'), 'Root 0620 is not an approved exception');
+  assert.deepEqual(reports.map(sha256), [
+    '69505f9b83d2915d5828b73d6f14d476d7740229fa522bb0b7fcf4d1387d890f',
+    '1abda1c748ed152db3ca00f8421d8f42f4f8c2daecc7db080b5eb6fc18b9a360',
+  ], 'Root 0620 report drift');
+  assert.equal(sha256(lock), '1d7ccac91de37fa908ddedd8eb5464e0afce93a25ad2be66042e4c364159b107', 'Root 0620 lock drift');
+  assert.equal(sha256(projectedLock), '367502260ebfeb18ac59347bd5171cea2d92dc4e1a99e4db563fe8de6a7f484d', 'Root 0620 projection drift');
+  const manifest = `/root/.cargo/${dalekDirectory}/Cargo.toml`;
+  const matches = metadata.packages.filter(p => p.id === rootDalekId ||
+    (p.name === 'curve25519-dalek' && p.version === '4.1.4'));
+  assert.deepEqual(matches.map(p => [p.id, p.name, p.version, p.source, p.manifest_path]),
+    [[rootDalekId, 'curve25519-dalek', '4.1.4', registrySource, manifest]], 'Root 0620 metadata identity');
+  assert.equal(metadata.resolve.nodes.filter(n => n.id === rootDalekId).length, 1, 'Root 0620 resolve identity');
+  const owners = proof.packages.filter(p => p.id === rootDalekId);
+  assert.deepEqual(owners.map(p => p.manifest), [manifest], 'Root 0620 owner identity');
+  const files = owners[0].files;
+  assert.equal(files.length, 65, 'Root 0620 slot count');
+  const slots = files.map(f => Buffer.from(`${rootDalekId}\t${f.path}\t${f.sha256}\n`)).sort(Buffer.compare);
+  assert.equal(sha256(Buffer.concat(slots)), '02dd3fc0ea5871d94e23a69805de5d1e17d4c56bba118328c23f0bbf9daa2f6f',
+    'Root 0620 slot digest');
+  await boundFile(db, { path: dalekNoticePath, sha256: dalekNotice });
+  await boundFile(home, { path: dalekCratePath, sha256: dalekArchive });
+  const owner = join(home, dalekDirectory);
+  await checkRootCallerFiles(owner, files, await rootCallerInventory(owner));
+}
+
+function collectCargoFindings(audits, findings) {
+  const rows = audits.flatMap(audit => [...audit.vulnerabilities.list, ...(audit.warnings?.unsound ?? [])]);
+  for (const finding of rows) {
+    assert.ok(finding.advisory?.id && finding.package?.name && finding.package?.version,
+      'malformed Cargo advisory finding');
+    findings.add(`cargo:${finding.advisory.id}`);
+  }
+  return rows;
+}
+
+async function checkRootSources(input, findings, externalWorkspace) {
+  // A local Root bigint cannot be waived with package files alone.
+  const sources = input.entries.filter(e => e.sourceCallerRoot !== undefined ||
+    (!externalWorkspace && e.id === 'RUSTSEC-2026-0387'));
+  if (!sources.length && (externalWorkspace || !findings.has('cargo:RUSTSEC-2026-0620'))) return [];
+  assert.equal(sources.length, 1, 'Root 0620 requires the exact Root caller inventory');
+  const proof = sources[0].sourceCallerRoot;
+  validateRootCallerProof(proof, externalWorkspace);
+  await checkRootDalek({ ...input, proof });
+  // Evidence never consumes the finding or authorizes an exception.
+  return sources;
+}
+
+function unreviewedFindings(findings, exceptions) {
+  return [...findings].filter(key => !exceptions.has(key));
+}
+
 async function enforceRootCaller(entry, findings, metadata, repoRoot, lockPath, lock, externalWorkspace) {
   assertSourceApprovalCurrent();
   const proof = entry.sourceCallerRoot;
@@ -1341,6 +1428,24 @@ async function selfTestRootCaller(directory, proofPath) {
     await configCheck();
   }
   await checkFiles(); positives++;
+  const candidate = (await readJson(resolve(dirname(process.argv[1]),
+    '../config/dependency-provenance-exceptions.json'))).exceptions.find(e => e.sourceCallerRoot).sourceCallerRoot;
+  validateRootCallerProof(candidate, false);
+  const outside = candidate.outsideTraversal;
+  const raw = new Set(outside.map(p => p.id));
+  const empty = { packages: [], resolve: { nodes: [] } };
+  const command = '5cxxbridge-cmd v1.0.206|\n';
+  assert.deepEqual([...rootCallerSelection(empty, { all: command })], [rootTreeOnly]);
+  assertRootOutside(outside, raw, new Set());
+  positives += 3;
+  for (const changed of [outside.slice(1), [...outside, outside[0]], [...outside, candidate.packages[0]]]) {
+    assert.throws(() => assertRootOutside(changed, raw, new Set()), /coverage drift/); negatives++;
+  }
+  assert.throws(() => assertRootOutside(outside, raw, new Set([outside[0].id])), /coverage drift/); negatives++;
+  for (const invalid of [{ all: command.repeat(2) }, { all: command.replace('206', '196') },
+    { all: command.replace('|', ' (/other)|') }, { 'native-runtime': command }]) {
+    assert.throws(() => rootCallerSelection(empty, invalid), /identity/); negatives++;
+  }
   if (proofPath) {
     const actual = await readJson(proofPath);
     validateRootCallerProof(actual, false); positives++;
@@ -1812,12 +1917,18 @@ async function selfTestHostSources(directory) {
   }
   const fixture = { schema: 1, stage: hostSourceStage, preflight: { role: hostSourceRole }, audits: {},
     review: { expires: '2026-12-12' }, rows: Array.from({ length: hostSourceRows }, (_, i) => ({ id: String(i) })) };
-  validateHostSourceProof(fixture, true, sha256(canonical(fixture))); positives++;
-  const ActualDate = globalThis.Date;
-  try {
-    globalThis.Date = class extends ActualDate { constructor(value) { super(value ?? '2026-12-12T00:00:00Z'); } };
-    assert.throws(() => validateHostSourceProof(fixture, true, sha256(canonical(fixture))), /Host source proof expired/); negatives++;
-  } finally { globalThis.Date = ActualDate; }
+  const boundary = Date.parse(`${fixture.review.expires}T00:00:00Z`);
+  const checkFixture = (proof, now = boundary - 1) => {
+    const ActualDate = globalThis.Date;
+    try {
+      globalThis.Date = class extends ActualDate { constructor(value) { super(value ?? now); } };
+      validateHostSourceProof(proof, true, sha256(canonical(proof)));
+    } finally { globalThis.Date = ActualDate; }
+  };
+  checkFixture(fixture); positives++;
+  for (const now of [boundary, boundary + 1]) {
+    assert.throws(() => checkFixture(fixture, now), /Host source proof expired/); negatives++;
+  }
   assert.throws(() => validateHostSourceProof(fixture, true), /unreviewed Host/); negatives++;
   assert.throws(() => validateHostSourceProof(fixture, false, sha256(canonical(fixture))), /cannot transfer/); negatives++;
   assert.throws(() => validateNativePreparationProof(fixture, true), /unknown|unreviewed/); negatives++;
@@ -1825,7 +1936,7 @@ async function selfTestHostSources(directory) {
   for (const mutate of [p => { p.preflight.role.target = 'all'; }, p => { p.preflight.role.features = 'all'; },
     p => { p.preflight.role.profile = 'production'; }, p => { p.rows.pop(); }, p => { p.review.expires = '2099-12-12'; }]) {
     const changed = structuredClone(fixture); mutate(changed);
-    assert.throws(() => validateHostSourceProof(changed, true, sha256(canonical(changed))), /role mismatch|coverage required|expiry mismatch/); negatives++;
+    assert.throws(() => checkFixture(changed), /role mismatch|coverage required|expiry mismatch/); negatives++;
   }
   const pkg = metadata.packages.find(p => p.name === 'core');
   const row = { id: 'RUSTSEC-2026-0387', packageId: pkg.id, name: pkg.name, version: pkg.version,
@@ -1899,6 +2010,101 @@ async function selfTestSourceApprovalHorizon() {
   assert.throws(() => assertSourceApprovalCurrent(NaN), /Source-A approval expired/);
   negatives++;
   console.log(`[SUCCESS] Source-A approval horizon self-test: 1 positive, ${negatives} negative; exclusive UTC boundary, both entrypoints before acquisition, January ledger cannot extend approval`);
+}
+
+// Replay only retained bytes. This path cannot select an approval or return a Root verdict.
+if (process.argv[2] === '--self-test' && process.argv[3] === '--root-0620') {
+  assert.equal(process.argv.length, 7, 'Usage: --self-test --root-0620 PAIR GRAPH CARGO_HOME');
+  const [pair, graph, home] = process.argv.slice(4).map(p => resolve(p));
+  const skill = resolve(dirname(process.argv[1]), '..');
+  const ledger = await readJson(join(skill, 'config/dependency-provenance-exceptions.json'));
+  const proof = ledger.exceptions.find(e => e.sourceCallerRoot).sourceCallerRoot;
+  validateRootCallerProof(proof, false);
+  const input = {
+    reports: await Promise.all(['actual.json', 'version.json'].map(p => readFile(join(pair, p)))),
+    lock: await readFile(resolve(skill, '../../../template/Cargo.lock'), 'utf8'),
+    projectedLock: await readFile(join(pair, 'version-view.lock'), 'utf8'),
+    metadata: await readJson(join(graph, 'metadata.json')),
+    proof, home, db: join(pair, 'advisory-db'), entries: ledger.exceptions,
+  };
+  const audits = input.reports.map(bytes => parseJson(bytes.toString('utf8')));
+  for (const audit of audits) {
+    const affected = audit.vulnerabilities.list.filter(f => f.advisory.id === 'RUSTSEC-2026-0620');
+    assert.deepEqual(affected.map(({ package: p }) => [`${p.source}#${p.name}@${p.version}`, p.checksum]),
+      [[rootDalekId, dalekArchive]], '0620 must remain reported in each view');
+  }
+  let negatives = 0;
+  for (const role of rootCallerTrees) {
+    const tree = await readFile(join(graph, role + '.tree'), 'utf8');
+    assertRootCallerTree(role, tree, proof, '/repo');
+    assert.ok(rootCallerSelection(input.metadata, { [role]: tree }).has(rootDalekId), '0620 role drift');
+    const changed = tree.replace('curve25519-dalek v4.1.4|', 'curve25519-dalek v4.1.3|');
+    assert.notEqual(changed, tree);
+    assert.throws(() => assertRootCallerTree(role, changed, proof, '/repo'), /feature tree drift/); negatives++;
+  }
+
+  // Exercise the real CLI dispatch before any local cache lookup. A disconnected
+  // binding must not pass merely because the expired ledger also rejects.
+  const cli = spawnSync(process.execPath, [process.argv[1], '--framework',
+    join(pair, 'version.json'), join(pair, 'actual.json'),
+    join(skill, 'config/dependency-provenance-exceptions.json'),
+    resolve(skill, '../../../template/Cargo.lock'), join(graph, 'metadata.json'),
+    join(pair, 'version-view.lock'), resolve(skill, '../../..')],
+    { encoding: 'utf8', timeout: 20000 });
+  assert.equal(cli.status, 1, cli.error?.message ?? cli.stderr);
+  assert.match(cli.stderr, /AssertionError .*Root 0620 report drift/); negatives++;
+
+  const findings = new Set();
+  collectCargoFindings(audits, findings);
+  const entries = ledger.exceptions.filter(e => e.ecosystem === 'cargo');
+  const exceptions = new Map(entries.map(e => ['cargo:' + e.id, e]));
+  const route = (external, changes = {}) =>
+    checkRootSources({ ...input, entries, ...changes }, findings, external);
+  assert.deepEqual(await route(false), entries.filter(e => e.sourceCallerRoot));
+  assert.deepEqual(unreviewedFindings(findings, exceptions), ['cargo:RUSTSEC-2026-0620']); negatives++;
+  await assert.rejects(() => route(false, { reports: input.reports.toReversed() }), /report drift/); negatives++;
+  await assert.rejects(() => route(true), /cannot transfer/); negatives++;
+  // External policies own their own findings; they must not consult Root inputs.
+  assert.deepEqual(await route(true, { reports: [], entries: [] }), []);
+  assert.ok(findings.has('cargo:RUSTSEC-2026-0620'));
+  const owner = proof.packages.find(p => p.id === rootDalekId);
+  const row = input.metadata.packages.find(p => p.id === rootDalekId);
+  for (const [changes, pattern] of [
+    [{ entries: [{ id: 'RUSTSEC-2026-0620' }] }, /not an approved exception/],
+    [{ reports: input.reports.toReversed() }, /report drift/],
+    [{ reports: [input.reports[0], input.reports[0]] }, /report drift/],
+    [{ reports: [Buffer.concat([input.reports[0], Buffer.from(' ')]), input.reports[1]] }, /report drift/],
+    [{ lock: input.lock + ' ' }, /lock drift/],
+    [{ projectedLock: input.projectedLock + ' ' }, /projection drift/],
+    [{ metadata: { ...input.metadata, packages: [{ ...row, source: null }] } }, /metadata identity/],
+    [{ metadata: { ...input.metadata, packages: [row, row] } }, /metadata identity/],
+    [{ metadata: { ...input.metadata, resolve: { nodes: [] } } }, /resolve identity/],
+    [{ proof: { ...proof, packages: [owner, owner] } }, /owner identity/],
+    [{ proof: { ...proof, packages: [{ ...owner, files: owner.files.slice(1) }] } }, /slot count/],
+    [{ proof: { ...proof, packages: [{ ...owner, files: owner.files.with(0, owner.files[1]) }] } }, /slot digest/],
+  ]) {
+    await assert.rejects(() => checkRootDalek({ ...input, ...changes }), pattern); negatives++;
+  }
+  const scratch = await mkdtemp(join(tmpdir(), 'deos-0620-'));
+  try {
+    for (const [path, changes] of [[dalekNoticePath, { db: scratch }], [dalekCratePath, { home: scratch }]]) {
+      await mkdir(dirname(join(scratch, path)), { recursive: true });
+      await writeFile(join(scratch, path), 'changed');
+      await assert.rejects(() => checkRootDalek({ ...input, ...changes }), /source hash drift/); negatives++;
+    }
+    const { cp } = await import('node:fs/promises');
+    await cp(join(home, dalekCratePath), join(scratch, dalekCratePath));
+    await cp(join(home, dalekDirectory), join(scratch, dalekDirectory), { recursive: true });
+    const copied = { ...input, home: scratch };
+    await checkRootDalek(copied);
+    await writeFile(join(scratch, dalekDirectory, 'build.rs'), 'changed');
+    await assert.rejects(() => checkRootDalek(copied), /source hash drift: build.rs/); negatives++;
+    await cp(join(home, dalekDirectory, 'build.rs'), join(scratch, dalekDirectory, 'build.rs'));
+    await writeFile(join(scratch, dalekDirectory, 'unbound'), '');
+    await assert.rejects(() => checkRootDalek(copied), /complete source\/manifest inventory drift/); negatives++;
+  } finally { await rm(scratch, { recursive: true, force: true }); }
+  console.log(`[SUCCESS] Root 0620 retained source binding: 3 positive, ${negatives} negative; finding remains open`);
+  process.exit(0);
 }
 
 if (process.argv[2] === '--self-test') {
@@ -2096,6 +2302,13 @@ if (process.argv[2] === '--self-test') {
     const cargoRoleLock = await readFile(roleLock, 'utf8');
     await enforce(); positives++;
     await enforce([{ ...roleEntry, absentFromRootNormalBuild: [roleEntry.absentFromRootNormalBuild] }]); positives++;
+    const fixtureId = full.packages.find(pkg => pkg.name === 'fixture').id;
+    const fixtureNode = full.resolve.nodes.find(node => node.id === fixtureId);
+    for (const nodes of [full.resolve.nodes.filter(node => node !== fixtureNode), [...full.resolve.nodes, fixtureNode]]) {
+      assert.throws(() => assertRootAbsence([roleEntry], roleFindings, { ...full, resolve: { nodes } },
+        tree, proof, root), /root absence resolve node mismatch/);
+      negatives++;
+    }
     const rejectedRole = async (act, pattern) => { await assert.rejects(act, pattern); negatives++; };
     for (const [key, value] of [['role', 'sdk-omni'], ['target', 'x86_64-unknown-linux-gnu'],
       ['features', 'default'], ['edges', 'normal,build,dev'], ['artifact', 'unbound'], ['unknown', true]]) {
@@ -2135,6 +2348,9 @@ if (process.argv[2] === '--self-test') {
         .replace('"target":"all"', `"target":"all","target":"${target}"`);
       await writeFile(join(directory, 'ledger.json'), raw);
       expect(cli([...files, actualLock, metadataPath, projectionPath, directory]), 1, /duplicate JSON object key: target/);
+    }
+    for (const label of ['lockfile-only', 'native-observability-only']) {
+      await reject(d => { d.ledger.exceptions[0].reachability = label; }, /unbound Root reachability/);
     }
     await reject(d => { d.ledger.exceptions[0].reachability = 'root-normal-build-absent'; }, /requires rootNormalBuildProof/);
     await reject(d => { d.ledger.rootNormalBuildProof = proof; }, /stale root role proof/);
@@ -2253,7 +2469,9 @@ function parseDate(value, label) {
 }
 
 async function readJson(path) {
-  const raw = await readFile(path, 'utf8');
+  return parseJson(await readFile(path, 'utf8'));
+}
+function parseJson(raw) {
   const value = JSON.parse(raw);
   // JSON.parse silently keeps the last duplicate key, hiding conflicting proof
   // settings. Tokenize only after syntax validation; strings stay indivisible.
@@ -2407,10 +2625,12 @@ for (const entry of ledger.exceptions) {
 
 let cargoDatabase;
 if (withCargo) {
-  const [cargo, projectedAudit, lock, metadata, projectedLock] = await Promise.all([
-    readJson(cargoPath), readJson(projectedAuditPath), readFile(lockPath, 'utf8'),
+  const [actualBytes, projectedBytes, lock, metadata, projectedLock] = await Promise.all([
+    readFile(cargoPath), readFile(projectedAuditPath), readFile(lockPath, 'utf8'),
     readJson(metadataPath), readFile(projectedLockPath, 'utf8'),
   ]);
+  const reports = [actualBytes, projectedBytes];
+  const [cargo, projectedAudit] = reports.map(bytes => parseJson(bytes.toString('utf8')));
   cargoDatabase = cargo.database?.['last-commit'];
   const cargoExceptions = [...exceptions.values()].filter(entry => entry.ecosystem === 'cargo');
   assert.notEqual(await realpath(cargoPath), await realpath(projectedAuditPath), 'both distinct audit files are required');
@@ -2434,23 +2654,22 @@ if (withCargo) {
   assert.deepEqual(cargo.lockfile, projectedAudit.lockfile, 'Cargo audit lock graph count mismatch');
   console.log('[INFO] Unioning untouched actual audit with counterfactual version-view audit; projected identities are not source provenance');
 
-  const cargoFindings = [cargo, projectedAudit].flatMap(audit => [
-    ...audit.vulnerabilities.list, ...(audit.warnings?.unsound ?? []),
-  ]);
-  for (const finding of cargoFindings) {
-    assert.ok(finding.advisory?.id && finding.package?.name && finding.package?.version,
-      'malformed Cargo advisory finding');
-    findings.add(`cargo:${finding.advisory.id}`);
-  }
+  const cargoFindings = collectCargoFindings([cargo, projectedAudit], findings);
 
-  // An affected local Root bigint cannot be waived with package files alone.
-  const rootSources = cargoExceptions.filter(e => e.sourceCallerRoot !== undefined ||
-    (!externalWorkspace && e.ecosystem === 'cargo' && e.id === 'RUSTSEC-2026-0387'));
+  const home = join(nativeHome, '.cargo');
+  const rootSources = await checkRootSources({ reports, lock, projectedLock, metadata, home,
+    db: join(home, 'advisory-db'), entries: cargoExceptions }, findings, externalWorkspace);
   for (const entry of rootSources) {
     assert.ok(!process.exitCode, 'invalid exception settings before Root caller proof');
     await enforceRootCaller(entry, cargoFindings, metadata, repoRoot, lockPath, lock, externalWorkspace);
   }
 
+  if (!externalWorkspace) {
+    for (const entry of cargoExceptions) {
+      assert.ok(!['lockfile-only', 'native-observability-only'].includes(entry.reachability),
+        `unbound Root reachability: ${entry.id}; require exact role evidence`);
+    }
+  }
   const rootAbsences = cargoExceptions.filter(e => e.reachability === 'root-normal-build-absent' ||
     e.absentFromRootNormalBuild !== undefined);
   if (rootAbsences.length) {
@@ -2607,8 +2826,8 @@ if (withClient) {
   }
 }
 
-for (const finding of findings) {
-  if (!exceptions.has(finding)) fail(`unreviewed material dependency finding ${finding}`);
+for (const finding of unreviewedFindings(findings, exceptions)) {
+  fail(`unreviewed material dependency finding ${finding}`);
 }
 for (const exception of exceptions.keys()) {
   if (!findings.has(exception)) fail(`stale dependency exception ${exception}`);

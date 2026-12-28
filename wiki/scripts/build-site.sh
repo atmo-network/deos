@@ -25,9 +25,9 @@ Modes:
   --build      Compile reviewed OKF/graph data to Markdown/SUMMARY, then render
                with mdBook and prepare native Unicode/URL/layer search in site/dist.
                No download or deployment.
-  --validate   Validate OKF, trust and tool regressions, build once with structural output
-               checks, then verify the shipped native search data and destinations on the built
-               site. Runs on Node only: no browser, server or network. This is the gate that
+  --validate   Validate OKF, trust and tool regressions, test the pinned mdBook renderer,
+               build once with structural output checks, then verify the shipped native search
+               data and destinations. No browser, server or network. This is the gate that
                publication depends on.
   --self-test  Run projection/tool regression tests and fail-closed CLI checks;
                no download, mdBook build, server or publication.
@@ -194,6 +194,7 @@ main() {
         validate)
             run_command_step "Wiki corpus, trust and tool regressions" "" bash "$SCRIPT_DIR/validate-wiki-trust.sh"
             check_cli_refusals
+            MDBOOK="$MDBOOK" run_command_step "Wiki MathML through pinned mdBook" "" node --test "$SITE_DIR/tests/math-markdown.test.mjs"
             build
             static_test
             ;;

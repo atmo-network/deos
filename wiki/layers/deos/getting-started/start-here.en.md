@@ -1,7 +1,7 @@
 ---
 type: getting-started
 title: Start Here
-description: Build and inspect the DEOS runtime from source, or run a local reference network with separately accepted operator inputs.
+description: Build and inspect the DEOS runtime from source and understand the network startup restriction.
 locale: en
 canonical_page_id: start-here
 translation_status: source
@@ -42,11 +42,11 @@ On Linux x86-64 with the source package's native build prerequisites installed, 
 
 Choose a new Wasm output file. The exporter reads the selected Wasm's Metadata API and checks exact byte equality without falling back to native metadata. This produces a development Wasm and its metadata, not a qualified network artifact. Use `./scripts/validate-local.sh framework` to check the source and independent runtime consumers.
 
-## Run a qualified local network
+## Why network startup is disabled
 
-Use the full repository and an independently accepted Linux operator bundle. A source build cannot supply that bundle. Check the bundle using Script 01's `--check-reference-bundle` and import it using `--import-reference-bundle` with `--bundle-output`. Select the bundle's exact Node, Zombienet CLI, Omni Node and raw chain spec with its accepted Wasm; install the separately pinned relay and worker binaries as well. Do not substitute version strings or a freshly built development Wasm for accepted inputs.
+A transfer from the relay chain can leave the principal undelivered, and messages from sibling chains can stall. The development Wasm is for local checks, not deployment. The source archive omits network launchers. Even in the full repository, Script 05 refuses startup with a prepared chain spec or diagnostic settings.
 
-With those inputs selected, choose an existing owned work directory without a `zombienet-network` output and a fresh evidence path. See `./scripts/05-spawn-zombienet.sh --help` for the exact environment inputs. Run Script 05's default reference mode in the foreground, then use `./scripts/06-network-smoke.sh` against its configured local RPC endpoints from another terminal. The smoke check observes bounded finalized relay and parachain progress without submitting transactions.
+To check the restriction without starting any nodes, run `./scripts/network-assurance-local.sh --self-test` in the full checkout.
 
 ## Open the optional client
 

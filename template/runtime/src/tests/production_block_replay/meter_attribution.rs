@@ -90,7 +90,9 @@ fn imported(authored: &AuthoredBlock, enabled: bool) -> (serde_json::Value, BTre
   ext.register_extension(ProofSizeExt::new(RecordingProofSizeProvider::new(
     recorder.clone(),
   )));
-  let ((cpu_ns, elapsed_ns), samples) = ext.execute_with_recorder(recorder.clone(), || {
+  // Prechecks decide before recording and before the timed region starts, so neither the proof
+  // baseline nor the measured CPU time includes them.
+  ext.execute_with(|| {
     crate::apis::validate_context_inherent_geometry(&authored.inherent_data).unwrap();
     assert!(
       authored
@@ -98,6 +100,8 @@ fn imported(authored: &AuthoredBlock, enabled: bool) -> (serde_json::Value, BTre
         .check_extrinsics(&authored.block.clone().into())
         .ok()
     );
+  });
+  let ((cpu_ns, elapsed_ns), samples) = ext.execute_with_recorder(recorder.clone(), || {
     observed(enabled, || {
       let cpu = ThreadTime::try_now().expect("thread CPU clock is required");
       let elapsed = Instant::now();

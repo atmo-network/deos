@@ -1,0 +1,268 @@
+diff --git a/polkadot/runtime/parachains/src/configuration.rs b/polkadot/runtime/parachains/src/configuration.rs
+index 1f4a641..8f30ab9 100644
+--- a/polkadot/runtime/parachains/src/configuration.rs
++++ b/polkadot/runtime/parachains/src/configuration.rs
+@@ -381 +381 @@ where
+-		if self.max_head_data_size > MAX_HEAD_DATA_SIZE {
++		if self.max_head_data_size > 512.min(MAX_HEAD_DATA_SIZE) {
+@@ -385,0 +386,15 @@ where
++		if self.hrmp_max_parachain_inbound_channels > 4 {
++			return Err(MaxHrmpInboundChannelsExceeded);
++		}
++		if self.hrmp_max_parachain_outbound_channels > 4 {
++			return Err(MaxHrmpOutboundChannelsExceeded);
++		}
++		if self.hrmp_channel_max_capacity > 8 ||
++			self.hrmp_channel_max_total_size > 4_096 ||
++			self.hrmp_channel_max_message_size > 4_096
++		{
++			return Err(MaxHrmpInboundChannelsExceeded);
++		}
++		if self.node_features.len() > 256 || self.executor_params.len() > 16 {
++			return Err(ZeroNoShowSlots);
++		}
+@@ -1096,2 +1111,2 @@ pub mod pallet {
+-		/// Setting this to true will disable consistency checks for the configuration setters.
+-		/// Use with caution.
++		/// Setting this to true is forbidden in the closed `deos-bounded-dmp` profile so that
++		/// `HostConfiguration::check_consistency` cannot be bypassed even by privileged Root calls.
+@@ -1105 +1120,2 @@ pub mod pallet {
+-			BypassConsistencyCheck::<T>::put(new);
++			ensure!(!new, Error::<T>::InvalidNewValue);
++			BypassConsistencyCheck::<T>::put(false);
+@@ -1427,3 +1443,4 @@ impl<T: Config> Pallet<T> {
+-		if BypassConsistencyCheck::<T>::get() {
+-			// This will emit a warning each configuration update if the consistency check is
+-			// bypassed. This is an attempt to make sure the bypass is not accidentally left on.
++		// Closed `deos-bounded-dmp` profile: NEVER honor `BypassConsistencyCheck` and ALWAYS fail
++		// closed if `new_config` violates `check_consistency()`.
++		let _ = base_config_consistent;
++		if let Err(e) = new_config.check_consistency() {
+@@ -1432 +1449,2 @@ impl<T: Config> Pallet<T> {
+-				"Bypassing the consistency check for the configuration change!",
++				"Configuration change rejected due to invalid configuration: {:?}",
++				e,
+@@ -1434,22 +1452 @@ impl<T: Config> Pallet<T> {
+-		} else if let Err(e) = new_config.check_consistency() {
+-			if base_config_consistent {
+-				// Base configuration is consistent and the new configuration is inconsistent.
+-				// This means that the value set by the `updater` is invalid and we can return
+-				// it as an error.
+-				log::warn!(
+-					target: LOG_TARGET,
+-					"Configuration change rejected due to invalid configuration: {:?}",
+-					e,
+-				);
+-				return Err(Error::<T>::InvalidNewValue.into());
+-			} else {
+-				// The configuration was already broken, so we can as well proceed with the update.
+-				// You cannot break something that is already broken.
+-				//
+-				// That will allow to call several functions and ultimately return the configuration
+-				// into consistent state.
+-				log::warn!(
+-					target: LOG_TARGET,
+-					"The new configuration is broken but the old is broken as well. Proceeding",
+-				);
+-			}
++			return Err(Error::<T>::InvalidNewValue.into());
+diff --git a/polkadot/runtime/parachains/src/dmp.rs b/polkadot/runtime/parachains/src/dmp.rs
+index 104a72a..c872406 100644
+--- a/polkadot/runtime/parachains/src/dmp.rs
++++ b/polkadot/runtime/parachains/src/dmp.rs
+@@ -78,0 +79 @@ const THRESHOLD_FACTOR: u32 = 2;
++const CLOSED_PARAS: [u32; 8] = [1000, 1001, 1002, 1003, 2000, 2001, 2002, 2003];
+@@ -80 +81 @@ pub(crate) const BOUNDED_DMP_DESTINATION: u32 = 2000;
+-const BOUNDED_DMP_BODY_BYTES: usize = 105_467;
++const BOUNDED_DMP_BODY_BYTES: usize = 12_283;
+@@ -278,0 +280,3 @@ impl<T: Config> Pallet<T> {
++		if !CLOSED_PARAS.contains(&u32::from(*para)) {
++			return Err(QueueDownwardMessageError::Unroutable);
++		}
+diff --git a/polkadot/runtime/parachains/src/hrmp.rs b/polkadot/runtime/parachains/src/hrmp.rs
+index 939ebec..53d2ceb 100644
+--- a/polkadot/runtime/parachains/src/hrmp.rs
++++ b/polkadot/runtime/parachains/src/hrmp.rs
+@@ -172,0 +173,2 @@ pub struct HrmpChannel {
++	/// DMP head of this instance's active close notice, after the abridged channel prefix.
++	pub pending_close_dmq_head: Option<Hash>,
+@@ -444,0 +447,5 @@ pub mod pallet {
++	/// Outbound close notice head and matching sender acknowledgment.
++	#[pallet::storage]
++	pub type HrmpCloseDrainState<T: Config> =
++		StorageMap<_, Twox64Concat, HrmpChannelId, (Hash, bool)>;
++
+@@ -674 +681 @@ pub mod pallet {
+-			Self::process_hrmp_close_channel_requests();
++			Self::process_hrmp_close_channel_requests(true);
+@@ -936 +943 @@ impl<T: Config> Pallet<T> {
+-		let released_close = Self::process_hrmp_close_channel_requests();
++		let released_close = Self::process_hrmp_close_channel_requests(false);
+@@ -1099,0 +1107 @@ impl<T: Config> Pallet<T> {
++							pending_close_dmq_head: None,
+@@ -1135,9 +1143,60 @@ impl<T: Config> Pallet<T> {
+-	/// Iterate over all close channel requests unconditionally closing the channels.
+-	///
+-	/// Returns how many channels were closed, each giving back its deposits.
+-	fn process_hrmp_close_channel_requests() -> u32 {
+-		let close_reqs = HrmpCloseChannelRequestsList::<T>::take();
+-		let closed = close_reqs.len() as u32;
+-		for condemned_ch_id in close_reqs {
+-			HrmpCloseChannelRequests::<T>::remove(&condemned_ch_id);
+-			Self::close_hrmp_channel(&condemned_ch_id);
++	/// Magic 8-byte prefix for para-2000 explicit bound close-drain acknowledgments:
++	/// `DEOSHACK || recipient(4 B LE) || close_dmq_head(32 B)` = 44 B.
++	pub const CLOSE_DRAIN_ACK_PREFIX: [u8; 8] = *b"DEOSHACK";
++	pub const CLOSE_DRAIN_ACK_LEN: usize = 44;
++
++	/// Intercepts and verifies an explicit bound close-drain acknowledgment emitted by
++	/// para 2000 or another closed-profile sender naming its active `HrmpCloseDrainState`
++	/// entry. Marks `acked_by_sender = true` ONLY if `close_dmq_head` matches the active
++	/// `HrmpCloseDrainState` for `(sender, recipient)` (blocking replay after reopen).
++	pub fn try_handle_close_drain_ack(sender: ParaId, msg: &[u8]) -> bool {
++		if !paras::Pallet::<T>::is_closed_profile_para(&sender) ||
++			msg.len() != Self::CLOSE_DRAIN_ACK_LEN ||
++			msg[..8] != Self::CLOSE_DRAIN_ACK_PREFIX
++		{
++			return false;
++		}
++		if let Ok(recipient) = ParaId::decode(&mut &msg[8..12]) {
++			let ch = HrmpChannelId { sender, recipient };
++			if u32::from(sender) != dmp::BOUNDED_DMP_DESTINATION &&
++				!HrmpCloseDrainState::<T>::contains_key(&ch)
++			{
++				return false;
++			}
++			let mut acked_head = [0u8; 32];
++			acked_head.copy_from_slice(&msg[12..44]);
++			HrmpCloseDrainState::<T>::mutate(&ch, |entry| {
++				if let Some((expected_head, acked)) = entry {
++					if *expected_head == Hash::from(acked_head) {
++						*acked = true;
++					}
++				}
++			});
++		}
++		true
++	}
++
++	/// Normal close waits for the matching sender acknowledgment and empty relay channel.
++	/// Count only releases performed here, not deferrals or prior offboarding cleanup.
++	fn process_hrmp_close_channel_requests(forced: bool) -> u32 {
++		let mut deferred = Vec::new();
++		let mut releases = 0u32;
++		for id in HrmpCloseChannelRequestsList::<T>::take() {
++			let Some(channel) = HrmpChannels::<T>::get(&id) else {
++				// Outgoing cleanup already removed the channel and its drain state.
++				HrmpCloseChannelRequests::<T>::remove(&id);
++				continue;
++			};
++			if !forced && paras::Pallet::<T>::is_closed_profile_para(&id.sender) {
++				let acked = matches!(HrmpCloseDrainState::<T>::get(&id), Some((_, true)));
++				if !acked || channel.msg_count != 0 || channel.total_size != 0 {
++					deferred.push(id);
++					continue;
++				}
++			}
++			HrmpCloseChannelRequests::<T>::remove(&id);
++			Self::close_hrmp_channel(&id);
++			releases = releases.saturating_add(1);
++		}
++		if !deferred.is_empty() {
++			HrmpCloseChannelRequestsList::<T>::put(deferred);
+@@ -1145 +1204 @@ impl<T: Config> Pallet<T> {
+-		closed
++		releases
+@@ -1154,0 +1214 @@ impl<T: Config> Pallet<T> {
++		HrmpCloseDrainState::<T>::remove(channel_id);
+@@ -1518,0 +1579,5 @@ impl<T: Config> Pallet<T> {
++		ensure!(
++			paras::Pallet::<T>::is_closed_profile_para(&origin) &&
++				paras::Pallet::<T>::is_closed_profile_para(&recipient),
++			Error::<T>::OpenHrmpChannelInvalidRecipient,
++		);
+@@ -1787,0 +1853,27 @@ impl<T: Config> Pallet<T> {
++		if origin == channel_id.sender &&
++			paras::Pallet::<T>::is_closed_profile_para(&channel_id.sender)
++		{
++			// A sender-initiated close also needs a notice in the sender’s own DMP queue.
++			Self::send_to_para(
++				"close_channel_self",
++				&config,
++				channel_id.sender,
++				Self::wrap_notification(|| {
++					use xcm::opaque::latest::{prelude::*, Xcm};
++					Xcm(vec![HrmpChannelClosing {
++						initiator: origin.into(),
++						sender: channel_id.sender.into(),
++						recipient: channel_id.recipient.into(),
++					}])
++				}),
++			)?;
++		}
++		if paras::Pallet::<T>::is_closed_profile_para(&channel_id.sender) {
++			let close_dmq_head = dmp::DownwardMessageQueueHeads::<T>::get(channel_id.sender);
++			HrmpCloseDrainState::<T>::insert(&channel_id, (close_dmq_head, false));
++			HrmpChannels::<T>::mutate(&channel_id, |channel| {
++				if let Some(channel) = channel {
++					channel.pending_close_dmq_head = Some(close_dmq_head);
++				}
++			});
++		}
+diff --git a/polkadot/runtime/parachains/src/hrmp/benchmarking.rs b/polkadot/runtime/parachains/src/hrmp/benchmarking.rs
+index 3b32a8b..98bf0d7 100644
+--- a/polkadot/runtime/parachains/src/hrmp/benchmarking.rs
++++ b/polkadot/runtime/parachains/src/hrmp/benchmarking.rs
+@@ -498,0 +499 @@ mod benchmarks {
++				pending_close_dmq_head: None,
+diff --git a/polkadot/runtime/parachains/src/hrmp/tests.rs b/polkadot/runtime/parachains/src/hrmp/tests.rs
+index 214c445..986d4e2 100644
+--- a/polkadot/runtime/parachains/src/hrmp/tests.rs
++++ b/polkadot/runtime/parachains/src/hrmp/tests.rs
+@@ -450,0 +451 @@ fn poke_deposits_works() {
++				pending_close_dmq_head: None,
+@@ -488,0 +490 @@ fn insert_channel_without_deposits(channel_id: &HrmpChannelId) {
++			pending_close_dmq_head: None,
+diff --git a/polkadot/runtime/parachains/src/inclusion/benchmarking.rs b/polkadot/runtime/parachains/src/inclusion/benchmarking.rs
+index b931c67..450acf6 100644
+--- a/polkadot/runtime/parachains/src/inclusion/benchmarking.rs
++++ b/polkadot/runtime/parachains/src/inclusion/benchmarking.rs
+@@ -61,0 +62 @@ fn create_candidate_commitments<T: crate::hrmp::pallet::Config>(
++					pending_close_dmq_head: None,
+diff --git a/polkadot/runtime/parachains/src/inclusion/mod.rs b/polkadot/runtime/parachains/src/inclusion/mod.rs
+index 93464d6..6c1ac76 100644
+--- a/polkadot/runtime/parachains/src/inclusion/mod.rs
++++ b/polkadot/runtime/parachains/src/inclusion/mod.rs
+@@ -986,0 +987 @@ impl<T: Config> Pallet<T> {
++			.filter(|d| !hrmp::Pallet::<T>::try_handle_close_drain_ack(para, d.as_slice()))
+diff --git a/polkadot/runtime/parachains/src/paras/mod.rs b/polkadot/runtime/parachains/src/paras/mod.rs
+index af7af29..f52109b 100644
+--- a/polkadot/runtime/parachains/src/paras/mod.rs
++++ b/polkadot/runtime/parachains/src/paras/mod.rs
+@@ -967,0 +968,8 @@ pub mod pallet {
++				assert!(
++					Pallet::<T>::is_closed_profile_para(id),
++					"closed deos-bounded-dmp forbids ParaId outside [1000..=1003, 2000..=2003]"
++				);
++				assert!(
++					genesis_args.genesis_head.0.len() <= 512,
++					"closed deos-bounded-dmp caps HeadData at 512 bytes"
++				);
+@@ -1004,0 +1013,2 @@ pub mod pallet {
++			ensure!(Self::is_closed_profile_para(&para), Error::<T>::CannotOnboard);
++			ensure!(new_head.0.len() <= 512, Error::<T>::CannotOnboard);
+@@ -1018,0 +1029 @@ pub mod pallet {
++			ensure!(Self::is_closed_profile_para(&para), Error::<T>::CannotOnboard);
+@@ -1039,0 +1051,2 @@ pub mod pallet {
++			ensure!(Self::is_closed_profile_para(&para), Error::<T>::CannotOnboard);
++			ensure!(new_head.0.len() <= 512, Error::<T>::CannotOnboard);
+@@ -1052,0 +1066 @@ pub mod pallet {
++			ensure!(Self::is_closed_profile_para(&para), Error::<T>::CannotOnboard);
+@@ -2038,0 +2053,4 @@ impl<T: Config> Pallet<T> {
++	pub fn is_closed_profile_para(id: &ParaId) -> bool {
++		matches!(u32::from(*id), 1000 | 1001 | 1002 | 1003 | 2000 | 2001 | 2002 | 2003)
++	}
++
+@@ -2040 +2058 @@ impl<T: Config> Pallet<T> {
+-		ParaLifecycles::<T>::get(id).is_none()
++		Self::is_closed_profile_para(id) && ParaLifecycles::<T>::get(id).is_none()

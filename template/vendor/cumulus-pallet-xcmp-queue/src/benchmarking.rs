@@ -20,9 +20,161 @@ use crate::{weights_ext::get_average_page_pos, *};
 use alloc::vec;
 use codec::DecodeAll;
 use frame_benchmarking::v2::*;
-use frame_support::{assert_ok, traits::Hooks};
+use frame_support::traits::Hooks;
 use frame_system::RawOrigin;
 use xcm::MAX_INSTRUCTIONS_TO_DECODE;
+
+impl EnqueueXcmpMessagesResult {
+	fn is_ok(&self) -> bool {
+		!self.has_dropped_msgs && !self.has_out_of_weight_msgs
+	}
+}
+
+// Keep the helper and signal decode identical to the regular benchmarks. Only the
+// status geometry changes. Empty peers are suspended; a live target has a real page.
+enum FullSignal {
+	SuspendTail,
+	RemoveTail,
+	RemoveHead,
+	RetainTail,
+}
+
+fn suspended_channels<T: Config>(
+	count: u32,
+) -> Result<BoundedVec<OutboundChannelDetails, T::MaxActiveOutboundChannels>, BenchmarkError> {
+	(1..=count)
+		.map(|id| OutboundChannelDetails::new(id.into()).with_suspended_state())
+		.collect::<Vec<_>>()
+		.try_into()
+		.map_err(|_| BenchmarkError::Stop("outbound channel capacity changed"))
+}
+
+fn full_signal<T: Config>(
+	case: FullSignal,
+) -> Result<(ParaId, impl FnOnce()), BenchmarkError> {
+	let capacity = T::MaxActiveOutboundChannels::get();
+	let tail = capacity.checked_sub(1).ok_or(BenchmarkError::Stop("no outbound channels"))?;
+	let index = if matches!(case, FullSignal::RemoveHead) { 0 } else { tail as usize };
+	let mut channels = suspended_channels::<T>(capacity)?;
+	let target = &mut channels[index];
+	let para = target.recipient;
+	let page = if matches!(case, FullSignal::SuspendTail | FullSignal::RetainTail) {
+		let message = VersionedXcm::from(Xcm::<()>(vec![ClearOrigin]));
+		let bytes = (XcmpMessageFormat::ConcatenatedVersionedXcm, message).encode();
+		let page = WeakBoundedVec::<u8, T::MaxPageSize>::try_from(bytes)
+			.map_err(|_| BenchmarkError::Stop("outbound page too small"))?;
+		target.last_index = 1;
+		target.queued_bytes = page.len() as u32;
+		OutboundXcmpMessages::<T>::insert(para, 0, &page);
+		Some(page)
+	} else {
+		None
+	};
+	if matches!(case, FullSignal::SuspendTail) {
+		target.state = OutboundState::Ok;
+	}
+	assert_eq!(
+		channels.encoded_size(),
+		BoundedVec::<OutboundChannelDetails, T::MaxActiveOutboundChannels>::max_encoded_len()
+	);
+	OutboundXcmpStatus::<T>::put(&channels);
+	let mut expected = channels.into_inner();
+	match case {
+		FullSignal::SuspendTail => expected[index].state = OutboundState::Suspended,
+		FullSignal::RetainTail => expected[index].state = OutboundState::Ok,
+		FullSignal::RemoveHead | FullSignal::RemoveTail => {
+			expected.remove(index);
+		},
+	}
+	Ok((para, move || {
+		assert_eq!(OutboundXcmpStatus::<T>::get().into_inner(), expected);
+		assert_eq!(OutboundXcmpMessages::<T>::try_get(para, 0).ok(), page);
+	}))
+}
+
+enum BootstrapCase {
+	DoubleFullTail,
+	DoubleLastSlot,
+	DoubleFullMiss,
+	SimpleFullTail,
+}
+
+// Prepare one valid first page. Only the handler runs inside the marked block.
+struct BootstrapRefusal {
+	sender: ParaId,
+	wire: Vec<u8>,
+	expected: Vec<OutboundChannelDetails>,
+}
+
+impl BootstrapRefusal {
+	fn prepare<T: Config>(case: BootstrapCase) -> Result<Self, BenchmarkError> {
+		if T::WeightInfo::uncached_enqueue_xcmp_messages() == Weight::zero() {
+			return Err(BenchmarkError::Stop("zero bootstrap would admit the page"));
+		}
+		let capacity = T::MaxActiveOutboundChannels::get();
+		let tail = capacity.checked_sub(1).ok_or(BenchmarkError::Stop("no outbound channels"))?;
+		let count = if matches!(case, BootstrapCase::DoubleLastSlot) { tail } else { capacity };
+		let sender = if matches!(case, BootstrapCase::DoubleFullMiss) {
+			capacity.checked_add(1).ok_or(BenchmarkError::Stop("no spare sender"))?
+		} else {
+			capacity
+		}
+		.into();
+		let channels = suspended_channels::<T>(count)?;
+		OutboundXcmpStatus::<T>::put(&channels);
+		let mut expected = channels.into_inner();
+		match case {
+			BootstrapCase::DoubleFullTail => {
+				expected[tail as usize].flags =
+					OutboundChannelFlags::CONCATENATED_OPAQUE_VERSIONED_XCM_SUPPORT;
+			},
+			BootstrapCase::DoubleLastSlot => {
+				let mut added = OutboundChannelDetails::new(sender);
+				added.flags = OutboundChannelFlags::CONCATENATED_OPAQUE_VERSIONED_XCM_SUPPORT;
+				expected.push(added);
+			},
+			BootstrapCase::DoubleFullMiss | BootstrapCase::SimpleFullTail => {},
+		}
+		if T::XcmpQueue::footprint(sender) != QueueFootprint::default() {
+			return Err(BenchmarkError::Stop("sender queue must be empty"));
+		}
+		let message = VersionedXcm::from(Xcm::<()>(vec![ClearOrigin]));
+		let payload = message.encode();
+		let simple = matches!(case, BootstrapCase::SimpleFullTail);
+		let wire = if simple {
+			(XcmpMessageFormat::ConcatenatedVersionedXcm, message).encode()
+		} else {
+			(XcmpMessageFormat::ConcatenatedOpaqueVersionedXcm, &payload).encode()
+		};
+		// Refusal precedes body decoding. Check the actual wire with an independent meter.
+		let mut body = &wire[..];
+		let encoding = match XcmpMessageFormat::decode(&mut body) {
+			Ok(XcmpMessageFormat::ConcatenatedVersionedXcm) if simple => XcmEncoding::Simple,
+			Ok(XcmpMessageFormat::ConcatenatedOpaqueVersionedXcm) if !simple => XcmEncoding::Double,
+			_ => return Err(BenchmarkError::Stop("invalid bootstrap format")),
+		};
+		let batch = Pallet::<T>::take_first_concatenated_xcms(
+			&mut body,
+			encoding,
+			XCM_BATCH_SIZE,
+			&mut WeightMeter::new(),
+		)
+		.map_err(|_| BenchmarkError::Stop("invalid bootstrap payload"))?;
+		assert!(body.is_empty() && batch.len() == 1 && &batch[0][..] == payload.as_slice());
+		Ok(Self { sender, wire, expected })
+	}
+
+	fn run<T: Config>(&self) -> (usize, Weight) {
+		let page = (self.sender, 1, self.wire.as_slice());
+		Pallet::<T>::handle_xcmp_messages(core::iter::once(page), Weight::zero())
+	}
+
+	fn verify<T: Config>(&self, result: (usize, Weight)) {
+		assert_eq!(result, (0, Weight::zero()));
+		assert_eq!(OutboundXcmpStatus::<T>::get().into_inner(), self.expected);
+		assert_eq!(T::XcmpQueue::footprint(self.sender), QueueFootprint::default());
+	}
+}
 
 #[benchmarks]
 mod benchmarks {
@@ -57,12 +209,13 @@ mod benchmarks {
 		let fp_before = T::XcmpQueue::footprint(0.into());
 		#[block]
 		{
-			assert_ok!(Pallet::<T>::enqueue_xcmp_messages(
+			assert!(Pallet::<T>::enqueue_xcmp_messages(
 				0.into(),
 				&[msg.as_bounded_slice()],
 				true,
 				&mut WeightMeter::new()
-			));
+			)
+			.is_ok());
 		}
 		#[cfg(not(test))]
 		{
@@ -94,12 +247,13 @@ mod benchmarks {
 		let fp_before = T::XcmpQueue::footprint(0.into());
 		#[block]
 		{
-			assert_ok!(Pallet::<T>::enqueue_xcmp_messages(
+			assert!(Pallet::<T>::enqueue_xcmp_messages(
 				0.into(),
 				&msgs,
 				true,
 				&mut WeightMeter::new()
-			));
+			)
+			.is_ok());
 		}
 		#[cfg(not(test))]
 		{
@@ -121,23 +275,25 @@ mod benchmarks {
 			mock::EnqueuedMessages::set(vec![]);
 		}
 
-		assert_ok!(Pallet::<T>::enqueue_xcmp_messages(
+		assert!(Pallet::<T>::enqueue_xcmp_messages(
 			0.into(),
 			&[BoundedVec::try_from(vec![0; n as usize]).unwrap().as_bounded_slice()],
 			true,
 			&mut WeightMeter::new()
-		));
+		)
+		.is_ok());
 
 		#[cfg(not(test))]
 		let fp_before = T::XcmpQueue::footprint(0.into());
 		#[block]
 		{
-			assert_ok!(Pallet::<T>::enqueue_xcmp_messages(
+			assert!(Pallet::<T>::enqueue_xcmp_messages(
 				0.into(),
 				&[BoundedVec::new().as_bounded_slice()],
 				true,
 				&mut WeightMeter::new()
-			));
+			)
+			.is_ok());
 		}
 		#[cfg(not(test))]
 		{
@@ -172,12 +328,13 @@ mod benchmarks {
 		let fp_before = T::XcmpQueue::footprint(0.into());
 		#[block]
 		{
-			assert_ok!(Pallet::<T>::enqueue_xcmp_messages(
+			assert!(Pallet::<T>::enqueue_xcmp_messages(
 				0.into(),
 				&msgs.iter().map(|msg| msg.as_bounded_slice()).collect::<Vec<_>>(),
 				true,
 				&mut WeightMeter::new()
-			));
+			)
+			.is_ok());
 		}
 		#[cfg(not(test))]
 		{
@@ -197,7 +354,7 @@ mod benchmarks {
 			});
 		}
 
-		assert_ok!(Pallet::<T>::enqueue_xcmp_messages(
+		assert!(Pallet::<T>::enqueue_xcmp_messages(
 			0.into(),
 			&[BoundedVec::try_from(vec![
 				0;
@@ -208,7 +365,8 @@ mod benchmarks {
 			.as_bounded_slice()],
 			true,
 			&mut WeightMeter::new()
-		));
+		)
+		.is_ok());
 
 		let mut msgs = vec![];
 		for _i in 0..1000 {
@@ -219,12 +377,13 @@ mod benchmarks {
 		let fp_before = T::XcmpQueue::footprint(0.into());
 		#[block]
 		{
-			assert_ok!(Pallet::<T>::enqueue_xcmp_messages(
+			assert!(Pallet::<T>::enqueue_xcmp_messages(
 				0.into(),
 				&msgs.iter().map(|msg| msg.as_bounded_slice()).collect::<Vec<_>>(),
 				true,
 				&mut WeightMeter::new()
-			));
+			)
+			.is_ok());
 		}
 		#[cfg(not(test))]
 		{
@@ -271,6 +430,114 @@ mod benchmarks {
 			OutboundXcmpStatus::<T>::get().iter().all(|p| p.recipient != para),
 			"No messages in the channel; therefore removed."
 		);
+	}
+
+	#[benchmark(extra)]
+	fn suspend_channel_full_tail() -> Result<(), BenchmarkError> {
+		let (para, check) = full_signal::<T>(FullSignal::SuspendTail)?;
+		let data = ChannelSignal::Suspend.encode();
+
+		#[block]
+		{
+			ChannelSignal::decode_all(&mut &data[..]).unwrap();
+			Pallet::<T>::suspend_channel(para);
+		}
+
+		check();
+		Ok(())
+	}
+
+	#[benchmark(extra)]
+	fn resume_channel_full_remove_tail() -> Result<(), BenchmarkError> {
+		let (para, check) = full_signal::<T>(FullSignal::RemoveTail)?;
+		let data = ChannelSignal::Resume.encode();
+
+		#[block]
+		{
+			ChannelSignal::decode_all(&mut &data[..]).unwrap();
+			Pallet::<T>::resume_channel(para);
+		}
+
+		check();
+		Ok(())
+	}
+
+	#[benchmark(extra)]
+	fn resume_channel_full_remove_head() -> Result<(), BenchmarkError> {
+		let (para, check) = full_signal::<T>(FullSignal::RemoveHead)?;
+		let data = ChannelSignal::Resume.encode();
+
+		#[block]
+		{
+			ChannelSignal::decode_all(&mut &data[..]).unwrap();
+			Pallet::<T>::resume_channel(para);
+		}
+
+		check();
+		Ok(())
+	}
+
+	#[benchmark(extra)]
+	fn resume_channel_full_retain_tail() -> Result<(), BenchmarkError> {
+		let (para, check) = full_signal::<T>(FullSignal::RetainTail)?;
+		let data = ChannelSignal::Resume.encode();
+
+		#[block]
+		{
+			ChannelSignal::decode_all(&mut &data[..]).unwrap();
+			Pallet::<T>::resume_channel(para);
+		}
+
+		check();
+		Ok(())
+	}
+
+	#[benchmark(extra)]
+	fn refuse_double_full_tail() -> Result<(), BenchmarkError> {
+		let fixture = BootstrapRefusal::prepare::<T>(BootstrapCase::DoubleFullTail)?;
+		let result;
+		#[block]
+		{
+			result = fixture.run::<T>();
+		}
+		fixture.verify::<T>(result);
+		Ok(())
+	}
+
+	#[benchmark(extra)]
+	fn refuse_double_last_slot() -> Result<(), BenchmarkError> {
+		let fixture = BootstrapRefusal::prepare::<T>(BootstrapCase::DoubleLastSlot)?;
+		let result;
+		#[block]
+		{
+			result = fixture.run::<T>();
+		}
+		fixture.verify::<T>(result);
+		Ok(())
+	}
+
+	#[benchmark(extra)]
+	fn refuse_double_full_miss() -> Result<(), BenchmarkError> {
+		let fixture = BootstrapRefusal::prepare::<T>(BootstrapCase::DoubleFullMiss)?;
+		let result;
+		#[block]
+		{
+			result = fixture.run::<T>();
+		}
+		fixture.verify::<T>(result);
+		Ok(())
+	}
+
+	#[benchmark(extra)]
+	fn refuse_simple_full_tail() -> Result<(), BenchmarkError> {
+		let fixture = BootstrapRefusal::prepare::<T>(BootstrapCase::SimpleFullTail)?;
+		let result;
+		#[block]
+		{
+			result = fixture.run::<T>();
+		}
+		fixture.verify::<T>(result);
+		Ok(())
 	}
 
 	/// Split a singular XCM.

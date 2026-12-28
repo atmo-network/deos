@@ -19,6 +19,7 @@
 
 use super::*;
 use crate::{mock::*, Error};
+use codec::Encode;
 use frame_support::{
 	assert_noop, assert_ok,
 	dispatch::GetDispatchInfo,
@@ -31,10 +32,7 @@ use frame_support::{
 };
 use pallet_balances::Error as BalancesError;
 use sp_io::storage;
-use sp_runtime::{
-	traits::{ConstU32, ConvertInto},
-	TokenError,
-};
+use sp_runtime::{traits::{ConstU32, ConvertInto}, TokenError};
 
 mod sets;
 
@@ -1593,6 +1591,40 @@ fn destroy_accounts_calls_died_hooks() {
 
 /// Destroying an asset calls the `FrozenBalance::died` hooks of all accounts.
 #[test]
+fn direct_destroy_zero_limit_removes_nothing() {
+	build_and_execute(|| {
+		assert_ok!(Assets::force_create(RuntimeOrigin::root(), 0, 1, true, 1));
+		assert_ok!(Assets::mint(RuntimeOrigin::signed(1), 0, 2, 100));
+		Balances::make_free_balance_be(&1, 2);
+		assert_ok!(Assets::approve_transfer(RuntimeOrigin::signed(1), 0, 3, 50));
+		assert_ok!(Assets::start_destroy(RuntimeOrigin::signed(1), 0));
+
+		assert_eq!(
+			<Assets as frame_support::traits::fungibles::Destroy<u64>>::destroy_accounts(0, 0),
+			Ok(0)
+		);
+		assert_eq!(
+			<Assets as frame_support::traits::fungibles::Destroy<u64>>::destroy_approvals(0, 0),
+			Ok(0)
+		);
+		assert_eq!(Asset::<Test>::get(0).unwrap().accounts, 1);
+		assert_eq!(Asset::<Test>::get(0).unwrap().approvals, 1);
+		assert_eq!(Account::<Test>::iter_prefix(0).count(), 1);
+		assert_eq!(Approvals::<Test>::iter_prefix((0,)).count(), 1);
+
+		assert_eq!(
+			<Assets as frame_support::traits::fungibles::Destroy<u64>>::destroy_accounts(0, 1),
+			Ok(1)
+		);
+		assert_eq!(
+			<Assets as frame_support::traits::fungibles::Destroy<u64>>::destroy_approvals(0, 1),
+			Ok(1)
+		);
+		assert_ok!(Assets::finish_destroy(RuntimeOrigin::signed(1), 0));
+	});
+}
+
+#[test]
 fn finish_destroy_asset_destroys_asset() {
 	build_and_execute(|| {
 		assert_ok!(Assets::force_create(RuntimeOrigin::root(), 0, 1, true, 50));
@@ -2061,8 +2093,37 @@ fn querying_roles_should_work() {
 }
 
 #[test]
+fn destruction_guard_precedes_cleanup_and_charges_the_complete_tuple() {
+	use frame_support::traits::fungibles::Destroy;
+	build_and_execute(|| {
+		assert_ok!(Assets::force_create(RuntimeOrigin::root(), 0, 1, false, 1));
+		let key = AssetsCallbackHandle::guard_key(0);
+		storage::set(&key, &[1]);
+		assert_noop!(Assets::start_destroy(RuntimeOrigin::signed(2), 0), Error::<Test>::NoPermission);
+		assert_noop!(Assets::start_destroy(RuntimeOrigin::signed(1), 0), Error::<Test>::CallbackFailed);
+		assert_noop!(Assets::start_destroy(RuntimeOrigin::root(), 0), Error::<Test>::CallbackFailed);
+		assert_noop!(<Assets as Destroy<u64>>::start_destroy(0, None), Error::<Test>::CallbackFailed);
+		let info = Call::<Test>::start_destroy { id: 0 }.get_dispatch_info();
+		let base = <<Test as Config>::WeightInfo as WeightInfo>::start_destroy();
+		assert_eq!(info.call_weight, base.saturating_add(Weight::from_parts(17, 23)));
+		type Pair = (AssetsCallbackHandle, AssetsCallbackHandle);
+		let (cost, allows) = <Pair as AssetsCallback<u32, u64, u64>>::destruction_guard();
+		assert_eq!(cost, Weight::from_parts(34, 46));
+		assert!(!allows(&0));
+		assert!(allows(&1));
+		assert_eq!(<() as AssetsCallback<u32, u64, u64>>::destruction_guard().0, Weight::zero());
+		storage::clear(&key);
+		assert_ok!(Assets::start_destroy(RuntimeOrigin::signed(1), 0));
+		assert_ok!(Assets::finish_destroy(RuntimeOrigin::signed(1), 0));
+	});
+}
+
+#[test]
 fn normal_asset_create_and_destroy_callbacks_should_work() {
 	build_and_execute(|| {
+		// Genesis seeds an asset, which fires `created`; clear the marker so the assertions below
+		// reflect the create call under test rather than genesis.
+		storage::clear(AssetsCallbackHandle::CREATED.as_bytes());
 		assert!(storage::get(AssetsCallbackHandle::CREATED.as_bytes()).is_none());
 		assert!(storage::get(AssetsCallbackHandle::DESTROYED.as_bytes()).is_none());
 
@@ -2079,6 +2140,138 @@ fn normal_asset_create_and_destroy_callbacks_should_work() {
 
 		assert_ok!(Assets::finish_destroy(RuntimeOrigin::signed(1), 0));
 		assert!(storage::get(AssetsCallbackHandle::DESTROYED.as_bytes()).is_some());
+	});
+}
+
+#[test]
+fn balance_change_callbacks_work() {
+	build_and_execute(|| {
+		// Read and clear the recorded invocations, so each assertion sees only its own
+		// operation. Returns every call (not just the last), so a double-fire is visible.
+		let take = |key: &str| {
+			let calls = AssetsCallbackHandle::calls(key);
+			storage::clear(key.as_bytes());
+			calls
+		};
+
+		let asset = 0u32;
+		let owner = 1u64;
+		let dest = 2u64;
+		let delegate = 3u64;
+		let mint_amount = 100u64;
+		let transfer_amount = 60u64;
+		let approved_amount = 30u64;
+		let burn_request = 1000u64;
+		let burned_actual = 90u64;
+
+		Balances::make_free_balance_be(&owner, 100);
+		assert_ok!(Assets::force_create(RuntimeOrigin::root(), asset, owner, true, 1));
+
+		// Mint fires `issued` exactly once with the minted amount.
+		assert_ok!(Assets::mint(RuntimeOrigin::signed(owner), asset, owner, mint_amount));
+		assert_eq!(
+			take(AssetsCallbackHandle::ISSUED),
+			vec![(asset, owner, mint_amount).encode()],
+			"mint must fire `issued` exactly once"
+		);
+
+		// Transfer fires `transferred` exactly once with the credited amount.
+		assert_ok!(Assets::transfer(RuntimeOrigin::signed(owner), asset, dest, transfer_amount));
+		assert_eq!(
+			take(AssetsCallbackHandle::TRANSFERRED),
+			vec![(asset, owner, dest, transfer_amount).encode()],
+			"transfer must fire `transferred` exactly once"
+		);
+
+		// The delegated path funnels through the same internals and also fires `transferred`.
+		assert_ok!(Assets::approve_transfer(
+			RuntimeOrigin::signed(owner),
+			asset,
+			delegate,
+			approved_amount
+		));
+		assert_ok!(Assets::transfer_approved(
+			RuntimeOrigin::signed(delegate),
+			asset,
+			owner,
+			dest,
+			approved_amount
+		));
+		assert_eq!(
+			take(AssetsCallbackHandle::TRANSFERRED),
+			vec![(asset, owner, dest, approved_amount).encode()],
+			"transfer_approved must fire `transferred` exactly once"
+		);
+
+		// A zero-amount transfer is a no-op: no event, no callback.
+		assert_ok!(Assets::transfer(RuntimeOrigin::signed(dest), asset, owner, 0));
+		assert!(take(AssetsCallbackHandle::TRANSFERRED).is_empty());
+
+		// dest holds exactly 90. A best-effort burn asks for more, so the callback must see
+		// the actual burned amount (90), not the requested 1000.
+		assert_ok!(Assets::burn(RuntimeOrigin::signed(owner), asset, dest, burn_request));
+		assert_eq!(
+			take(AssetsCallbackHandle::BURNED),
+			vec![(asset, dest, burned_actual).encode()],
+			"burn must fire `burned` once with the actual burned amount"
+		);
+	});
+}
+
+#[test]
+fn balance_change_callbacks_fire_on_fungibles_paths() {
+	use frame_support::traits::{
+		fungibles::Mutate,
+		tokens::{Fortitude, Precision, Preservation},
+	};
+	build_and_execute(|| {
+		let take = |key: &str| {
+			let calls = AssetsCallbackHandle::calls(key);
+			storage::clear(key.as_bytes());
+			calls
+		};
+
+		let asset = 0u32;
+		let owner = 1u64;
+		let dest = 2u64;
+		let mint_amount = 100u64;
+		let move_amount = 60u64;
+
+		assert_ok!(Assets::force_create(RuntimeOrigin::root(), asset, owner, true, 1));
+
+		assert_ok!(Assets::mint_into(asset, &owner, mint_amount));
+		assert_eq!(
+			take(AssetsCallbackHandle::ISSUED),
+			vec![(asset, owner, mint_amount).encode()],
+			"fungibles `mint_into` must fire `issued` exactly once"
+		);
+
+		assert_ok!(<Assets as Mutate<u64>>::transfer(
+			asset,
+			&owner,
+			&dest,
+			move_amount,
+			Preservation::Expendable
+		));
+		assert_eq!(
+			take(AssetsCallbackHandle::TRANSFERRED),
+			vec![(asset, owner, dest, move_amount).encode()],
+			"fungibles `transfer` must fire `transferred` exactly once"
+		);
+
+		assert_ok!(Assets::burn_from(
+			asset,
+			&dest,
+			move_amount,
+			Preservation::Expendable,
+			Precision::Exact,
+			Fortitude::Polite
+		));
+		assert_eq!(
+			take(AssetsCallbackHandle::BURNED),
+			vec![(asset, dest, move_amount).encode()],
+			"fungibles `burn_from` must fire `burned` exactly once"
+		);
 	});
 }
 
@@ -2131,12 +2324,159 @@ fn burn_from_expendable_returns_dust_in_burned_amount() {
 }
 
 #[test]
+fn balance_change_callbacks_fire_on_shelve_and_restore() {
+	use frame_support::traits::fungibles::Mutate;
+	build_and_execute(|| {
+		let asset = 0u32;
+		let owner = 1u64;
+		let amount = 60u64;
+
+		assert_ok!(Assets::force_create(RuntimeOrigin::root(), asset, owner, true, 1));
+		assert_ok!(Assets::mint_into(asset, &owner, 100));
+		storage::clear(AssetsCallbackHandle::ISSUED.as_bytes());
+
+		assert_ok!(<Assets as Mutate<u64>>::shelve(asset, &owner, amount));
+		assert_eq!(Assets::total_supply(asset), 40);
+		assert_eq!(
+			AssetsCallbackHandle::calls(AssetsCallbackHandle::BURNED),
+			vec![(asset, owner, amount).encode()],
+			"fungibles `shelve` must fire `burned` exactly once"
+		);
+
+		assert_ok!(<Assets as Mutate<u64>>::restore(asset, &owner, amount));
+		assert_eq!(Assets::total_supply(asset), 100);
+		assert_eq!(
+			AssetsCallbackHandle::calls(AssetsCallbackHandle::ISSUED),
+			vec![(asset, owner, amount).encode()],
+			"fungibles `restore` must fire `issued` exactly once"
+		);
+	});
+}
+
+#[test]
+fn balance_change_callbacks_fire_on_a_transfer_that_burns_dust() {
+	build_and_execute(|| {
+		let asset = 0u32;
+		let source = 1u64;
+		let dest = 2u64;
+
+		assert_ok!(Assets::force_create(RuntimeOrigin::root(), asset, source, true, 10));
+		assert_ok!(Assets::mint(RuntimeOrigin::signed(source), asset, source, 100));
+		storage::clear(AssetsCallbackHandle::ISSUED.as_bytes());
+
+		// 5 would be left below the minimum balance of 10, so it is dust the transfer burns.
+		let f = TransferFlags { keep_alive: false, best_effort: false, burn_dust: true };
+		assert_ok!(Assets::do_transfer(asset, &source, &dest, 95, None, f));
+		assert_eq!(Assets::balance(asset, dest), 95);
+		assert_eq!(Assets::total_supply(asset), 95);
+		assert_eq!(
+			AssetsCallbackHandle::calls(AssetsCallbackHandle::TRANSFERRED),
+			vec![(asset, source, dest, 95u64).encode()],
+		);
+		assert_eq!(
+			AssetsCallbackHandle::calls(AssetsCallbackHandle::BURNED),
+			vec![(asset, source, 5u64).encode()],
+			"the dust a transfer burns must fire `burned`"
+		);
+
+		// A self-transfer moves nothing, so it burns no dust either: 5 would be dust again, but
+		// the supply stays and so must the callbacks.
+		storage::clear(AssetsCallbackHandle::BURNED.as_bytes());
+		assert_ok!(Assets::do_transfer(asset, &dest, &dest, 90, None, f));
+		assert_eq!(Assets::balance(asset, dest), 95);
+		assert_eq!(Assets::total_supply(asset), 95);
+		assert!(AssetsCallbackHandle::calls(AssetsCallbackHandle::BURNED).is_empty());
+
+		// A transfer that leaves no dust burns nothing, `burn_dust` or not.
+		assert_ok!(Assets::do_transfer(asset, &dest, &source, 50, None, f));
+		assert_eq!(Assets::balance(asset, dest), 45);
+		assert_eq!(Assets::total_supply(asset), 95);
+		assert!(AssetsCallbackHandle::calls(AssetsCallbackHandle::BURNED).is_empty());
+	});
+}
+
+#[test]
+fn balance_change_callbacks_fire_on_refund_burn() {
+	build_and_execute(|| {
+		let asset = 0u32;
+		let owner = 1u64;
+		let mint_amount = 100u64;
+
+		assert_ok!(Assets::force_create(RuntimeOrigin::root(), asset, owner, false, 1));
+		Balances::make_free_balance_be(&owner, 100);
+		assert_ok!(Assets::touch(RuntimeOrigin::signed(owner), asset));
+		assert_ok!(Assets::mint(RuntimeOrigin::signed(owner), asset, owner, mint_amount));
+		storage::clear(AssetsCallbackHandle::ISSUED.as_bytes());
+
+		assert_ok!(Assets::refund(RuntimeOrigin::signed(owner), asset, true));
+		assert_eq!(Assets::total_supply(asset), 0);
+		assert_eq!(
+			AssetsCallbackHandle::calls(AssetsCallbackHandle::BURNED),
+			vec![(asset, owner, mint_amount).encode()],
+			"refund with `allow_burn` must fire `burned` exactly once"
+		);
+	});
+}
+
+#[test]
+fn balance_change_callbacks_fire_on_balanced_paths() {
+	use frame_support::traits::{
+		fungibles::{Balanced, Mutate},
+		tokens::{Fortitude, Precision, Preservation},
+	};
+	build_and_execute(|| {
+		let asset = 0u32;
+		let owner = 1u64;
+		let dest = 2u64;
+		let move_amount = 40u64;
+
+		assert_ok!(Assets::force_create(RuntimeOrigin::root(), asset, owner, true, 1));
+		assert_ok!(Assets::mint_into(asset, &owner, 100));
+
+		let credit = <Assets as Balanced<u64>>::withdraw(
+			asset,
+			&owner,
+			move_amount,
+			Precision::Exact,
+			Preservation::Preserve,
+			Fortitude::Polite,
+		)
+		.expect("withdraw succeeds");
+		assert_eq!(
+			AssetsCallbackHandle::calls(AssetsCallbackHandle::WITHDRAWN),
+			vec![(asset, owner, move_amount).encode()],
+			"`Balanced::withdraw` must fire `withdrawn` exactly once"
+		);
+
+		assert_ok!(<Assets as Balanced<u64>>::resolve(&dest, credit));
+		assert_eq!(
+			AssetsCallbackHandle::calls(AssetsCallbackHandle::DEPOSITED),
+			vec![(asset, dest, move_amount).encode()],
+			"`Balanced::resolve` (deposit) must fire `deposited` exactly once"
+		);
+	});
+}
+
+#[test]
 fn root_asset_create_should_work() {
 	build_and_execute(|| {
+		// Genesis seeds an asset, which fires `created`; clear the marker so the assertions below
+		// reflect the force_create call under test rather than genesis.
+		storage::clear(AssetsCallbackHandle::CREATED.as_bytes());
 		assert!(storage::get(AssetsCallbackHandle::CREATED.as_bytes()).is_none());
 		assert_ok!(Assets::force_create(RuntimeOrigin::root(), 0, 1, true, 1));
 		assert!(storage::get(AssetsCallbackHandle::CREATED.as_bytes()).is_some());
 		assert!(storage::get(AssetsCallbackHandle::DESTROYED.as_bytes()).is_none());
+	});
+}
+
+#[test]
+fn genesis_seeded_assets_fire_created_callback() {
+	// The mock seeds an asset at genesis. `created` must fire for it, otherwise callback-backed
+	// state (e.g. the precompile asset-index map) is never established for genesis assets and
+	// later mirrors for that asset are silently dropped.
+	build_and_execute(|| {
+		assert!(storage::get(AssetsCallbackHandle::CREATED.as_bytes()).is_some());
 	});
 }
 

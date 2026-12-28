@@ -120,6 +120,20 @@ fn testnet_genesis(
       next_asset_id: None,
       reserves: Vec::new(),
     },
+    // Both local networks accept a single relay base unit for a fresh beneficiary.
+    // Registration creates no supply. The endowed demo collateral remains unrelated.
+    asset_registry: pallet_asset_registry::GenesisConfig {
+      registrations: vec![(
+        xcm::latest::Location::parent(),
+        primitives::assets::CurrencyMetadata {
+          name: b"Relay Reserve".to_vec(),
+          symbol: b"RLY".to_vec(),
+          decimals: 12,
+        },
+        1,
+        true,
+      )],
+    },
     parachain_info: ParachainInfoConfig { parachain_id: id },
     collator_selection: CollatorSelectionConfig {
       invulnerables: invulnerables

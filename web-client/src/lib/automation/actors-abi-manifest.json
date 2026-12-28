@@ -2,7 +2,7 @@
   "format": "deos.actor.abi-manifest",
   "formatVersion": 1,
   "metadata": {
-    "sha256": "2a16a1fcdcc71e6411c163f82b3a809bab625620ea076ee92ba60c6a21ac6882",
+    "sha256": "8abd0c88fde6df8280c046c30af2334c1614b0901181696c64a8fb70741cc970",
     "version": 16
   },
   "pallet": {
@@ -156,7 +156,7 @@
         "value": "0xf401000000000000"
       },
       { "name": "MinWindowLength", "type": 14, "value": "0x64000000" },
-      { "name": "PalletId", "type": 450, "value": "0x6163746f72733030" },
+      { "name": "PalletId", "type": 451, "value": "0x6163746f72733030" },
       { "name": "MaxContractSteps", "type": 14, "value": "0x0c000000" },
       { "name": "MaxParkedBalanceWatches", "type": 14, "value": "0x01000000" },
       { "name": "MaxBehaviorClauses", "type": 14, "value": "0x04000000" },
@@ -315,7 +315,9 @@
       { "fields": [], "index": 68, "name": "StateHoldOverflow" },
       { "fields": [], "index": 69, "name": "PrepassDuplicateOrStale" },
       { "fields": [], "index": 70, "name": "ResourceProtocolFailed" },
-      { "fields": [], "index": 71, "name": "PrepassContextIncomplete" }
+      { "fields": [], "index": 71, "name": "PrepassContextIncomplete" },
+      { "fields": [], "index": 72, "name": "DeclarativeLifecycleUnavailable" },
+      { "fields": [], "index": 73, "name": "DeclarativeLifecycleInvariant" }
     ],
     "events": [
       {
@@ -675,7 +677,7 @@
           "value": {
             "hashers": [{ "tag": "Blake2128Concat" }],
             "key": 10,
-            "value": 664
+            "value": 665
           }
         }
       },
@@ -687,7 +689,7 @@
           "value": {
             "hashers": [{ "tag": "Blake2128Concat" }],
             "key": 10,
-            "value": 670
+            "value": 671
           }
         }
       },
@@ -699,7 +701,7 @@
           "value": {
             "hashers": [{ "tag": "Blake2128Concat" }],
             "key": 10,
-            "value": 674
+            "value": 675
           }
         }
       },
@@ -711,7 +713,7 @@
           "value": {
             "hashers": [{ "tag": "Blake2128Concat" }],
             "key": 10,
-            "value": 680
+            "value": 681
           }
         }
       },
@@ -725,8 +727,8 @@
               { "tag": "Blake2128Concat" },
               { "tag": "Blake2128Concat" }
             ],
-            "key": 685,
-            "value": 686
+            "key": 686,
+            "value": 687
           }
         }
       },
@@ -738,7 +740,7 @@
           "value": {
             "hashers": [{ "tag": "Blake2128Concat" }],
             "key": 10,
-            "value": 691
+            "value": 692
           }
         }
       },
@@ -750,7 +752,7 @@
           "value": {
             "hashers": [{ "tag": "Blake2128Concat" }],
             "key": 10,
-            "value": 698
+            "value": 699
           }
         }
       },
@@ -762,7 +764,7 @@
           "value": {
             "hashers": [{ "tag": "Blake2128Concat" }],
             "key": 10,
-            "value": 699
+            "value": 700
           }
         }
       },
@@ -774,14 +776,14 @@
           "value": {
             "hashers": [{ "tag": "Blake2128Concat" }],
             "key": 10,
-            "value": 713
+            "value": 714
           }
         }
       },
       {
         "modifier": 1,
         "name": "ServiceHeader",
-        "type": { "tag": "plain", "value": 724 }
+        "type": { "tag": "plain", "value": 725 }
       },
       {
         "modifier": 0,
@@ -791,14 +793,14 @@
           "value": {
             "hashers": [{ "tag": "Blake2128Concat" }],
             "key": 10,
-            "value": 726
+            "value": 727
           }
         }
       },
       {
         "modifier": 1,
         "name": "DependencySourceAllocatorState",
-        "type": { "tag": "plain", "value": 727 }
+        "type": { "tag": "plain", "value": 728 }
       },
       {
         "modifier": 0,
@@ -832,14 +834,14 @@
           "value": {
             "hashers": [{ "tag": "Blake2128Concat" }],
             "key": 10,
-            "value": 728
+            "value": 729
           }
         }
       },
       {
         "modifier": 1,
         "name": "DependencyScanSourceListState",
-        "type": { "tag": "plain", "value": 729 }
+        "type": { "tag": "plain", "value": 730 }
       },
       {
         "modifier": 0,
@@ -849,7 +851,7 @@
           "value": {
             "hashers": [{ "tag": "Blake2128Concat" }],
             "key": 10,
-            "value": 730
+            "value": 731
           }
         }
       },
@@ -861,7 +863,7 @@
           "value": {
             "hashers": [{ "tag": "Blake2128Concat" }],
             "key": 10,
-            "value": 731
+            "value": 732
           }
         }
       },
@@ -873,7 +875,7 @@
           "value": {
             "hashers": [{ "tag": "Blake2128Concat" }],
             "key": 10,
-            "value": 732
+            "value": 733
           }
         }
       },
@@ -887,8 +889,8 @@
               { "tag": "Blake2128Concat" },
               { "tag": "Blake2128Concat" }
             ],
-            "key": 733,
-            "value": 734
+            "key": 734,
+            "value": 735
           }
         }
       },
@@ -902,8 +904,8 @@
               { "tag": "Blake2128Concat" },
               { "tag": "Blake2128Concat" }
             ],
-            "key": 733,
-            "value": 739
+            "key": 734,
+            "value": 740
           }
         }
       },
@@ -917,7 +919,7 @@
               { "tag": "Blake2128Concat" },
               { "tag": "Blake2128Concat" }
             ],
-            "key": 740,
+            "key": 741,
             "value": 10
           }
         }
@@ -932,8 +934,8 @@
               { "tag": "Blake2128Concat" },
               { "tag": "Blake2128Concat" }
             ],
-            "key": 733,
-            "value": 739
+            "key": 734,
+            "value": 740
           }
         }
       },
@@ -947,8 +949,8 @@
               { "tag": "Blake2128Concat" },
               { "tag": "Blake2128Concat" }
             ],
-            "key": 733,
-            "value": 737
+            "key": 734,
+            "value": 738
           }
         }
       },
@@ -960,7 +962,7 @@
           "value": {
             "hashers": [{ "tag": "Blake2128Concat" }],
             "key": 10,
-            "value": 741
+            "value": 742
           }
         }
       },
@@ -972,7 +974,7 @@
           "value": {
             "hashers": [{ "tag": "Blake2128Concat" }],
             "key": 10,
-            "value": 744
+            "value": 745
           }
         }
       },
@@ -984,7 +986,7 @@
           "value": {
             "hashers": [{ "tag": "Blake2128Concat" }],
             "key": 10,
-            "value": 748
+            "value": 749
           }
         }
       },
@@ -996,7 +998,7 @@
           "value": {
             "hashers": [{ "tag": "Blake2128Concat" }],
             "key": 10,
-            "value": 749
+            "value": 750
           }
         }
       },
@@ -1008,7 +1010,7 @@
           "value": {
             "hashers": [{ "tag": "Blake2128Concat" }],
             "key": 10,
-            "value": 748
+            "value": 749
           }
         }
       },
@@ -1019,8 +1021,8 @@
           "tag": "map",
           "value": {
             "hashers": [{ "tag": "Blake2128Concat" }],
-            "key": 706,
-            "value": 750
+            "key": 707,
+            "value": 751
           }
         }
       },
@@ -1034,8 +1036,8 @@
               { "tag": "Blake2128Concat" },
               { "tag": "Blake2128Concat" }
             ],
-            "key": 751,
-            "value": 752
+            "key": 752,
+            "value": 753
           }
         }
       },
@@ -1047,7 +1049,7 @@
           "value": {
             "hashers": [{ "tag": "Blake2128Concat" }],
             "key": 10,
-            "value": 755
+            "value": 756
           }
         }
       },
@@ -1059,7 +1061,7 @@
           "value": {
             "hashers": [{ "tag": "Blake2128Concat" }],
             "key": 10,
-            "value": 755
+            "value": 756
           }
         }
       },
@@ -1073,8 +1075,8 @@
               { "tag": "Blake2128Concat" },
               { "tag": "Blake2128Concat" }
             ],
-            "key": 756,
-            "value": 758
+            "key": 757,
+            "value": 759
           }
         }
       },
@@ -1085,7 +1087,7 @@
           "tag": "map",
           "value": {
             "hashers": [{ "tag": "Blake2128Concat" }],
-            "key": 706,
+            "key": 707,
             "value": 14
           }
         }
@@ -1097,7 +1099,7 @@
           "tag": "map",
           "value": {
             "hashers": [{ "tag": "Blake2128Concat" }],
-            "key": 757,
+            "key": 758,
             "value": 14
           }
         }
@@ -1115,7 +1117,7 @@
           "value": {
             "hashers": [{ "tag": "Blake2128Concat" }],
             "key": 10,
-            "value": 760
+            "value": 761
           }
         }
       },
@@ -1132,7 +1134,7 @@
           "value": {
             "hashers": [{ "tag": "Blake2128Concat" }],
             "key": 10,
-            "value": 762
+            "value": 763
           }
         }
       },
@@ -1144,17 +1146,17 @@
       {
         "modifier": 0,
         "name": "PrepassExecutionCutoff",
-        "type": { "tag": "plain", "value": 763 }
-      },
-      {
-        "modifier": 0,
-        "name": "CurrentBlockResourceState",
         "type": { "tag": "plain", "value": 764 }
       },
       {
         "modifier": 0,
+        "name": "CurrentBlockResourceState",
+        "type": { "tag": "plain", "value": 765 }
+      },
+      {
+        "modifier": 0,
         "name": "FinalizedBlockResourceTelemetry",
-        "type": { "tag": "plain", "value": 770 }
+        "type": { "tag": "plain", "value": 771 }
       },
       {
         "modifier": 0,
@@ -1164,7 +1166,7 @@
           "value": {
             "hashers": [{ "tag": "Blake2128Concat" }],
             "key": 10,
-            "value": 771
+            "value": 772
           }
         }
       },
@@ -1176,7 +1178,7 @@
           "value": {
             "hashers": [{ "tag": "Blake2128Concat" }],
             "key": 10,
-            "value": 774
+            "value": 775
           }
         }
       },
@@ -1187,8 +1189,8 @@
           "tag": "map",
           "value": {
             "hashers": [{ "tag": "Blake2128Concat" }],
-            "key": 751,
-            "value": 777
+            "key": 752,
+            "value": 778
           }
         }
       },
@@ -1200,7 +1202,7 @@
           "value": {
             "hashers": [{ "tag": "Blake2128Concat" }],
             "key": 10,
-            "value": 783
+            "value": 784
           }
         }
       },
@@ -1226,7 +1228,7 @@
           "tag": "map",
           "value": {
             "hashers": [{ "tag": "Blake2128Concat" }],
-            "key": 706,
+            "key": 707,
             "value": 10
           }
         }
@@ -1238,7 +1240,7 @@
           "tag": "map",
           "value": {
             "hashers": [{ "tag": "Blake2128Concat" }],
-            "key": 706,
+            "key": 707,
             "value": 10
           }
         }
@@ -1250,7 +1252,7 @@
           "tag": "map",
           "value": {
             "hashers": [{ "tag": "Blake2128Concat" }],
-            "key": 706,
+            "key": 707,
             "value": 14
           }
         }
@@ -1262,7 +1264,7 @@
           "tag": "map",
           "value": {
             "hashers": [{ "tag": "Blake2128Concat" }],
-            "key": 706,
+            "key": 707,
             "value": 14
           }
         }
@@ -1274,8 +1276,8 @@
           "tag": "map",
           "value": {
             "hashers": [{ "tag": "Blake2128Concat" }],
-            "key": 756,
-            "value": 784
+            "key": 757,
+            "value": 785
           }
         }
       },
@@ -1286,7 +1288,7 @@
           "tag": "map",
           "value": {
             "hashers": [{ "tag": "Blake2128Concat" }],
-            "key": 757,
+            "key": 758,
             "value": 14
           }
         }
@@ -1294,7 +1296,7 @@
       {
         "modifier": 1,
         "name": "NextWakeupClock",
-        "type": { "tag": "plain", "value": 757 }
+        "type": { "tag": "plain", "value": 758 }
       },
       {
         "modifier": 1,
@@ -1326,6 +1328,18 @@
         "type": { "tag": "plain", "value": 14 }
       },
       {
+        "modifier": 0,
+        "name": "ActorDeclarativeLifecycles",
+        "type": {
+          "tag": "map",
+          "value": {
+            "hashers": [{ "tag": "Blake2128Concat" }],
+            "key": 10,
+            "value": 786
+          }
+        }
+      },
+      {
         "modifier": 1,
         "name": "UserCreationEnabled",
         "type": { "tag": "plain", "value": 50 }
@@ -1338,7 +1352,7 @@
       {
         "modifier": 1,
         "name": "IdleStarvationState",
-        "type": { "tag": "plain", "value": 785 }
+        "type": { "tag": "plain", "value": 792 }
       }
     ]
   },
@@ -1401,14 +1415,14 @@
       "path": []
     },
     {
-      "def": { "tag": "sequence", "value": 1 },
+      "def": { "tag": "array", "value": { "len": 8, "type": 3 } },
       "id": 51,
       "params": [],
       "path": []
     },
     {
-      "def": { "tag": "array", "value": { "len": 8, "type": 3 } },
-      "id": 103,
+      "def": { "tag": "sequence", "value": 1 },
+      "id": 52,
       "params": [],
       "path": []
     },
@@ -2020,7 +2034,7 @@
     {
       "def": {
         "tag": "composite",
-        "value": [{ "docs": [], "type": 51, "typeName": "Vec<T>" }]
+        "value": [{ "docs": [], "type": 52, "typeName": "Vec<T>" }]
       },
       "id": 231,
       "params": [{ "name": "T", "type": 1 }, { "name": "S" }],
@@ -2818,7 +2832,7 @@
       "path": ["bounded_collections", "bounded_btree_set", "BoundedBTreeSet"]
     },
     {
-      "def": { "tag": "composite", "value": [{ "docs": [], "type": 51 }] },
+      "def": { "tag": "composite", "value": [{ "docs": [], "type": 52 }] },
       "id": 251,
       "params": [{ "name": "T", "type": 1 }],
       "path": ["BTreeSet"]
@@ -4565,6 +4579,12 @@
             "fields": [],
             "index": 10,
             "name": "SchedulerIndexExhausted"
+          },
+          {
+            "docs": [],
+            "fields": [],
+            "index": 11,
+            "name": "FundingThresholdCrossed"
           }
         ]
       },
@@ -4733,34 +4753,51 @@
     {
       "def": {
         "tag": "composite",
-        "value": [{ "docs": [], "type": 103, "typeName": "[u8; 8]" }]
+        "value": [{ "docs": [], "type": 51, "typeName": "[u8; 8]" }]
       },
-      "id": 450,
+      "id": 451,
       "params": [],
       "path": ["frame_support", "PalletId"]
     },
     {
       "def": {
+        "tag": "variant",
+        "value": [
+          { "docs": [], "fields": [], "index": 0, "name": "None" },
+          {
+            "docs": [],
+            "fields": [{ "docs": [], "type": 49 }],
+            "index": 1,
+            "name": "Some"
+          }
+        ]
+      },
+      "id": 523,
+      "params": [{ "name": "T", "type": 49 }],
+      "path": ["Option"]
+    },
+    {
+      "def": {
         "tag": "composite",
         "value": [
-          { "docs": [], "name": "header", "type": 665, "typeName": "Header" },
+          { "docs": [], "name": "header", "type": 666, "typeName": "Header" },
           {
             "docs": [],
             "name": "first_step",
-            "type": 667,
+            "type": 668,
             "typeName": "Option<Step>"
           },
           {
             "docs": [],
             "name": "first_step_resources",
-            "type": 668,
+            "type": 669,
             "typeName": "Option<ActorStepResourceEnvelope>"
           }
         ]
       },
-      "id": 664,
+      "id": 665,
       "params": [
-        { "name": "Header", "type": 665 },
+        { "name": "Header", "type": 666 },
         { "name": "Step", "type": 236 }
       ],
       "path": ["pallet_deos_actors", "types", "contract", "ActorContractHead"]
@@ -4834,12 +4871,12 @@
           {
             "docs": [],
             "name": "pipeline_machine_envelope",
-            "type": 666,
+            "type": 667,
             "typeName": "PipelineMachineEnvelope<Balance>"
           }
         ]
       },
-      "id": 665,
+      "id": 666,
       "params": [
         { "name": "Trigger", "type": 229 },
         { "name": "BlockNumber", "type": 14 },
@@ -4862,7 +4899,7 @@
           }
         ]
       },
-      "id": 666,
+      "id": 667,
       "params": [{ "name": "Balance", "type": 49 }],
       "path": [
         "pallet_deos_actors",
@@ -4884,7 +4921,7 @@
           }
         ]
       },
-      "id": 667,
+      "id": 668,
       "params": [{ "name": "T", "type": 236 }],
       "path": ["Option"]
     },
@@ -4895,14 +4932,14 @@
           { "docs": [], "fields": [], "index": 0, "name": "None" },
           {
             "docs": [],
-            "fields": [{ "docs": [], "type": 669 }],
+            "fields": [{ "docs": [], "type": 670 }],
             "index": 1,
             "name": "Some"
           }
         ]
       },
-      "id": 668,
-      "params": [{ "name": "T", "type": 669 }],
+      "id": 669,
+      "params": [{ "name": "T", "type": 670 }],
       "path": ["Option"]
     },
     {
@@ -4923,7 +4960,7 @@
           }
         ]
       },
-      "id": 669,
+      "id": 670,
       "params": [],
       "path": [
         "pallet_deos_actors",
@@ -4945,7 +4982,7 @@
           {
             "docs": [],
             "name": "plan",
-            "type": 671,
+            "type": 672,
             "typeName": "BehaviorPolicyPlan"
           },
           {
@@ -4956,7 +4993,7 @@
           }
         ]
       },
-      "id": 670,
+      "id": 671,
       "params": [{ "name": "MaxClauses" }, { "name": "MaxAtomsPerClause" }],
       "path": ["pallet_deos_actors", "types", "behavior", "ActorBehaviorPolicy"]
     },
@@ -4968,18 +5005,18 @@
           {
             "docs": [],
             "name": "mode",
-            "type": 672,
+            "type": 673,
             "typeName": "BehaviorTrackingMode"
           },
           {
             "docs": [],
             "name": "metrics",
-            "type": 673,
+            "type": 674,
             "typeName": "BoundedVec<BehaviorAtom, ConstU32<10>>"
           }
         ]
       },
-      "id": 671,
+      "id": 672,
       "params": [],
       "path": ["pallet_deos_actors", "types", "behavior", "BehaviorPolicyPlan"]
     },
@@ -4991,7 +5028,7 @@
           { "docs": [], "fields": [], "index": 1, "name": "Accumulated" }
         ]
       },
-      "id": 672,
+      "id": 673,
       "params": [],
       "path": [
         "pallet_deos_actors",
@@ -5005,7 +5042,7 @@
         "tag": "composite",
         "value": [{ "docs": [], "type": 261, "typeName": "Vec<T>" }]
       },
-      "id": 673,
+      "id": 674,
       "params": [{ "name": "T", "type": 259 }, { "name": "S" }],
       "path": ["bounded_collections", "bounded_vec", "BoundedVec"]
     },
@@ -5016,18 +5053,18 @@
           {
             "docs": [],
             "name": "state",
-            "type": 675,
+            "type": 676,
             "typeName": "BehaviorMonitorState"
           },
           {
             "docs": [],
             "name": "clean_cycle",
-            "type": 677,
+            "type": 678,
             "typeName": "Option<BehaviorCleanCycle>"
           }
         ]
       },
-      "id": 674,
+      "id": 675,
       "params": [],
       "path": [
         "pallet_deos_actors",
@@ -5050,12 +5087,12 @@
           {
             "docs": [],
             "name": "values",
-            "type": 676,
+            "type": 677,
             "typeName": "BoundedVec<u32, ConstU32<10>>"
           }
         ]
       },
-      "id": 675,
+      "id": 676,
       "params": [],
       "path": [
         "pallet_deos_actors",
@@ -5069,7 +5106,7 @@
         "tag": "composite",
         "value": [{ "docs": [], "type": 205, "typeName": "Vec<T>" }]
       },
-      "id": 676,
+      "id": 677,
       "params": [{ "name": "T", "type": 14 }, { "name": "S" }],
       "path": ["bounded_collections", "bounded_vec", "BoundedVec"]
     },
@@ -5080,14 +5117,14 @@
           { "docs": [], "fields": [], "index": 0, "name": "None" },
           {
             "docs": [],
-            "fields": [{ "docs": [], "type": 678 }],
+            "fields": [{ "docs": [], "type": 679 }],
             "index": 1,
             "name": "Some"
           }
         ]
       },
-      "id": 677,
-      "params": [{ "name": "T", "type": 678 }],
+      "id": 678,
+      "params": [{ "name": "T", "type": 679 }],
       "path": ["Option"]
     },
     {
@@ -5098,12 +5135,12 @@
           {
             "docs": [],
             "name": "candidate",
-            "type": 679,
+            "type": 680,
             "typeName": "CleanCycleCandidate"
           }
         ]
       },
-      "id": 678,
+      "id": 679,
       "params": [],
       "path": ["pallet_deos_actors", "types", "behavior", "BehaviorCleanCycle"]
     },
@@ -5120,7 +5157,7 @@
           }
         ]
       },
-      "id": 679,
+      "id": 680,
       "params": [],
       "path": ["pallet_deos_actors", "types", "behavior", "CleanCycleCandidate"]
     },
@@ -5131,7 +5168,7 @@
           {
             "docs": [],
             "name": "record",
-            "type": 681,
+            "type": 682,
             "typeName": "FinancialWaitRecord<Balance>"
           },
           {
@@ -5154,7 +5191,7 @@
           }
         ]
       },
-      "id": 680,
+      "id": 681,
       "params": [{ "name": "Balance", "type": 49 }],
       "path": [
         "pallet_deos_actors",
@@ -5170,7 +5207,7 @@
           {
             "docs": [],
             "name": "scope",
-            "type": 682,
+            "type": 683,
             "typeName": "FinancialWaitScope"
           },
           {
@@ -5200,7 +5237,7 @@
           }
         ]
       },
-      "id": 681,
+      "id": 682,
       "params": [{ "name": "Balance", "type": 49 }],
       "path": [
         "pallet_deos_actors",
@@ -5217,13 +5254,13 @@
           {
             "docs": [],
             "name": "actor_type",
-            "type": 683,
+            "type": 684,
             "typeName": "ActorType"
           },
           {
             "docs": [],
             "name": "contract_authority",
-            "type": 684,
+            "type": 685,
             "typeName": "ActorRunAuthority<[u8; 32]>"
           },
           {
@@ -5234,7 +5271,7 @@
           }
         ]
       },
-      "id": 682,
+      "id": 683,
       "params": [],
       "path": [
         "pallet_deos_actors",
@@ -5251,7 +5288,7 @@
           { "docs": [], "fields": [], "index": 1, "name": "System" }
         ]
       },
-      "id": 683,
+      "id": 684,
       "params": [],
       "path": ["pallet_deos_actors", "types", "lifecycle", "ActorType"]
     },
@@ -5285,13 +5322,13 @@
           }
         ]
       },
-      "id": 684,
+      "id": 685,
       "params": [{ "name": "Hash", "type": 2 }],
       "path": ["pallet_deos_actors", "types", "lifecycle", "ActorRunAuthority"]
     },
     {
       "def": { "tag": "tuple", "value": [10, 14] },
-      "id": 685,
+      "id": 686,
       "params": [],
       "path": []
     },
@@ -5302,7 +5339,7 @@
           {
             "docs": [],
             "name": "authority",
-            "type": 690,
+            "type": 691,
             "typeName": "ActorBodyAuthority<ActorId, Hash>"
           },
           {
@@ -5311,21 +5348,21 @@
             "type": 14,
             "typeName": "u32"
           },
-          { "docs": [], "name": "steps", "type": 687, "typeName": "Steps" },
+          { "docs": [], "name": "steps", "type": 688, "typeName": "Steps" },
           {
             "docs": [],
             "name": "step_resources",
-            "type": 688,
+            "type": 689,
             "typeName": "Resources"
           }
         ]
       },
-      "id": 686,
+      "id": 687,
       "params": [
         { "name": "ActorId", "type": 10 },
         { "name": "Hash", "type": 2 },
-        { "name": "Steps", "type": 687 },
-        { "name": "Resources", "type": 688 }
+        { "name": "Steps", "type": 688 },
+        { "name": "Resources", "type": 689 }
       ],
       "path": ["pallet_deos_actors", "types", "contract", "ActorStepChunk"]
     },
@@ -5334,22 +5371,22 @@
         "tag": "composite",
         "value": [{ "docs": [], "type": 248, "typeName": "Vec<T>" }]
       },
-      "id": 687,
+      "id": 688,
       "params": [{ "name": "T", "type": 236 }, { "name": "S" }],
       "path": ["bounded_collections", "bounded_vec", "BoundedVec"]
     },
     {
       "def": {
         "tag": "composite",
-        "value": [{ "docs": [], "type": 689, "typeName": "Vec<T>" }]
+        "value": [{ "docs": [], "type": 690, "typeName": "Vec<T>" }]
       },
-      "id": 688,
-      "params": [{ "name": "T", "type": 669 }, { "name": "S" }],
+      "id": 689,
+      "params": [{ "name": "T", "type": 670 }, { "name": "S" }],
       "path": ["bounded_collections", "bounded_vec", "BoundedVec"]
     },
     {
-      "def": { "tag": "sequence", "value": 669 },
-      "id": 689,
+      "def": { "tag": "sequence", "value": 670 },
+      "id": 690,
       "params": [],
       "path": []
     },
@@ -5378,7 +5415,7 @@
           }
         ]
       },
-      "id": 690,
+      "id": 691,
       "params": [
         { "name": "ActorId", "type": 10 },
         { "name": "Hash", "type": 2 }
@@ -5392,14 +5429,14 @@
           {
             "docs": [],
             "name": "contract_authority",
-            "type": 684,
+            "type": 685,
             "typeName": "ActorRunAuthority<[u8; 32]>"
           },
           { "docs": [], "name": "cycle_nonce", "type": 10, "typeName": "u64" },
           {
             "docs": [],
             "name": "balance_snapshot",
-            "type": 692,
+            "type": 693,
             "typeName": "Option<CycleBalanceSnapshot<AssetId, Balance>>"
           },
           { "docs": [], "name": "cursor", "type": 14, "typeName": "u32" },
@@ -5436,18 +5473,18 @@
           {
             "docs": [],
             "name": "last_step_outcome",
-            "type": 694,
+            "type": 695,
             "typeName": "Option<StepOutcome>"
           },
           {
             "docs": [],
             "name": "suspension",
-            "type": 697,
+            "type": 698,
             "typeName": "Option<SuspensionReason>"
           }
         ]
       },
-      "id": 691,
+      "id": 692,
       "params": [
         { "name": "BlockNumber", "type": 14 },
         { "name": "AssetId", "type": 197 },
@@ -5462,14 +5499,14 @@
           { "docs": [], "fields": [], "index": 0, "name": "None" },
           {
             "docs": [],
-            "fields": [{ "docs": [], "type": 693 }],
+            "fields": [{ "docs": [], "type": 694 }],
             "index": 1,
             "name": "Some"
           }
         ]
       },
-      "id": 692,
-      "params": [{ "name": "T", "type": 693 }],
+      "id": 693,
+      "params": [{ "name": "T", "type": 694 }],
       "path": ["Option"]
     },
     {
@@ -5480,7 +5517,7 @@
           { "docs": [], "name": "balance", "type": 49, "typeName": "Balance" }
         ]
       },
-      "id": 693,
+      "id": 694,
       "params": [
         { "name": "AssetId", "type": 197 },
         { "name": "Balance", "type": 49 }
@@ -5499,14 +5536,14 @@
           { "docs": [], "fields": [], "index": 0, "name": "None" },
           {
             "docs": [],
-            "fields": [{ "docs": [], "type": 695 }],
+            "fields": [{ "docs": [], "type": 696 }],
             "index": 1,
             "name": "Some"
           }
         ]
       },
-      "id": 694,
-      "params": [{ "name": "T", "type": 695 }],
+      "id": 695,
+      "params": [{ "name": "T", "type": 696 }],
       "path": ["Option"]
     },
     {
@@ -5538,14 +5575,14 @@
           {
             "docs": [],
             "fields": [
-              { "docs": [], "type": 696, "typeName": "crate::TaskFailure" }
+              { "docs": [], "type": 697, "typeName": "crate::TaskFailure" }
             ],
             "index": 4,
             "name": "Failed"
           }
         ]
       },
-      "id": 695,
+      "id": 696,
       "params": [],
       "path": ["pallet_deos_actors", "types", "lifecycle", "StepOutcome"]
     },
@@ -5562,7 +5599,7 @@
           { "docs": [], "name": "retry", "type": 368, "typeName": "RetryClass" }
         ]
       },
-      "id": 696,
+      "id": 697,
       "params": [],
       "path": ["pallet_deos_actors", "adapters", "TaskFailure"]
     },
@@ -5579,7 +5616,7 @@
           }
         ]
       },
-      "id": 697,
+      "id": 698,
       "params": [{ "name": "T", "type": 364 }],
       "path": ["Option"]
     },
@@ -5615,7 +5652,7 @@
           }
         ]
       },
-      "id": 698,
+      "id": 699,
       "params": [
         { "name": "AccountId", "type": 1 },
         { "name": "BlockNumber", "type": 14 }
@@ -5631,7 +5668,7 @@
             "fields": [
               {
                 "docs": [],
-                "type": 711,
+                "type": 712,
                 "typeName": "DormantActorSemanticRecord<Identity>"
               }
             ],
@@ -5643,7 +5680,7 @@
             "fields": [
               {
                 "docs": [],
-                "type": 712,
+                "type": 713,
                 "typeName": "ActorSemanticRecord<Identity, Hot, Admission>"
               }
             ],
@@ -5652,11 +5689,11 @@
           }
         ]
       },
-      "id": 699,
+      "id": 700,
       "params": [
-        { "name": "Identity", "type": 698 },
-        { "name": "Hot", "type": 700 },
-        { "name": "Admission", "type": 709 }
+        { "name": "Identity", "type": 699 },
+        { "name": "Hot", "type": 701 },
+        { "name": "Admission", "type": 710 }
       ],
       "path": ["pallet_deos_actors", "pallet", "ActorSemanticState"]
     },
@@ -5667,19 +5704,19 @@
           {
             "docs": [],
             "name": "lifecycle",
-            "type": 701,
+            "type": 702,
             "typeName": "ActiveLifecycle"
           },
           {
             "docs": [],
             "name": "cycle_state",
-            "type": 702,
+            "type": 703,
             "typeName": "CycleState"
           },
           {
             "docs": [],
             "name": "trigger_runtime_state",
-            "type": 703,
+            "type": 704,
             "typeName": "TriggerRuntimeState"
           },
           {
@@ -5703,13 +5740,13 @@
           {
             "docs": [],
             "name": "wakeup_pointer",
-            "type": 704,
+            "type": 705,
             "typeName": "Option<WakeupPointer<BlockNumber>>"
           },
           {
             "docs": [],
             "name": "trigger_wakeup_pointer",
-            "type": 707,
+            "type": 708,
             "typeName": "Option<TriggerWakeupPointer>"
           },
           {
@@ -5732,7 +5769,7 @@
           }
         ]
       },
-      "id": 700,
+      "id": 701,
       "params": [{ "name": "BlockNumber", "type": 14 }],
       "path": ["pallet_deos_actors", "types", "lifecycle", "ActorHotState"]
     },
@@ -5744,7 +5781,7 @@
           { "docs": [], "fields": [], "index": 1, "name": "Paused" }
         ]
       },
-      "id": 701,
+      "id": 702,
       "params": [],
       "path": ["pallet_deos_actors", "types", "lifecycle", "ActiveLifecycle"]
     },
@@ -5757,7 +5794,7 @@
           { "docs": [], "fields": [], "index": 2, "name": "Suspended" }
         ]
       },
-      "id": 702,
+      "id": 703,
       "params": [],
       "path": ["pallet_deos_actors", "types", "lifecycle", "CycleState"]
     },
@@ -5795,7 +5832,7 @@
           }
         ]
       },
-      "id": 703,
+      "id": 704,
       "params": [],
       "path": [
         "pallet_deos_actors",
@@ -5811,14 +5848,14 @@
           { "docs": [], "fields": [], "index": 0, "name": "None" },
           {
             "docs": [],
-            "fields": [{ "docs": [], "type": 705 }],
+            "fields": [{ "docs": [], "type": 706 }],
             "index": 1,
             "name": "Some"
           }
         ]
       },
-      "id": 704,
-      "params": [{ "name": "T", "type": 705 }],
+      "id": 705,
+      "params": [{ "name": "T", "type": 706 }],
       "path": ["Option"]
     },
     {
@@ -5828,7 +5865,7 @@
           {
             "docs": [],
             "name": "block",
-            "type": 706,
+            "type": 707,
             "typeName": "WakeupKey<BlockNumber>"
           },
           {
@@ -5840,7 +5877,7 @@
           { "docs": [], "name": "slot", "type": 14, "typeName": "WakeupSlot" }
         ]
       },
-      "id": 705,
+      "id": 706,
       "params": [{ "name": "BlockNumber", "type": 14 }],
       "path": ["pallet_deos_actors", "types", "scheduler", "WakeupPointer"]
     },
@@ -5862,7 +5899,7 @@
           }
         ]
       },
-      "id": 706,
+      "id": 707,
       "params": [{ "name": "BlockNumber", "type": 14 }],
       "path": ["pallet_deos_actors", "types", "scheduler", "WakeupKey"]
     },
@@ -5873,14 +5910,14 @@
           { "docs": [], "fields": [], "index": 0, "name": "None" },
           {
             "docs": [],
-            "fields": [{ "docs": [], "type": 708 }],
+            "fields": [{ "docs": [], "type": 709 }],
             "index": 1,
             "name": "Some"
           }
         ]
       },
-      "id": 707,
-      "params": [{ "name": "T", "type": 708 }],
+      "id": 708,
+      "params": [{ "name": "T", "type": 709 }],
       "path": ["Option"]
     },
     {
@@ -5902,7 +5939,7 @@
           { "docs": [], "name": "slot", "type": 14, "typeName": "WakeupSlot" }
         ]
       },
-      "id": 708,
+      "id": 709,
       "params": [],
       "path": [
         "pallet_deos_actors",
@@ -5930,7 +5967,7 @@
           {
             "docs": [],
             "name": "wake_qualification",
-            "type": 710,
+            "type": 711,
             "typeName": "ActorWakeQualification"
           },
           {
@@ -5971,7 +6008,7 @@
           }
         ]
       },
-      "id": 709,
+      "id": 710,
       "params": [{ "name": "Resources" }],
       "path": [
         "pallet_deos_actors",
@@ -6004,7 +6041,7 @@
           }
         ]
       },
-      "id": 710,
+      "id": 711,
       "params": [],
       "path": [
         "pallet_deos_actors",
@@ -6020,14 +6057,14 @@
           {
             "docs": [],
             "name": "identity",
-            "type": 698,
+            "type": 699,
             "typeName": "Identity"
           },
           { "docs": [], "name": "generation", "type": 10, "typeName": "u64" }
         ]
       },
-      "id": 711,
-      "params": [{ "name": "Identity", "type": 698 }],
+      "id": 712,
+      "params": [{ "name": "Identity", "type": 699 }],
       "path": ["pallet_deos_actors", "pallet", "DormantActorSemanticRecord"]
     },
     {
@@ -6037,24 +6074,24 @@
           {
             "docs": [],
             "name": "identity",
-            "type": 698,
+            "type": 699,
             "typeName": "Identity"
           },
           { "docs": [], "name": "generation", "type": 10, "typeName": "u64" },
-          { "docs": [], "name": "hot", "type": 700, "typeName": "Hot" },
+          { "docs": [], "name": "hot", "type": 701, "typeName": "Hot" },
           {
             "docs": [],
             "name": "admission",
-            "type": 709,
+            "type": 710,
             "typeName": "Admission"
           }
         ]
       },
-      "id": 712,
+      "id": 713,
       "params": [
-        { "name": "Identity", "type": 698 },
-        { "name": "Hot", "type": 700 },
-        { "name": "Admission", "type": 709 }
+        { "name": "Identity", "type": 699 },
+        { "name": "Hot", "type": 701 },
+        { "name": "Admission", "type": 710 }
       ],
       "path": ["pallet_deos_actors", "pallet", "ActorSemanticRecord"]
     },
@@ -6077,18 +6114,18 @@
           {
             "docs": [],
             "name": "status",
-            "type": 714,
+            "type": 715,
             "typeName": "ProcessStatus<BlockNumber>"
           },
           {
             "docs": [],
             "name": "residence",
-            "type": 719,
+            "type": 720,
             "typeName": "Option<ProcessResidence<BlockNumber>>"
           }
         ]
       },
-      "id": 713,
+      "id": 714,
       "params": [{ "name": "BlockNumber", "type": 14 }],
       "path": ["pallet_deos_actors", "types", "lifecycle", "ActorProcess"]
     },
@@ -6103,7 +6140,7 @@
             "fields": [
               {
                 "docs": [],
-                "type": 715,
+                "type": 716,
                 "typeName": "ProcessDisablement<BlockNumber>"
               }
             ],
@@ -6118,7 +6155,7 @@
           }
         ]
       },
-      "id": 714,
+      "id": 715,
       "params": [{ "name": "BlockNumber", "type": 14 }],
       "path": ["pallet_deos_actors", "types", "lifecycle", "ProcessStatus"]
     },
@@ -6129,24 +6166,24 @@
           {
             "docs": [],
             "name": "cause",
-            "type": 716,
+            "type": 717,
             "typeName": "ProcessDisableCause"
           },
           {
             "docs": [],
             "name": "revival_authority",
-            "type": 717,
+            "type": 718,
             "typeName": "ProcessRevivalAuthority"
           },
           {
             "docs": [],
             "name": "basis",
-            "type": 718,
+            "type": 719,
             "typeName": "SuspendedProcessBasis<BlockNumber>"
           }
         ]
       },
-      "id": 715,
+      "id": 716,
       "params": [{ "name": "BlockNumber", "type": 14 }],
       "path": ["pallet_deos_actors", "types", "lifecycle", "ProcessDisablement"]
     },
@@ -6159,7 +6196,7 @@
           { "docs": [], "fields": [], "index": 2, "name": "Protocol" }
         ]
       },
-      "id": 716,
+      "id": 717,
       "params": [],
       "path": [
         "pallet_deos_actors",
@@ -6177,7 +6214,7 @@
           { "docs": [], "fields": [], "index": 2, "name": "Protocol" }
         ]
       },
-      "id": 717,
+      "id": 718,
       "params": [],
       "path": [
         "pallet_deos_actors",
@@ -6220,7 +6257,7 @@
           { "docs": [], "fields": [], "index": 3, "name": "Dormant" }
         ]
       },
-      "id": 718,
+      "id": 719,
       "params": [{ "name": "BlockNumber", "type": 14 }],
       "path": [
         "pallet_deos_actors",
@@ -6236,14 +6273,14 @@
           { "docs": [], "fields": [], "index": 0, "name": "None" },
           {
             "docs": [],
-            "fields": [{ "docs": [], "type": 720 }],
+            "fields": [{ "docs": [], "type": 721 }],
             "index": 1,
             "name": "Some"
           }
         ]
       },
-      "id": 719,
-      "params": [{ "name": "T", "type": 720 }],
+      "id": 720,
+      "params": [{ "name": "T", "type": 721 }],
       "path": ["Option"]
     },
     {
@@ -6253,7 +6290,7 @@
           {
             "docs": [],
             "fields": [
-              { "docs": [], "type": 721, "typeName": "ServiceResidenceKind" }
+              { "docs": [], "type": 722, "typeName": "ServiceResidenceKind" }
             ],
             "index": 0,
             "name": "Service"
@@ -6264,7 +6301,7 @@
               {
                 "docs": [],
                 "name": "key",
-                "type": 706,
+                "type": 707,
                 "typeName": "WakeupKey<BlockNumber>"
               },
               { "docs": [], "name": "page", "type": 10, "typeName": "u64" },
@@ -6278,7 +6315,7 @@
             "fields": [
               {
                 "docs": [],
-                "type": 722,
+                "type": 723,
                 "typeName": "ParkEvidence<BlockNumber>"
               }
             ],
@@ -6287,7 +6324,7 @@
           }
         ]
       },
-      "id": 720,
+      "id": 721,
       "params": [{ "name": "BlockNumber", "type": 14 }],
       "path": ["pallet_deos_actors", "types", "lifecycle", "ProcessResidence"]
     },
@@ -6296,10 +6333,11 @@
         "tag": "variant",
         "value": [
           { "docs": [], "fields": [], "index": 0, "name": "Live" },
-          { "docs": [], "fields": [], "index": 1, "name": "Pending" }
+          { "docs": [], "fields": [], "index": 1, "name": "Pending" },
+          { "docs": [], "fields": [], "index": 2, "name": "Closing" }
         ]
       },
-      "id": 721,
+      "id": 722,
       "params": [],
       "path": [
         "pallet_deos_actors",
@@ -6321,7 +6359,7 @@
           {
             "docs": [],
             "name": "reason",
-            "type": 723,
+            "type": 724,
             "typeName": "ParkNegativeReason"
           },
           {
@@ -6332,7 +6370,7 @@
           }
         ]
       },
-      "id": 722,
+      "id": 723,
       "params": [{ "name": "BlockNumber", "type": 14 }],
       "path": ["pallet_deos_actors", "types", "lifecycle", "ParkEvidence"]
     },
@@ -6345,10 +6383,16 @@
             "fields": [],
             "index": 0,
             "name": "ParkedBalanceBelowThreshold"
+          },
+          {
+            "docs": [],
+            "fields": [],
+            "index": 1,
+            "name": "OpeningFundingInsufficient"
           }
         ]
       },
-      "id": 723,
+      "id": 724,
       "params": [],
       "path": ["pallet_deos_actors", "types", "lifecycle", "ParkNegativeReason"]
     },
@@ -6365,13 +6409,13 @@
           {
             "docs": [],
             "name": "cursor",
-            "type": 725,
+            "type": 726,
             "typeName": "Option<ActorRef>"
           },
           { "docs": [], "name": "count", "type": 14, "typeName": "u32" }
         ]
       },
-      "id": 724,
+      "id": 725,
       "params": [{ "name": "BlockNumber", "type": 14 }],
       "path": [
         "pallet_deos_actors",
@@ -6393,7 +6437,7 @@
           }
         ]
       },
-      "id": 725,
+      "id": 726,
       "params": [{ "name": "T", "type": 359 }],
       "path": ["Option"]
     },
@@ -6412,7 +6456,7 @@
           {
             "docs": [],
             "name": "kind",
-            "type": 721,
+            "type": 722,
             "typeName": "ServiceResidenceKind"
           },
           {
@@ -6429,7 +6473,7 @@
           }
         ]
       },
-      "id": 726,
+      "id": 727,
       "params": [{ "name": "BlockNumber", "type": 14 }],
       "path": ["pallet_deos_actors", "types", "scheduler", "ServiceNode"]
     },
@@ -6446,7 +6490,7 @@
           { "docs": [], "name": "exhausted", "type": 50, "typeName": "bool" }
         ]
       },
-      "id": 727,
+      "id": 728,
       "params": [],
       "path": [
         "pallet_deos_actors",
@@ -6476,7 +6520,7 @@
           { "docs": [], "name": "exhausted", "type": 50, "typeName": "bool" }
         ]
       },
-      "id": 728,
+      "id": 729,
       "params": [],
       "path": [
         "pallet_deos_actors",
@@ -6498,7 +6542,7 @@
           { "docs": [], "name": "count", "type": 14, "typeName": "u32" }
         ]
       },
-      "id": 729,
+      "id": 730,
       "params": [],
       "path": [
         "pallet_deos_actors",
@@ -6525,7 +6569,7 @@
           }
         ]
       },
-      "id": 730,
+      "id": 731,
       "params": [],
       "path": [
         "pallet_deos_actors",
@@ -6547,7 +6591,7 @@
           }
         ]
       },
-      "id": 731,
+      "id": 732,
       "params": [],
       "path": ["pallet_deos_actors", "types", "scheduler", "PendingCheckOwner"]
     },
@@ -6572,7 +6616,7 @@
           }
         ]
       },
-      "id": 732,
+      "id": 733,
       "params": [],
       "path": [
         "pallet_deos_actors",
@@ -6583,7 +6627,7 @@
     },
     {
       "def": { "tag": "tuple", "value": [10, 10] },
-      "id": 733,
+      "id": 734,
       "params": [],
       "path": []
     },
@@ -6594,7 +6638,7 @@
           {
             "docs": [],
             "name": "entries",
-            "type": 735,
+            "type": 736,
             "typeName": "BoundedVec<Option<DependencyRegistrationHandle>, ConstU32<32>>"
           },
           {
@@ -6606,7 +6650,7 @@
           { "docs": [], "name": "next", "type": 189, "typeName": "Option<u64>" }
         ]
       },
-      "id": 734,
+      "id": 735,
       "params": [],
       "path": [
         "pallet_deos_actors",
@@ -6618,10 +6662,10 @@
     {
       "def": {
         "tag": "composite",
-        "value": [{ "docs": [], "type": 738, "typeName": "Vec<T>" }]
+        "value": [{ "docs": [], "type": 739, "typeName": "Vec<T>" }]
       },
-      "id": 735,
-      "params": [{ "name": "T", "type": 736 }, { "name": "S" }],
+      "id": 736,
+      "params": [{ "name": "T", "type": 737 }, { "name": "S" }],
       "path": ["bounded_collections", "bounded_vec", "BoundedVec"]
     },
     {
@@ -6631,14 +6675,14 @@
           { "docs": [], "fields": [], "index": 0, "name": "None" },
           {
             "docs": [],
-            "fields": [{ "docs": [], "type": 737 }],
+            "fields": [{ "docs": [], "type": 738 }],
             "index": 1,
             "name": "Some"
           }
         ]
       },
-      "id": 736,
-      "params": [{ "name": "T", "type": 737 }],
+      "id": 737,
+      "params": [{ "name": "T", "type": 738 }],
       "path": ["Option"]
     },
     {
@@ -6660,7 +6704,7 @@
           }
         ]
       },
-      "id": 737,
+      "id": 738,
       "params": [],
       "path": [
         "pallet_deos_actors",
@@ -6670,8 +6714,8 @@
       ]
     },
     {
-      "def": { "tag": "sequence", "value": 736 },
-      "id": 738,
+      "def": { "tag": "sequence", "value": 737 },
+      "id": 739,
       "params": [],
       "path": []
     },
@@ -6683,7 +6727,7 @@
           { "docs": [], "name": "slot", "type": 3, "typeName": "u8" }
         ]
       },
-      "id": 739,
+      "id": 740,
       "params": [],
       "path": [
         "pallet_deos_actors",
@@ -6693,18 +6737,18 @@
       ]
     },
     {
-      "def": { "tag": "tuple", "value": [10, 739] },
-      "id": 740,
+      "def": { "tag": "tuple", "value": [10, 740] },
+      "id": 741,
       "params": [],
       "path": []
     },
     {
       "def": {
         "tag": "composite",
-        "value": [{ "docs": [], "type": 743, "typeName": "Vec<T>" }]
+        "value": [{ "docs": [], "type": 744, "typeName": "Vec<T>" }]
       },
-      "id": 741,
-      "params": [{ "name": "T", "type": 742 }, { "name": "S" }],
+      "id": 742,
+      "params": [{ "name": "T", "type": 743 }, { "name": "S" }],
       "path": ["bounded_collections", "bounded_vec", "BoundedVec"]
     },
     {
@@ -6720,12 +6764,12 @@
           {
             "docs": [],
             "name": "handle",
-            "type": 737,
+            "type": 738,
             "typeName": "DependencyRegistrationHandle"
           }
         ]
       },
-      "id": 742,
+      "id": 743,
       "params": [],
       "path": [
         "pallet_deos_actors",
@@ -6735,8 +6779,8 @@
       ]
     },
     {
-      "def": { "tag": "sequence", "value": 742 },
-      "id": 743,
+      "def": { "tag": "sequence", "value": 743 },
+      "id": 744,
       "params": [],
       "path": []
     },
@@ -6747,18 +6791,18 @@
           {
             "docs": [],
             "name": "owner",
-            "type": 731,
+            "type": 732,
             "typeName": "PendingCheckOwner"
           },
           {
             "docs": [],
             "name": "watches",
-            "type": 745,
+            "type": 746,
             "typeName": "BoundedVec<ParkedBalanceWatch<AssetId, Balance>, MaxWatches>"
           }
         ]
       },
-      "id": 744,
+      "id": 745,
       "params": [
         { "name": "AssetId", "type": 197 },
         { "name": "Balance", "type": 49 },
@@ -6774,10 +6818,10 @@
     {
       "def": {
         "tag": "composite",
-        "value": [{ "docs": [], "type": 747, "typeName": "Vec<T>" }]
+        "value": [{ "docs": [], "type": 748, "typeName": "Vec<T>" }]
       },
-      "id": 745,
-      "params": [{ "name": "T", "type": 746 }, { "name": "S" }],
+      "id": 746,
+      "params": [{ "name": "T", "type": 747 }, { "name": "S" }],
       "path": ["bounded_collections", "bounded_vec", "BoundedVec"]
     },
     {
@@ -6806,7 +6850,7 @@
           }
         ]
       },
-      "id": 746,
+      "id": 747,
       "params": [
         { "name": "AssetId", "type": 197 },
         { "name": "Balance", "type": 49 }
@@ -6814,8 +6858,8 @@
       "path": ["pallet_deos_actors", "types", "lifecycle", "ParkedBalanceWatch"]
     },
     {
-      "def": { "tag": "sequence", "value": 746 },
-      "id": 747,
+      "def": { "tag": "sequence", "value": 747 },
+      "id": 748,
       "params": [],
       "path": []
     },
@@ -6826,18 +6870,18 @@
           {
             "docs": [],
             "name": "owner",
-            "type": 731,
+            "type": 732,
             "typeName": "PendingCheckOwner"
           },
           {
             "docs": [],
             "name": "deadline",
-            "type": 706,
+            "type": 707,
             "typeName": "WakeupKey<BlockNumber>"
           }
         ]
       },
-      "id": 748,
+      "id": 749,
       "params": [{ "name": "BlockNumber", "type": 14 }],
       "path": [
         "pallet_deos_actors",
@@ -6853,7 +6897,7 @@
           {
             "docs": [],
             "name": "owner",
-            "type": 731,
+            "type": 732,
             "typeName": "PendingCheckOwner"
           },
           {
@@ -6870,7 +6914,7 @@
           }
         ]
       },
-      "id": 749,
+      "id": 750,
       "params": [],
       "path": [
         "pallet_deos_actors",
@@ -6896,13 +6940,13 @@
           { "docs": [], "name": "count", "type": 14, "typeName": "u32" }
         ]
       },
-      "id": 750,
+      "id": 751,
       "params": [],
       "path": ["pallet_deos_actors", "types", "scheduler", "DeadlineHeader"]
     },
     {
-      "def": { "tag": "tuple", "value": [706, 10] },
-      "id": 751,
+      "def": { "tag": "tuple", "value": [707, 10] },
+      "id": 752,
       "params": [],
       "path": []
     },
@@ -6938,27 +6982,27 @@
           {
             "docs": [],
             "name": "entries",
-            "type": 753,
+            "type": 754,
             "typeName": "BoundedVec<Option<ActorRef>, ConstU32<32>>"
           }
         ]
       },
-      "id": 752,
+      "id": 753,
       "params": [],
       "path": ["pallet_deos_actors", "types", "scheduler", "DeadlinePage"]
     },
     {
       "def": {
         "tag": "composite",
-        "value": [{ "docs": [], "type": 754, "typeName": "Vec<T>" }]
+        "value": [{ "docs": [], "type": 755, "typeName": "Vec<T>" }]
       },
-      "id": 753,
-      "params": [{ "name": "T", "type": 725 }, { "name": "S" }],
+      "id": 754,
+      "params": [{ "name": "T", "type": 726 }, { "name": "S" }],
       "path": ["bounded_collections", "bounded_vec", "BoundedVec"]
     },
     {
-      "def": { "tag": "sequence", "value": 725 },
-      "id": 754,
+      "def": { "tag": "sequence", "value": 726 },
+      "id": 755,
       "params": [],
       "path": []
     },
@@ -6970,20 +7014,20 @@
           {
             "docs": [],
             "name": "key",
-            "type": 706,
+            "type": 707,
             "typeName": "WakeupKey<BlockNumber>"
           },
           { "docs": [], "name": "page", "type": 10, "typeName": "u64" },
           { "docs": [], "name": "slot", "type": 3, "typeName": "u8" }
         ]
       },
-      "id": 755,
+      "id": 756,
       "params": [{ "name": "BlockNumber", "type": 14 }],
       "path": ["pallet_deos_actors", "types", "scheduler", "DeadlineHandle"]
     },
     {
-      "def": { "tag": "tuple", "value": [757, 10] },
-      "id": 756,
+      "def": { "tag": "tuple", "value": [758, 10] },
+      "id": 757,
       "params": [],
       "path": []
     },
@@ -6995,22 +7039,22 @@
           { "docs": [], "fields": [], "index": 1, "name": "Tick" }
         ]
       },
-      "id": 757,
+      "id": 758,
       "params": [],
       "path": ["pallet_deos_actors", "types", "scheduler", "WakeupClock"]
     },
     {
       "def": {
         "tag": "composite",
-        "value": [{ "docs": [], "type": 759, "typeName": "Vec<T>" }]
+        "value": [{ "docs": [], "type": 760, "typeName": "Vec<T>" }]
       },
-      "id": 758,
-      "params": [{ "name": "T", "type": 706 }, { "name": "S" }],
+      "id": 759,
+      "params": [{ "name": "T", "type": 707 }, { "name": "S" }],
       "path": ["bounded_collections", "bounded_vec", "BoundedVec"]
     },
     {
-      "def": { "tag": "sequence", "value": 706 },
-      "id": 759,
+      "def": { "tag": "sequence", "value": 707 },
+      "id": 760,
       "params": [],
       "path": []
     },
@@ -7022,12 +7066,12 @@
           {
             "docs": [],
             "name": "breakdown",
-            "type": 761,
+            "type": 762,
             "typeName": "ActorStateHoldBreakdown<Balance>"
           }
         ]
       },
-      "id": 760,
+      "id": 761,
       "params": [
         { "name": "AccountId", "type": 1 },
         { "name": "Balance", "type": 49 }
@@ -7057,10 +7101,16 @@
             "typeName": "Balance"
           },
           { "docs": [], "name": "detector", "type": 49, "typeName": "Balance" },
-          { "docs": [], "name": "run", "type": 49, "typeName": "Balance" }
+          { "docs": [], "name": "run", "type": 49, "typeName": "Balance" },
+          {
+            "docs": [],
+            "name": "declarative_lifecycle",
+            "type": 49,
+            "typeName": "Balance"
+          }
         ]
       },
-      "id": 761,
+      "id": 762,
       "params": [{ "name": "Balance", "type": 49 }],
       "path": [
         "pallet_deos_actors",
@@ -7082,7 +7132,7 @@
           }
         ]
       },
-      "id": 762,
+      "id": 763,
       "params": [],
       "path": [
         "pallet_deos_actors",
@@ -7093,7 +7143,7 @@
     },
     {
       "def": { "tag": "tuple", "value": [14, 10] },
-      "id": 763,
+      "id": 764,
       "params": [],
       "path": []
     },
@@ -7110,19 +7160,19 @@
           {
             "docs": [],
             "name": "phase",
-            "type": 765,
+            "type": 766,
             "typeName": "BlockResourcePhase"
           },
           {
             "docs": [],
             "name": "budget",
-            "type": 766,
+            "type": 767,
             "typeName": "Option<BlockResourceBudget>"
           },
           {
             "docs": [],
             "name": "usage",
-            "type": 769,
+            "type": 770,
             "typeName": "BlockResourceUsage"
           },
           {
@@ -7139,7 +7189,7 @@
           }
         ]
       },
-      "id": 764,
+      "id": 765,
       "params": [{ "name": "BlockNumber", "type": 14 }],
       "path": ["pallet_deos_actors", "types", "resource", "BlockResourceState"]
     },
@@ -7154,7 +7204,7 @@
           { "docs": [], "fields": [], "index": 4, "name": "Finalizable" }
         ]
       },
-      "id": 765,
+      "id": 766,
       "params": [],
       "path": ["pallet_deos_actors", "types", "resource", "BlockResourcePhase"]
     },
@@ -7165,14 +7215,14 @@
           { "docs": [], "fields": [], "index": 0, "name": "None" },
           {
             "docs": [],
-            "fields": [{ "docs": [], "type": 767 }],
+            "fields": [{ "docs": [], "type": 768 }],
             "index": 1,
             "name": "Some"
           }
         ]
       },
-      "id": 766,
-      "params": [{ "name": "T", "type": 767 }],
+      "id": 767,
+      "params": [{ "name": "T", "type": 768 }],
       "path": ["Option"]
     },
     {
@@ -7194,12 +7244,12 @@
           {
             "docs": [],
             "name": "limits",
-            "type": 768,
+            "type": 769,
             "typeName": "BlockResourceLimits"
           }
         ]
       },
-      "id": 767,
+      "id": 768,
       "params": [],
       "path": ["pallet_deos_actors", "types", "resource", "BlockResourceBudget"]
     },
@@ -7233,7 +7283,7 @@
           }
         ]
       },
-      "id": 768,
+      "id": 769,
       "params": [],
       "path": ["pallet_deos_actors", "types", "resource", "BlockResourceLimits"]
     },
@@ -7261,7 +7311,7 @@
           }
         ]
       },
-      "id": 769,
+      "id": 770,
       "params": [],
       "path": ["pallet_deos_actors", "types", "resource", "BlockResourceUsage"]
     },
@@ -7278,13 +7328,13 @@
           {
             "docs": [],
             "name": "budget",
-            "type": 767,
+            "type": 768,
             "typeName": "BlockResourceBudget"
           },
           {
             "docs": [],
             "name": "usage",
-            "type": 769,
+            "type": 770,
             "typeName": "BlockResourceUsage"
           },
           {
@@ -7295,7 +7345,7 @@
           }
         ]
       },
-      "id": 770,
+      "id": 771,
       "params": [{ "name": "BlockNumber", "type": 14 }],
       "path": [
         "pallet_deos_actors",
@@ -7312,13 +7362,13 @@
           {
             "docs": [],
             "name": "identity",
-            "type": 772,
+            "type": 773,
             "typeName": "ActorControlIdentity<AccountId, BlockNumber>"
           },
           {
             "docs": [],
             "name": "hot",
-            "type": 773,
+            "type": 774,
             "typeName": "ActorControlHotState<BlockNumber>"
           },
           {
@@ -7337,22 +7387,22 @@
           {
             "docs": [],
             "name": "admission",
-            "type": 709,
+            "type": 710,
             "typeName": "Admission"
           },
           {
             "docs": [],
             "name": "resources",
-            "type": 669,
+            "type": 670,
             "typeName": "ActorStepResourceEnvelope"
           }
         ]
       },
-      "id": 771,
+      "id": 772,
       "params": [
         { "name": "AccountId", "type": 1 },
         { "name": "BlockNumber", "type": 14 },
-        { "name": "Admission", "type": 709 }
+        { "name": "Admission", "type": 710 }
       ],
       "path": ["pallet_deos_actors", "pallet", "ActorControlCell"]
     },
@@ -7382,7 +7432,7 @@
           }
         ]
       },
-      "id": 772,
+      "id": 773,
       "params": [
         { "name": "AccountId", "type": 1 },
         { "name": "BlockNumber", "type": 14 }
@@ -7396,19 +7446,19 @@
           {
             "docs": [],
             "name": "lifecycle",
-            "type": 701,
+            "type": 702,
             "typeName": "ActiveLifecycle"
           },
           {
             "docs": [],
             "name": "cycle_state",
-            "type": 702,
+            "type": 703,
             "typeName": "CycleState"
           },
           {
             "docs": [],
             "name": "trigger_runtime_state",
-            "type": 703,
+            "type": 704,
             "typeName": "TriggerRuntimeState"
           },
           {
@@ -7426,13 +7476,13 @@
           {
             "docs": [],
             "name": "wakeup_pointer",
-            "type": 704,
+            "type": 705,
             "typeName": "Option<WakeupPointer<BlockNumber>>"
           },
           {
             "docs": [],
             "name": "trigger_wakeup_pointer",
-            "type": 707,
+            "type": 708,
             "typeName": "Option<TriggerWakeupPointer>"
           },
           {
@@ -7455,17 +7505,17 @@
           }
         ]
       },
-      "id": 773,
+      "id": 774,
       "params": [{ "name": "BlockNumber", "type": 14 }],
       "path": ["pallet_deos_actors", "pallet", "ActorControlHotState"]
     },
     {
       "def": {
         "tag": "composite",
-        "value": [{ "docs": [], "type": 776, "typeName": "Vec<T>" }]
+        "value": [{ "docs": [], "type": 777, "typeName": "Vec<T>" }]
       },
-      "id": 774,
-      "params": [{ "name": "T", "type": 775 }, { "name": "S" }],
+      "id": 775,
+      "params": [{ "name": "T", "type": 776 }, { "name": "S" }],
       "path": ["bounded_collections", "bounded_vec", "BoundedVec"]
     },
     {
@@ -7475,19 +7525,19 @@
           { "docs": [], "fields": [], "index": 0, "name": "None" },
           {
             "docs": [],
-            "fields": [{ "docs": [], "type": 771 }],
+            "fields": [{ "docs": [], "type": 772 }],
             "index": 1,
             "name": "Some"
           }
         ]
       },
-      "id": 775,
-      "params": [{ "name": "T", "type": 771 }],
+      "id": 776,
+      "params": [{ "name": "T", "type": 772 }],
       "path": ["Option"]
     },
     {
-      "def": { "tag": "sequence", "value": 775 },
-      "id": 776,
+      "def": { "tag": "sequence", "value": 776 },
+      "id": 777,
       "params": [],
       "path": []
     },
@@ -7495,7 +7545,7 @@
       "def": {
         "tag": "composite",
         "value": [
-          { "docs": [], "name": "entries", "type": 778, "typeName": "Entries" },
+          { "docs": [], "name": "entries", "type": 779, "typeName": "Entries" },
           { "docs": [], "name": "live_entries", "type": 14, "typeName": "u32" },
           {
             "docs": [],
@@ -7517,17 +7567,17 @@
           }
         ]
       },
-      "id": 777,
-      "params": [{ "name": "Entries", "type": 778 }],
+      "id": 778,
+      "params": [{ "name": "Entries", "type": 779 }],
       "path": ["pallet_deos_actors", "types", "scheduler", "WakeupPage"]
     },
     {
       "def": {
         "tag": "composite",
-        "value": [{ "docs": [], "type": 782, "typeName": "Vec<T>" }]
+        "value": [{ "docs": [], "type": 783, "typeName": "Vec<T>" }]
       },
-      "id": 778,
-      "params": [{ "name": "T", "type": 779 }, { "name": "S" }],
+      "id": 779,
+      "params": [{ "name": "T", "type": 780 }, { "name": "S" }],
       "path": ["bounded_collections", "bounded_vec", "BoundedVec"]
     },
     {
@@ -7537,14 +7587,14 @@
           { "docs": [], "fields": [], "index": 0, "name": "None" },
           {
             "docs": [],
-            "fields": [{ "docs": [], "type": 780 }],
+            "fields": [{ "docs": [], "type": 781 }],
             "index": 1,
             "name": "Some"
           }
         ]
       },
-      "id": 779,
-      "params": [{ "name": "T", "type": 780 }],
+      "id": 780,
+      "params": [{ "name": "T", "type": 781 }],
       "path": ["Option"]
     },
     {
@@ -7553,22 +7603,22 @@
         "value": [
           {
             "docs": [],
-            "fields": [{ "docs": [], "type": 771, "typeName": "Cell" }],
+            "fields": [{ "docs": [], "type": 772, "typeName": "Cell" }],
             "index": 0,
             "name": "Primary"
           },
           {
             "docs": [],
             "fields": [
-              { "docs": [], "type": 781, "typeName": "ActorWakeupReference" }
+              { "docs": [], "type": 782, "typeName": "ActorWakeupReference" }
             ],
             "index": 1,
             "name": "Reference"
           }
         ]
       },
-      "id": 780,
-      "params": [{ "name": "Cell", "type": 771 }],
+      "id": 781,
+      "params": [{ "name": "Cell", "type": 772 }],
       "path": ["pallet_deos_actors", "pallet", "ActorWaitingEntry"]
     },
     {
@@ -7584,13 +7634,13 @@
           }
         ]
       },
-      "id": 781,
+      "id": 782,
       "params": [],
       "path": ["pallet_deos_actors", "pallet", "ActorWakeupReference"]
     },
     {
-      "def": { "tag": "sequence", "value": 779 },
-      "id": 782,
+      "def": { "tag": "sequence", "value": 780 },
+      "id": 783,
       "params": [],
       "path": []
     },
@@ -7605,7 +7655,7 @@
               {
                 "docs": [],
                 "name": "key",
-                "type": 706,
+                "type": 707,
                 "typeName": "WakeupKey<BlockNumber>"
               },
               { "docs": [], "name": "page", "type": 10, "typeName": "u64" },
@@ -7629,18 +7679,201 @@
           }
         ]
       },
-      "id": 783,
+      "id": 784,
       "params": [{ "name": "BlockNumber", "type": 14 }],
       "path": ["pallet_deos_actors", "pallet", "ActorControlLocation"]
     },
     {
       "def": {
         "tag": "composite",
-        "value": [{ "docs": [], "type": 759, "typeName": "Vec<T>" }]
+        "value": [{ "docs": [], "type": 760, "typeName": "Vec<T>" }]
       },
-      "id": 784,
-      "params": [{ "name": "T", "type": 706 }, { "name": "S" }],
+      "id": 785,
+      "params": [{ "name": "T", "type": 707 }, { "name": "S" }],
       "path": ["bounded_collections", "bounded_vec", "BoundedVec"]
+    },
+    {
+      "def": {
+        "tag": "composite",
+        "value": [
+          {
+            "docs": [],
+            "name": "policy",
+            "type": 787,
+            "typeName": "DeclarativeLifecyclePolicy<Balance>"
+          },
+          {
+            "docs": [],
+            "name": "cycle_limit_nonce",
+            "type": 189,
+            "typeName": "Option<u64>"
+          },
+          {
+            "docs": [],
+            "name": "funding_monitor",
+            "type": 788,
+            "typeName": "Option<DeclarativeFundingMonitor>"
+          },
+          {
+            "docs": [],
+            "name": "cycle_fee_reservation",
+            "type": 49,
+            "typeName": "Balance"
+          },
+          {
+            "docs": [],
+            "name": "close_backing_reserve",
+            "type": 49,
+            "typeName": "Balance"
+          },
+          {
+            "docs": [],
+            "name": "closing_intent",
+            "type": 790,
+            "typeName": "Option<DeclarativeTerminalReason>"
+          },
+          {
+            "docs": [],
+            "name": "parked_generation",
+            "type": 189,
+            "typeName": "Option<ActorGeneration>"
+          },
+          {
+            "docs": [],
+            "name": "park_review_at",
+            "type": 186,
+            "typeName": "Option<BlockNumber>"
+          }
+        ]
+      },
+      "id": 786,
+      "params": [
+        { "name": "Balance", "type": 49 },
+        { "name": "BlockNumber", "type": 14 }
+      ],
+      "path": [
+        "pallet_deos_actors",
+        "types",
+        "declarative",
+        "DeclarativeLifecycleState"
+      ]
+    },
+    {
+      "def": {
+        "tag": "composite",
+        "value": [
+          {
+            "docs": [],
+            "name": "funding_threshold",
+            "type": 523,
+            "typeName": "Option<Balance>"
+          },
+          {
+            "docs": [],
+            "name": "max_cycles",
+            "type": 189,
+            "typeName": "Option<u64>"
+          }
+        ]
+      },
+      "id": 787,
+      "params": [{ "name": "Balance", "type": 49 }],
+      "path": [
+        "pallet_deos_actors",
+        "types",
+        "declarative",
+        "DeclarativeLifecyclePolicy"
+      ]
+    },
+    {
+      "def": {
+        "tag": "variant",
+        "value": [
+          { "docs": [], "fields": [], "index": 0, "name": "None" },
+          {
+            "docs": [],
+            "fields": [{ "docs": [], "type": 789 }],
+            "index": 1,
+            "name": "Some"
+          }
+        ]
+      },
+      "id": 788,
+      "params": [{ "name": "T", "type": 789 }],
+      "path": ["Option"]
+    },
+    {
+      "def": {
+        "tag": "composite",
+        "value": [
+          {
+            "docs": [],
+            "name": "previous_at_or_above_threshold",
+            "type": 50,
+            "typeName": "bool"
+          }
+        ]
+      },
+      "id": 789,
+      "params": [],
+      "path": [
+        "pallet_deos_actors",
+        "types",
+        "declarative",
+        "DeclarativeFundingMonitor"
+      ]
+    },
+    {
+      "def": {
+        "tag": "variant",
+        "value": [
+          { "docs": [], "fields": [], "index": 0, "name": "None" },
+          {
+            "docs": [],
+            "fields": [{ "docs": [], "type": 791 }],
+            "index": 1,
+            "name": "Some"
+          }
+        ]
+      },
+      "id": 790,
+      "params": [{ "name": "T", "type": 791 }],
+      "path": ["Option"]
+    },
+    {
+      "def": {
+        "tag": "variant",
+        "value": [
+          { "docs": [], "fields": [], "index": 0, "name": "WindowExpired" },
+          { "docs": [], "fields": [], "index": 1, "name": "OwnerInitiated" },
+          {
+            "docs": [],
+            "fields": [{ "docs": [], "type": 361, "typeName": "CloseReason" }],
+            "index": 2,
+            "name": "Safety"
+          },
+          {
+            "docs": [],
+            "fields": [],
+            "index": 3,
+            "name": "AutoCloseNonceReached"
+          },
+          {
+            "docs": [],
+            "fields": [],
+            "index": 4,
+            "name": "FundingThresholdCrossed"
+          }
+        ]
+      },
+      "id": 791,
+      "params": [],
+      "path": [
+        "pallet_deos_actors",
+        "types",
+        "declarative",
+        "DeclarativeTerminalReason"
+      ]
     },
     {
       "def": {
@@ -7675,7 +7908,7 @@
           }
         ]
       },
-      "id": 785,
+      "id": 792,
       "params": [],
       "path": [
         "pallet_deos_actors",
@@ -8049,10 +8282,26 @@
             "fields": [],
             "index": 71,
             "name": "PrepassContextIncomplete"
+          },
+          {
+            "docs": [
+              "The host has not admitted the opt-in declarative lifecycle profile."
+            ],
+            "fields": [],
+            "index": 72,
+            "name": "DeclarativeLifecycleUnavailable"
+          },
+          {
+            "docs": [
+              "Declarative lifecycle state disagrees with its owner, generation or fee reservation."
+            ],
+            "fields": [],
+            "index": 73,
+            "name": "DeclarativeLifecycleInvariant"
           }
         ]
       },
-      "id": 786,
+      "id": 793,
       "params": [{ "name": "T" }],
       "path": ["pallet_deos_actors", "pallet", "Error"]
     }

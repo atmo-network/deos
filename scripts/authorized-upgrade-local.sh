@@ -26,14 +26,14 @@ usage() {
     cat <<'EOF'
 Usage: authorized-upgrade-local.sh <check|prepare-authorization|apply|snapshot|verify> [OPTIONS]
 
-Plan, verify, and optionally relay a governance-authorized runtime upgrade, or
+Plan and verify a governance-authorized runtime upgrade, or
 capture/verify finalized non-empty state for a deployed downstream runtime.
 
 Subcommands:
   check              Read strategic-ingress/authorized-upgrade state and verify local WASM
   prepare-authorization
                      Emit plan-only signed call data for candidate proposal creation
-  apply              Verify and optionally sign a System.apply_authorized_upgrade relay
+  apply              Check a System.apply_authorized_upgrade relay without signing
   snapshot           Capture finalized baseline Router/Oracle/Actors state
   verify             Verify candidate code/version and exact baseline-state preservation
 
@@ -54,7 +54,7 @@ check options:
   --include-call-data  Emit offline apply_authorized_upgrade call data when hashes match
 
 apply options:
-  --submit            Sign and submit the upgrade relay when hashes match
+  --submit            Disabled in this source-only distribution
   --signer-uri URI    Local dev signer URI for --submit (default: //Alice)
 
 Environment:
@@ -77,8 +77,8 @@ Environment:
   STRATEGIC_STAKE_AMOUNT=5000000000000
 
 Safety:
-  check, prepare-authorization, snapshot, and verify never submit. The script
-  submits only with: apply --submit.
+  All modes are plan-only or read-only. apply --submit and SUBMIT_UPGRADE=1
+  refuse before prerequisites, builds, RPC, or signing.
 EOF
 }
 
@@ -555,7 +555,7 @@ try {
       ? mode === "apply"
         ? submitUpgrade
           ? "Relay submitted"
-          : "Rerun with apply --submit to relay the already-authorized code bytes"
+          : "Plan only: upgrade submission is disabled in this source distribution"
         : includeCallData
           ? "Submit the emitted call data externally if you intend to relay the already-authorized code bytes"
           : "Rerun with check --include-call-data if you want offline apply_authorized_upgrade call data"
@@ -603,7 +603,7 @@ try {
       applicationAuthority: "Any signed relayer account may submit matching code bytes after governance authorization; ordinary phase and resource checks apply",
       browserSubmissionSurface: "Not exposed in the web-client",
       helperSubmissionSurface: mode === "apply"
-        ? "Plan-only unless --submit is provided"
+        ? "Plan-only; submission disabled in this source distribution"
         : "Read-only verifier and optional plan-only call-data emitter; no governance submission path",
     },
   };
@@ -667,6 +667,10 @@ EOF
 
 main() {
     parse_args "$@"
+    if [[ "$SUBMIT_UPGRADE" == 1 ]]; then
+        log_error "Upgrade submission disabled: source-only distribution; use plan-only apply." >&2
+        return 1
+    fi
     phase_banner "DEOS authorized-upgrade local tool"
     check_prerequisites
     print_plan

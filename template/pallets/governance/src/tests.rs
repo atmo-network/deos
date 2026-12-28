@@ -665,9 +665,26 @@ fn vote_tally_and_derived_invoice_arithmetic_cover_u128_max_without_saturation()
       Governance::proposal_vote_weight_sum(7, 100, 0, 0, 1, &ballots),
       Ok(crate::U256::from(u128::MAX) + crate::U256::one())
     );
+    let protection_ballots = BoundedVec::try_from(vec![
+      crate::ProtectionBallot {
+        account: 10,
+        vote_epoch: 0,
+        weight: u64::MAX,
+        raw_power: u64::MAX,
+        exact_backing: None,
+      },
+      crate::ProtectionBallot {
+        account: 11,
+        vote_epoch: 0,
+        weight: 1,
+        raw_power: 1,
+        exact_backing: None,
+      },
+    ])
+    .expect("two protection ballots fit");
     assert_eq!(
-      Governance::proposal_raw_protection_weight_sum(7, &ballots),
-      Ok(crate::U256::from(u128::MAX) + crate::U256::one())
+      Governance::proposal_raw_protection_weight_sum(7, &protection_ballots),
+      Ok(crate::U256::from(u64::MAX) + crate::U256::one())
     );
     assert!(Governance::veto_weight_strictly_exceeds_threshold(
       u128::MAX.into(),
@@ -3657,6 +3674,335 @@ fn submit_urgent_root_action(item_id: u32, ordinary_lead_in: u64, urgent_period:
     ProposalPayloadKind::L1RootAction,
     Default::default(),
   ));
+}
+
+#[test]
+fn exact_urgent_pass_freezes_custody_and_authorizes_once() {
+  new_test_ext().execute_with(|| {
+    MockProtectionCustody::set(true);
+    MockExactUnanimity::set(true);
+    MockExactSupply::set(Some(2));
+    drop(Balances::deposit_creating(&PROTECTION_CUSTODY_ACCOUNT, 1));
+    set_payload_preimage_state(H256::default(), true, false);
+    set_payload_executor_enabled(true);
+    submit_urgent_root_action(150, 6, 1);
+    set_veto_total_issuance(2);
+    set_veto_vote_weight(10, 1);
+    set_veto_vote_weight(11, 1);
+    assert_ok!(Governance::cast_vote(
+      RuntimeOrigin::signed(10),
+      42,
+      150,
+      ProposalVoteKind::Veto
+    ));
+    let preexisting_custody_balance = Balances::free_balance(PROTECTION_CUSTODY_ACCOUNT);
+    assert_ok!(Governance::cast_vote(
+      RuntimeOrigin::signed(10),
+      42,
+      150,
+      ProposalVoteKind::Pass
+    ));
+    assert_eq!(
+      Balances::free_balance(PROTECTION_CUSTODY_ACCOUNT),
+      preexisting_custody_balance
+    );
+    let votes = Governance::proposal_votes(42, 150).unwrap();
+    assert_eq!(votes.passes[0].exact_backing, Some(crate::U256::one()));
+    assert_eq!(Governance::vote_power_custody(10, 42).unwrap().amount, 1);
+    assert_eq!(ProposalUrgentAuthorizedAt::<Test>::get(42, 150), None);
+    assert_ok!(Governance::cast_vote(
+      RuntimeOrigin::signed(11),
+      42,
+      150,
+      ProposalVoteKind::Pass
+    ));
+    assert_eq!(Governance::active_proposal(42, 150), None);
+    assert_eq!(
+      System::events()
+        .iter()
+        .filter(|record| record.event
+          == RuntimeEvent::Governance(Event::ProposalExactUrgentAuthorized {
+            domain: 42,
+            item_id: 150,
+            authorization_epoch: 1,
+            exact_pass_backing: crate::U256::from(2u8),
+            exact_eligible_supply: crate::U256::from(2u8),
+          }))
+        .count(),
+      1
+    );
+  });
+}
+
+#[test]
+fn exact_urgent_full_destination_executes_immediately_and_preserves_ordinary_reservation() {
+  new_test_ext().execute_with(|| {
+    MockProtectionCustody::set(true);
+    MockExactUnanimity::set(true);
+    MockExactSupply::set(Some(2));
+    drop(Balances::deposit_creating(&PROTECTION_CUSTODY_ACCOUNT, 1));
+    set_payload_preimage_state(H256::default(), true, false);
+    set_payload_executor_enabled(true);
+    submit_urgent_root_action(150, 6, 1);
+    set_veto_total_issuance(2);
+    set_veto_vote_weight(10, 1);
+    set_veto_vote_weight(11, 1);
+    let ordinary = Governance::proposal_scheduled_maturity_epoch(42, 150)
+      .expect("ordinary maturity is scheduled");
+    assert!(ordinary > 2);
+    let ordinary_bucket = Governance::proposal_maturity_bucket(ordinary);
+    assert_eq!(ordinary_bucket.len(), 1);
+    assert_eq!(
+      crate::ProposalMaturityReservedAt::<Test>::get(42, 150),
+      Some(ordinary)
+    );
+    let filler = (900..904u32)
+      .map(|item_id| crate::MaturingProposalTouch { domain: 1, item_id })
+      .collect::<Vec<_>>();
+    let urgent_filler = BoundedVec::try_from(filler).expect("full urgent destination fits");
+    crate::ProposalMaturityBuckets::<Test>::insert(2, urgent_filler.clone());
+
+    assert_ok!(Governance::cast_vote(
+      RuntimeOrigin::signed(10),
+      42,
+      150,
+      ProposalVoteKind::Pass,
+    ));
+    assert_eq!(
+      Governance::proposal_votes(42, 150).unwrap().passes[0].exact_backing,
+      Some(crate::U256::one())
+    );
+    assert_eq!(ProposalUrgentAuthorizedAt::<Test>::get(42, 150), None);
+    assert!(Governance::active_proposal(42, 150).is_some());
+
+    assert_ok!(Governance::cast_vote(
+      RuntimeOrigin::signed(11),
+      42,
+      150,
+      ProposalVoteKind::Pass,
+    ));
+    assert_eq!(Governance::active_proposal(42, 150), None);
+    assert_eq!(ProposalUrgentAuthorizedAt::<Test>::get(42, 150), None);
+    assert_eq!(
+      Governance::finalized_proposal_outcome(42, 150),
+      Some(approved_outcome(
+        1,
+        0,
+        crate::ProposalEnactmentOutcome::Enacted { epoch: 1 }
+      ))
+    );
+    assert_eq!(
+      polkadot_sdk::frame_support::storage::unhashed::get::<H256>(
+        b"mock-governance-payload-effect"
+      ),
+      Some(H256::default())
+    );
+    assert!(Governance::proposal_votes(42, 150).is_none());
+    assert_eq!(payload_execution_calls(), 1);
+    assert_eq!(Governance::proposal_scheduled_maturity_epoch(42, 150), None);
+    assert_eq!(
+      crate::ProposalMaturityReservedAt::<Test>::get(42, 150),
+      None
+    );
+    assert_eq!(
+      crate::ProposalMaturityBuckets::<Test>::get(2),
+      urgent_filler
+    );
+    assert_eq!(
+      Governance::proposal_maturity_bucket(ordinary),
+      ordinary_bucket
+    );
+    let events = System::events();
+    assert_eq!(
+      events
+        .iter()
+        .filter(|record| record.event
+          == RuntimeEvent::Governance(Event::ProposalExactUrgentAuthorized {
+            domain: 42,
+            item_id: 150,
+            authorization_epoch: 1,
+            exact_pass_backing: crate::U256::from(2u8),
+            exact_eligible_supply: crate::U256::from(2u8),
+          }))
+        .count(),
+      1
+    );
+    assert!(events.iter().any(|record| record.event
+      == RuntimeEvent::Governance(Event::ProposalUrgentAccelerationRefused {
+        domain: 42,
+        item_id: 150,
+        authorization_epoch: 1,
+        reserved_maturity_epoch: Some(ordinary),
+      })));
+  });
+}
+
+#[test]
+fn exact_pass_requires_backing_but_does_not_require_supply_availability() {
+  for supply in [None, Some(0)] {
+    new_test_ext().execute_with(|| {
+      MockExactUnanimity::set(true);
+      MockExactSupply::set(supply);
+      submit_urgent_root_action(150, 6, 1);
+      set_veto_total_issuance(1);
+      set_veto_vote_weight(10, 1);
+      assert_noop!(
+        Governance::cast_vote(RuntimeOrigin::signed(10), 42, 150, ProposalVoteKind::Pass),
+        Error::<Test>::ExactPassBackingUnavailable
+      );
+      MockProtectionCustody::set(true);
+      drop(Balances::deposit_creating(&PROTECTION_CUSTODY_ACCOUNT, 1));
+      MockExactBackingAvailable::set(false);
+      assert_noop!(
+        Governance::cast_vote(RuntimeOrigin::signed(10), 42, 150, ProposalVoteKind::Pass),
+        Error::<Test>::ExactPassBackingUnavailable
+      );
+      MockExactBackingAvailable::set(true);
+      assert_ok!(Governance::cast_vote(
+        RuntimeOrigin::signed(10),
+        42,
+        150,
+        ProposalVoteKind::Pass
+      ));
+      assert_eq!(
+        Governance::proposal_votes(42, 150).unwrap().passes[0].exact_backing,
+        Some(crate::U256::one())
+      );
+      assert_eq!(Governance::vote_power_custody(10, 42).unwrap().amount, 1);
+      assert_eq!(ProposalUrgentAuthorizedAt::<Test>::get(42, 150), None);
+      assert!(Governance::active_proposal(42, 150).is_some());
+      assert_eq!(
+        System::events().iter().any(|r| r.event
+          == RuntimeEvent::Governance(Event::ProposalExactUrgencyUnavailable {
+            domain: 42,
+            item_id: 150,
+            reason: crate::ExactUrgencyUnavailable::Supply,
+          })),
+        supply.is_none()
+      );
+    });
+  }
+}
+
+#[test]
+fn malformed_prior_pass_reports_exact_evaluation_failure_without_rejecting_new_custody() {
+  use crate::{ExactUrgencyUnavailable, U256};
+
+  for (backing, reason) in [
+    (None, ExactUrgencyUnavailable::Backing),
+    (Some(U256::MAX), ExactUrgencyUnavailable::TallyOverflow),
+  ] {
+    new_test_ext().execute_with(|| {
+      MockProtectionCustody::set(true);
+      MockExactUnanimity::set(true);
+      MockExactSupply::set(Some(2));
+      drop(Balances::deposit_creating(&PROTECTION_CUSTODY_ACCOUNT, 1));
+      set_payload_preimage_state(H256::default(), true, false);
+      set_payload_executor_enabled(true);
+      submit_urgent_root_action(150, 6, 1);
+      set_veto_total_issuance(2);
+      set_veto_vote_weight(10, 1);
+      set_veto_vote_weight(11, 1);
+      let ordinary = Governance::proposal_scheduled_maturity_epoch(42, 150).unwrap();
+      let vote = |who, kind| Governance::cast_vote(RuntimeOrigin::signed(who), 42, 150, kind);
+      assert_ok!(vote(10, ProposalVoteKind::Pass));
+
+      // Only this stored snapshot is synthetic. The mock captures one unit per voter.
+      let mut prefix = Governance::proposal_votes(42, 150).unwrap();
+      assert_eq!(prefix.passes[0].exact_backing, Some(U256::one()));
+      prefix.passes[0].exact_backing = backing;
+      ProposalVotesByItem::<Test>::insert(42, 150, &prefix);
+
+      assert_ok!(vote(11, ProposalVoteKind::Pass));
+      let votes = Governance::proposal_votes(42, 150).unwrap();
+      assert_eq!(votes.passes.len(), 2);
+      assert_eq!(votes.passes[0], prefix.passes[0]);
+      assert_eq!(votes.passes[1].account, 11);
+      assert_eq!(votes.passes[1].exact_backing, Some(U256::one()));
+      assert_eq!(Governance::vote_power_custody(11, 42).unwrap().amount, 1);
+      assert_eq!(Balances::free_balance(PROTECTION_CUSTODY_ACCOUNT), 3);
+      assert_eq!(
+        Governance::proposal_scheduled_maturity_epoch(42, 150),
+        Some(ordinary)
+      );
+      assert_eq!(ProposalUrgentAuthorizedAt::<Test>::get(42, 150), None);
+      assert_eq!(payload_execution_calls(), 0);
+      let decisions = System::events()
+        .into_iter()
+        .map(|record| record.event)
+        .filter(|event| {
+          matches!(
+            event,
+            RuntimeEvent::Governance(
+              Event::ProposalUrgentAuthorized { .. }
+                | Event::ProposalExactUrgentAuthorized { .. }
+                | Event::ProposalExactUrgencyUnavailable { .. }
+            )
+          )
+        })
+        .collect::<Vec<_>>();
+      assert_eq!(
+        decisions,
+        vec![RuntimeEvent::Governance(
+          Event::ProposalExactUrgencyUnavailable {
+            domain: 42,
+            item_id: 150,
+            reason
+          }
+        )]
+      );
+
+      // Ordinary replacement removes the malformed contribution; no repair writer is needed.
+      assert_ok!(vote(10, ProposalVoteKind::Veto));
+      assert_eq!(payload_execution_calls(), 0);
+      assert_ok!(vote(10, ProposalVoteKind::Pass));
+      assert_eq!(payload_execution_calls(), 1);
+      assert!(Governance::active_proposal(42, 150).is_none());
+      assert_eq!(Balances::free_balance(PROTECTION_CUSTODY_ACCOUNT), 3);
+    });
+  }
+}
+
+#[test]
+fn exact_urgency_supply_unavailable_does_not_preempt_immediate_veto() {
+  new_test_ext().execute_with(|| {
+    MockProtectionCustody::set(true);
+    MockExactUnanimity::set(true);
+    MockExactSupply::set(Some(2));
+    drop(Balances::deposit_creating(&PROTECTION_CUSTODY_ACCOUNT, 1));
+    submit_urgent_root_action(150, 6, 1);
+    set_veto_total_issuance(3);
+    set_veto_vote_weight(10, 1);
+    set_veto_vote_weight(11, 2);
+    assert_ok!(Governance::cast_vote(
+      RuntimeOrigin::signed(10),
+      42,
+      150,
+      ProposalVoteKind::Pass,
+    ));
+    assert_eq!(Governance::proposal_votes(42, 150).unwrap().passes.len(), 1);
+
+    MockExactSupply::set(None);
+    assert_ok!(Governance::cast_vote(
+      RuntimeOrigin::signed(11),
+      42,
+      150,
+      ProposalVoteKind::Veto,
+    ));
+    assert_eq!(
+      Governance::finalized_proposal_outcome(42, 150),
+      Some(veto_cancelled_outcome(1, 2u128.into()))
+    );
+    assert_eq!(Governance::vote_power_custody(10, 42).unwrap().amount, 1);
+    assert_eq!(Governance::vote_power_custody(11, 42).unwrap().amount, 1);
+    assert!(Governance::authorized_runtime_upgrade().is_none());
+    assert!(!System::events().iter().any(|r| matches!(
+      r.event,
+      RuntimeEvent::Governance(
+        Event::ProposalExactUrgentAuthorized { .. } | Event::ProposalExactUrgencyUnavailable { .. }
+      )
+    )));
+  });
 }
 
 #[test]

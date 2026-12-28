@@ -530,13 +530,78 @@ function launchBoundarySelfTest() {
         env: { ...process.env, DEOS_NETWORK_DIAGNOSTIC: '1', NODE_OPTIONS: `--require=${preload}` }, encoding: 'utf8', timeout: 10000,
       });
       assert.equal(result.status, 1, result.stderr);
-      assert.match(result.stderr, /Diagnostic injection environment: NODE_OPTIONS/);
+      assert.match(result.stderr, args.includes('--self-test')
+        ? /Diagnostic injection environment: NODE_OPTIONS/ : /Network launch disabled: source-only/);
       assert(!fs.existsSync(marker), 'Node preload executed before Bash admission');
     }
+    // Real entrypoints, private prerequisite sentinels. An admission regression
+    // must not start a build, install tools, prepare inputs or launch a network.
+    const spec = path.join(fixture, 'prepared.json');
+    fs.writeFileSync(spec, JSON.stringify({ genesis: { raw: { top: { '0x3a636f6465': '0x00' } } } }));
+    for (const [script, args, mode] of [
+      ['05-spawn-zombienet.sh', [], 'reference'],
+      ['05-spawn-zombienet.sh', [], 'custom'],
+      ['05-spawn-zombienet.sh', [], 'diagnostic'],
+      ['bootstrap-local-network.sh', []],
+      ['bootstrap-local-network.sh', ['--skip-download', '--skip-tools', '--skip-build', '--skip-chain-spec']],
+      ['try-runtime-local.sh', ['--prepare']],
+      ['network-assurance-local.sh', []],
+      ...['reference', 'diagnostic', 'smoke', 'recovery'].map(name => ['network-assurance-local.sh', [`--prepared-${name}`]]),
+    ]) {
+      const result = spawnSync('bash', ['-c', `
+        source "$1"; shift
+        run_bootstrap_steps() { exit 91; }
+        prepare_prerequisites() { exit 92; }
+        check_prerequisites() { exit 93; }
+        exec() { exit 94; }
+        main "$@"
+      `, 'source-boundary', path.join(scripts, script), ...args], {
+        env: { PATH: process.env.PATH, HOME: fixture, CHAIN_SPEC_PATH: spec, START_NETWORK: '1',
+          DEOS_NETWORK_REFERENCE: mode === 'custom' ? '0' : '1',
+          DEOS_NETWORK_DIAGNOSTIC: mode === 'diagnostic' ? '1' : '0' },
+        encoding: 'utf8', timeout: 5000,
+      });
+      assert.equal(result.status, 1, `${script} ${args}: ${result.stderr}`);
+      assert.match(result.stderr, /Network launch disabled: source-only/, `${script} ${args}`);
+    }
+    // A prepared RPC is not permission to deploy this guest to an existing chain.
+    for (const [args, submit, status] of [[['--submit'], '0', 1], [[], '1', 1], [[], '0', 93]]) {
+      const relay = spawnSync('bash', ['-c', `
+        source "$1"; shift
+        check_prerequisites() { exit 93; }
+        run_node_flow() { exit 94; }
+        main apply "$@"
+      `, 'upgrade-boundary', path.join(scripts, 'authorized-upgrade-local.sh'), ...args], {
+        env: { PATH: process.env.PATH, HOME: fixture, SUBMIT_UPGRADE: submit }, encoding: 'utf8', timeout: 5000,
+      });
+      assert.equal(relay.status, status, relay.stderr);
+      if (status === 1) assert.match(relay.stderr, /Upgrade submission disabled: source-only/);
+    }
+    // The existing-RPC dry-run path is not a request to start a network.
+    const existing = spawnSync('bash', ['-c', `
+      source "$1"
+      check_prerequisites() { exit 93; }
+      build_try_runtime_wasm() { exit 94; }
+      main --no-network
+    `, 'existing-rpc', path.join(scripts, 'try-runtime-local.sh')], {
+      env: { PATH: process.env.PATH, HOME: fixture }, encoding: 'utf8', timeout: 5000,
+    });
+    assert.equal(existing.status, 93, existing.stderr);
+    // Even a direct call of the final Bash function must refuse. Exercise the
+    // retained operational checks below only with both the gate and exec stubbed.
+    const direct = spawnSync('bash', ['-c', `
+      source "$1"
+      phase_banner() { exit 95; }
+      exec() { exit 96; }
+      spawn_network
+    `, 'spawn-boundary', path.join(scripts, '05-spawn-zombienet.sh')], { encoding: 'utf8', timeout: 5000 });
+    assert.equal(direct.status, 1, direct.stderr);
+    assert.match(direct.stderr, /Network launch disabled: source-only/);
     // Exercise the actual startup owner with a rejecting verifier and an exec
     // sentinel. No CLI import, child node or socket belongs to this fixture.
     const result = spawnSync('bash', ['-c', `
       source "$1/05-spawn-zombienet.sh"
+      require_network_launch() { :; }
       diagnostic_environment() { :; }
       node() { if [[ "$2" == network-output ]]; then printf '%s/zombienet-network\\n' "$3"; else [[ "$2" != launch-check ]]; fi; }
       exec() { echo unexpected > "$DEOS_NETWORK_EVIDENCE_DIR/unexpected-final-exec"; }
@@ -549,6 +614,7 @@ function launchBoundarySelfTest() {
     fs.writeFileSync(path.join(fixture, 'diagnostic-inputs.json'), JSON.stringify({ cli: '/reviewed/dist/cli.js' }));
     const captured = spawnSync('bash', ['-c', `
       source "$1/05-spawn-zombienet.sh"
+      require_network_launch() { :; }
       diagnostic_environment() { :; }
       verify_diagnostic_launch() { :; }
       exec() { printf '%s\\n' "$@" > "$DEOS_NETWORK_EVIDENCE_DIR/fixture-argv.txt"; exit 0; }
@@ -561,7 +627,7 @@ function launchBoundarySelfTest() {
     assert.equal(argv[1], '/reviewed/dist/cli.js', JSON.stringify(argv));
     diagnosticLaunchArguments(argv.slice(2), `${fixture}/zombienet-network`, `${fixture}/config.json`);
   } finally { fs.rmSync(fixture, { recursive: true }); }
-  console.log('Direct/wrapper pre-Node refusal and sole startup boundary self-tests passed');
+  console.log('Source-only network refusal, pre-Node guards and stubbed startup boundary tests passed');
 }
 function networkPathSelfTest() {
   const fixture = fs.mkdtempSync('/tmp/deos-network-output-test-');
@@ -755,9 +821,9 @@ function referenceEntrypointSelfTest() {
     if (name.startsWith('hydrated-shadow-')) env.PATH = `${path.dirname(process.execPath)}:${process.env.PATH.split(':').filter(entry => entry !== bin && entry !== binaries).join(':')}`;
     if (name === 'hydrated-shadow-diagnostic') { env.DEOS_NETWORK_REFERENCE = '0'; env.DEOS_NETWORK_DIAGNOSTIC = '1'; }
     const marker = path.join(dir, 'exec-argv.json');
-    // Run the actual main/guards/generator/final verifier; replace only the
-    // terminal exec so this regression never starts a network or target node.
-    const command = `source "$1"; exec() { jq -n --args '$ARGS.positional' -- "$@" >"$2"; exit 0; }; ${before || ':'}; original=$(declare -f verify_prerequisites); eval "\${original/verify_prerequisites/verified_inputs}"; verify_prerequisites() { verified_inputs; ${late || ':'}; }; main`;
+    // Exercise retained operational guards below the source-only refusal.
+    // Replace both the release gate and terminal exec in this private shell.
+    const command = `source "$1"; require_network_launch() { :; }; exec() { jq -n --args '$ARGS.positional' -- "$@" >"$2"; exit 0; }; ${before || ':'}; original=$(declare -f verify_prerequisites); eval "\${original/verify_prerequisites/verified_inputs}"; verify_prerequisites() { verified_inputs; ${late || ':'}; }; main`;
     const result = spawnSync('bash', ['-c', command.replace('>"$2"', `>"${marker}"`), 'reference-test', script], { env, encoding: 'utf8', timeout: 120_000, maxBuffer: 4 * 1024 * 1024 });
     fs.writeFileSync(path.join(dir, 'output.log'), (result.stdout ?? '') + (result.stderr ?? ''));
     if (name === 'positive') {
@@ -798,7 +864,7 @@ function referenceEntrypointSelfTest() {
     results.push({ name, status: 'refused-all-four-generated-commands', frozenRecordSha256: fileDigest(path.join(fixture, 'positive/evidence/diagnostic-inputs.json')) });
   }
   fs.writeFileSync(path.join(fixture, 'results.json'), JSON.stringify(results, null, 2) + '\n');
-  console.log(`Actual canonical 05 main: one positive terminal-exec stub and ${cases.length - 1} negative boundaries passed: ${fixture}`);
+  console.log(`Canonical 05 with launch gate and exec stubbed: one positive and ${cases.length - 1} negative boundaries passed: ${fixture}`);
 }
 async function selfTest() {
   referenceSelectionSelfTest();

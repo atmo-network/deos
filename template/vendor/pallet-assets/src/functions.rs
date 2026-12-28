@@ -332,7 +332,7 @@ impl<T: Config<I>, I: 'static> Pallet<T, I> {
 		burn_dust: bool,
 	) -> Result<(T::Balance, Option<T::Balance>), DispatchError> {
 		let (credit, maybe_burn) = match (burn_dust, debit.checked_sub(&amount)) {
-			(true, Some(dust)) => (amount, Some(dust)),
+			(true, Some(dust)) if !dust.is_zero() => (amount, Some(dust)),
 			_ => (debit, None),
 		};
 		Self::can_increase(id, dest, credit, false).into_result()?;
@@ -396,15 +396,17 @@ impl<T: Config<I>, I: 'static> Pallet<T, I> {
 			return Ok(());
 		}
 
+		Asset::<T, I>::insert(&id, details);
+
 		if !account.balance.is_zero() {
 			Self::deposit_event(Event::Burned {
 				asset_id: id.clone(),
 				owner: who.clone(),
 				balance: account.balance,
 			});
+			T::CallbackHandle::burned(&id, &who, account.balance);
 		}
 
-		Asset::<T, I>::insert(&id, details);
 		// Executing a hook here is safe, since it is not in a `mutate`.
 		T::Freezer::died(id.clone(), &who);
 		T::Holder::died(id, &who);
@@ -476,7 +478,12 @@ impl<T: Config<I>, I: 'static> Pallet<T, I> {
 			Ok(())
 		})?;
 
-		Self::deposit_event(Event::Issued { asset_id: id, owner: beneficiary.clone(), amount });
+		Self::deposit_event(Event::Issued {
+			asset_id: id.clone(),
+			owner: beneficiary.clone(),
+			amount,
+		});
+		T::CallbackHandle::issued(&id, beneficiary, amount);
 
 		Ok(())
 	}
@@ -577,7 +584,12 @@ impl<T: Config<I>, I: 'static> Pallet<T, I> {
 
 			Ok(())
 		})?;
-		Self::deposit_event(Event::Burned { asset_id: id, owner: target.clone(), balance: actual });
+		Self::deposit_event(Event::Burned {
+			asset_id: id.clone(),
+			owner: target.clone(),
+			balance: actual,
+		});
+		T::CallbackHandle::burned(&id, target, actual);
 		Ok(actual)
 	}
 
@@ -770,11 +782,15 @@ impl<T: Config<I>, I: 'static> Pallet<T, I> {
 		})?;
 
 		Self::deposit_event(Event::Transferred {
-			asset_id: id,
+			asset_id: id.clone(),
 			from: source.clone(),
 			to: dest.clone(),
 			amount: credit,
 		});
+		T::CallbackHandle::transferred(&id, source, dest, credit);
+		if let Some(burn) = maybe_burn {
+			T::CallbackHandle::burned(&id, source, burn);
+		}
 		Ok((credit, source_died))
 	}
 
@@ -842,6 +858,8 @@ impl<T: Config<I>, I: 'static> Pallet<T, I> {
 			ensure!(!T::Holder::contains_holds(id.clone()), Error::<T, I>::ContainsHolds);
 			ensure!(!T::Freezer::contains_freezes(id.clone()), Error::<T, I>::ContainsFreezes);
 
+			let (_, allows) = T::CallbackHandle::destruction_guard();
+			ensure!(allows(&id), Error::<T, I>::CallbackFailed);
 			details.status = AssetStatus::Destroying;
 
 			Self::deposit_event(Event::DestructionStarted { asset_id: id });
@@ -864,26 +882,29 @@ impl<T: Config<I>, I: 'static> Pallet<T, I> {
 			// Should only destroy accounts while the asset is in a destroying state
 			ensure!(details.status == AssetStatus::Destroying, Error::<T, I>::IncorrectStatus);
 
-			for (i, (who, mut v)) in Account::<T, I>::iter_prefix(&id).enumerate() {
-				if Self::ensure_account_can_die(id.clone(), &who).is_err() {
-					continue;
-				}
-				// unreserve the existence deposit if any
-				if let Some((depositor, deposit)) = v.reason.take_deposit_from() {
-					T::Currency::unreserve(&depositor, deposit);
-				} else if let Some(deposit) = v.reason.take_deposit() {
-					T::Currency::unreserve(&who, deposit);
-				}
-				if let Remove = Self::dead_account(&who, &mut details, &v.reason, false) {
-					Account::<T, I>::remove(&id, &who);
-					dead_accounts.push(who);
-				} else {
-					// deposit may have been released, need to update `Account`
-					Account::<T, I>::insert(&id, &who, v);
-					defensive!("destroy did not result in dead account?!");
-				}
-				if i + 1 >= (max_items as usize) {
-					break;
+			// DEOS correction: a zero maximum removes no accounts and performs no account reads.
+			if max_items > 0 {
+				for (i, (who, mut v)) in Account::<T, I>::iter_prefix(&id).enumerate() {
+					if Self::ensure_account_can_die(id.clone(), &who).is_err() {
+						continue;
+					}
+					// unreserve the existence deposit if any
+					if let Some((depositor, deposit)) = v.reason.take_deposit_from() {
+						T::Currency::unreserve(&depositor, deposit);
+					} else if let Some(deposit) = v.reason.take_deposit() {
+						T::Currency::unreserve(&who, deposit);
+					}
+					if let Remove = Self::dead_account(&who, &mut details, &v.reason, false) {
+						Account::<T, I>::remove(&id, &who);
+						dead_accounts.push(who);
+					} else {
+						// deposit may have been released, need to update `Account`
+						Account::<T, I>::insert(&id, &who, v);
+						defensive!("destroy did not result in dead account?!");
+					}
+					if i + 1 >= (max_items as usize) {
+						break;
+					}
 				}
 			}
 			remaining_accounts = details.accounts;
@@ -920,12 +941,15 @@ impl<T: Config<I>, I: 'static> Pallet<T, I> {
 				// Should only destroy accounts while the asset is in a destroying state.
 				ensure!(details.status == AssetStatus::Destroying, Error::<T, I>::IncorrectStatus);
 
-				for ((owner, _), approval) in Approvals::<T, I>::drain_prefix((id.clone(),)) {
-					T::Currency::unreserve(&owner, approval.deposit);
-					removed_approvals = removed_approvals.saturating_add(1);
-					details.approvals = details.approvals.saturating_sub(1);
-					if removed_approvals >= max_items {
-						break;
+				// DEOS correction: a zero maximum removes no approvals and opens no drain iterator.
+				if max_items > 0 {
+					for ((owner, _), approval) in Approvals::<T, I>::drain_prefix((id.clone(),)) {
+						T::Currency::unreserve(&owner, approval.deposit);
+						removed_approvals = removed_approvals.saturating_add(1);
+						details.approvals = details.approvals.saturating_sub(1);
+						if removed_approvals >= max_items {
+							break;
+						}
 					}
 				}
 				Self::deposit_event(Event::ApprovalsDestroyed {

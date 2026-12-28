@@ -45,7 +45,7 @@ The [Core Terms](core-terms.en.md) explain unfamiliar vocabulary; the [Newcomer 
 
 ## Work with DEOS
 
-- [Start Here](getting-started/start-here.en.md) — Build from source or run a local network with separately accepted inputs.
+- [Start Here](getting-started/start-here.en.md) — Build from source and check the network startup restrictions.
 - [Forking DEOS](forking-deos.en.md) — Configure a downstream economy while preserving the guarantees it claims.
 - [Contributing Guidelines](contributing.en.md) — Choose the right place for a contribution and its checks.
 - [Development Status](status.en.md) — Distinguish current capabilities from unavailable ones.

@@ -14,7 +14,8 @@ usage() {
     cat <<'EOF'
 Usage: bootstrap-local-network.sh [OPTIONS]
 
-Runs the local bootstrap chain for Zombienet: binaries -> tools -> runtime build -> chain spec -> network spawn. A qualified Omni must be selected through script 01 before building or spawning.
+Network launch disabled: source-only distribution. Refuses before downloads,
+tool installation, builds or startup, including with all four skip options.
 
 Options:
   --skip-download    Skip 01-download-binaries.sh
@@ -22,6 +23,8 @@ Options:
   --skip-build       Skip 03-build-runtime.sh
   --skip-chain-spec  Skip 04-generate-chain-spec.sh
   -h, --help         Show this help message
+
+Prepared historical inputs do not enable launch.
 
 Environment:
   SKIP_DOWNLOAD=0|1
@@ -81,6 +84,15 @@ display_endpoints() {
 }
 
 run_bootstrap_steps() {
+    if [[ -e "$BIN_DIR/.deos-omni-node-acceptance.json" || -L "$BIN_DIR/.deos-omni-node-acceptance.json" ]]; then
+        if (( SKIP_DOWNLOAD != 1 || SKIP_TOOLS != 1 || SKIP_BUILD != 1 || SKIP_CHAINSPEC != 1 )); then
+            log_error "Reference inputs in $BIN_DIR require all four --skip-* options; prepare in a separate root"
+            return 1
+        fi
+    elif (( SKIP_DOWNLOAD == 0 )) && [[ -f "$BIN_DIR/.polkadot-sdk-release" && "$(<"$BIN_DIR/.polkadot-sdk-release")" == polkadot-stable2609-2 ]]; then
+        log_error "Default download cannot use historical inputs in $BIN_DIR; use --skip-download or a separate binary root"
+        return 1
+    fi
     export CHAIN_TYPE
 
     if (( SKIP_DOWNLOAD == 0 )); then
@@ -131,6 +143,7 @@ on_exit() {
 
 main() {
     parse_args "$@"
+    (source "$SCRIPT_DIR/05-spawn-zombienet.sh" && require_network_launch) || return 1
 
     trap on_exit EXIT
 

@@ -556,6 +556,26 @@ fn runtime_typed_storage_key_widths_cover_empty_actor_prefix_proofs() {
       .into_iter()
       .chain([crate::configs::staking_config::BENCHMARK_NATIVE_SECURITY_MODE_KEY.to_vec()])
       .collect::<BTreeSet<_>>();
+    // A complete key of a fixed-width map cannot end above another typed key.
+    // Class iteration prefixes are cursors, not the keys passed to remove.
+    for (pallet, item, bytes) in [
+      ("Assets", "Asset", 52),
+      ("Assets", "Account", 100),
+      ("Assets", "Approvals", 148),
+      ("Assets", "Metadata", 52),
+      ("Assets", "Reserves", 52),
+      ("System", "Account", 80),
+      ("Balances", "Holds", 80),
+      ("Balances", "Reserves", 80),
+    ] {
+      let owner = format!("{pallet}::{item}");
+      assert!(fixed_key_owners.contains(&owner), "{owner}");
+      assert_eq!(owners[&owner], bytes, "{owner}");
+      let stem = polkadot_sdk::frame_support::storage::storage_prefix(pallet.as_bytes(), item.as_bytes());
+      assert_eq!(typed_prefixes.get(stem.as_slice()), Some(&bytes));
+      assert!(!service_keys.contains(stem.as_slice()));
+      assert!(namespace_stems.iter().all(|other| other == &stem || !other.starts_with(&stem)));
+    }
     let watches = <<crate::Runtime as pallet_deos_actors::Config>::MaxParkedBalanceWatches
       as polkadot_sdk::frame_support::traits::Get<u32>>::get() as usize;
     assert_eq!(watches, 1);
@@ -1920,12 +1940,10 @@ fn runtime_typed_storage_key_widths_cover_empty_actor_prefix_proofs() {
     let first_count_prefix = codec::Compact::<u32>::max_encoded_len();
     assert_eq!((first_count_prefix, 206 + first_count_prefix), (5, 211));
     assert_eq!(endowed + released + closed, 131);
-    let asset_id_bytes = 1
-      + polkadot_sdk::staging_xcm::v3::AssetId::max_encoded_len()
-        .max(polkadot_sdk::staging_xcm::v4::AssetId::max_encoded_len())
-        .max(polkadot_sdk::staging_xcm::v5::AssetId::max_encoded_len());
+    // `polkadot-stable2611` no longer adds a variant byte on top of the widest `AssetId`:
+    // the versioned width equals the encoded width, and the total key width stays 712.
+    let asset_id_bytes = VersionedAssetId::max_encoded_len();
     assert_eq!(712, 32 + 8 + 4 + 16 + 32 + 16 + asset_id_bytes);
-    assert_eq!(VersionedAssetId::max_encoded_len() + 1, asset_id_bytes);
     let junction = polkadot_sdk::staging_xcm::v3::Junction::AccountId32 {
       network: Some(polkadot_sdk::staging_xcm::v3::NetworkId::ByFork {
         block_number: u64::MAX,

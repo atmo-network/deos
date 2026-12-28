@@ -26,6 +26,12 @@ const wikiPageImporters = import.meta.glob<string>(
   },
 );
 
+// The transitional widget bundles only the reviewed pilot chart, not formula assets.
+const wikiImageUrls = import.meta.glob<string>(
+  '../../../../wiki/layers/deos/tmctol-selloff-chart.png',
+  { eager: true, query: '?url&no-inline', import: 'default' },
+);
+
 const wikiPageCache = new Map<string, Promise<TrustedWikiPage>>();
 const wikiPageImportersByPath = new Map<string, WikiPageImport>(
   Object.entries(wikiPageImporters)
@@ -74,7 +80,7 @@ function resolveWikiHref(href: string, sourcePath: string): ResolvedWikiHref {
   return { kind: 'repo', path: resolvedPath.slice(1) };
 }
 
-function renderTrustedWikiMarkdown(
+export function renderTrustedWikiMarkdown(
   markdown: string,
   sourcePath: string,
 ): string {
@@ -83,6 +89,17 @@ function renderTrustedWikiMarkdown(
     content = content.replace(/^---[\s\S]*?\n---\n/, '');
   }
   const renderer = new marked.Renderer();
+  renderer.image = function ({ href, tokens }) {
+    const alt = escapeHtmlAttribute(
+      this.parser.parseInline(tokens, this.parser.textRenderer),
+    );
+    const directory = sourcePath.slice(0, sourcePath.lastIndexOf('/') + 1);
+    const src = /^[a-z0-9]+(?:-[a-z0-9]+)*\.png$/.test(href)
+      ? wikiImageUrls[`../../../../wiki/layers/deos/${directory}${href}`]
+      : undefined;
+    return src ? `<img src="${escapeHtmlAttribute(src)}" alt="${alt}">` : alt;
+  };
+  renderer.html = ({ text }) => (/^<!-- formula-png:/.test(text) ? '' : text);
   renderer.link = function ({ href, title, tokens }) {
     const text = this.parser.parseInline(tokens);
     if (!href) {

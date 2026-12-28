@@ -348,7 +348,12 @@ fn capture(
   extensions.register(ProofSizeExt::new(RecordingProofSizeProvider::new(
     recorder.clone(),
   )));
-  let mut ext = Ext::new(&mut overlay, &host, Some(&mut extensions));
+  let mut ext = Ext::new(
+    &mut overlay,
+    &host,
+    Some(&mut extensions),
+    crate::VERSION.state_version(),
+  );
   let run = || {
     set_and_run_with_externalities(&mut ext, || {
       if observe {
@@ -441,7 +446,12 @@ fn replay(authored: &AuthoredBlock, block: Block, proof: &StorageProof) -> bool 
   let mut extensions = Extensions::default();
   extensions.register(ProofSizeExt::new(RecordingProofSizeProvider::new(recorder)));
   let mut overlay = OverlayedChanges::default();
-  let mut ext = Ext::new(&mut overlay, &backend, Some(&mut extensions));
+  let mut ext = Ext::new(
+    &mut overlay,
+    &backend,
+    Some(&mut extensions),
+    crate::VERSION.state_version(),
+  );
   set_and_run_with_externalities(&mut ext, || {
     let (accepted, root) = execute(block, original_root);
     let expected = if accepted {
@@ -469,10 +479,27 @@ fn opaque_cold_ingress_survives_complete_import_and_replays_late_refusal() {
 fn simple_and_signal_cold_refusals_preserve_complete_import_witness() {
   use polkadot_sdk::cumulus_primitives_core::XcmpMessageFormat;
   assert_cold_ingress_complete_import(Some(XcmpMessageFormat::ConcatenatedVersionedXcm), None);
-  // Suspend, Resume and malformed tags partition the pre-decode admission branches.
-  // The unchanged zero-ProofSize allowance refuses each before signal/status callbacks.
-  for tag in [0, 1, 255] {
+  // The handler decodes the tag first. Zero ProofSize refuses both valid callbacks.
+  for tag in [0, 1] {
     assert_cold_ingress_complete_import(Some(XcmpMessageFormat::Signals), Some(tag));
+  }
+  // `polkadot-stable2611` raises a FRAME defensive assertion for an undecodable signal tag
+  // (`cumulus-pallet-xcmp-queue-0.36.0/src/lib.rs::handle_signals_page`), which panics in debug
+  // before the packet is dropped. Capture exactly that assertion instead of the page model.
+  if cfg!(debug_assertions) {
+    let failure = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+      assert_cold_ingress_complete_import(Some(XcmpMessageFormat::Signals), Some(255));
+    }))
+    .expect_err("an undecodable signal tag raises the SDK defensive assertion in debug");
+    let message = failure
+      .downcast_ref::<String>()
+      .map(String::as_str)
+      .or_else(|| failure.downcast_ref::<&str>().copied())
+      .expect("defensive assertion must carry its expected string payload");
+    assert!(message.contains("Defensive failure has been triggered!"));
+    assert!(message.contains("Undecodable channel signal - dropping"));
+  } else {
+    assert_cold_ingress_complete_import(Some(XcmpMessageFormat::Signals), Some(255));
   }
 }
 
@@ -486,30 +513,19 @@ fn outer_format_refusals_preserve_complete_import_witness() {
       "Blob messages are unhandled - dropping",
     ),
   ] {
-    if cfg!(debug_assertions) {
-      // FRAME defensive! deliberately panics in debug, during authoring before import.
-      // This control cannot establish the optimized complete-import/drop semantics.
-      let failure = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        assert_cold_ingress_complete_import(format, None);
-      }))
-      .expect_err("debug outer-format refusal must trigger the SDK defensive assertion");
-      let message = failure
-        .downcast_ref::<String>()
-        .map(String::as_str)
-        .or_else(|| failure.downcast_ref::<&str>().copied())
-        .expect("defensive assertion must carry its expected string payload");
-      assert!(message.contains("Defensive failure has been triggered!"));
-      assert!(message.contains(defensive_message));
-      println!(
-        "OUTER_FORMAT_DEBUG_DEFENSIVE_V1 {}",
-        serde_json::json!({
-          "message": defensive_message, "expectedDebugAssertion": true,
-          "completeImportQualified": false, "physicalTimingsCollected": false,
-        })
-      );
-    } else {
-      assert_cold_ingress_complete_import(format, None);
-    }
+    // `polkadot-stable2611` logs and drops an unknown outer format and an encoded blob page
+    // (`cumulus-pallet-xcmp-queue-0.36.0/src/lib.rs`, the `XcmpMessageFormat` match arms) instead
+    // of raising a FRAME defensive assertion, so the refused page completes the same
+    // import/root/commit path in both profiles with no queue custody.
+    assert_cold_ingress_complete_import(format, None);
+    println!(
+      "OUTER_FORMAT_DEBUG_DEFENSIVE_V1 {}",
+      serde_json::json!({
+        "message": defensive_message, "expectedDebugAssertion": false,
+        "sdkBehavior": "logged_and_dropped", "completeImportQualified": false,
+        "physicalTimingsCollected": false,
+      })
+    );
   }
 }
 
@@ -630,13 +646,12 @@ fn assert_cold_ingress_complete_import(
   let limit = crate::configs::ReservedXcmpWeight::get();
   assert_eq!(limit.proof_size(), 0);
   assert!(W::uncached_enqueue_xcmp_messages().proof_size() > limit.proof_size());
-  if let Some(tag) = signal {
-    let signal_weight = match tag {
-      0 => W::suspend_channel(),
-      1 => W::resume_channel(),
-      _ => W::suspend_channel().max(W::resume_channel()),
-    };
-    assert!(signal_weight.proof_size() > limit.proof_size());
+  match signal {
+    Some(0) => assert!(W::suspend_channel().proof_size() > limit.proof_size()),
+    Some(1) => assert!(W::resume_channel().proof_size() > limit.proof_size()),
+    Some(255) => assert!(!cfg!(debug_assertions), "debug must fail during authoring"),
+    None => {}
+    _ => panic!("unsupported signal fixture"),
   }
   assert_eq!(
     crate::MAXIMUM_BLOCK_WEIGHT / 4,
@@ -664,11 +679,24 @@ fn assert_cold_ingress_complete_import(
         .count,
       0
     );
-    assert_eq!(HrmpWatermark::<Runtime>::get(), 1);
-    assert_eq!(
-      LastHrmpMqcHeads::<Runtime>::get()[&sender].head(),
-      chain.head()
-    );
+    // A decode drop counts as a processed page; a Weight refusal requests retry.
+    let dropped = matches!(
+      format,
+      None | Some(XcmpMessageFormat::ConcatenatedEncodedBlob)
+    ) || signal == Some(255);
+    assert_eq!(HrmpWatermark::<Runtime>::get(), u32::from(dropped));
+    let heads = LastHrmpMqcHeads::<Runtime>::get();
+    if dropped {
+      assert_eq!(
+        heads.get(&sender).map(MessageQueueChain::head),
+        Some(chain.head())
+      );
+    } else {
+      assert!(
+        !heads.contains_key(&sender),
+        "weight-refused cold page advances no processed head"
+      );
+    }
     assert!(ReservedXcmpWeightOverride::<Runtime>::get().is_none());
   });
   for valid in [true, false] {

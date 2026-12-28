@@ -124,6 +124,7 @@ fn seed_proposal_votes<T: Config>(
   domain: T::DomainId,
   item_id: T::WinningVoteItemId,
   submitted_epoch: T::Epoch,
+  author_seed: u32,
   voter_seed: u32,
   ayes: u32,
   nays: u32,
@@ -135,7 +136,7 @@ fn seed_proposal_votes<T: Config>(
   ProposalAuthorsByItem::<T>::insert(
     domain,
     item_id,
-    account::<T::AccountId>("proposer", voter_seed, 0),
+    account::<T::AccountId>("proposer", author_seed, 0),
   );
   ProposalMetadataByItem::<T>::insert(
     domain,
@@ -194,7 +195,7 @@ fn seed_full_binary_resolution_votes<T: Config>(
 {
   let maximum = T::MaxWinningVoteAccountsPerCall::get();
   assert!(n > 0 && n <= maximum);
-  seed_proposal_votes::<T>(domain, item_id, submitted_epoch, 0, n, maximum);
+  seed_proposal_votes::<T>(domain, item_id, submitted_epoch, 0, 0, n, maximum);
   assert_eq!(
     Pallet::<T>::do_proposal_primary_track_family(domain, item_id),
     Some(ProposalPrimaryTrackFamily::Binary)
@@ -211,11 +212,12 @@ fn seed_full_binary_resolution_votes<T: Config>(
     ] {
       for index in 0..maximum {
         target
-          .try_push(ProposalBallot {
+          .try_push(crate::ProtectionBallot {
             account: account(label, index, 0),
             vote_epoch: submitted_epoch,
-            weight: U256::zero(),
-            raw_power: U256::zero(),
+            weight: 0,
+            raw_power: 0,
+            exact_backing: None,
           })
           .expect("resolution protection companion must fit");
       }
@@ -226,8 +228,8 @@ fn seed_full_binary_resolution_votes<T: Config>(
       votes.encoded_size(),
       frame::deps::codec::Compact(n).encoded_size()
         + n as usize * ballot_width
-        + 3
-          * (frame::deps::codec::Compact(maximum).encoded_size() + maximum as usize * ballot_width)
+        + 3 * frame::deps::codec::Compact(maximum).encoded_size()
+        + maximum as usize * (ballot_width + 2 * votes.passes[0].encoded_size())
         + 3
     );
   });
@@ -251,6 +253,12 @@ where
     .saturating_sub(voting_period)
     .saturating_sub(lead_in_period)
     .into();
+  // Keep full winner vectors. Only reuse accounts in the serviced prefix when
+  // distinct cohorts would exhaust the shared expiry arrival budget.
+  let winners = T::MaxWinningVoteAccountsPerCall::get();
+  let cohorts = T::MaxExpiringAccountsPerBlock::get() / winners;
+  assert!(cohorts > 0, "one full winner cohort must fit");
+  let serviced = n.min(T::MaxMaturingProposalsPerBlock::get());
   let mut bucket = BoundedVec::default();
   for index in 0..n {
     let item_id = benchmark_item_id::<T>(index.saturating_add(1));
@@ -258,12 +266,18 @@ where
     if push_result.is_err() {
       panic!("benchmark proposal maturity bucket must fit configured max")
     }
+    let voter_seed = if index < serviced {
+      index % cohorts
+    } else {
+      index
+    };
     seed_proposal_votes::<T>(
       domain,
       item_id,
       submitted_epoch,
       index,
-      T::MaxWinningVoteAccountsPerCall::get(),
+      voter_seed,
+      winners,
       0,
     );
   }
@@ -1098,6 +1112,177 @@ where
   )
 }
 
+// Fund the entire electorate before casting so every prefix ballot observes the
+// same supply. No direct ballot or custody writes and no prefix work in the mark.
+fn prepare_funded_pass_prefix<T: Config>(
+  voter: &T::AccountId,
+  domain: T::DomainId,
+  item_id: T::WinningVoteItemId,
+  companions: bool,
+  full_target: bool,
+) -> Result<impl FnOnce() + use<T>, BenchmarkError> {
+  let Some(lock_id) = T::VotePowerCustody::lock_id(domain, ProposalTrackFamily::Veto) else {
+    return Err(BenchmarkError::Skip);
+  };
+  let maximum = T::MaxWinningVoteAccountsPerCall::get();
+  assert!(maximum > 1);
+  let prefix = maximum - u32::from(!full_target);
+  let peers = (1..=prefix)
+    .map(|i| account::<T::AccountId>("funded-pass", i, 0))
+    .collect::<Vec<_>>();
+  for peer in &peers {
+    assert_ne!(peer, voter);
+    assert_eq!(T::BenchmarkHelper::prepare_protection_voter(peer)?, domain);
+  }
+  if companions {
+    for (label, kind) in [
+      ("urgent-aye", ProposalVoteKind::Aye),
+      ("urgent-nay", ProposalVoteKind::Nay),
+      ("urgent-veto", ProposalVoteKind::Veto),
+    ] {
+      for index in 0..maximum {
+        let peer = account::<T::AccountId>(label, index, 0);
+        assert_ne!(&peer, voter);
+        Pallet::<T>::cast_vote(RawOrigin::Signed(peer).into(), domain, item_id, kind)?;
+      }
+    }
+  }
+  for peer in &peers {
+    Pallet::<T>::cast_vote(
+      RawOrigin::Signed(peer.clone()).into(),
+      domain,
+      item_id,
+      ProposalVoteKind::Pass,
+    )?;
+  }
+  let votes =
+    ProposalVotesByItem::<T>::get(domain, item_id).expect("funded Pass prefix remains active");
+  assert_eq!(votes.passes.len(), peers.len());
+  let expected = if companions { maximum as usize } else { 0 };
+  assert_eq!(votes.ayes.len(), expected);
+  assert_eq!(votes.nays.len(), expected);
+  assert_eq!(votes.vetoes.len(), expected);
+  let exact = T::ProposalUrgentPolicyProvider::requires_exact_unanimity(
+    domain,
+    ProposalPayloadKind::L1RootAction,
+  );
+  let mut locked = BalanceOf::<T>::zero();
+  for (ballot, peer) in votes.passes.iter().zip(&peers) {
+    assert_eq!(&ballot.account, peer);
+    let position = VotePowerCustodyByAccount::<T>::get(peer, lock_id).expect("funded position");
+    assert!(!position.amount.is_zero());
+    locked = locked.checked_add(&position.amount).expect("custody fits");
+    let backing = exact.then(|| {
+      T::VotePowerCustody::exact_protection_backing(domain, lock_id, position.amount)
+        .expect("exact position")
+    });
+    assert_eq!(ballot.exact_backing, backing);
+  }
+  assert_eq!(T::VotePowerCustody::custodied_amount(lock_id), Some(locked));
+  assert!(!VotePowerCustodyByAccount::<T>::contains_key(
+    voter, lock_id
+  ));
+  assert!(!ProposalUrgentAuthorizedAt::<T>::contains_key(
+    domain, item_id
+  ));
+  let last = voter.clone();
+  Ok(move || {
+    let position = VotePowerCustodyByAccount::<T>::get(last, lock_id).expect("final position");
+    assert!(!position.amount.is_zero());
+    let total = locked.checked_add(&position.amount).expect("custody fits");
+    assert_eq!(T::VotePowerCustody::custodied_amount(lock_id), Some(total));
+  })
+}
+
+fn prepare_urgent_upgrade<T: Config>(
+  voter: &T::AccountId,
+  item_id: T::WinningVoteItemId,
+  c: u32,
+  companions: bool,
+) -> Result<(T::DomainId, impl FnOnce() + use<T>), BenchmarkError>
+where
+  T::WinningVoteItemId: From<u32>,
+  T::Epoch: From<u32>,
+  BlockNumberFor<T>: From<u32>,
+{
+  let kind = ProposalPayloadKind::L1RootAction;
+  if !T::ProposalPayloadExecutor::can_execute(kind) {
+    return Err(BenchmarkError::Skip);
+  }
+  frame_system::Pallet::<T>::set_block_number(1u32.into());
+  let now = T::EpochProvider::current_epoch();
+  let (domain, hash, _) = T::BenchmarkHelper::prepare_primary_eligible_submitter(voter)?;
+  assert_eq!(T::BenchmarkHelper::prepare_protection_voter(voter)?, domain);
+  let total = T::VetoVotePowerProvider::total_issuance(domain);
+  assert!(total > 0);
+  assert_eq!(
+    T::VetoVotePowerProvider::raw_vote_weight(domain, voter),
+    total
+  );
+  assert!(Pallet::<T>::authorized_runtime_upgrade().is_none());
+  Pallet::<T>::submit_proposal(
+    RawOrigin::Root.into(),
+    domain,
+    item_id,
+    voter.clone(),
+    ProposalCadenceMode::Ordinary,
+    kind,
+    hash,
+  )?;
+  let ordinary = ProposalMaturityReservedAt::<T>::get(domain, item_id).unwrap();
+  let now = if companions {
+    let open = Pallet::<T>::proposal_ordinary_primary_open_epoch(now)?;
+    if open >= Pallet::<T>::proposal_protection_close_epoch(now)? {
+      return Err(BenchmarkError::Skip);
+    }
+    frame_system::Pallet::<T>::set_block_number(current_epoch_u32::<T>(open).into());
+    assert_eq!(T::EpochProvider::current_epoch(), open);
+    open
+  } else {
+    now
+  };
+  let urgent = Pallet::<T>::proposal_urgent_primary_close_epoch(now)?;
+  assert!(now < urgent && urgent < ordinary);
+  let capacity = T::MaxMaturingProposalsPerEpoch::get();
+  assert!(capacity > 0);
+  // Seed only occupancy. The last free slot permits a move; a full bucket
+  // refuses acceleration without rejecting the unanimous authorization.
+  for i in 0..(capacity - 1 + c) {
+    Pallet::<T>::schedule_proposal_maturity_at(urgent, domain, benchmark_item_id::<T>(i + 2))?;
+  }
+  let mut peers = ProposalMaturityBuckets::<T>::get(urgent);
+  assert_eq!(peers.len(), (capacity - 1 + c) as usize);
+
+  Ok((domain, move || {
+    assert!(!ActiveProposals::<T>::contains_key(domain, item_id));
+    assert!(!ProposalMaturityReservedAt::<T>::contains_key(
+      domain, item_id
+    ));
+    assert!(!ProposalPendingEnactmentAt::<T>::contains_key(
+      domain, item_id
+    ));
+    let stale = MaturingProposalTouch { domain, item_id };
+    if c == 0 {
+      peers.try_push(stale).unwrap();
+      assert!(ProposalMaturityBuckets::<T>::get(ordinary).is_empty());
+    } else {
+      assert_eq!(
+        ProposalMaturityBuckets::<T>::get(ordinary).as_slice(),
+        &[stale]
+      );
+    }
+    assert_eq!(ProposalMaturityBuckets::<T>::get(urgent), peers);
+    let authorization = Pallet::<T>::authorized_runtime_upgrade().unwrap();
+    assert!(authorization.check_version);
+    assert!(matches!(
+      Pallet::<T>::proposal_execution_detail(domain, item_id),
+      Some(ProposalExecutionDetail::Succeeded(
+        ProposalExecutionSuccessDetail::RuntimeUpgradeAuthorized { code_hash }
+      )) if code_hash == authorization.code_hash
+    ));
+  }))
+}
+
 // Synthetic calendar occupancy, not a signed submission history. Keep setup and
 // verification outside the recording boundary; only the dispatch may probe the window.
 fn prepare_requeue<T: Config>(
@@ -1355,39 +1540,45 @@ mod benches {
     // Seed provider-priced ballots, not a claimed signed/custodied public history.
     // Unfunded protection peers may have zero power; unit raw veto seeds would
     // already exceed the helper's 100-unit supply before this call at N = 256.
-    for (label, count, target, protection) in [
-      ("prior-aye", maximum, &mut votes.ayes, false),
-      ("prior-nay", maximum, &mut votes.nays, false),
-      ("prior-veto", maximum - 1, &mut votes.vetoes, true),
-      ("prior-pass", maximum, &mut votes.passes, true),
+    let mut distinct_account = |label, index| {
+      let account = account::<T::AccountId>(label, index, 0);
+      assert!(
+        !accounts.contains(&account),
+        "benchmark accounts must be distinct"
+      );
+      accounts.push(account.clone());
+      account
+    };
+    for (label, target) in [
+      ("prior-aye", &mut votes.ayes),
+      ("prior-nay", &mut votes.nays),
     ] {
-      for index in 0..count {
-        let account = account::<T::AccountId>(label, index, 0);
-        assert!(
-          !accounts.contains(&account),
-          "benchmark accounts must be distinct"
-        );
-        accounts.push(account.clone());
-        let (weight, raw_power) = if protection {
-          (
-            U256::from(T::VetoVotePowerProvider::vote_weight(
-              domain,
-              &protection_context,
-              &account,
-            )),
-            U256::from(T::VetoVotePowerProvider::raw_vote_weight(domain, &account)),
-          )
-        } else {
-          let weight =
-            T::ProposalVoteWeightProvider::vote_weight(domain, &primary_context, &account);
-          (weight, weight)
-        };
+      for index in 0..maximum {
+        let account = distinct_account(label, index);
+        let weight = T::ProposalVoteWeightProvider::vote_weight(domain, &primary_context, &account);
         target
           .try_push(ProposalBallot {
             account,
             vote_epoch: current_epoch,
             weight,
-            raw_power,
+            raw_power: weight,
+          })
+          .expect("benchmark companion vector must fit configured maximum");
+      }
+    }
+    for (label, count, target) in [
+      ("prior-veto", maximum - 1, &mut votes.vetoes),
+      ("prior-pass", maximum, &mut votes.passes),
+    ] {
+      for index in 0..count {
+        let account = distinct_account(label, index);
+        target
+          .try_push(crate::ProtectionBallot {
+            weight: T::VetoVotePowerProvider::vote_weight(domain, &protection_context, &account),
+            raw_power: T::VetoVotePowerProvider::raw_vote_weight(domain, &account),
+            account,
+            vote_epoch: current_epoch,
+            exact_backing: None,
           })
           .expect("benchmark companion vector must fit configured maximum");
       }
@@ -1402,17 +1593,12 @@ mod benches {
         .expect("benchmark protection tally must be valid")
         .is_none()
     );
-    let ballot_width = ProposalBallot {
-      account: voter.clone(),
-      vote_epoch: current_epoch,
-      weight: U256::zero(),
-      raw_power: U256::zero(),
-    }
-    .encoded_size();
-    let expected_bytes = 3
-      * (frame::deps::codec::Compact(maximum).encoded_size() + maximum as usize * ballot_width)
+    let primary_width = votes.ayes[0].encoded_size();
+    let protection_width = votes.passes[0].encoded_size();
+    let expected_bytes = 3 * frame::deps::codec::Compact(maximum).encoded_size()
+      + maximum as usize * (2 * primary_width + protection_width)
       + frame::deps::codec::Compact(maximum - 1).encoded_size()
-      + (maximum - 1) as usize * ballot_width
+      + (maximum - 1) as usize * protection_width
       + 3;
     assert_eq!(votes.encoded_size(), expected_bytes);
     ProposalVotesByItem::<T>::insert(domain, item_id, &votes);
@@ -1455,47 +1641,9 @@ mod benches {
   // Categorical calendar controls, not a slope or a bound on all vote histories.
   #[benchmark(extra)]
   fn cast_vote_urgent_upgrade(c: Linear<0, 1>) -> Result<(), BenchmarkError> {
-    let kind = ProposalPayloadKind::L1RootAction;
-    if !T::ProposalPayloadExecutor::can_execute(kind) {
-      return Err(BenchmarkError::Skip);
-    }
     let voter: T::AccountId = whitelisted_caller();
-    frame_system::Pallet::<T>::set_block_number(1u32.into());
-    let now = T::EpochProvider::current_epoch();
-    let (domain, hash, _) = T::BenchmarkHelper::prepare_primary_eligible_submitter(&voter)?;
-    assert_eq!(
-      T::BenchmarkHelper::prepare_protection_voter(&voter)?,
-      domain
-    );
-    let total = T::VetoVotePowerProvider::total_issuance(domain);
-    assert!(total > 0);
-    assert_eq!(
-      T::VetoVotePowerProvider::raw_vote_weight(domain, &voter),
-      total
-    );
-    assert!(Pallet::<T>::authorized_runtime_upgrade().is_none());
     let item_id = benchmark_item_id::<T>(1);
-    Pallet::<T>::submit_proposal(
-      RawOrigin::Root.into(),
-      domain,
-      item_id,
-      voter.clone(),
-      ProposalCadenceMode::Ordinary,
-      kind,
-      hash,
-    )?;
-    let ordinary = ProposalMaturityReservedAt::<T>::get(domain, item_id).unwrap();
-    let urgent = Pallet::<T>::proposal_urgent_primary_close_epoch(now)?;
-    assert!(now < urgent && urgent < ordinary);
-    let capacity = T::MaxMaturingProposalsPerEpoch::get();
-    assert!(capacity > 0);
-    // Seed only occupancy. The last free slot permits a move; a full bucket
-    // refuses acceleration without rejecting the unanimous authorization.
-    for i in 0..(capacity - 1 + c) {
-      Pallet::<T>::schedule_proposal_maturity_at(urgent, domain, benchmark_item_id::<T>(i + 2))?;
-    }
-    let mut peers = ProposalMaturityBuckets::<T>::get(urgent);
-    assert_eq!(peers.len(), (capacity - 1 + c) as usize);
+    let (domain, verify_upgrade) = prepare_urgent_upgrade::<T>(&voter, item_id, c, false)?;
 
     #[extrinsic_call]
     cast_vote(
@@ -1505,32 +1653,93 @@ mod benches {
       ProposalVoteKind::Pass,
     );
 
-    assert!(!ActiveProposals::<T>::contains_key(domain, item_id));
-    assert!(!ProposalMaturityReservedAt::<T>::contains_key(
-      domain, item_id
-    ));
-    assert!(!ProposalPendingEnactmentAt::<T>::contains_key(
-      domain, item_id
-    ));
-    let stale = MaturingProposalTouch { domain, item_id };
-    if c == 0 {
-      peers.try_push(stale).unwrap();
-      assert!(ProposalMaturityBuckets::<T>::get(ordinary).is_empty());
+    verify_upgrade();
+    Ok(())
+  }
+
+  // Calendar matrix: one voter, funded maximum, then full Binary companions.
+  // The final category refuses a funded caller before terminal processing.
+  #[benchmark(extra)]
+  fn cast_vote_urgent_expiry(c: Linear<0, 12>) -> Result<(), BenchmarkError> {
+    let voter: T::AccountId = whitelisted_caller();
+    let item_id = benchmark_item_id::<T>(1);
+    let full_urgent = (c / 2) % 2;
+    let full_expiry = c % 2;
+    let companions = c >= 8;
+    let full_target = c == 12;
+    let (domain, verify_upgrade) =
+      prepare_urgent_upgrade::<T>(&voter, item_id, full_urgent, companions)?;
+    let verify_custody = if c >= 4 {
+      Some(prepare_funded_pass_prefix::<T>(
+        &voter,
+        domain,
+        item_id,
+        companions,
+        full_target,
+      )?)
     } else {
-      assert_eq!(
-        ProposalMaturityBuckets::<T>::get(ordinary).as_slice(),
-        &[stale]
+      None
+    };
+    let expiry = Pallet::<T>::add_epochs(
+      T::EpochProvider::current_epoch(),
+      T::FinalizedProposalOutcomeRetentionEpochs::get().into(),
+    )?;
+    let capacity = T::MaxFinalizedProposalOutcomesPerEpoch::get();
+    assert!(capacity > 0);
+    // Reserve item 1 and every possible maturity peer in both pairs.
+    let first_peer = T::MaxMaturingProposalsPerEpoch::get()
+      .checked_add(2)
+      .expect("distinct expiry peers fit");
+    let mut peers = BoundedVec::default();
+    for index in 0..(capacity - 1 + full_expiry) {
+      peers
+        .try_push(FinalizedProposalTouch {
+          domain,
+          item_id: benchmark_item_id::<T>(index.checked_add(first_peer).expect("expiry peers fit")),
+        })
+        .expect("terminal peers fit");
+    }
+    FinalizedProposalOutcomeExpiryBuckets::<T>::insert(expiry, &peers);
+    let root_before =
+      polkadot_sdk::sp_io::storage::root(polkadot_sdk::sp_runtime::StateVersion::V1);
+    let result;
+    #[block]
+    {
+      result = Pallet::<T>::cast_vote(
+        RawOrigin::Signed(voter).into(),
+        domain,
+        item_id,
+        ProposalVoteKind::Pass,
       );
     }
-    assert_eq!(ProposalMaturityBuckets::<T>::get(urgent), peers);
-    let authorization = Pallet::<T>::authorized_runtime_upgrade().unwrap();
-    assert!(authorization.check_version);
-    assert!(matches!(
-      Pallet::<T>::proposal_execution_detail(domain, item_id),
-      Some(ProposalExecutionDetail::Succeeded(
-        ProposalExecutionSuccessDetail::RuntimeUpgradeAuthorized { code_hash }
-      )) if code_hash == authorization.code_hash
-    ));
+    if !full_target && full_expiry == 0 {
+      result?;
+      verify_upgrade();
+      if let Some(verify) = verify_custody {
+        verify();
+      }
+      peers
+        .try_push(FinalizedProposalTouch { domain, item_id })
+        .unwrap();
+    } else {
+      assert_eq!(
+        result,
+        Err(if full_target {
+          Error::<T>::ProposalVoteSetFull.into()
+        } else {
+          Error::<T>::FinalizedProposalOutcomeExpiryBucketFull.into()
+        })
+      );
+      assert_eq!(
+        polkadot_sdk::sp_io::storage::root(polkadot_sdk::sp_runtime::StateVersion::V1),
+        root_before
+      );
+      assert!(Pallet::<T>::authorized_runtime_upgrade().is_none());
+    }
+    assert_eq!(
+      FinalizedProposalOutcomeExpiryBuckets::<T>::get(expiry),
+      peers
+    );
     Ok(())
   }
 
@@ -1585,34 +1794,42 @@ mod benches {
       passes: BoundedVec::default(),
     };
     let mut accounts = alloc::vec![voter.clone()];
-    for (label, target, protection) in [
-      ("invoice-nay", &mut votes.nays, false),
-      ("invoice-amplify", &mut votes.amplifies, false),
-      ("invoice-approve", &mut votes.approves, false),
-      ("invoice-reduce", &mut votes.reduces, false),
-      ("invoice-veto", &mut votes.vetoes, true),
-      ("invoice-pass", &mut votes.passes, true),
+    let mut distinct_account = |label, index| {
+      let account = account::<T::AccountId>(label, index, 0);
+      assert!(!accounts.contains(&account));
+      accounts.push(account.clone());
+      account
+    };
+    for (label, target) in [
+      ("invoice-nay", &mut votes.nays),
+      ("invoice-amplify", &mut votes.amplifies),
+      ("invoice-approve", &mut votes.approves),
+      ("invoice-reduce", &mut votes.reduces),
     ] {
       for index in 0..maximum {
-        let account = account::<T::AccountId>(label, index, 0);
-        assert!(!accounts.contains(&account));
-        accounts.push(account.clone());
-        let (weight, raw_power) = if protection {
-          (
-            U256::from(T::VetoVotePowerProvider::vote_weight(
-              domain, &context, &account,
-            )),
-            U256::from(T::VetoVotePowerProvider::raw_vote_weight(domain, &account)),
-          )
-        } else {
-          (wide, wide)
-        };
         target
           .try_push(ProposalBallot {
+            account: distinct_account(label, index),
+            vote_epoch: current_epoch,
+            weight: wide,
+            raw_power: wide,
+          })
+          .expect("Invoice companion fits");
+      }
+    }
+    for (label, target) in [
+      ("invoice-veto", &mut votes.vetoes),
+      ("invoice-pass", &mut votes.passes),
+    ] {
+      for index in 0..maximum {
+        let account = distinct_account(label, index);
+        target
+          .try_push(crate::ProtectionBallot {
+            weight: T::VetoVotePowerProvider::vote_weight(domain, &context, &account),
+            raw_power: T::VetoVotePowerProvider::raw_vote_weight(domain, &account),
             account,
             vote_epoch: current_epoch,
-            weight,
-            raw_power,
+            exact_backing: None,
           })
           .expect("Invoice companion fits");
       }
@@ -1628,10 +1845,8 @@ mod benches {
         // Frozen source Pass represents a previous accepted cast; its setup is not timed.
         let prior = votes.passes.last_mut().expect("nonempty Pass vector");
         prior.account = voter.clone();
-        prior.weight = U256::from(T::VetoVotePowerProvider::vote_weight(
-          domain, &context, &voter,
-        ));
-        prior.raw_power = U256::from(T::VetoVotePowerProvider::raw_vote_weight(domain, &voter));
+        prior.weight = T::VetoVotePowerProvider::vote_weight(domain, &context, &voter);
+        prior.raw_power = T::VetoVotePowerProvider::raw_vote_weight(domain, &voter);
       }
       ProposalVoteKind::Veto
     };
@@ -1750,7 +1965,7 @@ mod benches {
     assert_eq!(T::EpochProvider::current_epoch(), current_epoch);
     let maximum = T::MaxWinningVoteAccountsPerCall::get();
     assert!(n <= maximum);
-    seed_proposal_votes::<T>(domain, item_id, submitted_epoch, 0, maximum, maximum);
+    seed_proposal_votes::<T>(domain, item_id, submitted_epoch, 0, 0, maximum, maximum);
     assert_eq!(
       Pallet::<T>::do_proposal_primary_track_family(domain, item_id),
       Some(ProposalPrimaryTrackFamily::Binary),
@@ -1770,11 +1985,12 @@ mod benches {
     ] {
       for index in 0..maximum {
         target
-          .try_push(ProposalBallot {
+          .try_push(crate::ProtectionBallot {
             account: account(label, index, 0),
             vote_epoch: current_epoch,
-            weight: U256::zero(),
-            raw_power: U256::zero(),
+            weight: 0,
+            raw_power: 0,
+            exact_backing: None,
           })
           .expect("benchmark protection companion must fit");
       }

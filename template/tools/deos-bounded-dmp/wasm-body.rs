@@ -15,6 +15,7 @@ mod discovery;
 mod hrmp;
 #[path = "wasm-scheduling.rs"]
 mod scheduling;
+mod sdk;
 #[path = "wasm-slot.rs"]
 mod slot;
 #[path = "request-reads.rs"]

@@ -16,6 +16,11 @@ usage() {
     cat <<'EOF'
 Usage: dependency-provenance.sh <--framework|--root|--host|--client|--self-test>
        dependency-provenance.sh --host-c-link-evidence RECEIPT_DIR
+       dependency-provenance.sh --self-test --root-0620 PAIR GRAPH CARGO_HOME
+
+  --self-test --root-0620
+               Offline Root binding fixtures using retained audit pair/database, graph and Cargo cache.
+               Requires pinned Node. Mutates only temporary copies; no audit, acquisition or approval.
 
   --host-c-link-evidence DIR
                Offline verification of the exact reviewed zstd-sys native C/link receipt and emitted ELF.
@@ -91,14 +96,14 @@ review_client() {
 }
 
 main() {
-    if [[ ${1:-} == --host-c-link-evidence ]]; then
-        [[ $# -eq 2 ]] || { usage; return 1; }
+    if [[ ${1:-} == --host-c-link-evidence || ( ${1:-} == --self-test && ${2:-} == --root-0620 ) ]]; then
+        [[ ( $1 == --host-c-link-evidence && $# -eq 2 ) || ( $1 == --self-test && $# -eq 5 ) ]] || { usage; return 1; }
         require_commands node
         [[ "$(node --version)" == "v$(<"$PROJECT_ROOT/.node-version")" ]] || {
             log_error "Select the installed repository-pinned Node on PATH; no bootstrap in offline evidence mode"
             return 1
         }
-        node "$VALIDATOR" --host-c-link-evidence "$2"
+        node "$VALIDATOR" "$@"
         return
     fi
     [[ $# -eq 1 ]] || { usage; return 1; }

@@ -4,7 +4,7 @@ use cumulus_primitives_parachain_inherent::MessageQueueChain;
 use polkadot_sdk::{
   cumulus_primitives_core::{AggregateMessageOrigin, InboundDownwardMessage, ParaId},
   frame_support::traits::{EnqueueMessage, QueueFootprintQuery},
-  pallet_message_queue::{Config, WeightInfo},
+  pallet_message_queue::Config,
   polkadot_parachain_primitives::primitives::Sibling,
   sp_runtime::traits::AccountIdConversion,
   staging_xcm::{VersionedXcm, latest::prelude::*},
@@ -95,13 +95,7 @@ fn pad_paid_head(program: &mut Xcm<RuntimeCall>) {
 }
 
 fn single_head_control() -> Weight {
-  type W = <Runtime as Config>::WeightInfo;
-  // MQ53 deducts these charges before classifying a head as permanently overweight.
-  W::bump_service_head()
-    + W::service_queue_base()
-    + W::ready_ring_unknit()
-    + W::service_page_base_completion().max(W::service_page_base_no_completion())
-    + W::service_page_item()
+  crate::configs::parent_service::single_head_control::<<Runtime as Config>::WeightInfo>()
 }
 
 #[test]

@@ -380,6 +380,17 @@ fn options(args: &[String]) -> Result<Options<'_>> {
   Ok(options)
 }
 
+fn check_worker_version(path: &Path, version: &str) -> Result<()> {
+  if version == NODE_VERSION {
+    Ok(())
+  } else {
+    Err(format!(
+      "worker {} reports {version}; SDK requires {NODE_VERSION}",
+      path.display()
+    ))
+  }
+}
+
 #[tokio::main]
 async fn main() -> Result<()> {
   let args = std::env::args().skip(1).collect::<Vec<_>>();
@@ -408,12 +419,7 @@ async fn main() -> Result<()> {
   let execute = workers.join(pvf::EXECUTE_BINARY_NAME);
   for path in [&prepare, &execute] {
     let version = pvf::get_worker_version(path).map_err(|e| format!("worker version: {e}"))?;
-    if version != NODE_VERSION {
-      return Err(format!(
-        "worker {} reports {version}; SDK requires {NODE_VERSION}",
-        path.display()
-      ));
-    }
+    check_worker_version(path, &version)?;
   }
   let trace = trace_path
     .map(|path| CpuTrace::install(Path::new(path)))
@@ -425,7 +431,7 @@ async fn main() -> Result<()> {
         .map_err(|e| format!("executable identity {}: {e}", path.display()))
     };
     trace.record(selection.annotate_scope(json!({"kind":"session", "format":"DEOS_PVF_CPU_TRACE_V1", "node_version":NODE_VERSION,
-      "timing_contract_sdk_commit":"7a8daa68e18718c18823c1109513fdc1c8aa71fe", "code_sha256":sha256(&code),
+      "timing_contract_sdk_commit":cpu_trace::TIMING_CONTRACT_SDK_COMMIT, "code_sha256":sha256(&code),
       "prepare_sha256":worker_sha(&prepare)?, "execute_sha256":worker_sha(&execute)?,
       "host_sha256":worker_sha(&std::env::current_exe().map_err(|e| format!("host identity: {e}"))?)?,
       "os":std::env::consts::OS, "arch":std::env::consts::ARCH,

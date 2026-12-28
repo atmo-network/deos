@@ -4,6 +4,95 @@ use crate::{ProposalPrimaryTrackOption, ProposalVotes, U256};
 const ITEM: u32 = 100;
 const VOTER: u64 = 10_000;
 
+#[test]
+fn funded_maximum_pass_uses_exact_backing_instead_of_normalized_unanimity() {
+  let limit = <<Test as crate::Config>::MaxWinningVoteAccountsPerCall as Get<u32>>::get();
+  assert_eq!(limit, 256);
+  let count = u64::from(limit);
+  for unanimous in [true, false] {
+    new_test_ext().execute_with(|| {
+      MockProtectionCustody::set(true);
+      MockExactUnanimity::set(true);
+      MockExactSupply::set(Some(u128::from(count) + u128::from(!unanimous)));
+      drop(Balances::deposit_creating(&PROTECTION_CUSTODY_ACCOUNT, 1));
+      set_payload_preimage_state(H256::default(), true, false);
+      set_payload_executor_enabled(true);
+      submit_urgent_root_action(ITEM, 6, 1);
+      // Deliberately invert the normalized signal: neither prefilter nor fallback is valid.
+      set_veto_total_issuance(if unanimous { count * 2 } else { count });
+      let ordinary = Governance::proposal_scheduled_maturity_epoch(42, ITEM).unwrap();
+      let pass =
+        |who| Governance::cast_vote(RuntimeOrigin::signed(who), 42, ITEM, ProposalVoteKind::Pass);
+      let last = VOTER + count;
+      for who in VOTER..last + u64::from(!unanimous) {
+        drop(Balances::deposit_creating(&who, 2));
+        set_veto_vote_weight(who, 1);
+      }
+      for who in VOTER..last {
+        assert_ok!(pass(who));
+        assert_eq!(Balances::free_balance(who), 1);
+        assert_eq!(Governance::vote_power_custody(who, 42).unwrap().amount, 1);
+      }
+      assert_eq!(
+        Balances::free_balance(PROTECTION_CUSTODY_ACCOUNT),
+        u128::from(count) + 1
+      );
+      let authorization = RuntimeEvent::Governance(Event::ProposalExactUrgentAuthorized {
+        domain: 42,
+        item_id: ITEM,
+        authorization_epoch: 1,
+        exact_pass_backing: U256::from(count),
+        exact_eligible_supply: U256::from(count),
+      });
+      let decisions = System::events()
+        .into_iter()
+        .map(|record| record.event)
+        .filter(|event| {
+          matches!(
+            event,
+            RuntimeEvent::Governance(
+              Event::ProposalExactUrgentAuthorized { .. }
+                | Event::ProposalUrgentAuthorized { .. }
+                | Event::ProposalExactUrgencyUnavailable { .. }
+            )
+          )
+        })
+        .collect::<Vec<_>>();
+      assert_eq!(decisions, vec![authorization; usize::from(unanimous)]);
+      if unanimous {
+        assert_eq!(payload_execution_calls(), 1);
+        assert!(Governance::active_proposal(42, ITEM).is_none());
+        assert!(Governance::proposal_votes(42, ITEM).is_none());
+        assert_eq!(
+          Governance::finalized_proposal_outcome(42, ITEM),
+          Some(approved_outcome(
+            1,
+            0,
+            crate::ProposalEnactmentOutcome::Enacted { epoch: 1 }
+          ))
+        );
+      } else {
+        assert_eq!(payload_execution_calls(), 0);
+        assert_eq!(ProposalUrgentAuthorizedAt::<Test>::get(42, ITEM), None);
+        assert_eq!(
+          Governance::proposal_scheduled_maturity_epoch(42, ITEM),
+          Some(ordinary)
+        );
+        let votes = Governance::proposal_votes(42, ITEM).unwrap();
+        assert_eq!(votes.passes.len(), limit as usize);
+        assert!(
+          votes
+            .passes
+            .iter()
+            .all(|ballot| ballot.exact_backing == Some(U256::one()))
+        );
+        assert_noop!(pass(last), Error::<Test>::ProposalVoteSetFull);
+        assert!(Governance::vote_power_custody(last, 42).is_none());
+      }
+    });
+  }
+}
+
 // Frozen value-domain fixtures: family-valid distinct accounts and legal individual
 // primary power, not jointly backed public histories or physical resource prices.
 fn prepare(
@@ -26,18 +115,32 @@ fn prepare(
     },
     H256::default(),
   ));
-  let maximum = <Test as crate::Config>::MaxWinningVoteAccountsPerCall::get();
+  let maximum: u32 = <Test as crate::Config>::MaxWinningVoteAccountsPerCall::get();
   let power = U256::from(u128::MAX) * U256::from(7);
   set_vote_weight(VOTER, power);
   set_veto_total_issuance(100);
-  let ballots = |direction: u64, primary: bool| {
+  let ballots = |direction: u64| {
     BoundedVec::try_from(
       (0..maximum)
         .map(|index| ProposalBallot {
           account: direction * u64::from(maximum) + u64::from(index) + 1,
           vote_epoch: 1,
-          weight: if primary { power } else { U256::zero() },
-          raw_power: if primary { power } else { U256::zero() },
+          weight: power,
+          raw_power: power,
+        })
+        .collect::<Vec<_>>(),
+    )
+    .unwrap()
+  };
+  let protection = |direction: u64| {
+    BoundedVec::try_from(
+      (0..maximum)
+        .map(|index| crate::ProtectionBallot {
+          account: direction * u64::from(maximum) + u64::from(index) + 1,
+          vote_epoch: 1,
+          weight: 0,
+          raw_power: 0,
+          exact_backing: None,
         })
         .collect::<Vec<_>>(),
     )
@@ -47,33 +150,34 @@ fn prepare(
     ayes: if invoice {
       BoundedVec::default()
     } else {
-      ballots(0, true)
+      ballots(0)
     },
-    nays: ballots(1, true),
+    nays: ballots(1),
     amplifies: if invoice {
-      ballots(2, true)
+      ballots(2)
     } else {
       BoundedVec::default()
     },
     approves: if invoice {
-      ballots(3, true)
+      ballots(3)
     } else {
       BoundedVec::default()
     },
     reduces: if invoice {
-      ballots(4, true)
+      ballots(4)
     } else {
       BoundedVec::default()
     },
-    vetoes: ballots(5, false),
-    passes: ballots(6, false),
+    vetoes: protection(5),
+    passes: protection(6),
   };
-  let populated = if invoice { 6 } else { 4 };
-  let ballot_width = votes.nays[0].encoded_size();
+  let primary = if invoice { 4 } else { 2 };
+  let full = |width: usize| codec::Compact(maximum).encoded_size() + maximum as usize * width;
   assert_eq!(
     votes.encoded_size(),
-    populated * (codec::Compact(maximum).encoded_size() + maximum as usize * ballot_width)
-      + (7 - populated)
+    primary * full(votes.nays[0].encoded_size())
+      + 2 * full(votes.passes[0].encoded_size())
+      + (5 - primary)
   );
   assert!(
     Governance::current_veto_cancellation(domain, ITEM, &votes, false)
@@ -172,6 +276,7 @@ fn maximum_family_protection_replacement_and_cancellation_dispatch_are_distinct(
             assert_eq!(target.len(), maximum as usize);
             assert_eq!(source.len(), (maximum - 1) as usize);
             assert_eq!(target.last().unwrap().account, VOTER);
+            assert_eq!(target.last().unwrap().exact_backing, None);
             assert_eq!(after.encoded_size(), before);
             assert!(ActiveProposals::<Test>::contains_key(domain, ITEM));
             assert!(!FinalizedProposals::<Test>::contains_key(domain, ITEM));
