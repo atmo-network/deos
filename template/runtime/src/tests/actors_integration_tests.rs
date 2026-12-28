@@ -2264,6 +2264,20 @@ fn ensure_current_resource_state() {
   }
 }
 
+// These service tests begin with an empty resource meter at the exact cadence
+// tick. Each caller still controls user work, idle Weight and finalization.
+#[track_caller]
+fn prepare_actor_service_block(block: u32) {
+  System::set_block_number(block);
+  System::reset_events();
+  System::set_block_consumed_resources(Weight::zero(), 0);
+  set_consensus_timestamp(
+    u64::from(block).saturating_mul(primitives::ecosystem::params::ACTOR_CADENCE_TICK_MILLIS),
+  );
+  assert_eq!(Actors::on_initialize(block), Weight::zero());
+  ensure_current_resource_state();
+}
+
 /// Prepare the Actor test context before signing.
 pub(super) fn signed_extrinsic(
   signer: &sr25519::Pair,
@@ -11386,30 +11400,45 @@ fn assets_transfer_to_new_account_authenticates_destination_absence() {
   assert_eq!(parent_proof.value(&class_key), Some(old_class));
 }
 
+#[cfg(not(feature = "runtime-benchmarks"))]
+#[track_caller]
+fn assert_transfer_between_existing_accounts(
+  id: u32,
+  expected: (u128, u128),
+  transfer: impl FnOnce(u32),
+) {
+  use crate::pallet_assets::Account as AssetAccount;
+  use codec::Encode;
+
+  let account = |who: &AccountId| {
+    AssetAccount::<Runtime>::get(id, who)
+      .expect("existing asset account")
+      .encode()
+  };
+  let mut ext = seeded_test_ext();
+  let before = ext.execute_with(|| {
+    assert_ok!(create_test_asset(id, &ALICE));
+    assert_ok!(mint_tokens(id, &ALICE, &ALICE, 100));
+    assert_ok!(mint_tokens(id, &ALICE, &BOB, 10));
+    [account(&ALICE), account(&BOB)]
+  });
+  ext.commit_all().unwrap();
+  let proof = crate::tests::common::record_parent(&mut ext, || transfer(id));
+  ext.execute_with(|| {
+    assert_eq!(Assets::balance(id, &ALICE), expected.0);
+    assert_eq!(Assets::balance(id, &BOB), expected.1);
+    for (who, original) in [&ALICE, &BOB].into_iter().zip(before) {
+      assert_ne!(account(who), original);
+      let key = AssetAccount::<Runtime>::hashed_key_for(id, who);
+      assert_eq!(proof.value(&key), Some(original));
+    }
+  });
+}
+
 #[test]
 #[cfg(not(feature = "runtime-benchmarks"))]
 fn assets_force_transfer_proves_original_source_and_destination_accounts() {
-  use crate::pallet_assets::Account as AssetAccount;
-  use codec::Encode;
-  let id = 901_525u32;
-  let mut ext = seeded_test_ext();
-  let (old_source, old_dest) = ext.execute_with(|| {
-    assert_ok!(crate::tests::common::create_test_asset(id, &ALICE));
-    assert_ok!(crate::tests::common::mint_tokens(id, &ALICE, &ALICE, 100));
-    assert_ok!(crate::tests::common::mint_tokens(id, &ALICE, &BOB, 10));
-    (
-      AssetAccount::<Runtime>::get(id, &ALICE)
-        .expect("source account")
-        .encode(),
-      AssetAccount::<Runtime>::get(id, &BOB)
-        .expect("destination account")
-        .encode(),
-    )
-  });
-  ext.commit_all().unwrap();
-  let source_key = AssetAccount::<Runtime>::hashed_key_for(id, &ALICE);
-  let dest_key = AssetAccount::<Runtime>::hashed_key_for(id, &BOB);
-  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
+  assert_transfer_between_existing_accounts(901_525, (60, 50), |id| {
     assert_ok!(Assets::force_transfer(
       RuntimeOrigin::signed(ALICE),
       id,
@@ -11418,24 +11447,6 @@ fn assets_force_transfer_proves_original_source_and_destination_accounts() {
       40
     ));
   });
-  ext.execute_with(|| {
-    assert_eq!(Assets::balance(id, &ALICE), 60);
-    assert_eq!(Assets::balance(id, &BOB), 50);
-    assert_ne!(
-      AssetAccount::<Runtime>::get(id, &ALICE)
-        .expect("source account")
-        .encode(),
-      old_source
-    );
-    assert_ne!(
-      AssetAccount::<Runtime>::get(id, &BOB)
-        .expect("destination account")
-        .encode(),
-      old_dest
-    );
-  });
-  assert_eq!(parent_proof.value(&source_key), Some(old_source));
-  assert_eq!(parent_proof.value(&dest_key), Some(old_dest));
 }
 
 #[test]
@@ -11487,27 +11498,7 @@ fn assets_force_transfer_full_removes_fresh_source_and_refunds_deposit() {
 #[test]
 #[cfg(not(feature = "runtime-benchmarks"))]
 fn assets_transfer_proves_original_source_and_destination_accounts() {
-  use crate::pallet_assets::Account as AssetAccount;
-  use codec::Encode;
-  let id = 901_501u32;
-  let mut ext = seeded_test_ext();
-  let (old_source, old_dest) = ext.execute_with(|| {
-    assert_ok!(crate::tests::common::create_test_asset(id, &ALICE));
-    assert_ok!(crate::tests::common::mint_tokens(id, &ALICE, &ALICE, 100));
-    assert_ok!(crate::tests::common::mint_tokens(id, &ALICE, &BOB, 10));
-    (
-      AssetAccount::<Runtime>::get(id, &ALICE)
-        .expect("source account")
-        .encode(),
-      AssetAccount::<Runtime>::get(id, &BOB)
-        .expect("destination account")
-        .encode(),
-    )
-  });
-  ext.commit_all().unwrap();
-  let source_key = AssetAccount::<Runtime>::hashed_key_for(id, &ALICE);
-  let dest_key = AssetAccount::<Runtime>::hashed_key_for(id, &BOB);
-  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
+  assert_transfer_between_existing_accounts(901_501, (60, 50), |id| {
     assert_ok!(Assets::transfer(
       RuntimeOrigin::signed(ALICE),
       id,
@@ -11515,24 +11506,6 @@ fn assets_transfer_proves_original_source_and_destination_accounts() {
       40
     ));
   });
-  ext.execute_with(|| {
-    assert_eq!(Assets::balance(id, &ALICE), 60);
-    assert_eq!(Assets::balance(id, &BOB), 50);
-    assert_ne!(
-      AssetAccount::<Runtime>::get(id, &ALICE)
-        .expect("source account")
-        .encode(),
-      old_source
-    );
-    assert_ne!(
-      AssetAccount::<Runtime>::get(id, &BOB)
-        .expect("destination account")
-        .encode(),
-      old_dest
-    );
-  });
-  assert_eq!(parent_proof.value(&source_key), Some(old_source));
-  assert_eq!(parent_proof.value(&dest_key), Some(old_dest));
 }
 
 #[test]
@@ -11625,27 +11598,7 @@ fn assets_transfer_all_proves_original_source_destination_and_class_domains() {
 #[test]
 #[cfg(not(feature = "runtime-benchmarks"))]
 fn assets_transfer_all_keep_alive_preserves_source_and_proves_original_accounts() {
-  use crate::pallet_assets::Account as AssetAccount;
-  use codec::Encode;
-  let id = 901_541u32;
-  let mut ext = seeded_test_ext();
-  let (old_source, old_dest) = ext.execute_with(|| {
-    assert_ok!(crate::tests::common::create_test_asset(id, &ALICE));
-    assert_ok!(crate::tests::common::mint_tokens(id, &ALICE, &ALICE, 100));
-    assert_ok!(crate::tests::common::mint_tokens(id, &ALICE, &BOB, 10));
-    (
-      AssetAccount::<Runtime>::get(id, &ALICE)
-        .expect("source account")
-        .encode(),
-      AssetAccount::<Runtime>::get(id, &BOB)
-        .expect("destination account")
-        .encode(),
-    )
-  });
-  ext.commit_all().unwrap();
-  let source_key = AssetAccount::<Runtime>::hashed_key_for(id, &ALICE);
-  let dest_key = AssetAccount::<Runtime>::hashed_key_for(id, &BOB);
-  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
+  assert_transfer_between_existing_accounts(901_541, (1, 109), |id| {
     assert_ok!(Assets::transfer_all(
       RuntimeOrigin::signed(ALICE),
       id,
@@ -11653,51 +11606,12 @@ fn assets_transfer_all_keep_alive_preserves_source_and_proves_original_accounts(
       true
     ));
   });
-  ext.execute_with(|| {
-    assert_eq!(Assets::balance(id, &ALICE), 1);
-    assert_eq!(Assets::balance(id, &BOB), 109);
-    assert!(AssetAccount::<Runtime>::get(id, &ALICE).is_some());
-    assert_ne!(
-      AssetAccount::<Runtime>::get(id, &ALICE)
-        .expect("source account retained")
-        .encode(),
-      old_source
-    );
-    assert_ne!(
-      AssetAccount::<Runtime>::get(id, &BOB)
-        .expect("destination account")
-        .encode(),
-      old_dest
-    );
-  });
-  assert_eq!(parent_proof.value(&source_key), Some(old_source));
-  assert_eq!(parent_proof.value(&dest_key), Some(old_dest));
 }
 
 #[test]
 #[cfg(not(feature = "runtime-benchmarks"))]
 fn assets_transfer_keep_alive_proves_original_source_and_destination_accounts() {
-  use crate::pallet_assets::Account as AssetAccount;
-  use codec::Encode;
-  let id = 901_532u32;
-  let mut ext = seeded_test_ext();
-  let (old_source, old_dest) = ext.execute_with(|| {
-    assert_ok!(crate::tests::common::create_test_asset(id, &ALICE));
-    assert_ok!(crate::tests::common::mint_tokens(id, &ALICE, &ALICE, 100));
-    assert_ok!(crate::tests::common::mint_tokens(id, &ALICE, &BOB, 10));
-    (
-      AssetAccount::<Runtime>::get(id, &ALICE)
-        .expect("source account")
-        .encode(),
-      AssetAccount::<Runtime>::get(id, &BOB)
-        .expect("destination account")
-        .encode(),
-    )
-  });
-  ext.commit_all().unwrap();
-  let source_key = AssetAccount::<Runtime>::hashed_key_for(id, &ALICE);
-  let dest_key = AssetAccount::<Runtime>::hashed_key_for(id, &BOB);
-  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
+  assert_transfer_between_existing_accounts(901_532, (1, 109), |id| {
     assert_ok!(Assets::transfer_keep_alive(
       RuntimeOrigin::signed(ALICE),
       id,
@@ -11705,24 +11619,6 @@ fn assets_transfer_keep_alive_proves_original_source_and_destination_accounts() 
       99
     ));
   });
-  ext.execute_with(|| {
-    assert_eq!(Assets::balance(id, &ALICE), 1);
-    assert_eq!(Assets::balance(id, &BOB), 109);
-    assert_ne!(
-      AssetAccount::<Runtime>::get(id, &ALICE)
-        .expect("source account")
-        .encode(),
-      old_source
-    );
-    assert_ne!(
-      AssetAccount::<Runtime>::get(id, &BOB)
-        .expect("destination account")
-        .encode(),
-      old_dest
-    );
-  });
-  assert_eq!(parent_proof.value(&source_key), Some(old_source));
-  assert_eq!(parent_proof.value(&dest_key), Some(old_dest));
 }
 
 #[test]
@@ -28961,14 +28857,7 @@ fn measure_transfer_matrix_cell(
     };
     let mut measured = None;
     for block in 2..=final_block {
-      System::set_block_number(block);
-      System::reset_events();
-      System::set_block_consumed_resources(Weight::zero(), 0);
-      set_consensus_timestamp(
-        u64::from(block).saturating_mul(primitives::ecosystem::params::ACTOR_CADENCE_TICK_MILLIS),
-      );
-      assert_eq!(Actors::on_initialize(block), Weight::zero());
-      ensure_current_resource_state();
+      prepare_actor_service_block(block);
       Actors::on_idle(block, Weight::MAX);
       let telemetry = Actors::finalized_block_resource_telemetry()
         .filter(|snapshot| snapshot.block_number() == block)
@@ -29024,14 +28913,7 @@ fn cadenced_complete_path_isolates_reactive_control_delta() {
     let mut measured = Vec::new();
     let mut block_usage = Vec::new();
     for block in 2..=100 {
-      System::set_block_number(block);
-      System::reset_events();
-      System::set_block_consumed_resources(Weight::zero(), 0);
-      set_consensus_timestamp(
-        u64::from(block).saturating_mul(primitives::ecosystem::params::ACTOR_CADENCE_TICK_MILLIS),
-      );
-      assert_eq!(Actors::on_initialize(block), Weight::zero());
-      ensure_current_resource_state();
+      prepare_actor_service_block(block);
       Actors::on_idle(block, Weight::MAX);
       let telemetry = Actors::finalized_block_resource_telemetry()
         .filter(|snapshot| snapshot.block_number() == block)
@@ -29067,15 +28949,7 @@ fn cadenced_complete_path_isolates_reactive_control_delta() {
     assert_ok!(Actors::pause_actor(RuntimeOrigin::root(), actor_id));
     let mut paused_controls = Vec::new();
     for empty_block in 6..=12 {
-      System::set_block_number(empty_block);
-      System::reset_events();
-      System::set_block_consumed_resources(Weight::zero(), 0);
-      set_consensus_timestamp(
-        u64::from(empty_block)
-          .saturating_mul(primitives::ecosystem::params::ACTOR_CADENCE_TICK_MILLIS),
-      );
-      assert_eq!(Actors::on_initialize(empty_block), Weight::zero());
-      ensure_current_resource_state();
+      prepare_actor_service_block(empty_block);
       Actors::on_idle(empty_block, Weight::MAX);
       let empty_telemetry = Actors::finalized_block_resource_telemetry()
         .filter(|snapshot| snapshot.block_number() == empty_block)
@@ -29221,14 +29095,7 @@ fn measure_manual_control_branch(close_after_productive_cycle: bool) -> (Weight,
     }
     assert_ok!(Actors::manual_trigger(RuntimeOrigin::root(), actor_id));
     let block = 2;
-    System::set_block_number(block);
-    System::reset_events();
-    System::set_block_consumed_resources(Weight::zero(), 0);
-    set_consensus_timestamp(
-      u64::from(block).saturating_mul(primitives::ecosystem::params::ACTOR_CADENCE_TICK_MILLIS),
-    );
-    assert_eq!(Actors::on_initialize(block), Weight::zero());
-    ensure_current_resource_state();
+    prepare_actor_service_block(block);
     Actors::on_idle(block, Weight::MAX);
     let telemetry = Actors::finalized_block_resource_telemetry()
       .filter(|snapshot| snapshot.block_number() == block)
@@ -29286,14 +29153,7 @@ fn signed_user_policy_contract_runs_a_committed_cycle() {
       actor_id
     ));
     let block = 2;
-    System::set_block_number(block);
-    System::reset_events();
-    System::set_block_consumed_resources(Weight::zero(), 0);
-    set_consensus_timestamp(
-      u64::from(block).saturating_mul(primitives::ecosystem::params::ACTOR_CADENCE_TICK_MILLIS),
-    );
-    assert_eq!(Actors::on_initialize(block), Weight::zero());
-    ensure_current_resource_state();
+    prepare_actor_service_block(block);
     Actors::on_idle(block, Weight::MAX);
     let telemetry = Actors::finalized_block_resource_telemetry()
       .filter(|snapshot| snapshot.block_number() == block)
@@ -29344,14 +29204,7 @@ fn policy_zero_step_cycle_runs_with_measured_zero_step_owners() {
     age_fixture_control_clock(actor_id);
     assert_ok!(Actors::manual_trigger(RuntimeOrigin::root(), actor_id));
     let block = 2;
-    System::set_block_number(block);
-    System::reset_events();
-    System::set_block_consumed_resources(Weight::zero(), 0);
-    set_consensus_timestamp(
-      u64::from(block).saturating_mul(primitives::ecosystem::params::ACTOR_CADENCE_TICK_MILLIS),
-    );
-    assert_eq!(Actors::on_initialize(block), Weight::zero());
-    ensure_current_resource_state();
+    prepare_actor_service_block(block);
     Actors::on_idle(block, Weight::MAX);
     let telemetry = Actors::finalized_block_resource_telemetry()
       .filter(|snapshot| snapshot.block_number() == block)
@@ -29542,14 +29395,7 @@ fn running_middle_complete_path_is_exact() {
 
     let mut middle = None;
     for block in 2..=4 {
-      System::set_block_number(block);
-      System::reset_events();
-      System::set_block_consumed_resources(Weight::zero(), 0);
-      set_consensus_timestamp(
-        u64::from(block).saturating_mul(primitives::ecosystem::params::ACTOR_CADENCE_TICK_MILLIS),
-      );
-      assert_eq!(Actors::on_initialize(block), Weight::zero());
-      ensure_current_resource_state();
+      prepare_actor_service_block(block);
       Actors::on_idle(block, Weight::MAX);
       let telemetry = Actors::finalized_block_resource_telemetry()
         .filter(|snapshot| snapshot.block_number() == block)
@@ -29623,14 +29469,7 @@ fn measure_swapout_success_cell(predicate_count: u32) -> (Weight, Weight) {
     assert_ok!(Actors::manual_trigger(RuntimeOrigin::root(), actor_id));
 
     let block = 3;
-    System::set_block_number(block);
-    System::reset_events();
-    System::set_block_consumed_resources(Weight::zero(), 0);
-    set_consensus_timestamp(
-      u64::from(block).saturating_mul(primitives::ecosystem::params::ACTOR_CADENCE_TICK_MILLIS),
-    );
-    assert_eq!(Actors::on_initialize(block), Weight::zero());
-    ensure_current_resource_state();
+    prepare_actor_service_block(block);
     Actors::on_idle(block, Weight::MAX);
     let telemetry = Actors::finalized_block_resource_telemetry()
       .filter(|snapshot| snapshot.block_number() == block)
@@ -30181,14 +30020,7 @@ fn measure_funding_unavailable_retry(funding_tail: Option<u128>) -> [(Weight, We
 
     let mut measured = [(Weight::zero(), Weight::zero()); 2];
     for block in 2..=3 {
-      System::set_block_number(block);
-      System::reset_events();
-      System::set_block_consumed_resources(Weight::zero(), 0);
-      set_consensus_timestamp(
-        u64::from(block).saturating_mul(primitives::ecosystem::params::ACTOR_CADENCE_TICK_MILLIS),
-      );
-      assert_eq!(Actors::on_initialize(block), Weight::zero());
-      ensure_current_resource_state();
+      prepare_actor_service_block(block);
       Actors::on_idle(block, Weight::MAX);
       let telemetry = Actors::finalized_block_resource_telemetry()
         .filter(|snapshot| snapshot.block_number() == block)
@@ -30302,14 +30134,7 @@ fn minimal_pipeline_admission_apoptosis_complete_path_is_exact() {
       .is_none());
 
     let block = 2;
-    System::set_block_number(block);
-    System::reset_events();
-    System::set_block_consumed_resources(Weight::zero(), 0);
-    set_consensus_timestamp(
-      u64::from(block).saturating_mul(primitives::ecosystem::params::ACTOR_CADENCE_TICK_MILLIS),
-    );
-    assert_eq!(Actors::on_initialize(block), Weight::zero());
-    ensure_current_resource_state();
+    prepare_actor_service_block(block);
     Actors::on_idle(block, Weight::MAX);
     let telemetry = Actors::finalized_block_resource_telemetry()
       .filter(|snapshot| snapshot.block_number() == block)
@@ -30419,14 +30244,7 @@ fn prepare_saturated_prepass() -> (u32, Vec<ActorId>) {
   assert_synthetic_actor_genesis();
   let actor_ids = setup_inert_actors(128, 1_000 * crate::EXISTENTIAL_DEPOSIT);
   let block = 2;
-  System::set_block_number(block);
-  System::reset_events();
-  System::set_block_consumed_resources(Weight::zero(), 0);
-  set_consensus_timestamp(
-    u64::from(block).saturating_mul(primitives::ecosystem::params::ACTOR_CADENCE_TICK_MILLIS),
-  );
-  assert_eq!(Actors::on_initialize(block), Weight::zero());
-  ensure_current_resource_state();
+  prepare_actor_service_block(block);
   (block, actor_ids)
 }
 
@@ -30605,14 +30423,7 @@ fn proof_size_heavy_user_frontier_defers_without_accounting_fault_and_preserves_
     ));
 
     let block = 2;
-    System::set_block_number(block);
-    System::reset_events();
-    System::set_block_consumed_resources(Weight::zero(), 0);
-    set_consensus_timestamp(
-      u64::from(block).saturating_mul(primitives::ecosystem::params::ACTOR_CADENCE_TICK_MILLIS),
-    );
-    assert_eq!(Actors::on_initialize(block), Weight::zero());
-    ensure_current_resource_state();
+    prepare_actor_service_block(block);
     let mut nonce = 0;
     let saturation = saturate_user_base_with_remarks(&signer, &mut nonce, block);
     let before_actor_idle = Actors::block_resource_state()
@@ -31831,14 +31642,7 @@ fn run_transfer_homogeneous_trigger_profile(label: &str, cadenced: bool) {
 
     let mut diagnostics = ProductionThroughputDiagnostics::default();
     for block in 2..=2_501u32 {
-      System::set_block_number(block);
-      System::reset_events();
-      System::set_block_consumed_resources(Weight::zero(), 0);
-      set_consensus_timestamp(
-        u64::from(block).saturating_mul(primitives::ecosystem::params::ACTOR_CADENCE_TICK_MILLIS),
-      );
-      assert_eq!(Actors::on_initialize(block), Weight::zero());
-      ensure_current_resource_state();
+      prepare_actor_service_block(block);
       let base_event_end = System::events().len();
       Actors::on_idle(block, Weight::MAX);
       diagnostics.record_one_step_block(
@@ -31934,14 +31738,7 @@ fn run_transfer_predicate_population_profile(predicate_count: u32) {
 
     let mut diagnostics = ProductionThroughputDiagnostics::default();
     for block in 2..=2_501u32 {
-      System::set_block_number(block);
-      System::reset_events();
-      System::set_block_consumed_resources(Weight::zero(), 0);
-      set_consensus_timestamp(
-        u64::from(block).saturating_mul(primitives::ecosystem::params::ACTOR_CADENCE_TICK_MILLIS),
-      );
-      assert_eq!(Actors::on_initialize(block), Weight::zero());
-      ensure_current_resource_state();
+      prepare_actor_service_block(block);
       let base_event_end = System::events().len();
       Actors::on_idle(block, Weight::MAX);
       diagnostics.record_one_step_block(
@@ -32029,14 +31826,7 @@ fn run_control_only_10k_profile(label: &str, proof_saturated_user: bool) {
     let mut user_nonce = 0u32;
     let mut diagnostics = ProductionThroughputDiagnostics::default();
     for block in 2..=1_301u32 {
-      System::set_block_number(block);
-      System::reset_events();
-      System::set_block_consumed_resources(Weight::zero(), 0);
-      set_consensus_timestamp(
-        u64::from(block).saturating_mul(primitives::ecosystem::params::ACTOR_CADENCE_TICK_MILLIS),
-      );
-      assert_eq!(Actors::on_initialize(block), Weight::zero());
-      ensure_current_resource_state();
+      prepare_actor_service_block(block);
       let base_event_end = System::events().len();
       let user_saturation = proof_saturated_user
         .then(|| saturate_user_base_with_remarks(&signer_pair, &mut user_nonce, block));
@@ -32129,14 +31919,7 @@ fn run_swapout_10k_profile(label: &str, user_load: ProductionUserLoad) {
     let mut user_nonce = 0u32;
     let mut diagnostics = ProductionThroughputDiagnostics::default();
     for block in 2..=1_301u32 {
-      System::set_block_number(block);
-      System::reset_events();
-      System::set_block_consumed_resources(Weight::zero(), 0);
-      set_consensus_timestamp(
-        u64::from(block).saturating_mul(primitives::ecosystem::params::ACTOR_CADENCE_TICK_MILLIS),
-      );
-      assert_eq!(Actors::on_initialize(block), Weight::zero());
-      ensure_current_resource_state();
+      prepare_actor_service_block(block);
       let base_event_end = System::events().len();
       let user_saturation = match user_load {
         ProductionUserLoad::None => None,
@@ -32234,14 +32017,7 @@ fn transfer_10k_manual_and_reactive_first_traversal() {
     let mut diagnostics = ProductionThroughputDiagnostics::default();
     let mut completion_block = None;
     for block in 2..=1_301u32 {
-      System::set_block_number(block);
-      System::reset_events();
-      System::set_block_consumed_resources(Weight::zero(), 0);
-      set_consensus_timestamp(
-        u64::from(block).saturating_mul(primitives::ecosystem::params::ACTOR_CADENCE_TICK_MILLIS),
-      );
-      assert_eq!(Actors::on_initialize(block), Weight::zero());
-      ensure_current_resource_state();
+      prepare_actor_service_block(block);
       let base_event_end = System::events().len();
       Actors::on_idle(block, Weight::MAX);
       diagnostics.record_one_step_block(
@@ -32311,14 +32087,7 @@ fn transfer_10k_first_traversal_with_continuous_user_dispatch() {
     let mut diagnostics = ProductionThroughputDiagnostics::default();
     let mut completion_block = None;
     for block in 2..=1_301u32 {
-      System::set_block_number(block);
-      System::reset_events();
-      System::set_block_consumed_resources(Weight::zero(), 0);
-      set_consensus_timestamp(
-        u64::from(block).saturating_mul(primitives::ecosystem::params::ACTOR_CADENCE_TICK_MILLIS),
-      );
-      assert_eq!(Actors::on_initialize(block), Weight::zero());
-      ensure_current_resource_state();
+      prepare_actor_service_block(block);
       let base_event_end = System::events().len();
       let user_saturation = saturate_user_base_with_remarks(&signer_pair, &mut user_nonce, block);
       let after_user = Actors::block_resource_state().expect("mixed block state exists");
@@ -32446,14 +32215,7 @@ fn mixed_9500_transfer_400_swapout_100_control_first_traversal() {
     let mut diagnostics = ProductionThroughputDiagnostics::default();
     let mut completion_block = None;
     for block in 2..=1_301u32 {
-      System::set_block_number(block);
-      System::reset_events();
-      System::set_block_consumed_resources(Weight::zero(), 0);
-      set_consensus_timestamp(
-        u64::from(block).saturating_mul(primitives::ecosystem::params::ACTOR_CADENCE_TICK_MILLIS),
-      );
-      assert_eq!(Actors::on_initialize(block), Weight::zero());
-      ensure_current_resource_state();
+      prepare_actor_service_block(block);
       let base_event_end = System::events().len();
       let user_saturation =
         saturate_user_base_with_remarks(&signer_pair, &mut user_nonce, block);

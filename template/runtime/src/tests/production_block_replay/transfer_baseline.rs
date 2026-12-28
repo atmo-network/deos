@@ -854,16 +854,6 @@ fn run_prepared_baseline(
   summary
 }
 
-fn production_wasm() -> Vec<u8> {
-  let path = std::env::var_os("DEOS_PRODUCTION_WASM").expect("explicit accepted production Wasm");
-  let wasm = std::fs::read(path).unwrap();
-  assert_eq!(
-    polkadot_sdk::sp_io::hashing::sha2_256(&wasm),
-    ACCEPTED_PRODUCTION_WASM_SHA256
-  );
-  wasm
-}
-
 fn short_profiles(wasm: &[u8], replay: bool) {
   for class in [ActorType::System, ActorType::User] {
     short_profile_for_class(wasm, replay, class);

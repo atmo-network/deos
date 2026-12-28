@@ -9884,14 +9884,41 @@ fn governance_signed_submission_proves_original_payload_witness_removal() {
   );
 }
 
+#[track_caller]
+fn assert_immediate_upgrade(domain: u32, item_id: u32, now: u32, code_hash: crate::Hash) {
+  use pallet_governance::{
+    ProposalEnactmentOutcome, ProposalExecutionDetail, ProposalExecutionSuccessDetail,
+  };
+  assert_eq!(
+    Governance::finalized_proposal_outcome(domain, item_id),
+    Some(approved_outcome(
+      now,
+      0,
+      ProposalEnactmentOutcome::Enacted { epoch: now },
+    ))
+  );
+  assert_eq!(
+    Governance::authorized_runtime_upgrade(),
+    Some(pallet_governance::AuthorizedRuntimeUpgrade {
+      code_hash,
+      check_version: true,
+    })
+  );
+  assert_eq!(
+    Governance::proposal_execution_detail(domain, item_id),
+    Some(ProposalExecutionDetail::Succeeded(
+      ProposalExecutionSuccessDetail::RuntimeUpgradeAuthorized { code_hash }
+    ))
+  );
+}
+
 #[test]
 fn full_protection_pass_vector_fold_authorizes_runtime_upgrade_immediately() {
   use crate::configs::governance_config::{
     ProposalEnactmentDelay, ProposalUrgentVotingPeriod, governance_vote_power_custody_account,
   };
   use pallet_governance::{
-    GovernanceLock, MaturingProposalTouch, ProposalEnactmentOutcome, ProposalExecutionDetail,
-    ProposalExecutionSuccessDetail, ProposalVoteKind, U256, VotePowerCustodyPosition,
+    GovernanceLock, MaturingProposalTouch, ProposalVoteKind, U256, VotePowerCustodyPosition,
   };
 
   new_test_ext().execute_with(|| {
@@ -10015,27 +10042,7 @@ fn full_protection_pass_vector_fold_authorizes_runtime_upgrade_immediately() {
       ProposalVoteKind::Pass,
     ));
 
-    assert_eq!(
-      Governance::finalized_proposal_outcome(domain, item_id),
-      Some(approved_outcome(
-        now,
-        0,
-        ProposalEnactmentOutcome::Enacted { epoch: now },
-      ))
-    );
-    assert_eq!(
-      Governance::authorized_runtime_upgrade(),
-      Some(pallet_governance::AuthorizedRuntimeUpgrade {
-        code_hash,
-        check_version: true,
-      })
-    );
-    assert_eq!(
-      Governance::proposal_execution_detail(domain, item_id),
-      Some(ProposalExecutionDetail::Succeeded(
-        ProposalExecutionSuccessDetail::RuntimeUpgradeAuthorized { code_hash }
-      ))
-    );
+    assert_immediate_upgrade(domain, item_id, now, code_hash);
     assert!(!pallet_governance::ActiveProposals::<Runtime>::contains_key(domain, item_id));
     assert!(Governance::proposal_votes(domain, item_id).is_none());
     assert_eq!(
@@ -10955,8 +10962,7 @@ fn check_full_urgent_destination(normalized_supply: u128, scale: u128, remainder
     ProposalEnactmentDelay, ProposalUrgentVotingPeriod, governance_vote_power_custody_account,
   };
   use pallet_governance::{
-    GovernanceLock, MaturingProposalTouch, ProposalEnactmentOutcome, ProposalExecutionDetail,
-    ProposalExecutionSuccessDetail, ProposalVoteKind, U256, VotePowerCustodyPosition,
+    GovernanceLock, MaturingProposalTouch, ProposalVoteKind, U256, VotePowerCustodyPosition,
   };
 
   new_test_ext().execute_with(|| {
@@ -11183,27 +11189,7 @@ fn check_full_urgent_destination(normalized_supply: u128, scale: u128, remainder
       return;
     }
 
-    assert_eq!(
-      Governance::finalized_proposal_outcome(domain, item_id),
-      Some(approved_outcome(
-        now,
-        0,
-        ProposalEnactmentOutcome::Enacted { epoch: now },
-      ))
-    );
-    assert_eq!(
-      Governance::authorized_runtime_upgrade(),
-      Some(pallet_governance::AuthorizedRuntimeUpgrade {
-        code_hash,
-        check_version: true,
-      })
-    );
-    assert_eq!(
-      Governance::proposal_execution_detail(domain, item_id),
-      Some(ProposalExecutionDetail::Succeeded(
-        ProposalExecutionSuccessDetail::RuntimeUpgradeAuthorized { code_hash }
-      ))
-    );
+    assert_immediate_upgrade(domain, item_id, now, code_hash);
     assert!(!pallet_governance::ActiveProposals::<Runtime>::contains_key(domain, item_id));
     assert!(Governance::proposal_votes(domain, item_id).is_none());
     assert_eq!(
@@ -11678,7 +11664,6 @@ fn protection_normalization_cap_boundary_accepts_zero_unit_ballot_without_unanim
     ProposalEnactmentDelay, RuntimeVetoVotePowerProvider, governance_vote_power_custody_account,
   };
   use pallet_governance::{
-    ProposalEnactmentOutcome, ProposalExecutionDetail, ProposalExecutionSuccessDetail,
     ProposalVoteKind, U256, VetoVotePowerProvider, VotePowerCustodyPosition,
   };
 
@@ -11792,27 +11777,7 @@ fn protection_normalization_cap_boundary_accepts_zero_unit_ballot_without_unanim
 
       let events = System::events();
       if total_issuance == u128::from(cap) {
-        assert_eq!(
-          Governance::finalized_proposal_outcome(domain, item_id),
-          Some(approved_outcome(
-            now,
-            0,
-            ProposalEnactmentOutcome::Enacted { epoch: now },
-          ))
-        );
-        assert_eq!(
-          Governance::authorized_runtime_upgrade(),
-          Some(pallet_governance::AuthorizedRuntimeUpgrade {
-            code_hash,
-            check_version: true,
-          })
-        );
-        assert_eq!(
-          Governance::proposal_execution_detail(domain, item_id),
-          Some(ProposalExecutionDetail::Succeeded(
-            ProposalExecutionSuccessDetail::RuntimeUpgradeAuthorized { code_hash }
-          ))
-        );
+        assert_immediate_upgrade(domain, item_id, now, code_hash);
         assert!(Governance::proposal_votes(domain, item_id).is_none());
         assert!(!pallet_governance::ActiveProposals::<Runtime>::contains_key(domain, item_id));
         assert!(events.iter().any(|record| {
@@ -12305,7 +12270,6 @@ fn protection_normalization_cap_boundary_accepts_unvoted_holder_after_issuance_g
     ProposalEnactmentDelay, RuntimeVetoVotePowerProvider, governance_vote_power_custody_account,
   };
   use pallet_governance::{
-    ProposalEnactmentOutcome, ProposalExecutionDetail, ProposalExecutionSuccessDetail,
     ProposalVoteKind, U256, VetoVotePowerProvider, VotePowerCustodyPosition,
   };
 
@@ -12462,27 +12426,7 @@ fn protection_normalization_cap_boundary_accepts_unvoted_holder_after_issuance_g
     // Represented custody C+1 and unvoted balance 1 remain below grown issuance C+2, yet
     // stored numerators (C-1) + 1 equal the clamped normalized supply C.
     assert!(Assets::balance(veto_asset, &custody_account) < grown_issuance);
-    assert_eq!(
-      Governance::finalized_proposal_outcome(domain, item_id),
-      Some(approved_outcome(
-        now,
-        0,
-        ProposalEnactmentOutcome::Enacted { epoch: now },
-      ))
-    );
-    assert_eq!(
-      Governance::authorized_runtime_upgrade(),
-      Some(pallet_governance::AuthorizedRuntimeUpgrade {
-        code_hash,
-        check_version: true,
-      })
-    );
-    assert_eq!(
-      Governance::proposal_execution_detail(domain, item_id),
-      Some(ProposalExecutionDetail::Succeeded(
-        ProposalExecutionSuccessDetail::RuntimeUpgradeAuthorized { code_hash }
-      ))
-    );
+    assert_immediate_upgrade(domain, item_id, now, code_hash);
     assert!(Governance::proposal_votes(domain, item_id).is_none());
     assert!(!pallet_governance::ActiveProposals::<Runtime>::contains_key(domain, item_id));
     assert_single_urgency_v16(RuntimeEvent::Governance(

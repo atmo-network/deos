@@ -12,9 +12,11 @@ The Deterministic Economic Operating System is a FRAME framework for on-chain au
 
 - **On-chain mechanisms:** [DEOS Actors and the other FRAME pallets](template/pallets), [shared primitives](template/primitives), and their specifications and embedding fixtures.
 - **A working reference composition:** The [runtime](template/runtime) brings those mechanisms together with development genesis presets and regression tests. [TMCTOL](simulators/tmctol/) is the reference economic model, not a kernel requirement.
-- **Build and verification tools:** [Scripts](scripts/README.md) for validation, Wasm, metadata, chain-spec preparation and PVF; [SDK backports](template/vendor/README.md) and the [independently locked PVF Host](template/tools/README.md). See the [license](LICENSE) and [third-party notices](notices/).
+- **Tools and dependencies.** [Project scripts](scripts/README.md) cover validation, Wasm, metadata and source preparation. See the [SDK backports](template/vendor/README.md), [independently locked PVF Host](template/tools/README.md), [license](LICENSE) and [third-party notices](notices/README.md).
 
-The [framework documentation](docs/deos/README.md) indexes contracts, architecture and integration guides. [DEOS Vision](docs/deos/vision.strategy.en.md) explains how to choose between finishing an existing guarantee and adding a new capability.
+The [framework documentation](docs/deos/README.md) indexes contracts and integration guides. [DEOS Vision](docs/deos/vision.strategy.en.md) explains design priorities. The [documentation map](docs/README.md) shows where to add a fork’s own contracts.
+
+See [CHANGELOG.md](CHANGELOG.md) for changes in this source. Contributors can follow the current [backlog](https://github.com/atmo-network/deos/blob/main/BACKLOG.md) and [project protocol](https://github.com/atmo-network/deos/blob/main/AGENTS.md) on `main`. These links track the full repository.
 
 ## Build and validate
 
@@ -56,7 +58,7 @@ SKIP_WASM_BUILD=1 RUSTFLAGS='--cfg substrate_runtime' \
 See the [framework distribution and support guide](docs/deos/framework-distribution.en.md) for the exact scope.
 
 - **Source:** Framework validation supports development; it does not renew the historical Root and Host source-bound security decisions.
-- **Execution:** Signed Assets blocks and proof-bound PVF validation demonstrate behavior on prepared parents, not authenticated relay ancestry or production resource bounds.
+- **Execution.** The [runtime replay checks](template/README.md#named-genesis-parity) compare native and Wasm execution on prepared inputs. Earlier PVF results apply only to the [recorded Host and worker versions](docs/deos/framework-distribution.en.md#published-0730-checkpoint).
 - **Network:** Chain-spec generation requires a separately approved builder. Supplying a prepared chain spec does not enable network startup.
 
 ## Optional browser and Wiki workspaces

@@ -139,15 +139,14 @@ impl<'a> ParentChain<'a> {
 }
 
 // The same caller-boundary check runs in the native suite and the production guest replay.
-fn replay_unpaid_split(preset: &str, storage: Storage, wasm: &[u8]) {
+fn replay_pending(preset: &str, storage: Storage, wasm: &[u8], batch: &[&[u8]], case: &str) {
   let signer = sr25519::Pair::from_seed(&[0; 32]);
   let mut chain = ParentChain::new(preset, storage, wasm);
-  let batch = [RELAY_SPLIT_PAYLOAD; 2];
   for number in 1..=3 {
-    let incoming = if number == 1 { &batch[..] } else { &[] };
-    chain.advance(&signer, "unpaid split", incoming.iter().copied(), |_, _| {
+    let incoming = if number == 1 { batch } else { &[] };
+    chain.advance(&signer, case, incoming.iter().copied(), |_, _| {
       let id = AssetRegistry::location_to_asset(Location::parent()).unwrap();
-      assert_pending(0, &batch);
+      assert_pending(0, batch);
       assert_fee_custody(id, 0, 0);
       assert!(
         !System::events().iter().any(|r| matches!(
@@ -163,6 +162,74 @@ fn replay_unpaid_split(preset: &str, storage: Storage, wasm: &[u8]) {
         "{preset} block {number}"
       );
     });
+  }
+}
+
+fn replay_unpaid_split(preset: &str, storage: Storage, wasm: &[u8]) {
+  replay_pending(
+    preset,
+    storage,
+    wasm,
+    &[RELAY_SPLIT_PAYLOAD; 2],
+    "unpaid split",
+  );
+}
+
+fn replay_skipped_reserve(preset: &str, storage: Storage, wasm: &[u8]) {
+  let recipient = crate::AccountId::new([9; 32]);
+  let appendix = Xcm(vec![
+    ReserveAssetDeposited(reserve(100)),
+    deposit(&recipient),
+  ]);
+  for (name, fragment) in [
+    ("skipped reserve", None),
+    (
+      "cleared failure",
+      Some(SetErrorHandler(Xcm(vec![ClearError]))),
+    ),
+    ("appendix mint", Some(SetAppendix(appendix))),
+  ] {
+    let mut steps = vec![unpaid()];
+    steps.extend(fragment);
+    steps.extend([
+      ClaimAsset {
+        assets: reserve(100),
+        ticket: Location::here(),
+      },
+      ReserveAssetDeposited(reserve(100)),
+      deposit(&recipient),
+    ]);
+    let payload = VersionedXcm::from(Xcm::<RuntimeCall>(steps)).encode();
+    replay_pending(preset, storage.clone(), wasm, &[&payload], name);
+  }
+}
+
+fn replay_mixed_reserve(preset: &str, storage: Storage, wasm: &[u8]) {
+  // The named presets bind Parent only. The second mint must undo the first.
+  let assets = vec![
+    Asset::from((Location::parent(), 100u128)),
+    Asset::from((Location::new(1, [Parachain(2000)]), 7u128)),
+  ];
+  let payload = VersionedXcm::from(Xcm::<RuntimeCall>(vec![
+    unpaid(),
+    ReserveAssetDeposited(assets.into()),
+    deposit(&crate::AccountId::new([9; 32])),
+  ]))
+  .encode();
+  replay_pending(preset, storage, wasm, &[&payload], "mixed reserve");
+}
+
+#[test]
+fn parent_queue_keeps_a_group_with_an_unbound_second_asset() {
+  for preset in crate::genesis_config_presets::preset_names() {
+    replay_mixed_reserve(&preset, preset_genesis_storage(&[], &preset), &[]);
+  }
+}
+
+#[test]
+fn parent_queue_keeps_a_reserve_skipped_by_an_unknown_claim() {
+  for preset in crate::genesis_config_presets::preset_names() {
+    replay_skipped_reserve(&preset, preset_genesis_storage(&[], &preset), &[]);
   }
 }
 
@@ -1071,6 +1138,8 @@ fn first_parent_delivery_and_fee_refusal_wasm() {
 fn parent_custody_refusals_wasm() {
   let wasm = hash_bound_diagnostic_wasm();
   check_wasm_presets(&wasm, |preset, guest| {
+    replay_skipped_reserve(preset, guest.clone(), &wasm);
+    replay_mixed_reserve(preset, guest.clone(), &wasm);
     for room in [199, 200] {
       replay_late_reserve(preset, guest.clone(), &wasm, room);
     }

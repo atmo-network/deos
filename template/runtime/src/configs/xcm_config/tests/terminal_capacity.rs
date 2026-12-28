@@ -5,6 +5,7 @@ use crate::{
   pallet_assets::Event as AssetEvent,
   tests::common::{ALICE, BOB, new_test_ext},
 };
+use held_assets::{assert_processed_once, assert_retained};
 use polkadot_sdk::{
   cumulus_primitives_core::AggregateMessageOrigin,
   frame_support::traits::{
@@ -250,22 +251,30 @@ fn blanket_terminal_slot_covers_empty_and_nested_exits_but_blocks_recovery() {
     let request = xcm::VersionedAssets::from(assets);
     let ticket = trap_one(local(ALICE));
 
-    // Refusal before the VM is not a request to keep the inbound item for later.
-    System::reset_events();
-    let payload = VersionedXcm::<RuntimeCall>::from(Xcm(vec![unpaid(), reserve, Trap(0)])).encode();
-    let parent = AggregateMessageOrigin::Parent;
-    MessageQueue::enqueue_message(payload.as_slice().try_into().unwrap(), parent.clone());
-    MessageQueue::service_queues(crate::configs::MessageQueueServiceWeight::get());
-    assert_eq!(MessageQueue::footprint(parent), Default::default());
-    assert!(System::events().iter().any(|r| matches!(
-      &r.event,
-      RuntimeEvent::MessageQueue(QueueEvent::ProcessingFailed {
-        origin: AggregateMessageOrigin::Parent,
-        error: ProcessMessageError::Unsupported,
-        ..
-      })
-    )));
-    assert_eq!(Assets::total_issuance(id), 100);
+    // The unwrapped SDK retires a pre-VM refusal as Unsupported. The
+    // configured processor must retain the very same unissued reserve.
+    use frame_support::{traits::ProcessMessage, weights::WeightMeter};
+    type Unwrapped =
+      xcm_builder::ProcessXcmMessage<AggregateMessageOrigin, ScopedExecutor, RuntimeCall>;
+    let program = Xcm(vec![unpaid(), reserve, Trap(0)]);
+    let wire = VersionedXcm::from(program.clone()).encode();
+    let mut meter = WeightMeter::new();
+    assert_eq!(
+      Unwrapped::process_message(
+        &wire,
+        AggregateMessageOrigin::Parent,
+        &mut meter,
+        &mut [3; 32]
+      ),
+      Err(ProcessMessageError::Unsupported)
+    );
+    let charge = UnitWeightCost::get().saturating_mul(3);
+    assert_eq!(meter.consumed(), charge);
+    assert_retained(program, charge, || {
+      assert_eq!(current_slot(), Some(Slot::Retained));
+      assert_eq!(ticket.outstanding(), 100);
+      assert_eq!(Assets::total_issuance(id), 100);
+    });
 
     let claim = || {
       PolkadotXcm::claim_assets(
@@ -289,6 +298,12 @@ fn blanket_terminal_slot_covers_empty_and_nested_exits_but_blocks_recovery() {
     assert_eq!(ticket.outstanding(), 0);
     assert_eq!(Assets::balance(id, &BOB), 100);
     assert_eq!(SLOT.with_borrow(Clone::clone), Some(Slot::Free));
+    assert_processed_once(false, || {
+      assert_eq!(current_slot(), Some(Slot::Retained));
+      assert_eq!(Assets::balance(id, &BOB), 100);
+      assert_eq!(Assets::total_issuance(id), 200);
+      assert_parent_backing(id, 100);
+    });
   });
 }
 
@@ -497,11 +512,9 @@ fn parent_queue_reuses_only_its_singleton_and_restores_it_on_refusal_and_outer_r
         SetTopic([2; 32]),
       ],
       vec![unpaid(), claim(100), SetTopic([1; 32]), deposit(local(BOB))],
-      vec![unpaid(), fresh.clone(), claim(100), deposit(local(BOB))],
-      vec![unpaid(), claim(100), deposit(local(BOB)), fresh.clone()],
       vec![
         unpaid(),
-        SetAppendix(Xcm(vec![fresh])),
+        SetAppendix(Xcm(vec![fresh.clone()])),
         claim(100),
         deposit(local(BOB)),
       ],
@@ -523,6 +536,15 @@ fn parent_queue_reuses_only_its_singleton_and_restores_it_on_refusal_and_outer_r
           ..
         })
       )));
+      retained();
+    }
+    // A fresh top-level reserve must survive the same pre-VM refusal.
+    // Roll back the test enqueue as well to isolate each blocked FIFO head.
+    for program in [
+      vec![unpaid(), fresh.clone(), claim(100), deposit(local(BOB))],
+      vec![unpaid(), claim(100), deposit(local(BOB)), fresh],
+    ] {
+      rollback_service(|| assert_retained(Xcm(program), UnitWeightCost::get(), retained));
       retained();
     }
     enqueue(vec![

@@ -7,7 +7,7 @@ This hub routes readers to canonical contracts and shipped architecture. `DEOS` 
 ## Framework
 
 - [Framework / Instance Contract](./framework-instance.contract.en.md)
-- [0.7.30 Framework Distribution](./framework-distribution.en.md)
+- [Framework Distribution](./framework-distribution.en.md)
 - [DEOS Vision — priorities and design boundaries](./vision.strategy.en.md)
 - [Core Architecture](./core.architecture.en.md)
 - [Read-Model Contract](./read-model.contract.en.md)
@@ -64,6 +64,7 @@ The TMCTOL specification owns project-independent standard mathematics. The Buil
 ## Workspace and Operations
 
 - [Template Workspace](../../template/README.md)
+- [DEOS Session Rotation](../../template/pallets/session-rotation/README.md) accounts for session changes in the runtime’s Weight budget.
 - [Experimental Web Client](https://github.com/atmo-network/deos/tree/7cf526687d4503d24dea1f19a8a3a47f28965971/web-client) ([Web Client Architecture](https://github.com/atmo-network/deos/blob/7cf526687d4503d24dea1f19a8a3a47f28965971/web-client/docs/architecture.en.md))
 - [Public DEOS Wiki](https://atmo-network.github.io/deos/)
 - [Simulator](../../simulators/tmctol/README.md)

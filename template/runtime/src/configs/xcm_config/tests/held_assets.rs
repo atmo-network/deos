@@ -41,6 +41,13 @@ fn deposit(who: AccountId) -> Instruction<RuntimeCall> {
   }
 }
 
+fn refused_deposit() -> Instruction<RuntimeCall> {
+  DepositAsset {
+    assets: AllCounted(1).into(),
+    beneficiary: Location::new(0, [GeneralIndex(7)]),
+  }
+}
+
 fn claim(amount: Balance) -> Instruction<RuntimeCall> {
   ClaimAsset {
     assets: assets(amount),
@@ -60,41 +67,405 @@ fn trap(amount: Balance, nonce: u8) {
   );
 }
 
+fn service_queue() -> Weight {
+  MessageQueue::service_queues(crate::configs::MessageQueueServiceWeight::get())
+}
+
+// Inspect the real queue after two attempts. A retained item includes the
+// complete wire program and its page cursor. Both attempts pay for work.
+#[track_caller]
+pub(super) fn assert_retained(message: Xcm<RuntimeCall>, minimum: Weight, check: impl Fn()) {
+  let parent = AggregateMessageOrigin::Parent;
+  let wire = VersionedXcm::from(message).encode();
+  MessageQueue::enqueue_message(wire.as_slice().try_into().unwrap(), parent.clone());
+  // Earlier service may already have retired page zero.
+  let pages = || {
+    pallet_message_queue::Pages::<Runtime>::iter_prefix(&parent)
+      .map(|(index, page)| (index, page.encode()))
+      .collect::<Vec<_>>()
+  };
+  let initial = pages();
+  assert_eq!(initial.len(), 1);
+  let footprint = MessageQueue::footprint(parent.clone());
+  System::reset_events();
+  for _ in 0..2 {
+    assert!(service_queue().all_gte(minimum));
+    assert_eq!(pages(), initial);
+    assert_eq!(MessageQueue::footprint(parent.clone()), footprint);
+    assert!(!System::events().iter().any(|r| matches!(
+      r.event,
+      RuntimeEvent::MessageQueue(
+        pallet_message_queue::Event::Processed { .. }
+          | pallet_message_queue::Event::ProcessingFailed { .. }
+      ) | RuntimeEvent::Assets(AssetEvent::IssuedCredit { .. })
+        | RuntimeEvent::PolkadotXcm(pallet_xcm::Event::AssetsTrapFailed { .. })
+    )));
+    check();
+  }
+}
+
+#[track_caller]
+pub(super) fn assert_processed_once(expected: bool, check: impl Fn()) {
+  use polkadot_sdk::pallet_message_queue::Event::Processed;
+  System::reset_events();
+  for _ in 0..2 {
+    service_queue();
+    assert_eq!(
+      MessageQueue::footprint(AggregateMessageOrigin::Parent),
+      Default::default()
+    );
+    let outcomes: Vec<_> = System::events()
+      .into_iter()
+      .filter_map(|r| match r.event {
+        RuntimeEvent::MessageQueue(Processed {
+          origin: AggregateMessageOrigin::Parent,
+          success,
+          ..
+        }) => Some(success),
+        _ => None,
+      })
+      .collect();
+    assert_eq!(outcomes, [expected]);
+    check();
+  }
+}
+
+#[track_caller]
+fn assert_delivered_once(class: u32, amount: Balance, supply: Balance) {
+  assert_processed_once(true, || {
+    assert_eq!(Assets::balance(class, &BOB), amount);
+    assert_eq!(Assets::total_issuance(class), supply);
+    assert_parent_backing(class, 0);
+  });
+}
+
+#[test]
+fn parent_queue_keeps_an_unbound_reserve_until_first_registration() {
+  new_test_ext().execute_with(|| {
+    let message = Xcm(vec![
+      unpaid(),
+      ReserveAssetDeposited(assets(100)),
+      deposit(BOB),
+    ]);
+    assert_retained(message, UnitWeightCost::get().saturating_mul(2), || {
+      assert_eq!(
+        crate::AssetRegistry::location_to_asset(Location::parent()),
+        None
+      );
+      assert_eq!(held(&Location::parent(), Location::parent()), 0);
+    });
+    let class = register_relay_asset();
+    assert_delivered_once(class, 100, 100);
+  });
+}
+
+#[test]
+fn parent_queue_retains_a_failed_reserve_even_if_a_handler_clears_the_error() {
+  for in_appendix in [false, true] {
+    new_test_ext().execute_with(|| {
+      let reserve = ReserveAssetDeposited(assets(100));
+      let message = if in_appendix {
+        Xcm(vec![
+          unpaid(),
+          SetAppendix(Xcm(vec![reserve, deposit(BOB)])),
+        ])
+      } else {
+        Xcm(vec![
+          unpaid(),
+          SetErrorHandler(Xcm(vec![ClearError])),
+          reserve,
+          deposit(BOB),
+        ])
+      };
+      assert_retained(message, UnitWeightCost::get(), || {
+        assert_eq!(held(&Location::parent(), Location::parent()), 0);
+      });
+      assert_delivered_once(register_relay_asset(), 100, 100);
+    });
+  }
+}
+
+#[test]
+fn parent_queue_keeps_an_unbound_fee_until_issue_then_traps_on_payment_refusal() {
+  new_test_ext().execute_with(|| {
+    let message = Xcm(vec![
+      ReserveAssetDeposited(assets(100)),
+      ClearOrigin,
+      BuyExecution {
+        fees: (Location::parent(), 100u128).into(),
+        weight_limit: Unlimited,
+      },
+      deposit(BOB),
+    ]);
+    assert_retained(message, UnitWeightCost::get(), || {
+      assert_eq!(held(&Location::parent(), Location::parent()), 0);
+    });
+    let class = register_relay_asset();
+    assert_processed_once(false, || {
+      assert_eq!(Assets::balance(class, &BOB), 0);
+      assert_eq!(Assets::total_issuance(class), 100);
+      assert_parent_backing(class, 100);
+    });
+  });
+}
+
+#[test]
+fn parent_queue_keeps_a_skipped_reserve_after_a_refused_claim() {
+  for prior in [0, 100] {
+    new_test_ext().execute_with(|| {
+      let class = register_relay_asset();
+      trap(100, 1);
+      let mut steps = vec![unpaid()];
+      if prior > 0 {
+        steps.extend([ReserveAssetDeposited(assets(prior)), deposit(BOB)]);
+      }
+      steps.push(claim(101));
+      let minimum = UnitWeightCost::get().saturating_mul(steps.len() as u64);
+      steps.extend([ReserveAssetDeposited(assets(100)), deposit(BOB)]);
+      assert_retained(Xcm(steps), minimum, || {
+        assert_parent_backing(class, 100);
+        assert_eq!(Assets::total_issuance(class), 100);
+        assert_eq!(Assets::balance(class, &BOB), 0);
+      });
+      // Independent execution supplies the missing unit. This proves retry,
+      // not progress through a blocked Parent queue.
+      trap(1, 2);
+      assert_parent_backing(class, 101);
+      assert_delivered_once(class, prior + 201, prior + 201);
+    });
+  }
+}
+
+#[test]
+fn parent_queue_keeps_a_skipped_reserve_even_after_a_successful_handler() {
+  for appendix in [false, true] {
+    new_test_ext().execute_with(|| {
+      let class = register_relay_asset();
+      let reserve = || ReserveAssetDeposited(assets(100));
+      let fragment = if appendix {
+        // This distinct reserve must not stand in for the skipped one.
+        SetAppendix(Xcm(vec![reserve(), deposit(BOB)]))
+      } else {
+        SetErrorHandler(Xcm(vec![ClearError]))
+      };
+      let message = Xcm(vec![
+        unpaid(),
+        fragment,
+        claim(100),
+        reserve(),
+        deposit(BOB),
+      ]);
+      assert_retained(message, UnitWeightCost::get(), || {
+        assert_parent_backing(class, 0);
+        assert_eq!(Assets::total_issuance(class), 0);
+        assert_eq!(Assets::balance(class, &BOB), 0);
+      });
+      trap(100, 1);
+      let expected = if appendix { 300 } else { 200 };
+      assert_delivered_once(class, expected, expected);
+    });
+  }
+}
+
+#[test]
+fn parent_queue_counts_a_reserve_only_when_the_whole_instruction_commits() {
+  for in_appendix in [false, true] {
+    new_test_ext().execute_with(|| {
+      let class = register_relay_asset();
+      let other = Location::new(1, [Parachain(2000)]);
+      let mixed = vec![
+        Asset::from((Location::parent(), 100u128)),
+        Asset::from((other.clone(), 7u128)),
+      ];
+      let group = ReserveAssetDeposited(mixed.into());
+      let delivery = DepositAsset {
+        assets: AllCounted(2).into(),
+        beneficiary: local(BOB),
+      };
+      let message = if in_appendix {
+        Xcm(vec![unpaid(), SetAppendix(Xcm(vec![group, delivery]))])
+      } else {
+        Xcm(vec![unpaid(), group, delivery])
+      };
+      // The unbound second leg rolls back a successful first mint.
+      assert_retained(message, UnitWeightCost::get(), || {
+        assert_parent_backing(class, 0);
+        assert_eq!(Assets::total_issuance(class), 0);
+        assert_eq!(Assets::balance(class, &BOB), 0);
+      });
+      let second = register_reserve(other, 1);
+      assert_processed_once(true, || {
+        for (id, amount) in [(class, 100), (second, 7)] {
+          assert_eq!(Assets::balance(id, &BOB), amount);
+          assert_eq!(Assets::total_issuance(id), amount);
+        }
+        assert_parent_backing(class, 0);
+      });
+    });
+  }
+}
+
+#[test]
+fn parent_queue_does_not_count_an_unrelated_group_as_a_parent_mint() {
+  new_test_ext().execute_with(|| {
+    let class = register_relay_asset();
+    let locations = [
+      Location::new(1, [Parachain(1000)]),
+      Location::new(1, [Parachain(2000)]),
+    ];
+    let other = locations.clone().map(|loc| register_reserve(loc, 1));
+    let group = locations.map(|loc| Asset::from((loc, 7u128)));
+    let message = Xcm(vec![
+      unpaid(),
+      ReserveAssetDeposited(group.to_vec().into()),
+      DepositAsset {
+        assets: AllCounted(2).into(),
+        beneficiary: local(BOB),
+      },
+      ReserveAssetDeposited(assets(100)),
+      deposit(BOB),
+    ]);
+    process_parent(message, 1, true);
+    for id in other {
+      assert_eq!(Assets::balance(id, &BOB), 7);
+      assert_eq!(Assets::total_issuance(id), 7);
+    }
+    assert_eq!(Assets::balance(class, &BOB), 100);
+    assert_eq!(Assets::total_issuance(class), 100);
+    assert_parent_backing(class, 0);
+  });
+}
+
+#[test]
+fn parent_queue_retains_a_reserve_skipped_by_the_barrier_or_an_expectation() {
+  for mut steps in [vec![], vec![unpaid(), ExpectOrigin(None)]] {
+    new_test_ext().execute_with(|| {
+      let class = register_relay_asset();
+      steps.extend([ReserveAssetDeposited(assets(100)), deposit(BOB)]);
+      assert_retained(Xcm(steps), UnitWeightCost::get(), || {
+        assert_parent_backing(class, 0);
+        assert_eq!(Assets::total_issuance(class), 0);
+        assert_eq!(Assets::balance(class, &BOB), 0);
+      });
+    });
+  }
+}
+
+#[test]
+fn parent_queue_accounts_for_claim_and_reserve_in_actual_execution_order() {
+  #[derive(Debug, Clone, Copy)]
+  enum Order {
+    ReserveFirst,
+    ClaimFirst,
+    ReserveOnError,
+    ClaimInAppendix,
+  }
+  use Order::*;
+  for order in [ReserveFirst, ClaimFirst, ReserveOnError, ClaimInAppendix] {
+    for deliver in [true, false] {
+      new_test_ext().execute_with(|| {
+        let class = register_relay_asset();
+        trap(100, 1);
+        assert_parent_backing(class, 100);
+        let fresh = ReserveAssetDeposited(assets(100));
+        let existing = claim(100);
+        let delivery = if deliver {
+          deposit(BOB)
+        } else {
+          refused_deposit()
+        };
+        let steps = match order {
+          ReserveFirst => vec![unpaid(), fresh, existing, delivery],
+          ClaimFirst => vec![unpaid(), existing, fresh, delivery],
+          ReserveOnError => vec![
+            unpaid(),
+            SetErrorHandler(Xcm(vec![fresh])),
+            existing,
+            delivery,
+          ],
+          ClaimInAppendix => vec![unpaid(), SetAppendix(Xcm(vec![existing])), fresh, delivery],
+        };
+        System::reset_events();
+        process_parent(Xcm(steps), 2, deliver);
+        let issued = !deliver || !matches!(order, ReserveOnError);
+        let total = if issued { 200 } else { 100 };
+        let paid = match (deliver, order) {
+          (false, _) => 0,
+          (true, ReserveFirst | ClaimFirst) => 200,
+          (true, _) => 100,
+        };
+        assert_eq!(Assets::balance(class, &BOB), paid, "{order:?} {deliver}");
+        assert_eq!(Assets::total_issuance(class), total, "{order:?} {deliver}");
+        assert_parent_backing(class, total - paid);
+        let count = |issued| {
+          System::events()
+            .iter()
+            .filter(|r| match &r.event {
+              RuntimeEvent::Assets(AssetEvent::IssuedCredit { .. }) => issued,
+              RuntimeEvent::PolkadotXcm(pallet_xcm::Event::AssetsClaimed { .. }) => !issued,
+              _ => false,
+            })
+            .count()
+        };
+        assert_eq!(count(true), usize::from(issued));
+        assert_eq!(count(false), 1);
+      });
+    }
+  }
+}
+
+#[test]
+fn parent_queue_credits_survive_errors_outside_the_parent_reserve_prefix() {
+  // The appendix reports index zero in its own fragment. After ClearOrigin,
+  // another apparent Parent reserve no longer has the trusted origin.
+  for appendix in [true, false] {
+    new_test_ext().execute_with(|| {
+      let class = register_relay_asset();
+      let reserve = || ReserveAssetDeposited(assets(100));
+      let message = if appendix {
+        Xcm(vec![
+          unpaid(),
+          SetAppendix(Xcm(vec![Trap(0)])),
+          reserve(),
+          deposit(BOB),
+        ])
+      } else {
+        Xcm(vec![
+          unpaid(),
+          reserve(),
+          deposit(BOB),
+          ClearOrigin,
+          reserve(),
+        ])
+      };
+      process_parent(message, 1, false);
+      assert_eq!(Assets::balance(class, &BOB), 100);
+      assert_eq!(Assets::total_issuance(class), 100);
+      assert_parent_backing(class, 0);
+    });
+  }
+}
+
 #[test]
 fn parent_queue_never_retires_an_unbacked_trap() {
   new_test_ext().execute_with(|| {
     let class = register_relay_asset_with_minimum(100);
     let account = crate::configs::fixture_trap_account();
-    let parent = AggregateMessageOrigin::Parent;
     let message = Xcm(vec![unpaid(), ReserveAssetDeposited(assets(99)), Trap(0)]);
-    let wire = VersionedXcm::<RuntimeCall>::from(message).encode();
-    MessageQueue::enqueue_message(wire.as_slice().try_into().unwrap(), parent.clone());
-    let page =
-      || pallet_message_queue::Pages::<Runtime>::get(parent.clone(), 0).map(|p| p.encode());
-    let initial = page().unwrap();
-    let service = || MessageQueue::service_queues(crate::configs::MessageQueueServiceWeight::get());
-    for _ in 0..2 {
-      let charged = service();
-      assert!(charged.all_gte(UnitWeightCost::get().saturating_mul(3) + trap_weight(1)));
-      assert_eq!(held(&Location::parent(), Location::parent()), 0);
-      assert_eq!(Assets::balance(class, &account), 0);
+    let minimum = UnitWeightCost::get().saturating_mul(3) + trap_weight(1);
+    assert_retained(message, minimum, || {
+      assert_parent_backing(class, 0);
       assert_eq!(Assets::total_issuance(class), 0);
-      assert_eq!(page().as_ref(), Some(&initial));
-      assert!(!System::events().iter().any(|r| matches!(
-        r.event,
-        RuntimeEvent::Assets(AssetEvent::IssuedCredit { .. })
-          | RuntimeEvent::PolkadotXcm(pallet_xcm::Event::AssetsTrapFailed { .. })
-      )));
-    }
+    });
     // A real account deposit makes the exact same item serviceable.
     use frame_support::traits::AccountTouch;
     assert_ok!(<Assets as AccountTouch<_, _>>::touch(
       class, &account, &ALICE
     ));
-    service();
-    assert_eq!(MessageQueue::footprint(parent), Default::default());
-    assert_parent_backing(class, 99);
-    assert_eq!(Assets::total_issuance(class), 99);
+    assert_processed_once(false, || {
+      assert_parent_backing(class, 99);
+      assert_eq!(Assets::total_issuance(class), 99);
+    });
     assert_eq!(Assets::mint_into(class, &BOB, 100), Ok(100));
     process_parent(Xcm(vec![unpaid(), claim(99), deposit(BOB)]), 2, true);
     process_parent(Xcm(vec![unpaid(), claim(99), deposit(BOB)]), 3, false);
@@ -154,22 +525,11 @@ fn parent_queue_retries_the_whole_item_after_late_reserve_saturation() {
       ReserveAssetDeposited(assets(100)),
       deposit(BOB),
     ]);
-    let wire = VersionedXcm::<RuntimeCall>::from(message).encode();
-    let parent = AggregateMessageOrigin::Parent;
-    MessageQueue::enqueue_message(wire.as_slice().try_into().unwrap(), parent.clone());
-    let page =
-      || pallet_message_queue::Pages::<Runtime>::get(parent.clone(), 0).map(|p| p.encode());
-    let initial = page().unwrap();
-    let service = || MessageQueue::service_queues(crate::configs::MessageQueueServiceWeight::get());
-    let instructions = UnitWeightCost::get().saturating_mul(5);
-    for _ in 0..2 {
-      let charged = service();
-      assert!(charged.all_gte(instructions));
+    assert_retained(message, UnitWeightCost::get().saturating_mul(5), || {
       assert_eq!(Assets::balance(class, &BOB), 0);
       assert_eq!(Assets::total_issuance(class), funding);
-      assert_eq!(page().as_ref(), Some(&initial));
       assert_parent_backing(class, 0);
-    }
+    });
     assert_eq!(
       Assets::burn_from(
         class,
@@ -181,13 +541,7 @@ fn parent_queue_retries_the_whole_item_after_late_reserve_saturation() {
       ),
       Ok(1)
     );
-    service();
-    assert_eq!(MessageQueue::footprint(parent), Default::default());
-    assert_eq!(Assets::balance(class, &BOB), 200);
-    assert_eq!(Assets::total_issuance(class), Balance::MAX);
-    assert_parent_backing(class, 0);
-    service();
-    assert_eq!(Assets::balance(class, &BOB), 200);
+    assert_delivered_once(class, 200, Balance::MAX);
   });
 }
 
@@ -549,114 +903,103 @@ fn parent_trap_proof_authenticates_absence_accumulation_partial_claim_and_remova
 #[test]
 fn parent_queue_refuses_an_overclaim_without_reverting_prior_reserve_credit() {
   use polkadot_sdk::{
-    cumulus_primitives_core::AggregateMessageOrigin,
-    frame_support::{
-      storage::{TransactionOutcome, with_transaction},
-      traits::{EnqueueMessage, ProcessMessage, QueueFootprintQuery, ServiceQueues},
-      weights::WeightMeter,
-    },
-    pallet_message_queue::Event as QueueEvent,
+    frame_support::storage::{TransactionOutcome, with_transaction},
     sp_io::{hashing::blake2_256, storage},
   };
 
   for complete in [false, true] {
     new_test_ext().execute_with(|| {
-        let id = register_relay_asset_with_minimum(100);
-        let funding = Balance::MAX - 300;
-        assert_eq!(Assets::mint_into(id, &ALICE, funding), Ok(funding));
-        assert_eq!(Assets::mint_into(id, &BOB, 100), Ok(100));
-        let relay = Location::parent();
-        trap(100, 1);
-        assert_parent_backing(id, 100);
-        assert_eq!(Assets::total_issuance(id), Balance::MAX - 100);
+      let id = register_relay_asset_with_minimum(100);
+      let funding = Balance::MAX - 300;
+      assert_eq!(Assets::mint_into(id, &ALICE, funding), Ok(funding));
+      assert_eq!(Assets::mint_into(id, &BOB, 100), Ok(100));
+      trap(100, 1);
+      assert_parent_backing(id, 100);
+      assert_eq!(Assets::total_issuance(id), Balance::MAX - 100);
 
-        // Accept an independent deposit before this instruction. The subsequent
-        // claim may use the full backed amount even with just 99 issuance units free.
-        let absent = AccountId::new([77; 32]);
-        let payload = VersionedXcm::<RuntimeCall>::from(Xcm(vec![
-          unpaid(), ReserveAssetDeposited(assets(1)), deposit(BOB),
-          claim(if complete {100} else {101}), deposit(absent.clone()),
-        ])).encode();
-        let origin = AggregateMessageOrigin::Parent;
-        let limit = crate::configs::MessageQueueServiceWeight::get();
-        let check_effects = || {
-          assert_eq!(Assets::total_issuance(id), Balance::MAX - 99);
-          assert_eq!(Assets::balance(id, &BOB), 101);
-          assert_eq!(Assets::balance(id, &ALICE), funding);
-          assert_eq!(Assets::balance(id, &absent), if complete {100} else {0});
-          assert_parent_backing(id, if complete {0} else {100});
-          if !complete {
-            assert!(System::events().iter().any(|r| matches!(
-              &r.event,
-              RuntimeEvent::PolkadotXcm(pallet_xcm::Event::ProcessXcmError {
-                error: XcmError::UnknownClaim, ..
-              })
-            )));
-            assert!(!System::events().iter().any(|r| matches!(
-              &r.event,
-              RuntimeEvent::PolkadotXcm(
-                pallet_xcm::Event::AssetsClaimed { .. } | pallet_xcm::Event::AssetsTrapped { .. }
-              )
-            )));
-
-          }
-        };
-        System::reset_events();
-        MessageQueue::enqueue_message(payload.as_slice().try_into().unwrap(), origin.clone());
-        // Counterfactual: discard the entire processor result, not the queue item.
-        let root = storage::root(crate::VERSION.state_version());
-        let rollback: Result<(), DispatchError> = with_transaction(|| {
-          let mut message_id = blake2_256(&payload);
-          let outcome = <Runtime as pallet_message_queue::Config>::MessageProcessor::process_message(
-            &payload, origin.clone(), &mut WeightMeter::with_limit(limit), &mut message_id,
-          );
-          assert_eq!(outcome, Ok(complete));
-          check_effects();
-          TransactionOutcome::Rollback(Ok(()))
-        });
-        rollback.unwrap();
-        assert_eq!(storage::root(crate::VERSION.state_version()), root);
-        assert_parent_backing(id, 100);
-        assert_eq!(Assets::balance(id, &BOB), 100);
-
-        MessageQueue::service_queues(limit);
-        check_effects();
-        assert_eq!(MessageQueue::footprint(origin), Default::default());
-        assert!(System::events().iter().any(|r| matches!(
-          &r.event,
-          RuntimeEvent::MessageQueue(QueueEvent::Processed { origin: AggregateMessageOrigin::Parent, success, .. })
-          if *success == complete
-        )));
+      // Accept an independent deposit before this instruction. The subsequent
+      // claim may use the full backed amount even with just 99 issuance units free.
+      let absent = AccountId::new([77; 32]);
+      let payload = VersionedXcm::<RuntimeCall>::from(Xcm(vec![
+        unpaid(),
+        ReserveAssetDeposited(assets(1)),
+        deposit(BOB),
+        claim(if complete { 100 } else { 101 }),
+        deposit(absent.clone()),
+      ]))
+      .encode();
+      let origin = AggregateMessageOrigin::Parent;
+      let limit = crate::configs::MessageQueueServiceWeight::get();
+      let check_effects = || {
+        assert_eq!(Assets::total_issuance(id), Balance::MAX - 99);
+        assert_eq!(Assets::balance(id, &BOB), 101);
+        assert_eq!(Assets::balance(id, &ALICE), funding);
+        assert_eq!(Assets::balance(id, &absent), if complete { 100 } else { 0 });
+        assert_parent_backing(id, if complete { 0 } else { 100 });
         if !complete {
-          let retry = |delivery| Xcm(vec![
-            UnpaidExecution { weight_limit: Unlimited, check_origin: Some(relay.clone()) },
-            ClaimAsset { assets: assets(100), ticket: Location::here() },
-            delivery,
-          ]);
-          // A committed withdrawal followed by a failed delivery must restore the whole credit.
-          System::reset_events();
-          process_parent(retry(DepositAsset {
-            assets: AllCounted(1).into(),
-            beneficiary: Location::new(0, [GeneralIndex(7)]),
-          }), 2, false);
-          let events: Vec<_> = System::events().into_iter().filter_map(|r| match r.event {
+          assert!(System::events().iter().any(|r| matches!(
+            &r.event,
+            RuntimeEvent::PolkadotXcm(pallet_xcm::Event::ProcessXcmError {
+              error: XcmError::UnknownClaim,
+              ..
+            })
+          )));
+          assert!(!System::events().iter().any(|r| matches!(
+            &r.event,
+            RuntimeEvent::PolkadotXcm(
+              pallet_xcm::Event::AssetsClaimed { .. } | pallet_xcm::Event::AssetsTrapped { .. }
+            )
+          )));
+        }
+      };
+      System::reset_events();
+      MessageQueue::enqueue_message(payload.as_slice().try_into().unwrap(), origin.clone());
+      // Counterfactual: discard the entire processor result, not the queue item.
+      let root = storage::root(crate::VERSION.state_version());
+      let rollback: Result<(), DispatchError> = with_transaction(|| {
+        let mut message_id = blake2_256(&payload);
+        let outcome = <Runtime as pallet_message_queue::Config>::MessageProcessor::process_message(
+          &payload,
+          origin.clone(),
+          &mut WeightMeter::with_limit(limit),
+          &mut message_id,
+        );
+        assert_eq!(outcome, Ok(complete));
+        check_effects();
+        TransactionOutcome::Rollback(Ok(()))
+      });
+      rollback.unwrap();
+      assert_eq!(storage::root(crate::VERSION.state_version()), root);
+      assert_parent_backing(id, 100);
+      assert_eq!(Assets::balance(id, &BOB), 100);
+
+      assert_processed_once(complete, check_effects);
+      if !complete {
+        let retry = |delivery| Xcm(vec![unpaid(), claim(100), delivery]);
+        // A committed withdrawal followed by a failed delivery must restore the whole credit.
+        System::reset_events();
+        process_parent(retry(refused_deposit()), 2, false);
+        let events: Vec<_> = System::events()
+          .into_iter()
+          .filter_map(|r| match r.event {
             RuntimeEvent::PolkadotXcm(event) => Some(event),
             _ => None,
-          }).collect();
-          assert!(matches!(events.as_slice(), [
+          })
+          .collect();
+        assert!(matches!(events.as_slice(), [
             pallet_xcm::Event::AssetsClaimed { hash: claimed, .. },
             pallet_xcm::Event::ProcessXcmError { error: XcmError::FailedToTransactAsset(_), .. },
             pallet_xcm::Event::AssetsTrapped { hash: trapped, .. },
           ] if claimed == trapped));
-          assert_parent_backing(id, 100);
-          process_parent(retry(deposit(absent.clone())), 3, true);
-          process_parent(retry(deposit(absent.clone())), 4, false);
-          assert_parent_backing(id, 0);
-          assert_eq!(Assets::balance(id, &absent), 100);
-          assert_eq!(Assets::balance(id, &BOB), 101);
-          assert_eq!(Assets::total_issuance(id), Balance::MAX - 99);
-        }
-      });
+        assert_parent_backing(id, 100);
+        process_parent(retry(deposit(absent.clone())), 3, true);
+        process_parent(retry(deposit(absent.clone())), 4, false);
+        assert_parent_backing(id, 0);
+        assert_eq!(Assets::balance(id, &absent), 100);
+        assert_eq!(Assets::balance(id, &BOB), 101);
+        assert_eq!(Assets::total_issuance(id), Balance::MAX - 99);
+      }
+    });
   }
 }
 

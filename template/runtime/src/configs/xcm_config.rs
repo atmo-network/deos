@@ -396,6 +396,9 @@ impl TransactAsset for ActorAwareAssetTransactor {
     use frame_support::storage::{TransactionOutcome, transactional::with_transaction_opaque_err};
     // Balanced::issue saturates. A reserve instruction must never report a short
     // credit as the requested amount, including at the issuance ceiling.
+    if context.origin == Some(Location::parent()) && queue::parent_amount(what).is_some() {
+      queue::begin_parent_issue();
+    }
     with_transaction_opaque_err(|| match BaseAssetTransactor::mint_asset(what, context) {
       Ok(held) if held.assets_iter().eq(core::iter::once(what.clone())) => {
         TransactionOutcome::Commit(Ok(held))
@@ -578,11 +581,11 @@ impl<Trap: xcm_executor::traits::TrapAndClaimAssets, Trader: xcm_executor::trait
   type SafeCallFilter = Nothing;
   type SubscriptionService = PolkadotXcm;
   type Trader = Trader;
-  type TransactionalProcessor = FrameTransactionalProcessor;
+  type TransactionalProcessor = queue::Processor;
   type UniversalAliases = Nothing;
   type UniversalLocation = UniversalLocation;
   type Weigher = FixedWeightBounds<UnitWeightCost, RuntimeCall, MaxInstructions>;
-  type XcmEventEmitter = PolkadotXcm;
+  type XcmEventEmitter = queue::Processor;
   type XcmRecorder = PolkadotXcm;
   type XcmSender = XcmRouter;
 }
@@ -731,15 +734,42 @@ mod tests {
     assert!(matches!(result, Err(LockError::NotApplicable)));
   }
 
+  // Derive the raw storage keys independently of the pallet's private
+  // getters. These controls all use the v5 Parent and the first query.
+  #[cfg(not(feature = "runtime-benchmarks"))]
+  fn xcm_storage(name: &[u8]) -> Vec<u8> {
+    frame_support::storage::storage_prefix(b"PolkadotXcm", name).to_vec()
+  }
+
+  #[cfg(not(feature = "runtime-benchmarks"))]
+  fn parent_version_key(name: &[u8]) -> Vec<u8> {
+    use polkadot_sdk::sp_io::hashing::{blake2_128, twox_64};
+    let mut key = xcm_storage(name);
+    let version = 5u32.encode();
+    let dest = xcm::VersionedLocation::V5(xcm::v5::Location::parent()).encode();
+    key.extend_from_slice(&twox_64(&version));
+    key.extend_from_slice(&version);
+    key.extend_from_slice(&blake2_128(&dest));
+    key.extend_from_slice(&dest);
+    key
+  }
+
+  #[cfg(not(feature = "runtime-benchmarks"))]
+  fn first_query_key() -> Vec<u8> {
+    let mut key = xcm_storage(b"Queries");
+    let id = 0u64.encode();
+    key.extend_from_slice(&polkadot_sdk::sp_io::hashing::blake2_128(&id));
+    key.extend_from_slice(&id);
+    key
+  }
+
   #[cfg(not(feature = "runtime-benchmarks"))]
   #[test]
   fn polkadot_xcm_first_safe_version_and_suspension_authenticate_prior_absence() {
     use crate::tests::common::seeded_test_ext;
     use polkadot_sdk::{
       frame_support::{assert_ok, storage::storage_prefix},
-      sp_core::{Blake2Hasher, H256},
       sp_io::storage,
-      sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
     };
     let mut ext = seeded_test_ext();
     let safe_key = storage_prefix(b"PolkadotXcm", b"SafeXcmVersion");
@@ -749,9 +779,7 @@ mod tests {
       assert_eq!(storage::get(&suspension_key), None);
     });
     ext.commit_all().unwrap();
-    let root: H256 = *ext.as_backend().root();
-    let recorder = Recorder::<Blake2Hasher>::default();
-    ext.execute_with_recorder(recorder.clone(), || {
+    let proof = crate::tests::common::record_parent(&mut ext, || {
       assert_ok!(PolkadotXcm::force_default_xcm_version(
         RuntimeOrigin::root(),
         Some(4)
@@ -765,12 +793,8 @@ mod tests {
         Some(vec![1u8])
       );
     });
-    let proof = recorder.to_storage_proof();
-    let db = proof.to_memory_db::<Blake2Hasher>();
-    let read =
-      |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None);
-    assert_eq!(read(&safe_key).unwrap(), None);
-    assert_eq!(read(&suspension_key).unwrap(), None);
+    assert_eq!(proof.value(&safe_key), None);
+    assert_eq!(proof.value(&suspension_key), None);
   }
 
   #[cfg(not(feature = "runtime-benchmarks"))]
@@ -779,11 +803,7 @@ mod tests {
   {
     use cumulus_test_relay_sproof_builder::RelayStateSproofBuilder;
     use polkadot_sdk::{
-      cumulus_pallet_parachain_system::HostConfiguration,
-      frame_support::assert_ok,
-      sp_core::{Blake2Hasher, H256},
-      sp_io::hashing::{blake2_128, twox_64, twox_128},
-      sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
+      cumulus_pallet_parachain_system::HostConfiguration, frame_support::assert_ok,
     };
     let mut ext = crate::tests::common::seeded_test_ext();
     ext.execute_with(|| {
@@ -795,28 +815,11 @@ mod tests {
       ));
     });
     ext.commit_all().unwrap();
-    let root: H256 = *ext.as_backend().root();
-    let prefix = |storage: &[u8]| {
-      let mut key = twox_128(b"PolkadotXcm").to_vec();
-      key.extend_from_slice(&twox_128(storage));
-      key
-    };
-    let version = 5u32.encode();
     let versioned_dest = xcm::VersionedLocation::V5(xcm::v5::Location::parent());
-    let encoded_dest = versioned_dest.encode();
-    let mut notifier_key = prefix(b"VersionNotifiers");
-    notifier_key.extend_from_slice(&twox_64(&version));
-    notifier_key.extend_from_slice(&version);
-    notifier_key.extend_from_slice(&blake2_128(&encoded_dest));
-    notifier_key.extend_from_slice(&encoded_dest);
-    let query_id = 0u64;
-    let encoded_id = query_id.encode();
-    let mut query_key = prefix(b"Queries");
-    query_key.extend_from_slice(&blake2_128(&encoded_id));
-    query_key.extend_from_slice(&encoded_id);
-    let counter_key = prefix(b"QueryCounter");
-    let recorder = Recorder::<Blake2Hasher>::default();
-    ext.execute_with_recorder(recorder.clone(), || {
+    let notifier_key = parent_version_key(b"VersionNotifiers");
+    let query_key = first_query_key();
+    let counter_key = xcm_storage(b"QueryCounter");
+    let proof = crate::tests::common::record_parent(&mut ext, || {
       assert_ok!(PolkadotXcm::force_subscribe_version_notify(
         RuntimeOrigin::root(),
         Box::new(versioned_dest.clone()),
@@ -835,13 +838,9 @@ mod tests {
         )
       )));
     });
-    let proof = recorder.to_storage_proof();
-    let db = proof.to_memory_db::<Blake2Hasher>();
-    let read =
-      |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None);
-    assert_eq!(read(&notifier_key).unwrap(), None);
-    assert_eq!(read(&query_key).unwrap(), None);
-    assert_eq!(read(&counter_key).unwrap(), None);
+    assert_eq!(proof.value(&notifier_key), None);
+    assert_eq!(proof.value(&query_key), None);
+    assert_eq!(proof.value(&counter_key), None);
   }
 
   #[cfg(not(feature = "runtime-benchmarks"))]
@@ -849,11 +848,7 @@ mod tests {
   fn force_unsubscribe_version_notify_proves_original_notifier_and_blind_query_removal() {
     use cumulus_test_relay_sproof_builder::RelayStateSproofBuilder;
     use polkadot_sdk::{
-      cumulus_pallet_parachain_system::HostConfiguration,
-      frame_support::assert_ok,
-      sp_core::{Blake2Hasher, H256},
-      sp_io::hashing::{blake2_128, twox_64, twox_128},
-      sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
+      cumulus_pallet_parachain_system::HostConfiguration, frame_support::assert_ok,
     };
     let mut ext = crate::tests::common::seeded_test_ext();
     ext.execute_with(|| {
@@ -872,25 +867,9 @@ mod tests {
       ));
     });
     ext.commit_all().unwrap();
-    let root: H256 = *ext.as_backend().root();
-    let prefix = |storage: &[u8]| {
-      let mut key = twox_128(b"PolkadotXcm").to_vec();
-      key.extend_from_slice(&twox_128(storage));
-      key
-    };
-    let version = 5u32.encode();
-    let encoded_dest = versioned_dest.encode();
-    let mut notifier_key = prefix(b"VersionNotifiers");
-    notifier_key.extend_from_slice(&twox_64(&version));
-    notifier_key.extend_from_slice(&version);
-    notifier_key.extend_from_slice(&blake2_128(&encoded_dest));
-    notifier_key.extend_from_slice(&encoded_dest);
-    let encoded_id = 0u64.encode();
-    let mut query_key = prefix(b"Queries");
-    query_key.extend_from_slice(&blake2_128(&encoded_id));
-    query_key.extend_from_slice(&encoded_id);
-    let recorder = Recorder::<Blake2Hasher>::default();
-    ext.execute_with_recorder(recorder.clone(), || {
+    let notifier_key = parent_version_key(b"VersionNotifiers");
+    let query_key = first_query_key();
+    let proof = crate::tests::common::record_parent(&mut ext, || {
       assert_ok!(PolkadotXcm::force_unsubscribe_version_notify(
         RuntimeOrigin::root(),
         Box::new(versioned_dest.clone()),
@@ -909,17 +888,13 @@ mod tests {
         )
       )));
     });
-    let proof = recorder.to_storage_proof();
-    let db = proof.to_memory_db::<Blake2Hasher>();
-    let read =
-      |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None);
     assert_eq!(
-      read(&notifier_key).unwrap(),
+      proof.value(&notifier_key),
       Some(0u64.encode()),
       "VersionNotifiers take reads the prior query id"
     );
     assert!(
-      read(&query_key).is_err(),
+      proof.read(&query_key).is_err(),
       "Queries remove is blind and does not read the prior query record"
     );
   }
@@ -929,11 +904,7 @@ mod tests {
   fn version_notify_targets_start_authenticates_prior_absence_and_stop_blindly_removes() {
     use cumulus_test_relay_sproof_builder::RelayStateSproofBuilder;
     use polkadot_sdk::{
-      cumulus_pallet_parachain_system::HostConfiguration,
-      frame_support::assert_ok,
-      sp_core::{Blake2Hasher, H256},
-      sp_io::hashing::{blake2_128, twox_64, twox_128},
-      sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
+      cumulus_pallet_parachain_system::HostConfiguration, frame_support::assert_ok,
       staging_xcm_executor::traits::VersionChangeNotifier,
     };
     let mut ext = crate::tests::common::seeded_test_ext();
@@ -946,26 +917,13 @@ mod tests {
       ));
     });
     ext.commit_all().unwrap();
-    let prefix = |storage: &[u8]| {
-      let mut key = twox_128(b"PolkadotXcm").to_vec();
-      key.extend_from_slice(&twox_128(storage));
-      key
-    };
-    let version = 5u32.encode();
-    let encoded_dest = xcm::VersionedLocation::V5(xcm::v5::Location::parent()).encode();
-    let mut target_key = prefix(b"VersionNotifyTargets");
-    target_key.extend_from_slice(&twox_64(&version));
-    target_key.extend_from_slice(&version);
-    target_key.extend_from_slice(&blake2_128(&encoded_dest));
-    target_key.extend_from_slice(&encoded_dest);
+    let target_key = parent_version_key(b"VersionNotifyTargets");
     let context = xcm::latest::XcmContext {
       origin: None,
       message_id: [0u8; 32],
       topic: None,
     };
-    let root: H256 = *ext.as_backend().root();
-    let recorder = Recorder::<Blake2Hasher>::default();
-    ext.execute_with_recorder(recorder.clone(), || {
+    let proof = crate::tests::common::record_parent(&mut ext, || {
       let result = <PolkadotXcm as VersionChangeNotifier>::start(
         &Location::parent(),
         7,
@@ -987,30 +945,14 @@ mod tests {
         )
       )));
     });
-    let proof = recorder.to_storage_proof();
-    let db = proof.to_memory_db::<Blake2Hasher>();
-    assert_eq!(
-      read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &target_key, None, None).unwrap(),
-      None
-    );
+    assert_eq!(proof.value(&target_key), None);
     ext.commit_all().unwrap();
-    let after_start_root: H256 = *ext.as_backend().root();
-    let stop_recorder = Recorder::<Blake2Hasher>::default();
-    ext.execute_with_recorder(stop_recorder.clone(), || {
+    let stop_proof = crate::tests::common::record_parent(&mut ext, || {
       let result = <PolkadotXcm as VersionChangeNotifier>::stop(&Location::parent(), &context);
       assert!(result.is_ok(), "{result:?}");
     });
-    let stop_proof = stop_recorder.to_storage_proof();
-    let stop_db = stop_proof.to_memory_db::<Blake2Hasher>();
     assert!(
-      read_trie_value::<LayoutV1<Blake2Hasher>, _>(
-        &stop_db,
-        &after_start_root,
-        &target_key,
-        None,
-        None,
-      )
-      .is_err(),
+      stop_proof.read(&target_key).is_err(),
       "stop blind-removes VersionNotifyTargets without reading the prior value"
     );
   }
@@ -1018,55 +960,28 @@ mod tests {
   #[cfg(not(feature = "runtime-benchmarks"))]
   #[test]
   fn force_xcm_version_authenticates_prior_absence_and_blindly_overwrites_supported_version() {
-    use polkadot_sdk::{
-      frame_support::assert_ok,
-      sp_core::{Blake2Hasher, H256},
-      sp_io::hashing::{blake2_128, twox_64, twox_128},
-      sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-    };
+    use polkadot_sdk::frame_support::assert_ok;
     let mut ext = crate::tests::common::seeded_test_ext();
     ext.commit_all().unwrap();
-    let first_root: H256 = *ext.as_backend().root();
-    let prefix = |storage: &[u8]| {
-      let mut key = twox_128(b"PolkadotXcm").to_vec();
-      key.extend_from_slice(&twox_128(storage));
-      key
-    };
-    let version = 5u32.encode();
-    let encoded_dest = xcm::VersionedLocation::V5(xcm::v5::Location::parent()).encode();
-    let mut key = prefix(b"SupportedVersion");
-    key.extend_from_slice(&twox_64(&version));
-    key.extend_from_slice(&version);
-    key.extend_from_slice(&blake2_128(&encoded_dest));
-    key.extend_from_slice(&encoded_dest);
-    let first_recorder = Recorder::<Blake2Hasher>::default();
-    ext.execute_with_recorder(first_recorder.clone(), || {
+    let key = parent_version_key(b"SupportedVersion");
+    let first_proof = crate::tests::common::record_parent(&mut ext, || {
       assert_ok!(PolkadotXcm::force_xcm_version(
         RuntimeOrigin::root(),
         Box::new(Location::parent()),
         4,
       ));
     });
-    let first_proof = first_recorder.to_storage_proof();
-    let first_db = first_proof.to_memory_db::<Blake2Hasher>();
-    let first_read =
-      read_trie_value::<LayoutV1<Blake2Hasher>, _>(&first_db, &first_root, &key, None, None);
-    assert_eq!(first_read.unwrap(), None);
+    assert_eq!(first_proof.value(&key), None);
     ext.commit_all().unwrap();
-    let second_root: H256 = *ext.as_backend().root();
-    let second_recorder = Recorder::<Blake2Hasher>::default();
-    ext.execute_with_recorder(second_recorder.clone(), || {
+    let second_proof = crate::tests::common::record_parent(&mut ext, || {
       assert_ok!(PolkadotXcm::force_xcm_version(
         RuntimeOrigin::root(),
         Box::new(Location::parent()),
         3,
       ));
     });
-    let second_proof = second_recorder.to_storage_proof();
-    let second_db = second_proof.to_memory_db::<Blake2Hasher>();
     assert!(
-      read_trie_value::<LayoutV1<Blake2Hasher>, _>(&second_db, &second_root, &key, None, None,)
-        .is_err(),
+      second_proof.read(&key).is_err(),
       "SupportedVersion overwrite does not read the prior value"
     );
   }
@@ -1078,9 +993,6 @@ mod tests {
     use polkadot_sdk::{
       cumulus_pallet_parachain_system::HostConfiguration,
       frame_support::{assert_ok, storage::unhashed},
-      sp_core::{Blake2Hasher, H256},
-      sp_io::hashing::{blake2_128, twox_64, twox_128},
-      sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
       staging_xcm_executor::traits::OnResponse,
     };
     let mut ext = crate::tests::common::seeded_test_ext();
@@ -1098,23 +1010,8 @@ mod tests {
       ));
     });
     ext.commit_all().unwrap();
-    let root: H256 = *ext.as_backend().root();
-    let prefix = |storage: &[u8]| {
-      let mut key = twox_128(b"PolkadotXcm").to_vec();
-      key.extend_from_slice(&twox_128(storage));
-      key
-    };
-    let version = 5u32.encode();
-    let encoded_id = 0u64.encode();
-    let mut query_key = prefix(b"Queries");
-    query_key.extend_from_slice(&blake2_128(&encoded_id));
-    query_key.extend_from_slice(&encoded_id);
-    let encoded_dest = versioned_dest.encode();
-    let mut supported_key = prefix(b"SupportedVersion");
-    supported_key.extend_from_slice(&twox_64(&version));
-    supported_key.extend_from_slice(&version);
-    supported_key.extend_from_slice(&blake2_128(&encoded_dest));
-    supported_key.extend_from_slice(&encoded_dest);
+    let query_key = first_query_key();
+    let supported_key = parent_version_key(b"SupportedVersion");
     let old_query = ext.execute_with(|| {
       assert!(unhashed::get_raw(&supported_key).is_some());
       unhashed::get_raw(&query_key).expect("query status stored")
@@ -1124,8 +1021,7 @@ mod tests {
       message_id: [0u8; 32],
       topic: None,
     };
-    let recorder = Recorder::<Blake2Hasher>::default();
-    ext.execute_with_recorder(recorder.clone(), || {
+    let proof = crate::tests::common::record_parent(&mut ext, || {
       let weight = <PolkadotXcm as OnResponse>::on_response(
         &Location::parent(),
         0,
@@ -1148,13 +1044,9 @@ mod tests {
         )
       )));
     });
-    let proof = recorder.to_storage_proof();
-    let db = proof.to_memory_db::<Blake2Hasher>();
-    let read =
-      |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None);
-    assert_eq!(read(&query_key).unwrap(), Some(old_query));
+    assert_eq!(proof.value(&query_key), Some(old_query));
     assert!(
-      read(&supported_key).is_err(),
+      proof.read(&supported_key).is_err(),
       "Version response SupportedVersion insert is blind to the prior value"
     );
   }
@@ -1164,11 +1056,7 @@ mod tests {
   fn safe_fallback_version_request_proves_original_discovery_queue_and_absent_supported_version() {
     use cumulus_test_relay_sproof_builder::RelayStateSproofBuilder;
     use polkadot_sdk::{
-      cumulus_pallet_parachain_system::HostConfiguration,
-      frame_support::assert_ok,
-      sp_core::{Blake2Hasher, H256},
-      sp_io::hashing::{blake2_128, twox_64, twox_128},
-      sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
+      cumulus_pallet_parachain_system::HostConfiguration, frame_support::assert_ok,
     };
     let mut ext = crate::tests::common::seeded_test_ext();
     let versioned_dest = xcm::VersionedLocation::V5(xcm::v5::Location::parent());
@@ -1180,22 +1068,9 @@ mod tests {
       ));
     });
     ext.commit_all().unwrap();
-    let root: H256 = *ext.as_backend().root();
-    let prefix = |storage: &[u8]| {
-      let mut key = twox_128(b"PolkadotXcm").to_vec();
-      key.extend_from_slice(&twox_128(storage));
-      key
-    };
-    let version = 5u32.encode();
-    let encoded_dest = versioned_dest.encode();
-    let mut supported_key = prefix(b"SupportedVersion");
-    supported_key.extend_from_slice(&twox_64(&version));
-    supported_key.extend_from_slice(&version);
-    supported_key.extend_from_slice(&blake2_128(&encoded_dest));
-    supported_key.extend_from_slice(&encoded_dest);
-    let discovery_key = prefix(b"VersionDiscoveryQueue");
-    let recorder = Recorder::<Blake2Hasher>::default();
-    ext.execute_with_recorder(recorder.clone(), || {
+    let supported_key = parent_version_key(b"SupportedVersion");
+    let discovery_key = xcm_storage(b"VersionDiscoveryQueue");
+    let proof = crate::tests::common::record_parent(&mut ext, || {
       assert_ok!(PolkadotXcm::force_subscribe_version_notify(
         RuntimeOrigin::root(),
         Box::new(versioned_dest.clone()),
@@ -1208,12 +1083,8 @@ mod tests {
         1
       );
     });
-    let proof = recorder.to_storage_proof();
-    let db = proof.to_memory_db::<Blake2Hasher>();
-    let read =
-      |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None);
-    assert_eq!(read(&discovery_key).unwrap(), None);
-    assert_eq!(read(&supported_key).unwrap(), None);
+    assert_eq!(proof.value(&discovery_key), None);
+    assert_eq!(proof.value(&supported_key), None);
   }
 
   #[cfg(not(feature = "runtime-benchmarks"))]
@@ -1223,9 +1094,6 @@ mod tests {
     use polkadot_sdk::{
       cumulus_pallet_parachain_system::HostConfiguration,
       frame_support::{assert_ok, storage::unhashed, traits::Hooks},
-      sp_core::{Blake2Hasher, H256},
-      sp_io::hashing::twox_128,
-      sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
     };
     let mut ext = crate::tests::common::seeded_test_ext();
     let versioned_dest = xcm::VersionedLocation::V5(xcm::v5::Location::parent());
@@ -1241,27 +1109,16 @@ mod tests {
       ));
     });
     ext.commit_all().unwrap();
-    let root: H256 = *ext.as_backend().root();
-    let discovery_key = {
-      let mut key = twox_128(b"PolkadotXcm").to_vec();
-      key.extend_from_slice(&twox_128(b"VersionDiscoveryQueue"));
-      key
-    };
+    let discovery_key = xcm_storage(b"VersionDiscoveryQueue");
     let old_queue =
       ext.execute_with(|| unhashed::get_raw(&discovery_key).expect("queue entry stored"));
-    let recorder = Recorder::<Blake2Hasher>::default();
-    ext.execute_with_recorder(recorder.clone(), || {
+    let proof = crate::tests::common::record_parent(&mut ext, || {
       let _ = <PolkadotXcm as Hooks<u32>>::on_initialize(2);
     });
     ext.execute_with(|| {
       assert_eq!(unhashed::get_raw(&discovery_key), Some(vec![0]));
     });
-    let proof = recorder.to_storage_proof();
-    let db = proof.to_memory_db::<Blake2Hasher>();
-    assert_eq!(
-      read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &discovery_key, None, None).unwrap(),
-      Some(old_queue)
-    );
+    assert_eq!(proof.value(&discovery_key), Some(old_queue));
   }
 
   #[cfg(not(feature = "runtime-benchmarks"))]
@@ -1272,9 +1129,6 @@ mod tests {
     use polkadot_sdk::{
       cumulus_pallet_parachain_system::HostConfiguration,
       frame_support::{assert_ok, storage::unhashed, traits::Hooks},
-      sp_core::{Blake2Hasher, H256},
-      sp_io::hashing::{blake2_128, twox_64, twox_128},
-      sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
     };
     let versioned_dest = xcm::VersionedLocation::V5(xcm::v5::Location::parent());
     let mut queue_raw = Compact(1u32).encode();
@@ -1289,29 +1143,13 @@ mod tests {
       ));
     });
     ext.commit_all().unwrap();
-    let prefix = |storage: &[u8]| {
-      let mut key = twox_128(b"PolkadotXcm").to_vec();
-      key.extend_from_slice(&twox_128(storage));
-      key
-    };
-    let discovery_key = prefix(b"VersionDiscoveryQueue");
-    let version = 5u32.encode();
-    let encoded_dest = versioned_dest.encode();
-    let mut notifier_key = prefix(b"VersionNotifiers");
-    notifier_key.extend_from_slice(&twox_64(&version));
-    notifier_key.extend_from_slice(&version);
-    notifier_key.extend_from_slice(&blake2_128(&encoded_dest));
-    notifier_key.extend_from_slice(&encoded_dest);
-    let encoded_id = 0u64.encode();
-    let mut query_key = prefix(b"Queries");
-    query_key.extend_from_slice(&blake2_128(&encoded_id));
-    query_key.extend_from_slice(&encoded_id);
-    let counter_key = prefix(b"QueryCounter");
+    let discovery_key = xcm_storage(b"VersionDiscoveryQueue");
+    let notifier_key = parent_version_key(b"VersionNotifiers");
+    let query_key = first_query_key();
+    let counter_key = xcm_storage(b"QueryCounter");
     ext.execute_with(|| unhashed::put_raw(&discovery_key, &queue_raw));
     ext.commit_all().unwrap();
-    let queue_root: H256 = *ext.as_backend().root();
-    let recorder = Recorder::<Blake2Hasher>::default();
-    ext.execute_with_recorder(recorder.clone(), || {
+    let proof = crate::tests::common::record_parent(&mut ext, || {
       let _ = <PolkadotXcm as Hooks<u32>>::on_initialize(2);
     });
     ext.execute_with(|| {
@@ -1322,14 +1160,10 @@ mod tests {
         1
       );
     });
-    let proof = recorder.to_storage_proof();
-    let db = proof.to_memory_db::<Blake2Hasher>();
-    let read =
-      |key: &[u8]| read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &queue_root, key, None, None);
-    assert_eq!(read(&discovery_key).unwrap(), Some(queue_raw));
-    assert_eq!(read(&notifier_key).unwrap(), None);
-    assert_eq!(read(&query_key).unwrap(), None);
-    assert_eq!(read(&counter_key).unwrap(), None);
+    assert_eq!(proof.value(&discovery_key), Some(queue_raw));
+    assert_eq!(proof.value(&notifier_key), None);
+    assert_eq!(proof.value(&query_key), None);
+    assert_eq!(proof.value(&counter_key), None);
   }
 
   #[cfg(not(feature = "runtime-benchmarks"))]

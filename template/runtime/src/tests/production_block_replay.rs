@@ -185,11 +185,29 @@ const CONTROL_ATTRIBUTION_BLOCKS: u32 = 9;
 /// Exact-Wasm profiles fail closed on other bytes. This identity is not a certificate of
 /// complete Weight/resource, host or release acceptance.
 pub(super) const ACCEPTED_PRODUCTION_WASM_SHA256: [u8; 32] = [
-  0x48, 0x6e, 0xee, 0xb7, 0x98, 0x5c, 0x0b, 0xf5, 0x41, 0x63, 0x87, 0x98, 0x45, 0x8d, 0xa5, 0xf1,
-  0x3a, 0xde, 0x26, 0x55, 0xda, 0xe2, 0x8b, 0xd5, 0xec, 0xdb, 0x89, 0xfb, 0xc5, 0x65, 0x9a, 0x58,
+  0x55, 0xce, 0x92, 0x37, 0x0a, 0x8d, 0xe2, 0x7f, 0x85, 0x07, 0x66, 0x6a, 0x9f, 0xbb, 0xdd, 0x1b,
+  0x11, 0x74, 0x88, 0x82, 0xce, 0x6e, 0x82, 0x65, 0x52, 0x47, 0xa4, 0x9b, 0x72, 0xa3, 0x86, 0x54,
 ];
 const REFERENCE_ACTIVE_SYSTEM_ACTORS: u32 = 3;
 const REFERENCE_SYSTEM_ACTOR_IDENTITIES: u32 = 15;
+
+#[track_caller]
+fn production_wasm() -> Vec<u8> {
+  let path = std::env::var_os("DEOS_PRODUCTION_WASM")
+    .expect("DEOS_PRODUCTION_WASM must explicitly select the current production artifact");
+  read_production_wasm(path)
+}
+
+#[track_caller]
+fn read_production_wasm(path: std::ffi::OsString) -> Vec<u8> {
+  let wasm = std::fs::read(path).expect("selected production Wasm is readable");
+  assert_eq!(
+    polkadot_sdk::sp_io::hashing::sha2_256(&wasm),
+    ACCEPTED_PRODUCTION_WASM_SHA256,
+    "selected artifact differs from the pinned production Wasm"
+  );
+  wasm
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum UserDemand {
@@ -19365,14 +19383,7 @@ fn full_executive_funded_action_collection_witness() {
 #[test]
 #[ignore = "requires exact current production Wasm via DEOS_PRODUCTION_WASM"]
 fn full_executive_funded_action_collection_replays_exact_production_wasm() {
-  let path = std::env::var_os("DEOS_PRODUCTION_WASM")
-    .expect("DEOS_PRODUCTION_WASM must explicitly select the accepted production artifact");
-  let wasm = std::fs::read(path).expect("selected production Wasm is readable");
-  assert_eq!(
-    polkadot_sdk::sp_io::hashing::sha2_256(&wasm),
-    ACCEPTED_PRODUCTION_WASM_SHA256,
-    "funded User Action witness must remain bound to the accepted production Wasm"
-  );
+  let wasm = production_wasm();
   run_funded_action_collection_witness(&wasm, true);
 }
 
@@ -24294,28 +24305,14 @@ fn full_executive_w0_w1_fixture_covers_actor_only_and_valid_user_demand() {
 #[test]
 #[ignore = "requires exact current production Wasm via DEOS_PRODUCTION_WASM"]
 fn full_executive_w0_w1_replays_exact_production_wasm() {
-  let path = std::env::var_os("DEOS_PRODUCTION_WASM")
-    .expect("DEOS_PRODUCTION_WASM must explicitly select the accepted production artifact");
-  let wasm = std::fs::read(path).expect("selected production Wasm is readable");
-  assert_eq!(
-    polkadot_sdk::sp_io::hashing::sha2_256(&wasm),
-    ACCEPTED_PRODUCTION_WASM_SHA256,
-    "Workload preparation must remain bound to the accepted production Wasm"
-  );
+  let wasm = production_wasm();
   assert_prepared_w0_w1(&wasm, true);
 }
 
 #[test]
 #[ignore = "requires exact current production Wasm via DEOS_PRODUCTION_WASM"]
 fn full_executive_w1_actor_only_100_block_campaign_replays_exact_production_wasm() {
-  let path = std::env::var_os("DEOS_PRODUCTION_WASM")
-    .expect("DEOS_PRODUCTION_WASM must explicitly select the accepted production artifact");
-  let wasm = std::fs::read(path).expect("selected production Wasm is readable");
-  assert_eq!(
-    polkadot_sdk::sp_io::hashing::sha2_256(&wasm),
-    ACCEPTED_PRODUCTION_WASM_SHA256,
-    "Workload W1 must remain bound to the accepted production Wasm"
-  );
+  let wasm = production_wasm();
   run_schedule_campaign(
     &wasm,
     "W1",
@@ -24327,14 +24324,7 @@ fn full_executive_w1_actor_only_100_block_campaign_replays_exact_production_wasm
 #[test]
 #[ignore = "requires exact current production Wasm via DEOS_PRODUCTION_WASM"]
 fn full_executive_w1_continuous_valid_user_100_block_campaign_replays_exact_production_wasm() {
-  let path = std::env::var_os("DEOS_PRODUCTION_WASM")
-    .expect("DEOS_PRODUCTION_WASM must explicitly select the accepted production artifact");
-  let wasm = std::fs::read(path).expect("selected production Wasm is readable");
-  assert_eq!(
-    polkadot_sdk::sp_io::hashing::sha2_256(&wasm),
-    ACCEPTED_PRODUCTION_WASM_SHA256,
-    "Signed-demand linkage must use the accepted production Wasm"
-  );
+  let wasm = production_wasm();
   run_schedule_campaign(
     &wasm,
     "W1",
@@ -24346,14 +24336,7 @@ fn full_executive_w1_continuous_valid_user_100_block_campaign_replays_exact_prod
 #[test]
 #[ignore = "requires exact current production Wasm via DEOS_PRODUCTION_WASM"]
 fn full_executive_w2_manual_and_cadenced_only_100_block_campaigns_replay_exact_production_wasm() {
-  let path = std::env::var_os("DEOS_PRODUCTION_WASM")
-    .expect("DEOS_PRODUCTION_WASM must explicitly select the accepted production artifact");
-  let wasm = std::fs::read(path).expect("selected production Wasm is readable");
-  assert_eq!(
-    polkadot_sdk::sp_io::hashing::sha2_256(&wasm),
-    ACCEPTED_PRODUCTION_WASM_SHA256,
-    "Workload W2 must remain bound to the accepted production Wasm"
-  );
+  let wasm = production_wasm();
   for schedule in [WorkloadSchedule::ManualOnly, WorkloadSchedule::CadencedOnly] {
     run_schedule_campaign(&wasm, "W2", UserDemand::ActorOnly, schedule);
   }
@@ -24362,28 +24345,14 @@ fn full_executive_w2_manual_and_cadenced_only_100_block_campaigns_replay_exact_p
 #[test]
 #[ignore = "requires exact current production Wasm via DEOS_PRODUCTION_WASM"]
 fn full_executive_w3_opening_predicate_mixed_length_campaign_replays_exact_production_wasm() {
-  let path = std::env::var_os("DEOS_PRODUCTION_WASM")
-    .expect("DEOS_PRODUCTION_WASM must explicitly select the accepted production artifact");
-  let wasm = std::fs::read(path).expect("selected production Wasm is readable");
-  assert_eq!(
-    polkadot_sdk::sp_io::hashing::sha2_256(&wasm),
-    ACCEPTED_PRODUCTION_WASM_SHA256,
-    "Workload W3 must remain bound to the accepted production Wasm"
-  );
+  let wasm = production_wasm();
   run_w3_opening_predicate_mixed_length_campaign(&wasm);
 }
 
 #[test]
 #[ignore = "requires exact current production Wasm via DEOS_PRODUCTION_WASM"]
 fn full_executive_w4_heterogeneous_effect_campaigns_replay_exact_production_wasm() {
-  let path = std::env::var_os("DEOS_PRODUCTION_WASM")
-    .expect("DEOS_PRODUCTION_WASM must explicitly select the accepted production artifact");
-  let wasm = std::fs::read(path).expect("selected production Wasm is readable");
-  assert_eq!(
-    polkadot_sdk::sp_io::hashing::sha2_256(&wasm),
-    ACCEPTED_PRODUCTION_WASM_SHA256,
-    "Workload W4 must remain bound to the accepted production Wasm"
-  );
+  let wasm = production_wasm();
   for demand in [UserDemand::ActorOnly, UserDemand::ContinuousValid] {
     run_w4_heterogeneous_effect_campaign(&wasm, demand);
   }
@@ -24403,14 +24372,7 @@ fn full_executive_current_w7_deadline_fixture() {
 #[test]
 #[ignore = "requires exact current production Wasm via DEOS_PRODUCTION_WASM"]
 fn full_executive_current_w7_deadlines_replay_exact_production_wasm() {
-  let path = std::env::var_os("DEOS_PRODUCTION_WASM")
-    .expect("DEOS_PRODUCTION_WASM must select the accepted production artifact");
-  let wasm = std::fs::read(path).expect("selected production Wasm is readable");
-  assert_eq!(
-    polkadot_sdk::sp_io::hashing::sha2_256(&wasm),
-    ACCEPTED_PRODUCTION_WASM_SHA256,
-    "current W7 must remain bound to the accepted production Wasm"
-  );
+  let wasm = production_wasm();
   run_current_w7_deadlines(&wasm, true);
 }
 
@@ -24420,12 +24382,7 @@ fn full_executive_w5_lifecycle_retry_cleanup_fixture_preserves_prefixes() {
   let wasm = std::env::var_os("DEOS_PRODUCTION_WASM")
     .map(|path| {
       super::common::ensure_artifact_profile().expect("W5 explicit Wasm request profile");
-      let code = std::fs::read(path).expect("genesis code is readable");
-      assert_eq!(
-        polkadot_sdk::sp_io::hashing::sha2_256(&code),
-        ACCEPTED_PRODUCTION_WASM_SHA256
-      );
-      code
+      read_production_wasm(path)
     })
     .unwrap_or_default();
   run_w5_lifecycle_retry_cleanup_campaign(&wasm, false);
@@ -24450,14 +24407,7 @@ fn full_executive_w5_lifecycle_retry_cleanup_fixture_preserves_prefixes() {
 #[test]
 #[ignore = "requires exact current production Wasm via DEOS_PRODUCTION_WASM"]
 fn full_executive_w5_lifecycle_retry_cleanup_campaign_replays_exact_production_wasm() {
-  let path = std::env::var_os("DEOS_PRODUCTION_WASM")
-    .expect("DEOS_PRODUCTION_WASM must explicitly select the accepted production artifact");
-  let wasm = std::fs::read(path).expect("selected production Wasm is readable");
-  assert_eq!(
-    polkadot_sdk::sp_io::hashing::sha2_256(&wasm),
-    ACCEPTED_PRODUCTION_WASM_SHA256,
-    "Workload W5 must remain bound to the accepted production Wasm"
-  );
+  let wasm = production_wasm();
   run_w5_lifecycle_retry_cleanup_campaign(&wasm, true);
 }
 
@@ -24516,14 +24466,7 @@ fn full_executive_w6_mixed_arrival_lifecycle_replays_hash_bound_diagnostic_wasm(
 #[test]
 #[ignore = "requires exact current production Wasm via DEOS_PRODUCTION_WASM"]
 fn full_executive_w6_mixed_arrival_lifecycle_campaign_replays_exact_production_wasm() {
-  let path = std::env::var_os("DEOS_PRODUCTION_WASM")
-    .expect("DEOS_PRODUCTION_WASM must explicitly select the accepted production artifact");
-  let wasm = std::fs::read(path).expect("selected production Wasm is readable");
-  assert_eq!(
-    polkadot_sdk::sp_io::hashing::sha2_256(&wasm),
-    ACCEPTED_PRODUCTION_WASM_SHA256,
-    "Workload W6 must remain bound to the accepted production Wasm"
-  );
+  let wasm = production_wasm();
   run_w6_mixed_arrival_lifecycle_campaign(&wasm, true);
 }
 
@@ -24539,14 +24482,7 @@ fn full_executive_w7_due_only_active_frontier_fixture_scales_independently() {
 #[test]
 #[ignore = "requires exact current production Wasm via DEOS_PRODUCTION_WASM"]
 fn full_executive_w7_due_only_active_frontier_campaign_replays_exact_production_wasm() {
-  let path = std::env::var_os("DEOS_PRODUCTION_WASM")
-    .expect("DEOS_PRODUCTION_WASM must explicitly select the accepted production artifact");
-  let wasm = std::fs::read(path).expect("selected production Wasm is readable");
-  assert_eq!(
-    polkadot_sdk::sp_io::hashing::sha2_256(&wasm),
-    ACCEPTED_PRODUCTION_WASM_SHA256,
-    "Workload W7 must remain bound to the accepted production Wasm"
-  );
+  let wasm = production_wasm();
   assert_w7_due_only_active_frontier_campaign(&wasm, true);
 }
 
@@ -24558,14 +24494,7 @@ fn full_executive_w8_tombstone_prefix_chunk_pressure_fixture_preserves_fifo() {
 #[test]
 #[ignore = "requires exact current production Wasm via DEOS_PRODUCTION_WASM"]
 fn full_executive_w8_tombstone_prefix_chunk_pressure_campaign_replays_exact_production_wasm() {
-  let path = std::env::var_os("DEOS_PRODUCTION_WASM")
-    .expect("DEOS_PRODUCTION_WASM must explicitly select the accepted production artifact");
-  let wasm = std::fs::read(path).expect("selected production Wasm is readable");
-  assert_eq!(
-    polkadot_sdk::sp_io::hashing::sha2_256(&wasm),
-    ACCEPTED_PRODUCTION_WASM_SHA256,
-    "Workload W8 must remain bound to the accepted production Wasm"
-  );
+  let wasm = production_wasm();
   run_w8_tombstone_prefix_chunk_pressure_campaign(&wasm, true);
 }
 
@@ -24582,42 +24511,21 @@ fn full_executive_control_phase_attribution_fixture_isolates_materialization() {
 #[test]
 #[ignore = "requires exact current production Wasm via DEOS_PRODUCTION_WASM"]
 fn full_executive_control_phase_attribution_replays_exact_production_wasm() {
-  let path = std::env::var_os("DEOS_PRODUCTION_WASM")
-    .expect("DEOS_PRODUCTION_WASM must explicitly select the accepted production artifact");
-  let wasm = std::fs::read(path).expect("selected production Wasm is readable");
-  assert_eq!(
-    polkadot_sdk::sp_io::hashing::sha2_256(&wasm),
-    ACCEPTED_PRODUCTION_WASM_SHA256,
-    "Workload Control attribution must remain bound to the accepted production Wasm"
-  );
+  let wasm = production_wasm();
   assert_control_phase_attribution_campaign(&wasm, true);
 }
 
 #[test]
 #[ignore = "requires exact current production Wasm via DEOS_PRODUCTION_WASM"]
 fn full_executive_w9_resource_independence_campaign_replays_exact_production_wasm() {
-  let path = std::env::var_os("DEOS_PRODUCTION_WASM")
-    .expect("DEOS_PRODUCTION_WASM must explicitly select the accepted production artifact");
-  let wasm = std::fs::read(path).expect("selected production Wasm is readable");
-  assert_eq!(
-    polkadot_sdk::sp_io::hashing::sha2_256(&wasm),
-    ACCEPTED_PRODUCTION_WASM_SHA256,
-    "Workload W9 must remain bound to the accepted production Wasm"
-  );
+  let wasm = production_wasm();
   run_w9_resource_independence_campaign(&wasm, true);
 }
 
 #[test]
 #[ignore = "requires exact current production Wasm via DEOS_PRODUCTION_WASM"]
 fn reference_full_block_replays_in_production_wasm_with_verified_storage_proof() {
-  let path = std::env::var_os("DEOS_PRODUCTION_WASM")
-    .expect("DEOS_PRODUCTION_WASM must explicitly select the current production artifact");
-  let wasm = std::fs::read(path).expect("selected production Wasm is readable");
-  assert_eq!(
-    polkadot_sdk::sp_io::hashing::sha2_256(&wasm),
-    ACCEPTED_PRODUCTION_WASM_SHA256,
-    "reference replay must bind the accepted production Wasm"
-  );
+  let wasm = production_wasm();
   let (storage, block, data) = author_reference_first_block(&wasm);
   let evidence = super::wasm_replay::replay_block(storage, &wasm, &block.encode(), &data)
     .expect("production Wasm and independent proof-only execution agree");

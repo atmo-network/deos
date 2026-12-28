@@ -1,8 +1,28 @@
-# DEOS 0.7.30 framework distribution
+# DEOS framework distribution
 
-This statement describes the [published 0.7.30 development checkpoint](https://github.com/atmo-network/deos/releases/tag/v0.7.30), not later changes on development branches. This is a pre-1.0 source/development release for downstream instance builders, not a production-network release. The [framework/instance contract](framework-instance.contract.en.md) defines which decisions a fork owns. The reference runtime is not cut down for this distribution; the fresh-genesis ABI and storage may change before 1.0. No downstream production network may launch before DEOS 1.0.
+[Vision](vision.strategy.en.md) separates development checkpoints, qualified integration and network launch. The [framework/instance contract](framework-instance.contract.en.md) defines which decisions a fork owns. Before 1.0, fresh-genesis ABI and storage can change. Downstream production networks must wait for DEOS 1.0 or later. The [backlog on main](https://github.com/atmo-network/deos/blob/main/BACKLOG.md#next-executable-work) is moving navigation.
 
-0.7.30 is a development checkpoint of an actively changing framework: it moves the runtime and every reusable package onto the `polkadot-stable2611` dependency line and publishes the resulting kernel, tooling and evidence state. It certifies neither complete kernel guarantees nor a controllable network profile. The browser client is outside 0.7.30 scope: its work, validation and dependency assurance move to 0.8, and client observations below are retained diagnostics only, not release criteria. [Vision](../../docs/deos/vision.strategy.en.md) separates checkpoint, qualified integration and launch authority; the [repository backlog](https://github.com/atmo-network/deos/blob/main/BACKLOG.md#next-executable-work) separates current safety gates from later architecture and qualification work.
+## 0.7.31 development snapshot
+
+The [SDK 2612 composition](actors.integration.en.md#current-sdk-2612-composition) includes the [Assets 56 and XCMP 0.37 corrections](../../template/vendor/README.md). [Queue retention](actors.integration.en.md#parent-queue-and-direct-claim-transactions) protects specific refusals. The [launch exclusion](#network-launch-exclusion) remains in force. Parent payment, independent recovery, XCMP progress, complete Weight coverage and current dependency approval remain open. The browser client stays outside this source scope.
+
+**Archive comparison.** The [packager](../../scripts/package-framework.sh) selected commit `aa4572150e4c33e70a3dcf24b6684617c0de3e8f`, tree `ec7473ce250cadc9e28fcdb1080db8f893646c4a`. The table identifies that local checkpoint only. Later commits require their own package and validation.
+
+| File | SHA-256 |
+| --- | --- |
+| `deos-0.7.31-framework.tar.gz` | `f28ebdfcd0ffe008278a124ba850575dc14728b6d63b96bbc8863992f4d7b6f1` |
+| `contents.json` | `f871dcf0d17b6e57dc4bfc1d602d9cf75647ddb4fc531bc86b3c50242fbfb31c` |
+| `SHA256SUMS` | `20c16268d9718ba036193730646b31a266f5c3cd0ffdb8d74fe378a920880f5f` |
+
+Both unpackings matched the selected Git blobs, manifest paths, sizes, digests and modes. Against [published 0.7.30](#artifacts-and-qualification), files went from 896 to 898 and bytes from 26,726,514 to 26,563,200. There were 811 unchanged files, 83 changed, four added and two removed. Each archive had 12 executable files and no common file changed mode. The shared vendor patch moved to 2612 and the XCMP Cargo marker disappeared. The runtime gained the queue processor, held-asset tests and typed test keys. Only the processor enters ordinary guest execution.
+
+The packaged link check passed. All 64 distinct pinned repository links, including 51 fragments, resolved against local Git objects. The 40 moving navigation links, including four fragments, resolved at both the published baseline and this checkpoint. Full off-Git Framework validation and the isolated metadata check were interrupted at this checkpoint. The separate Wiki profile passed at the default path and `/deos/`. Live links, editorial review and publication require separate checks.
+
+**Guest mismatch at this checkpoint.** The unpacked production build emitted 1,607,936 bytes with SHA-256 `1b4edf22a25efd9f670cbb6b36aab6ce8f822ee83dbb1dde1ac3f56f3a71631c`. The checkpoint's replay guard still selected the earlier `486eeeb7985c0bf541638798458da5f13ade2655dae28bd5ecdb89fbc5659a58` build. Decompression localized the difference to six line numbers in the code section. A five-line test helper in [runtime configuration](../../template/runtime/src/configs/mod.rs) moved logging sites even though the helper itself is excluded from production. Keep the two identities separate. Rebuild after the last source change and run the [exact guest checks](../../template/README.md#named-genesis-parity) on the resulting bytes.
+
+## Published 0.7.30 checkpoint
+
+The remaining release comparisons describe the [published development checkpoint](https://github.com/atmo-network/deos/releases/tag/v0.7.30) and its earlier inputs. This source release moved the runtime and reusable packages to `polkadot-stable2611`. Its client observations are diagnostics. Browser work, validation and dependency assurance belong to 0.8.
 
 | Scope | Support and limits |
 | --- | --- |
@@ -19,9 +39,9 @@ This statement describes the [published 0.7.30 development checkpoint](https://g
 
 ## Network launch exclusion
 
-The supported 0.7.30 deliverable is framework source for development, embedding, offline replay, Wasm compilation and metadata export. It does not include a network, deployable guest, accepted ChainSpec producer or qualified operator binaries. The [archive checker](../../scripts/framework-contents.mjs) rejects network launchers and the separate PVF and relay workspaces. In the full checkout, Script 05 and its launch compositions refuse before setup or process startup, including custom, prepared and diagnostic modes. No environment flag enables launch. The network self-test uses private stubs. Existing-RPC checks are not network launchers. The upgrade helper also refuses submission before setup, including via `SUBMIT_UPGRADE=1`. Read-only checks and unsigned planning remain available.
+The supported scope for 0.7.30 and 0.7.31 is framework source for development, embedding, offline replay, Wasm compilation and metadata export. It does not include a network, deployable guest, accepted ChainSpec producer or qualified operator binaries. The [archive checker](../../scripts/framework-contents.mjs) rejects network launchers and the separate PVF and relay workspaces. In the full checkout, Script 05 and its launch compositions refuse before setup or process startup, including custom, prepared and diagnostic modes. No environment flag enables launch. The network self-test uses private stubs. Existing-RPC checks are not network launchers. The upgrade helper also refuses submission before setup, including via `SUBMIT_UPGRADE=1`. Read-only checks and unsigned planning remain available.
 
-**Do not connect this runtime to a relay.** The [funded Parent split](actors.integration.en.md#relay-funded-sender-admission) can commit backing upstream while only the fee reaches local custody. [Deferred delivery](actors.integration.en.md#deferred-parent-delivery) is native test code, not recovery in the shipped Wasm. [XCMP](actors.integration.en.md#serial-xcmp-admission) retains refused pages but the installed zero-proof limit prevents progress. A launch restriction does not fix those mechanisms or prevent someone from using an external node. Reopening launch needs verified custody, recovery and two-axis progress on the selected guest plus separate operator acceptance.
+**Do not connect this runtime to a relay.** In 0.7.30 the [funded Parent split](actors.integration.en.md#relay-funded-sender-admission) could commit backing upstream while only the fee reached local custody. The 0.7.31 processor retains the complete split on payment refusal. Neither leg settles while Parent fees remain unsupported. [Deferred delivery](actors.integration.en.md#deferred-parent-delivery) is available only in native tests. [XCMP](actors.integration.en.md#serial-xcmp-admission) retains refused pages but the installed zero-proof limit prevents progress. A launch restriction does not fix those mechanisms or prevent someone from using an external node. Reopening launch needs verified custody, recovery and two-axis progress on the selected guest plus separate operator acceptance.
 
 ## Consumer changes since 0.7.29
 
