@@ -22,7 +22,7 @@
         })();
         </script>
 
-        <meta name="description" content="Build and inspect the DEOS runtime from source, or run a local reference network with separately accepted operator inputs.">
+        <meta name="description" content="Build and inspect the DEOS runtime from source and understand the network startup restriction.">
         <meta name="viewport" content="width=device-width, initial-scale=1">
         <meta name="theme-color" content="#ffffff">
 
@@ -41,7 +41,7 @@
         <link rel="stylesheet" id="mdbook-ayu-highlight-css" href="../../ayu-highlight-3fdfc3ac.css">
 
         <!-- Custom theme stylesheets -->
-        <link rel="stylesheet" href="../../theme/wiki-3f3c62d8.css">
+        <link rel="stylesheet" href="../../theme/wiki-b884941a.css">
         <link rel="stylesheet" href="../../theme/katex/katex-1a181552.min.css">
 
 
@@ -50,10 +50,10 @@
             const path_to_root = "../../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../../searchindex-unicode-5326965b.js";
+            window.path_to_searchindex_js = "../../searchindex-unicode-829c8935.js";
         window.wikiRequiresContext = true;
  document.documentElement.dataset.wikiLayer = "pending";
-</script><script src="../../layer-context-e3aaaafb.js"></script>
+</script><script src="../../layer-context-16fd71fa.js"></script>
         <!-- Start loading toc.js asap -->
         <script src="../../toc-ec68ab81.js"></script>
             <link rel="canonical" href="https://atmo-network.github.io/deos/en/deos/getting-started/start-here.html">
@@ -226,9 +226,9 @@
   --wasm "$PWD/deos-development.wasm" --output "$PWD/deos.scale"
 </code></pre>
 <p>Choose a new Wasm output file. The exporter reads the selected Wasm’s Metadata API and checks exact byte equality without falling back to native metadata. This produces a development Wasm and its metadata, not a qualified network artifact. Use <code>./scripts/validate-local.sh framework</code> to check the source and independent runtime consumers.</p>
-<h2 id="run-a-qualified-local-network"><a class="header" href="#run-a-qualified-local-network">Run a qualified local network</a></h2>
-<p>Use the full repository and an independently accepted Linux operator bundle. A source build cannot supply that bundle. Check the bundle using Script 01’s <code>--check-reference-bundle</code> and import it using <code>--import-reference-bundle</code> with <code>--bundle-output</code>. Select the bundle’s exact Node, Zombienet CLI, Omni Node and raw chain spec with its accepted Wasm; install the separately pinned relay and worker binaries as well. Do not substitute version strings or a freshly built development Wasm for accepted inputs.</p>
-<p>With those inputs selected, choose an existing owned work directory without a <code>zombienet-network</code> output and a fresh evidence path. See <code>./scripts/05-spawn-zombienet.sh --help</code> for the exact environment inputs. Run Script 05’s default reference mode in the foreground, then use <code>./scripts/06-network-smoke.sh</code> against its configured local RPC endpoints from another terminal. The smoke check observes bounded finalized relay and parachain progress without submitting transactions.</p>
+<h2 id="why-network-startup-is-disabled"><a class="header" href="#why-network-startup-is-disabled">Why network startup is disabled</a></h2>
+<p>A transfer from the relay chain can leave the principal undelivered, and messages from sibling chains can stall. The development Wasm is for local checks, not deployment. The source archive omits network launchers. Even in the full repository, Script 05 refuses startup with a prepared chain spec or diagnostic settings.</p>
+<p>To check the restriction without starting any nodes, run <code>./scripts/network-assurance-local.sh --self-test</code> in the full checkout.</p>
 <h2 id="open-the-optional-client"><a class="header" href="#open-the-optional-client">Open the optional client</a></h2>
 <p>With the repository-pinned Node and npm active in your shell, the full repository can also start a standalone development client:</p>
 <pre><code class="language-bash">./scripts/setup-environment.sh client
@@ -288,7 +288,7 @@ npm --prefix web-client run dev
 
         <script src="../../elasticlunr-ef4e11c1.min.js"></script>
         <script src="../../mark-09e88c2c.min.js"></script>
-        <script src="../../searcher-urls-dbf26043.js"></script>
+        <script src="../../searcher-urls-944b68a2.js"></script>
 
         <script src="../../clipboard-1626706a.min.js"></script>
         <script src="../../highlight-abc7f01d.js"></script>

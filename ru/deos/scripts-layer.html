@@ -41,7 +41,7 @@
         <link rel="stylesheet" id="mdbook-ayu-highlight-css" href="../ayu-highlight-3fdfc3ac.css">
 
         <!-- Custom theme stylesheets -->
-        <link rel="stylesheet" href="../theme/wiki-3f3c62d8.css">
+        <link rel="stylesheet" href="../theme/wiki-b884941a.css">
         <link rel="stylesheet" href="../theme/katex/katex-1a181552.min.css">
 
 
@@ -50,10 +50,10 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-unicode-980fc070.js";
+            window.path_to_searchindex_js = "../searchindex-unicode-f4f08ff2.js";
         window.wikiRequiresContext = true;
  document.documentElement.dataset.wikiLayer = "pending";
-</script><script src="../layer-context-850c7adf.js"></script>
+</script><script src="../layer-context-4767935b.js"></script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-398da6be.js"></script>
             <link rel="canonical" href="https://atmo-network.github.io/deos/ru/deos/scripts-layer.html">
@@ -228,7 +228,7 @@
 <li><code>02-install-tools.sh</code> — устанавливает необходимые операторские инструменты из Cargo;</li>
 <li><code>03-build-runtime.sh</code> — собирает артефакт Wasm;</li>
 <li><code>04-generate-chain-spec.sh</code> — создаёт проверенную спецификацию цепи непосредственно из полного набора исходных параметров среды исполнения;</li>
-<li><code>05-spawn-zombienet.sh</code> — запускает локальную сеть;</li>
+<li><code>05-spawn-zombienet.sh</code> — отказывает в запуске сети, в том числе с готовыми входными данными и в диагностическом режиме;</li>
 <li><code>06-network-smoke.sh</code> — наблюдает ограниченное финализированное продвижение ретрансляционной цепи и парачейна;</li>
 <li><code>07-network-e2e.sh</code> — подтверждает одну подписанную финализированную передачу по событиям и хранилищу действующей сети;</li>
 <li><code>08-session-transition.sh</code> — наблюдает одну финализированную смену сессии через RPC обоих коллаторов;</li>
@@ -237,10 +237,10 @@
 <h3 id="составные-процессы"><a class="header" href="#составные-процессы">Составные процессы</a></h3>
 <p>Именованные скрипты объединяют атомарные шаги:</p>
 <ul>
-<li><code>bootstrap-local-network.sh</code> — подготавливает исполняемые файлы и инструменты, собирает среду исполнения, создаёт спецификацию цепи и запускает Zombienet, если выполнены требования каждого шага. Совпадение номера версии не даёт допуска узлу или сборщику спецификаций. Веб-клиент скрипт не запускает. Порядок работы с принятыми входными данными описан на странице <a href="getting-started/start-here.html">С чего начать</a>;</li>
+<li><code>bootstrap-local-network.sh</code> — останавливается до подготовки сети. Пропуск этапов не разрешает запуск. См. <a href="getting-started/start-here.html">С чего начать</a>;</li>
 <li><code>validate-local.sh</code> — запускает один независимый профиль: <code>framework</code>, <code>client</code> или <code>wiki</code>. Профиль <code>framework</code> проверяет исходники и независимое встраивание, но не допускает операторские артефакты или артефакты для рабочей сети;</li>
 <li><code>actors-assurance.sh</code> — проводит тяжёлые проверки нагрузки и вместимости планировщика Actors;</li>
-<li><code>network-assurance-local.sh</code> — объединяет свидетельства о топологии, финализации, переключении при сбое, перезапуске и подписанном переводе; <code>SESSION_TRANSITION=1</code> добавляет многочасовую проверку смены сессии, а <code>COMPOSED_PATH=1</code> — финализированные свидетельства DEOS Router, DEOS Oracle и Burn Actor;</li>
+<li><code>network-assurance-local.sh</code> — с <code>--self-test</code> проверяет отказ и выбор режима без запуска узлов. Режимы с запуском сети отключены;</li>
 <li><code>benchmarks.sh</code> — собирает измерения производительности среды исполнения и формирует веса.</li>
 </ul>
 <h2 id="административные-утилиты"><a class="header" href="#административные-утилиты">Административные утилиты</a></h2>
@@ -252,7 +252,7 @@
 <li><code>bootstrap-native-staking-local.sh prepare-calls</code> — выдаёт данные следующего вызова Root, администратора стейкинга в управлении или подписанного оператора для регистрации и инициализации стейкинга, создания канонического пула <code>$NTVE/stNTVE</code> либо внесения начальной ликвидности;</li>
 <li><code>authorized-upgrade-local.sh check</code> — закрепляет финализированную идентичность среды исполнения, сравнивает сетевой и локальный код, проверяет полномочия на стратегическое предложение, выпуск <code>$VETO</code> и ожидающий авторизованный хеш без отправки транзакций;</li>
 <li><code>authorized-upgrade-local.sh prepare-authorization</code> — выдаёт привязанные к кандидату данные вызовов для доли, предварительного образа и стратегического предложения без подписи; защитный вариант <code>Pass</code> недоступен до готовности жизненного цикла;</li>
-<li><code>authorized-upgrade-local.sh apply</code> — передаёт уже авторизованный код только при явном <code>--submit</code>;</li>
+<li><code>authorized-upgrade-local.sh apply</code> — проверяет план передачи кода без подписи; отправка через <code>--submit</code> отключена;</li>
 <li><code>authorized-upgrade-local.sh snapshot|verify</code> — сохраняет финализированное непустое исходное состояние и проверяет точное сохранение DEOS Router, DEOS Oracle, Actors, версии среды и кода кандидата после обновления;</li>
 <li><code>teardown-local-network.sh</code> — безопасно останавливает фоновые процессы и удаляет временное состояние сети.</li>
 </ul>
@@ -325,7 +325,7 @@
 
         <script src="../elasticlunr-ef4e11c1.min.js"></script>
         <script src="../mark-09e88c2c.min.js"></script>
-        <script src="../searcher-urls-d94885bb.js"></script>
+        <script src="../searcher-urls-6c48ce0c.js"></script>
 
         <script src="../clipboard-1626706a.min.js"></script>
         <script src="../highlight-abc7f01d.js"></script>

@@ -41,7 +41,7 @@
         <link rel="stylesheet" id="mdbook-ayu-highlight-css" href="../ayu-highlight-3fdfc3ac.css">
 
         <!-- Custom theme stylesheets -->
-        <link rel="stylesheet" href="../theme/wiki-3f3c62d8.css">
+        <link rel="stylesheet" href="../theme/wiki-b884941a.css">
         <link rel="stylesheet" href="../theme/katex/katex-1a181552.min.css">
 
 
@@ -50,10 +50,10 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-unicode-5326965b.js";
+            window.path_to_searchindex_js = "../searchindex-unicode-829c8935.js";
         window.wikiRequiresContext = true;
  document.documentElement.dataset.wikiLayer = "pending";
-</script><script src="../layer-context-e3aaaafb.js"></script>
+</script><script src="../layer-context-16fd71fa.js"></script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-ec68ab81.js"></script>
             <link rel="canonical" href="https://atmo-network.github.io/deos/en/deos/scripts-layer.html">
@@ -228,7 +228,7 @@
 <li><code>02-install-tools.sh</code>: Install the required Cargo-based operator tools</li>
 <li><code>03-build-runtime.sh</code>: Compile the WASM artifact</li>
 <li><code>04-generate-chain-spec.sh</code>: Generate a verified ChainSpec directly from the complete runtime-owned preset</li>
-<li><code>05-spawn-zombienet.sh</code>: Launch the local network</li>
+<li><code>05-spawn-zombienet.sh</code>: Refuse network startup, including prepared and diagnostic routes</li>
 <li><code>06-network-smoke.sh</code>: Observe bounded finalized relay and parachain progress</li>
 <li><code>07-network-e2e.sh</code>: Prove one signed finalized transfer against live event and storage truth</li>
 <li><code>08-session-transition.sh</code>: Observe one finalized session transition through both collator RPC views</li>
@@ -237,10 +237,10 @@
 <h3 id="orchestrators"><a class="header" href="#orchestrators">Orchestrators</a></h3>
 <p>Named workflow scripts compose atomic steps into larger developer flows:</p>
 <ul>
-<li><code>bootstrap-local-network.sh</code>: Compose local binary/tool preparation, runtime build, chain-spec generation, and Zombienet startup only when each step’s prerequisites hold. A matching version does not qualify a node or builder, and the script does not start the client. The accepted-input procedure is in <a href="getting-started/start-here.html">Start Here</a>.</li>
+<li><code>bootstrap-local-network.sh</code>: Stop before preparation; skipping setup does not enable launch. See <a href="getting-started/start-here.html">Start Here</a>.</li>
 <li><code>validate-local.sh</code>: Run one independent <code>framework</code>, <code>client</code>, or <code>wiki</code> profile. A framework pass checks source and independent consumers, not operator inputs or production artifacts.</li>
 <li><code>actors-assurance.sh</code>: Run heavy stress and capacity proofs for the Actors scheduler</li>
-<li><code>network-assurance-local.sh</code>: Compose topology, finality, failover, restart, and signed-transfer evidence; <code>SESSION_TRANSITION=1</code> adds the multi-hour session proof and <code>COMPOSED_PATH=1</code> adds finalized Router, Oracle, and Burn Actor evidence</li>
+<li><code>network-assurance-local.sh</code>: Use <code>--self-test</code> to check refusal and retained routing without starting nodes. Live modes are disabled.</li>
 <li><code>benchmarks.sh</code>: Run runtime benchmark compilation and weight-generation flows</li>
 </ul>
 <h2 id="admin-utilities"><a class="header" href="#admin-utilities">Admin Utilities</a></h2>
@@ -253,7 +253,7 @@
 <li><code>bootstrap-native-staking-local.sh prepare-calls</code>: Emit the next plan-only Root/governance staking-admin or signed operator call data needed to register/initialize native staking, create the canonical <code>$NTVE/stNTVE</code> pool, or seed initial liquidity</li>
 <li><code>authorized-upgrade-local.sh check</code>: Pin finalized runtime identity, compare live and local code, inspect strategic submission authority and <code>$VETO</code> issuance, and verify any pending authorized hash without submitting</li>
 <li><code>authorized-upgrade-local.sh prepare-authorization</code>: Emit candidate-bound stake, preimage, and strategic proposal call data without signing; protection <code>Pass</code> remains unavailable until the lifecycle is ready</li>
-<li><code>authorized-upgrade-local.sh apply</code>: Relay already-authorized runtime code bytes only with explicit <code>--submit</code></li>
+<li><code>authorized-upgrade-local.sh apply</code>: Check the relay plan without signing; <code>--submit</code> is disabled</li>
 <li><code>authorized-upgrade-local.sh snapshot|verify</code>: Capture finalized non-empty baseline state and verify exact Router, Oracle, Actors, runtime-version, and candidate-code preservation after an upgrade</li>
 <li><code>teardown-local-network.sh</code>: Safely terminate background processes and remove temporary network state</li>
 </ul>
@@ -326,7 +326,7 @@
 
         <script src="../elasticlunr-ef4e11c1.min.js"></script>
         <script src="../mark-09e88c2c.min.js"></script>
-        <script src="../searcher-urls-dbf26043.js"></script>
+        <script src="../searcher-urls-944b68a2.js"></script>
 
         <script src="../clipboard-1626706a.min.js"></script>
         <script src="../highlight-abc7f01d.js"></script>

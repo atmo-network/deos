@@ -74,8 +74,8 @@
         "ru": "С чего начать"
       },
       "description": {
-        "en": "Build and inspect the DEOS runtime from source, or run a local reference network with separately accepted operator inputs.",
-        "ru": "Сборка и проверка среды исполнения DEOS из исходников и запуск локальной сети при наличии отдельно принятых операторских артефактов."
+        "en": "Build and inspect the DEOS runtime from source and understand the network startup restriction.",
+        "ru": "Сборка и проверка среды исполнения DEOS из исходников и ограничения запуска сети."
       },
       "url": {
         "en": "/deos/en/deos/getting-started/start-here.html",

@@ -22,7 +22,7 @@
         })();
         </script>
 
-        <meta name="description" content="Сборка и проверка среды исполнения DEOS из исходников и запуск локальной сети при наличии отдельно принятых операторских артефактов.">
+        <meta name="description" content="Сборка и проверка среды исполнения DEOS из исходников и ограничения запуска сети.">
         <meta name="viewport" content="width=device-width, initial-scale=1">
         <meta name="theme-color" content="#ffffff">
 
@@ -41,7 +41,7 @@
         <link rel="stylesheet" id="mdbook-ayu-highlight-css" href="../../ayu-highlight-3fdfc3ac.css">
 
         <!-- Custom theme stylesheets -->
-        <link rel="stylesheet" href="../../theme/wiki-3f3c62d8.css">
+        <link rel="stylesheet" href="../../theme/wiki-b884941a.css">
         <link rel="stylesheet" href="../../theme/katex/katex-1a181552.min.css">
 
 
@@ -50,10 +50,10 @@
             const path_to_root = "../../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../../searchindex-unicode-980fc070.js";
+            window.path_to_searchindex_js = "../../searchindex-unicode-f4f08ff2.js";
         window.wikiRequiresContext = true;
  document.documentElement.dataset.wikiLayer = "pending";
-</script><script src="../../layer-context-850c7adf.js"></script>
+</script><script src="../../layer-context-4767935b.js"></script>
         <!-- Start loading toc.js asap -->
         <script src="../../toc-398da6be.js"></script>
             <link rel="canonical" href="https://atmo-network.github.io/deos/ru/deos/getting-started/start-here.html">
@@ -226,9 +226,9 @@
   --wasm "$PWD/deos-development.wasm" --output "$PWD/deos.scale"
 </code></pre>
 <p>Укажите новый выходной файл Wasm. Скрипт обращается к API метаданных выбранного Wasm, проверяет побайтовое совпадение и не подменяет результат метаданными нативной сборки. На выходе — Wasm для разработки и его метаданные, а не артефакт, допущенный к запуску сети. Для проверки исходников и независимого встраивания пакетов используйте <code>./scripts/validate-local.sh framework</code>.</p>
-<h2 id="запустить-локальную-сеть-с-принятыми-входными-данными"><a class="header" href="#запустить-локальную-сеть-с-принятыми-входными-данными">Запустить локальную сеть с принятыми входными данными</a></h2>
-<p>Для запуска нужны полный репозиторий и отдельно принятый операторский комплект для Linux. Сборка из исходников не заменяет этот комплект. Проверьте его командой скрипта 01 с <code>--check-reference-bundle</code>, затем установите через <code>--import-reference-bundle</code> с <code>--bundle-output</code>. Используйте входящие в комплект среду Node, командный интерфейс Zombienet, узел Omni Node и спецификацию цепи с начальным хранилищем и принятым Wasm. Отдельно установите закреплённые исполняемые файлы ретрансляционной цепи и рабочих процессов. Совпадение номера версии или свежая сборка Wasm для разработки не заменяют принятые файлы.</p>
-<p>После выбора этих входных данных укажите существующий рабочий каталог, который принадлежит вам и не содержит <code>zombienet-network</code>, и новый путь для результатов проверки. Точные переменные окружения перечислены в <code>./scripts/05-spawn-zombienet.sh --help</code>. Запустите скрипт 05 в эталонном режиме по умолчанию, не отправляя процесс в фон. Из другого терминала проверьте настроенные локальные RPC командой <code>./scripts/06-network-smoke.sh</code>. Она наблюдает ограниченное продвижение финализации ретрансляционной цепи и парачейна и не отправляет транзакции.</p>
+<h2 id="почему-запуск-сети-отключён"><a class="header" href="#почему-запуск-сети-отключён">Почему запуск сети отключён</a></h2>
+<p>При переводе из ретрансляционной цепи основная сумма может не дойти до получателя, а сообщения соседних парачейнов могут застрять в очереди. Wasm для разработки предназначен для локальных проверок, не для развёртывания. В архиве исходников нет скриптов запуска сети. Даже в полном репозитории скрипт 05 отказывает в запуске с готовой спецификацией цепи или в диагностическом режиме.</p>
+<p>Чтобы проверить это ограничение без запуска узлов, выполните <code>./scripts/network-assurance-local.sh --self-test</code> в полном репозитории.</p>
 <h2 id="открыть-необязательный-веб-клиент"><a class="header" href="#открыть-необязательный-веб-клиент">Открыть необязательный веб-клиент</a></h2>
 <p>В полном репозитории можно отдельно запустить клиент для разработки. Сначала выберите в своём терминале закреплённые в репозитории версии Node и npm:</p>
 <pre><code class="language-bash">./scripts/setup-environment.sh client
@@ -288,7 +288,7 @@ npm --prefix web-client run dev
 
         <script src="../../elasticlunr-ef4e11c1.min.js"></script>
         <script src="../../mark-09e88c2c.min.js"></script>
-        <script src="../../searcher-urls-d94885bb.js"></script>
+        <script src="../../searcher-urls-6c48ce0c.js"></script>
 
         <script src="../../clipboard-1626706a.min.js"></script>
         <script src="../../highlight-abc7f01d.js"></script>

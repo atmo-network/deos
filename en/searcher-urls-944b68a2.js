@@ -172,12 +172,15 @@ function searchResultLocation(href, target, terms) {
         };
     })();
 
-function formatSearchMetric(count, term) {
-  if (count === 0) return `По запросу «${term}» ничего не найдено.`;
-  const form = new Intl.PluralRules('ru').select(count);
-  const noun = { one: 'результат', few: 'результата', many: 'результатов', other: 'результата' }[form];
-  return `${count} ${noun} по запросу «${term}»:`;
-}
+    function formatSearchMetric(count, searchterm) {
+        if (count === 1) {
+            return count + ' search result for \'' + searchterm + '\':';
+        } else if (count === 0) {
+            return 'No search results for \'' + searchterm + '\'.';
+        } else {
+            return count + ' search results for \'' + searchterm + '\':';
+        }
+    }
 
     function formatSearchResult(result, searchterms) {
         const teaser = makeTeaser(escapeHTML(result.doc.body), searchterms);
@@ -187,7 +190,7 @@ function formatSearchMetric(count, term) {
         return '<a href="' + escapeHTML(href) + '" aria-details="mdbook-teaser_' + teaser_count + '">'
             + result.doc.breadcrumbs + '</a>'
             + '<span class="teaser" id="mdbook-teaser_' + teaser_count
-            + '" aria-label="Фрагмент совпадения">' + teaser + '</span>';
+            + '" aria-label="Search Result Teaser">' + teaser + '</span>';
     }
 
     function makeTeaser(body, searchterms) {
@@ -465,7 +468,7 @@ function formatSearchMetric(count, term) {
         if (yes) {
             loadSearchScript(
                 window.path_to_searchindex_js ||
-                (window.wikiContext?.indexAsset || path_to_root + 'searchindex-unicode-980fc070.js'),
+                (window.wikiContext?.indexAsset || path_to_root + 'searchindex-unicode-829c8935.js'),
                 'mdbook-search-index');
             search_wrap.classList.remove('hidden');
             searchicon.setAttribute('aria-expanded', 'true');
