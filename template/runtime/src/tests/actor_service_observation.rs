@@ -310,9 +310,16 @@ impl Externalities for HostRecorder<'_> {
     self.record("append", &key, Some(value), before);
     self.written.insert(key);
   }
-  fn storage_root(&mut self, version: StateVersion) -> Vec<u8> {
+  // 0.35 splits the root into a configured-version call and an explicit-version call.
+  fn storage_root(&mut self) -> Vec<u8> {
     let before = self.inner.read_write_count();
-    let root = self.inner.storage_root(version);
+    let root = self.inner.storage_root();
+    self.record("root", &[], Some(root.clone()), before);
+    root
+  }
+  fn storage_root_with_version(&mut self, version: StateVersion) -> Vec<u8> {
+    let before = self.inner.read_write_count();
+    let root = self.inner.storage_root_with_version(version);
     self.record("root", &[], Some(root.clone()), before);
     root
   }
@@ -360,7 +367,10 @@ impl Externalities for HostRecorder<'_> {
   fn place_child_storage(&mut self, _: &ChildInfo, _: Vec<u8>, _: Option<Vec<u8>>) {
     panic!("child storage outside selected consumer")
   }
-  fn child_storage_root(&mut self, _: &ChildInfo, _: StateVersion) -> Vec<u8> {
+  fn child_storage_root(&mut self, _: &ChildInfo) -> Vec<u8> {
+    panic!("child storage outside selected consumer")
+  }
+  fn child_storage_root_with_version(&mut self, _: &ChildInfo, _: StateVersion) -> Vec<u8> {
     panic!("child storage outside selected consumer")
   }
   fn kill_child_storage(
@@ -814,6 +824,7 @@ fn run_call_captured(
     &mut overlay,
     &host,
     record_proof_size.then_some(&mut extensions),
+    crate::VERSION.state_version(),
   );
   let mut capture_start = None;
   let (elapsed_ns, root_ns, root, body_proof) = {
@@ -996,7 +1007,7 @@ fn replay_caller_captured(
   }
   let backend = polkadot_sdk::sp_state_machine::TrieBackendBuilder::new(db, parent_root).build();
   let mut overlay = OverlayedChanges::default();
-  let mut ext = Ext::new(&mut overlay, &backend, None);
+  let mut ext = Ext::new(&mut overlay, &backend, None, crate::VERSION.state_version());
   ACTIVE.with_borrow_mut(|active| {
     assert!(active.is_none());
     *active = Some(Observation {

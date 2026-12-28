@@ -186,6 +186,7 @@ pub struct RuntimeVotePowerCustody;
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub(crate) enum VotePowerCustodyFault {
   LockAfterTransfer,
+  ExactBackingUnavailable { expected_custody: Balance },
   UnlockAfterTransfer,
 }
 
@@ -242,13 +243,21 @@ impl pallet_governance::VotePowerCustody<AccountId, AssetId, AssetId, Balance>
     amount: Balance,
   ) -> polkadot_sdk::sp_runtime::DispatchResult {
     use polkadot_sdk::frame_support::traits::{fungibles::Mutate, tokens::Preservation};
-    <crate::Assets as Mutate<AccountId>>::transfer(
+    let custody = governance_vote_power_custody_account();
+    let mismatch = pallet_governance::Error::<crate::Runtime>::VotePowerCustodyTransferMismatch;
+    if account == &custody {
+      return Err(mismatch.into());
+    }
+    let credited = <crate::Assets as Mutate<AccountId>>::transfer(
       lock_id,
       account,
-      &governance_vote_power_custody_account(),
+      &custody,
       amount,
       Preservation::Expendable,
     )?;
+    if credited != amount {
+      return Err(mismatch.into());
+    }
     #[cfg(test)]
     if VOTE_POWER_CUSTODY_FAULT
       .with(|configured| configured.get() == Some(VotePowerCustodyFault::LockAfterTransfer))
@@ -289,6 +298,23 @@ impl pallet_governance::VotePowerCustody<AccountId, AssetId, AssetId, Balance>
       lock_id,
       &governance_vote_power_custody_account(),
     ))
+  }
+
+  fn exact_protection_backing(
+    domain: AssetId,
+    lock_id: AssetId,
+    amount: Balance,
+  ) -> Option<sp_core::U256> {
+    #[cfg(test)]
+    if let Some(VotePowerCustodyFault::ExactBackingUnavailable { expected_custody }) =
+      VOTE_POWER_CUSTODY_FAULT.get()
+    {
+      assert_eq!(Self::custodied_amount(lock_id), Some(expected_custody));
+      return None;
+    }
+    (domain == protocol_governance_domain()
+      && lock_id == primitives::ecosystem::protocol_tokens::VETO_ASSET_ID)
+      .then(|| sp_core::U256::from(amount))
   }
 }
 
@@ -539,10 +565,55 @@ impl pallet_governance::ProposalPrimaryTrackFamilyProvider<AssetId>
   }
 }
 
+#[cfg(test)]
+#[derive(Clone, Copy, Default)]
+struct ExactSupplyProbe {
+  calls: u32,
+  withhold_next: bool,
+}
+
+#[cfg(test)]
+std::thread_local! {
+  // None selects the default policy. Scoped observations survive storage rollback.
+  static EXACT_SUPPLY: core::cell::Cell<Option<ExactSupplyProbe>> = const { core::cell::Cell::new(None) };
+}
+
+#[cfg(test)]
+pub(crate) fn exact_supply_calls() -> Option<u32> {
+  EXACT_SUPPLY.get().map(|probe| probe.calls)
+}
+
+#[cfg(test)]
+pub(crate) fn withhold_next_exact_supply() {
+  let mut probe = EXACT_SUPPLY.get().expect("exact policy scope");
+  probe.withhold_next = true;
+  EXACT_SUPPLY.set(Some(probe));
+}
+
+#[cfg(test)]
+pub(crate) fn with_exact_unanimity(test: impl FnOnce()) {
+  struct Restore(Option<ExactSupplyProbe>);
+  impl Drop for Restore {
+    fn drop(&mut self) {
+      EXACT_SUPPLY.set(self.0);
+    }
+  }
+  let _restore = Restore(EXACT_SUPPLY.replace(Some(ExactSupplyProbe::default())));
+  test();
+}
+
 pub struct RuntimeProposalUrgentPolicyProvider;
 impl pallet_governance::ProposalUrgentPolicyProvider<AssetId>
   for RuntimeProposalUrgentPolicyProvider
 {
+  #[cfg(test)]
+  fn requires_exact_unanimity(
+    domain: AssetId,
+    payload_kind: pallet_governance::ProposalPayloadKind,
+  ) -> bool {
+    exact_supply_calls().is_some() && Self::is_expeditable(domain, payload_kind)
+  }
+
   fn is_expeditable(domain: AssetId, payload_kind: pallet_governance::ProposalPayloadKind) -> bool {
     domain == protocol_governance_domain()
       && payload_kind == pallet_governance::ProposalPayloadKind::L1RootAction
@@ -944,6 +1015,30 @@ impl pallet_governance::VetoVotePowerProvider<AccountId, AssetId, u32, BlockNumb
 
   fn total_issuance(domain: AssetId) -> u64 {
     normalize_protection_total(protection_track_total_issuance(domain))
+  }
+
+  fn exact_total_issuance(domain: AssetId) -> Option<sp_core::U256> {
+    use polkadot_sdk::frame_support::traits::fungibles::Inspect;
+
+    #[cfg(test)]
+    if let Some(mut probe) = EXACT_SUPPLY.get() {
+      probe.calls += 1;
+      let unavailable = core::mem::take(&mut probe.withhold_next);
+      EXACT_SUPPLY.set(Some(probe));
+      if unavailable {
+        return None;
+      }
+    }
+
+    let asset_id = primitives::ecosystem::protocol_tokens::VETO_ASSET_ID;
+    if domain != protocol_governance_domain()
+      || !<crate::Assets as Inspect<AccountId>>::asset_exists(asset_id)
+    {
+      return None;
+    }
+    Some(sp_core::U256::from(
+      <crate::Assets as Inspect<AccountId>>::total_issuance(asset_id),
+    ))
   }
 }
 

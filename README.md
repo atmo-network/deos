@@ -6,7 +6,7 @@ The Deterministic Economic Operating System is a FRAME framework for on-chain au
 
 **[Read the DEOS Wiki (EN / RU)](https://atmo-network.github.io/deos/)** · [Build from source](#build-and-validate) · [Embed a pallet](#configure-or-embed)
 
-> **Source and development only.** The framework archive is not a production network or a runnable node bundle.
+> **Source and development only.** Build, test and export metadata without starting a network. The archive excludes network launchers. The full checkout refuses Zombienet startup and upgrade submission, even with prepared inputs. Do not deploy the development Wasm: [inbound transfer limitations](docs/deos/framework-distribution.en.md#network-launch-exclusion) remain.
 
 ## What is included
 
@@ -57,7 +57,7 @@ See the [framework distribution and support guide](docs/deos/framework-distribut
 
 - **Source:** Framework validation supports development; it does not renew the historical Root and Host source-bound security decisions.
 - **Execution:** Signed Assets blocks and proof-bound PVF validation demonstrate behavior on prepared parents, not authenticated relay ancestry or production resource bounds.
-- **Network:** Chain-spec generation and local node operations require separately accepted producer artifacts, not merely matching version strings. The development distribution does not support downstream production launches.
+- **Network:** Chain-spec generation requires a separately approved builder. Supplying a prepared chain spec does not enable network startup.
 
 ## Optional browser and Wiki workspaces
 

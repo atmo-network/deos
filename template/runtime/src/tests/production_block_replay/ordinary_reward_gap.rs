@@ -229,9 +229,12 @@ fn replay_quiet_interval(
     importer.register_extension(ProofSizeExt::new(RecordingProofSizeProvider::new(
       recorder.clone(),
     )));
-    importer.execute_with_recorder(recorder.clone(), || {
+    // Prechecks decide before recording starts; the recorder sees block execution only.
+    importer.execute_with(|| {
       crate::apis::validate_context_inherent_geometry(&data).unwrap();
       assert!(data.check_extrinsics(&sealed.clone().into()).ok());
+    });
+    importer.execute_with_recorder(recorder.clone(), || {
       <BlockExecutor<Runtime, Executive> as ExecuteBlock<Block>>::execute_block(
         sealed.clone().into(),
       );

@@ -359,6 +359,32 @@ fn committed_fixture_snapshot_preserves_live_block_context() {
   );
 }
 
+#[cfg(all(
+  feature = "runtime-benchmarks",
+  not(feature = "benchmark-authority-scaffolding")
+))]
+pub(super) mod benchmark_wasm;
+
+/// A nested Wasm StateMachine does not clear the outer Ext's cached reads.
+#[cfg(feature = "runtime-benchmarks")]
+pub(super) fn assert_benchmark_parent(
+  host: &sc_client_db::BenchmarkingState<polkadot_sdk::sp_runtime::traits::BlakeTwo256>,
+  parent: &polkadot_sdk::sp_core::storage::Storage,
+  label: &str,
+) {
+  use polkadot_sdk::sp_state_machine::Backend;
+  assert!(parent.children_default.is_empty());
+  let restored = host
+    .pairs(Default::default())
+    .unwrap()
+    .map(Result::unwrap)
+    .collect::<std::collections::BTreeMap<_, _>>();
+  assert!(
+    restored == parent.top,
+    "{label}: SDK wipe restores the complete parent"
+  );
+}
+
 #[cfg(feature = "runtime-benchmarks")]
 pub(crate) fn with_benchmarking_host<R>(
   genesis: polkadot_sdk::sp_core::storage::Storage,
@@ -370,7 +396,7 @@ pub(crate) fn with_benchmarking_host<R>(
   };
   let host = sc_client_db::BenchmarkingState::new(genesis, None, true, true).unwrap();
   let mut overlay = OverlayedChanges::default();
-  let mut ext = Ext::new(&mut overlay, &host, None);
+  let mut ext = Ext::new(&mut overlay, &host, None, crate::VERSION.state_version());
   set_and_run_with_externalities(&mut ext, || run(&host))
 }
 

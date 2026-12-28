@@ -26,8 +26,8 @@ usage() {
     cat <<'EOF'
 Usage: network-assurance-local.sh [OPTIONS]
 
-Prepare pinned dependencies and artifacts, spawn the canonical two-validator /
-two-collator local topology, then run finalized-progress smoke and signed-transfer E2E.
+Network launch disabled: source-only distribution. All live routes below refuse
+before preparation. --self-test remains available without a network.
 
 Options:
   --prepared-smoke  Reuse prepared artifacts; run only readonly smoke/participation.
@@ -36,7 +36,8 @@ Options:
                        Compare complete historical TOP/header; never submit extrinsics.
   --prepared-reference  Accepted bounded local Linux composition; same readonly
                         inclusion/fresh-peer/recovery proof, not general release.
-                        Requires schema-2 installed receipt and exact accepted spec.
+                        Reuses a separate prepared stable2609-2 installation; no setup,
+                        download, build or spec generation. See scripts/README.md.
   --prepared-diagnostic  Explicit non-promoting candidate; prove real relay inclusion,
                          post-checkpoint fresh-database late join, fixed historical
                          TOP convergence and persisted restart; no signed calls.
@@ -50,7 +51,8 @@ Environment:
   ZOMBIENET_LOG=/tmp/deos-zombienet.log
   DEOS_BINARY_DIR=/path/to/polkadot-binaries (default: PROJECT_ROOT/bin)
   DEOS_OMNI_NODE_PATH=<path> and DEOS_OMNI_NODE_SHA256=<sha> select an Omni identity
-  Reference: install the accepted artifact with DEOS_OMNI_NODE_BUILD_DIR through 01;
+  Reference: prepend the separate installed bin to PATH and set DEOS_BINARY_DIR,
+  CHAIN_SPEC_PATH, NETWORK_WORK_DIR and DEOS_NETWORK_EVIDENCE_DIR explicitly.
   05 defaults to DEOS_NETWORK_REFERENCE=1 and the guarded JSON topology. Only the
   accepted raw spec/CODE is admitted. This does not qualify broader local release
   defaults, arbitrary CLI/TOML, ETH/BIP32, producer provenance or portable hosts.
@@ -58,7 +60,7 @@ Environment:
   DEOS_REFERENCE_TEST_ROOT=<existing owned cache directory>
   DEOS_REFERENCE_TEST_BINARY_DIR=<installed reference bin incl reviewed node/zombienet>
   DEOS_REFERENCE_TEST_SPEC=<accepted raw spec>
-  Runs actual 05 main with only terminal exec stubbed; retains boundary evidence.
+  Tests the retained 05 checks with launch gate and terminal exec stubbed.
   SESSION_TRANSITION=0|1 (set 1 for the multi-hour session proof)
   COMPOSED_PATH=0|1 (set 1 for the mutating Router/Oracle/Burn Actor proof)
   BLOCK_TARGET=100 and other 06-network-smoke.sh environment controls
@@ -530,6 +532,9 @@ run_self_tests() {
 
 main() {
     parse_args "$@"
+    if [[ "$SELF_TEST" != 1 ]]; then
+        (source "$SCRIPT_DIR/05-spawn-zombienet.sh" && require_network_launch) || return 1
+    fi
     if [[ "$PREPARED_MODE" == reference ]]; then export DEOS_NETWORK_REFERENCE=1; fi
     if [[ "$PREPARED_MODE" == "diagnostic" || "$PREPARED_MODE" == reference || "${DEOS_NETWORK_DIAGNOSTIC:-0}" == "1" ]]; then
         diagnostic_environment || return 1
@@ -547,6 +552,13 @@ main() {
         export ZOMBIENET_CONFIG="${ZOMBIENET_CONFIG:-$NETWORK_WORK_DIR/zombienet.json}"
         [[ -n "${DEOS_NETWORK_EVIDENCE_DIR:-}" && -d "$DEOS_NETWORK_EVIDENCE_DIR" ]] || { log_error 'Prepared reference/diagnostic evidence directory required'; return 1; }
         [[ "$PREPARED_MODE" == reference || -f "$DEOS_NETWORK_EVIDENCE_DIR/ACCEPTANCE.md" ]] || { log_error "Predeclare diagnostic ACCEPTANCE.md"; return 1; }
+    fi
+    # Check before prerequisites: activating pinned Node can install it.
+    if [[ -z "$PREPARED_MODE" ]] &&
+        { [[ -e "$BIN_DIR/.deos-omni-node-acceptance.json" || -L "$BIN_DIR/.deos-omni-node-acceptance.json" ]] ||
+          [[ -f "$BIN_DIR/.polkadot-sdk-release" && "$(<"$BIN_DIR/.polkadot-sdk-release")" == polkadot-stable2609-2 ]]; }; then
+        log_error "Default preparation cannot use historical inputs in $BIN_DIR; use --prepared-reference or a separate preparation root"
+        return 1
     fi
     check_prerequisites
     trap failure_cleanup EXIT

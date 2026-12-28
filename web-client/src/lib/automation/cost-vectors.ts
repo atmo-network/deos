@@ -180,6 +180,10 @@ function quote(value: unknown, label: string): ActorCostView {
     ),
     detector: decimal(componentsSource.detector, `${label}.stateHold.detector`),
     run: decimal(componentsSource.run, `${label}.stateHold.run`),
+    declarativeLifecycle: decimal(
+      componentsSource.declarativeLifecycle,
+      `${label}.stateHold.declarativeLifecycle`,
+    ),
   };
   if (
     Object.keys(componentsSource).length !== Object.keys(components).length ||

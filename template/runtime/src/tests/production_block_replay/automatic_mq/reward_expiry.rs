@@ -34,7 +34,9 @@ fn assert_import_from_serialized_witness(
     TestExternalities::new_with_code_and_state(&[], authored.pre_state.clone(), version);
   assert_eq!(*full.as_backend().root(), parent_root);
   let sealed = full.execute_with(|| seal_complete_native_block(&authored.block));
-  let execute = || {
+  // Decide the auxiliary prechecks before execution recording starts, so they cannot move the
+  // first proof baseline; only block execution is recorded.
+  full.execute_with(|| {
     crate::apis::validate_context_inherent_geometry(&authored.inherent_data).unwrap();
     assert!(
       authored
@@ -42,6 +44,8 @@ fn assert_import_from_serialized_witness(
         .check_extrinsics(&sealed.clone().into())
         .ok()
     );
+  });
+  let execute = || {
     <BlockExecutor<Runtime, Executive> as ExecuteBlock<Block>>::execute_block(
       sealed.clone().into(),
     );
@@ -84,7 +88,12 @@ fn assert_import_from_serialized_witness(
     replay_recorder,
   )));
   let mut overlay = OverlayedChanges::default();
-  let mut ext = Ext::new(&mut overlay, &recording_backend, Some(&mut extensions));
+  let mut ext = Ext::new(
+    &mut overlay,
+    &recording_backend,
+    Some(&mut extensions),
+    crate::VERSION.state_version(),
+  );
   set_and_run_with_externalities(&mut ext, execute);
   assert_eq!(overlay.transaction_depth(), 0);
   println!(
@@ -242,7 +251,16 @@ fn warm_mixed_calendar(
   signer: &sr25519::Pair,
   cohorts: &[(u32, Vec<crate::AccountId>); 2],
 ) -> (Storage, Header) {
-  let mut base = reference_genesis_storage(&[]);
+  let preset = polkadot_sdk::sp_genesis_builder::DEV_RUNTIME_PRESET.into();
+  warm_mixed_calendar_for(&preset, signer, cohorts)
+}
+
+fn warm_mixed_calendar_for(
+  preset: &polkadot_sdk::sp_genesis_builder::PresetId,
+  signer: &sr25519::Pair,
+  cohorts: &[(u32, Vec<crate::AccountId>); 2],
+) -> (Storage, Header) {
+  let mut base = preset_genesis_storage(&[], preset);
   let mut warm_parent = parent_header_for(base.clone(), &[], 0);
   for epoch in 1..MIXED_EXPIRY_DUE {
     let warm = author_complete_block_after(

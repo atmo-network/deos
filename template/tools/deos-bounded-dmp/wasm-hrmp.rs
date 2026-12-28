@@ -1,4 +1,5 @@
 //! Examine item outcomes inside the simulation; a dry-run root comparison alone cannot show rollback.
+use super::sdk::{EMITS_OPEN_STEPS, NOTIFICATION_NOT_QUEUED};
 use super::storage_trace as request_reads;
 use codec::{Compact, Decode, DecodeAll, Encode};
 use polkadot_primitives::{Header, HrmpChannelId, Id};
@@ -73,6 +74,10 @@ fn hrmp_failure(code: u8) -> RelayEvent {
   )))
 }
 
+fn notification_refusal() -> RelayEvent {
+  hrmp_failure(NOTIFICATION_NOT_QUEUED)
+}
+
 // Prefixes are constructed inside the batch, after DryRunApi's initial queue clearing.
 fn fill(args: &mut Vec<u8>, depth: u8) -> Vec<VersionedXcm<()>> {
   (0..depth)
@@ -82,6 +87,16 @@ fn fill(args: &mut Vec<u8>, depth: u8) -> Vec<VersionedXcm<()>> {
       msg
     })
     .collect()
+}
+
+// The immediate deposit provider finishes both steps before the wrapper's event.
+fn open_steps(events: &mut Vec<RelayEvent>, sender: Id, peer: Id, capacity: u32, size: u32) {
+  if EMITS_OPEN_STEPS {
+    events.extend([
+      RelayEvent::Hrmp(ChannelEvent::Requested(sender, peer, capacity, size)),
+      RelayEvent::Hrmp(ChannelEvent::Accepted(sender, peer)),
+    ]);
+  }
 }
 
 pub(super) fn compound(
@@ -110,27 +125,16 @@ pub(super) fn compound(
     // Batch success is not success of its children.
     effects.execution_result.unwrap();
     assert!(effects.local_xcm.is_none());
-    let events = effects.emitted_events;
-    let n = usize::from(depth);
-    assert_eq!(events.len(), n + 3, "{events:?}");
-    assert!(events[..n]
-      .iter()
-      .all(|e| matches!(e, RelayEvent::Utility(Item::Completed))));
-    assert!(matches!(
-      events[n + 2],
-      RelayEvent::Utility(Item::CompletedWithErrors)
-    ));
-    let failed = |i: usize, code| {
-      assert!(
-        matches!(&events[i], RelayEvent::Utility(Item::Failed(DispatchError::Module(m))) if m.index == 60 && m.error == [code,0,0,0]),
-        "{:?}",
-        events[i]
-      )
-    };
+    use RelayEvent::{Hrmp, Utility};
+    let mut events: Vec<_> = (0..depth).map(|_| Utility(Item::Completed)).collect();
     let mut expected = Vec::new();
     if depth == 32 {
-      assert!(matches!(events[n], RelayEvent::Utility(Item::Completed)));
-      failed(n + 1, 7); // OpenHrmpChannelAlreadyRequested, not a second pair of notices.
+      let (from, to) = (Id::from(sender), Id::from(peer));
+      open_steps(&mut events, from, to, 8, 65536);
+      if EMITS_OPEN_STEPS {
+        events.push(Hrmp(ChannelEvent::ForceOpened(from, to, 8, 65536)));
+      }
+      events.extend([Utility(Item::Completed), hrmp_failure(7)]); // Duplicate request.
       let open = HrmpNewChannelOpenRequest {
         sender,
         max_capacity: 8,
@@ -141,9 +145,11 @@ pub(super) fn compound(
         recipient: peer,
       }])));
     } else {
-      failed(n, 20); // NotificationNotQueued from accept, after open to the roomy peer.
-      failed(n + 1, 20); // A leaked open request would instead reject the duplicate open.
+      // Both accepts fail; a leaked open request would reject the duplicate differently.
+      events.extend([notification_refusal(), notification_refusal()]);
     }
+    events.push(Utility(Item::CompletedWithErrors));
+    assert_eq!(effects.emitted_events, events);
     expected.push((location(sender), controlled));
     assert_eq!(effects.forwarded_xcms, expected);
     assert_eq!(root(state), before);
@@ -214,7 +220,7 @@ fn replacement(depth: u8, dry_run: impl FnOnce(&[u8]) -> Vec<u8>) {
   );
   if depth == 33 {
     events.extend([
-      hrmp_failure(20),
+      notification_refusal(),
       Hrmp(ChannelEvent::Canceled(sender, channel)),
       Utility(Item::DispatchedAs(Ok(()))),
       Utility(Item::Completed),
@@ -225,6 +231,7 @@ fn replacement(depth: u8, dry_run: impl FnOnce(&[u8]) -> Vec<u8>) {
       "cancel must read the original unconfirmed row after refusal"
     );
   } else {
+    open_steps(&mut events, sender, peer, 8, 1024);
     events.extend([
       Hrmp(ChannelEvent::ForceOpened(sender, peer, 8, 1024)),
       Utility(Item::Completed),
@@ -301,14 +308,14 @@ pub(super) fn close(
       }])));
     } else {
       events.extend([
-        hrmp_failure(20),
-        hrmp_failure(20),
+        notification_refusal(),
+        notification_refusal(),
         Utility(Item::Completed),
         Utility(Item::Completed),
         Hrmp(ChannelEvent::DepositsUpdated(sender, peer)),
         Utility(Item::DispatchedAs(Ok(()))),
         Utility(Item::Completed),
-        hrmp_failure(20),
+        notification_refusal(),
       ]);
     }
     events.push(Utility(Item::CompletedWithErrors));
@@ -427,7 +434,7 @@ fn direct_notifications(discovery: &[u8], mut dry_run: impl FnMut(&[u8]) -> Vec<
         });
         demand.push((loc(dest), 1u32));
       } else {
-        events.extend([hrmp_failure(20), hrmp_failure(20)]);
+        events.extend([notification_refusal(), notification_refusal()]);
       }
       // Sender cancellation distinguishes absent, outstanding and confirmed requests.
       ([24u8, 7, 50, 0], sender, [60u8, 6], &channel, 1u32).encode_to(&mut args);
@@ -502,6 +509,8 @@ pub(super) fn unknown_versions(
     establish.encode_to(&mut args);
     establish.encode_to(&mut args);
     if fits {
+      open_steps(&mut events, sender, peer, cap, size);
+      open_steps(&mut events, peer, sender, cap, size);
       events.extend([
         Hrmp(ChannelEvent::SystemOpened(sender, peer, cap, size)),
         Hrmp(ChannelEvent::SystemOpened(peer, sender, cap, size)),
@@ -510,7 +519,7 @@ pub(super) fn unknown_versions(
         hrmp_failure(7),
       ]);
     } else {
-      events.extend([hrmp_failure(20), hrmp_failure(20)]);
+      events.extend([notification_refusal(), notification_refusal()]);
     }
     // A zero witness must suffice after refusal; process both confirmed requests after success.
     ([60u8, 4], if fits { 2u32 } else { 0u32 }).encode_to(&mut args);

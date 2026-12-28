@@ -271,8 +271,8 @@ pub(super) fn check_manager_result(
   // ApplyExtrinsic(2) follows the timestamp and para inherents. Check author and replay.
   let prefix = (0u8, 2u32, [255u8, 0]).encode();
   let expected = match height {
-    4 if case == Case::Compound || case.open() => Some(20),
-    5 => Some(20),
+    4 if case == Case::Compound || case.open() => Some(crate::sdk::NOTIFICATION_NOT_QUEUED),
+    5 => Some(crate::sdk::NOTIFICATION_NOT_QUEUED),
     8 if case.open() => Some(7),
     8 if case.direct() => Some(10),
     9 if case.open() => None,

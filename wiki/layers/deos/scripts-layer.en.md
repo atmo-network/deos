@@ -39,7 +39,7 @@ Numbered scripts perform specific leaf operations and do not orchestrate each ot
 - `02-install-tools.sh`: Install the required Cargo-based operator tools
 - `03-build-runtime.sh`: Compile the WASM artifact
 - `04-generate-chain-spec.sh`: Generate a verified ChainSpec directly from the complete runtime-owned preset
-- `05-spawn-zombienet.sh`: Launch the local network
+- `05-spawn-zombienet.sh`: Refuse network startup, including prepared and diagnostic routes
 - `06-network-smoke.sh`: Observe bounded finalized relay and parachain progress
 - `07-network-e2e.sh`: Prove one signed finalized transfer against live event and storage truth
 - `08-session-transition.sh`: Observe one finalized session transition through both collator RPC views
@@ -49,10 +49,10 @@ Numbered scripts perform specific leaf operations and do not orchestrate each ot
 
 Named workflow scripts compose atomic steps into larger developer flows:
 
-- `bootstrap-local-network.sh`: Compose local binary/tool preparation, runtime build, chain-spec generation, and Zombienet startup only when each step's prerequisites hold. A matching version does not qualify a node or builder, and the script does not start the client. The accepted-input procedure is in [Start Here](getting-started/start-here.en.md).
+- `bootstrap-local-network.sh`: Stop before preparation; skipping setup does not enable launch. See [Start Here](getting-started/start-here.en.md).
 - `validate-local.sh`: Run one independent `framework`, `client`, or `wiki` profile. A framework pass checks source and independent consumers, not operator inputs or production artifacts.
 - `actors-assurance.sh`: Run heavy stress and capacity proofs for the Actors scheduler
-- `network-assurance-local.sh`: Compose topology, finality, failover, restart, and signed-transfer evidence; `SESSION_TRANSITION=1` adds the multi-hour session proof and `COMPOSED_PATH=1` adds finalized Router, Oracle, and Burn Actor evidence
+- `network-assurance-local.sh`: Use `--self-test` to check refusal and retained routing without starting nodes. Live modes are disabled.
 - `benchmarks.sh`: Run runtime benchmark compilation and weight-generation flows
 
 ## Admin Utilities
@@ -67,7 +67,7 @@ Important examples include:
 - `bootstrap-native-staking-local.sh prepare-calls`: Emit the next plan-only Root/governance staking-admin or signed operator call data needed to register/initialize native staking, create the canonical `$NTVE/stNTVE` pool, or seed initial liquidity
 - `authorized-upgrade-local.sh check`: Pin finalized runtime identity, compare live and local code, inspect strategic submission authority and `$VETO` issuance, and verify any pending authorized hash without submitting
 - `authorized-upgrade-local.sh prepare-authorization`: Emit candidate-bound stake, preimage, and strategic proposal call data without signing; protection `Pass` remains unavailable until the lifecycle is ready
-- `authorized-upgrade-local.sh apply`: Relay already-authorized runtime code bytes only with explicit `--submit`
+- `authorized-upgrade-local.sh apply`: Check the relay plan without signing; `--submit` is disabled
 - `authorized-upgrade-local.sh snapshot|verify`: Capture finalized non-empty baseline state and verify exact Router, Oracle, Actors, runtime-version, and candidate-code preservation after an upgrade
 - `teardown-local-network.sh`: Safely terminate background processes and remove temporary network state
 

@@ -44,7 +44,7 @@ if (!fs.existsSync(root) || !fs.statSync(root).isDirectory()) {
 const noColor = process.env.NO_COLOR;
 const tableWidthWarnThreshold = 120;
 const markdownLinkScanMaxBytes = Number(
-  process.env.ABCD_MARKDOWN_LINK_SCAN_MAX_BYTES || 262144,
+  process.env.ABCD_MARKDOWN_LINK_SCAN_MAX_BYTES || 4 * 1024 * 1024,
 );
 if (
   !Number.isInteger(markdownLinkScanMaxBytes) ||
@@ -222,6 +222,50 @@ function stripFences(text) {
     .join("\n");
 }
 
+function inlineCodeRanges(text) {
+  const ranges = [];
+  let index = 0;
+  while (index < text.length) {
+    if (text[index] !== "`") {
+      index += 1;
+      continue;
+    }
+    let runEnd = index;
+    while (text[runEnd] === "`") runEnd += 1;
+    let backslashes = 0;
+    for (let i = index - 1; i >= 0 && text[i] === "\\"; i -= 1) {
+      backslashes += 1;
+    }
+    if (backslashes % 2 === 1) {
+      index = runEnd;
+      continue;
+    }
+    const runLength = runEnd - index;
+    let scan = runEnd;
+    let closingEnd = -1;
+    while (scan < text.length) {
+      if (text[scan] !== "`") {
+        scan += 1;
+        continue;
+      }
+      let end = scan;
+      while (text[end] === "`") end += 1;
+      if (end - scan === runLength) {
+        closingEnd = end;
+        break;
+      }
+      scan = end;
+    }
+    if (closingEnd === -1) {
+      index = runEnd;
+      continue;
+    }
+    ranges.push([index, closingEnd]);
+    index = closingEnd;
+  }
+  return ranges;
+}
+
 function headingAnchor(text) {
   return text
     .toLowerCase()
@@ -340,7 +384,21 @@ for (const file of mdFiles) {
   }
   const base = path.dirname(file);
   const text = stripFences(read(file));
+  const codeRanges = inlineCodeRanges(text);
+  let codeRangeIndex = 0;
   for (const m of text.matchAll(/\[[^\]]*\]\(([^)]+)\)/g)) {
+    while (
+      codeRangeIndex < codeRanges.length &&
+      codeRanges[codeRangeIndex][1] <= m.index
+    ) {
+      codeRangeIndex += 1;
+    }
+    if (
+      codeRangeIndex < codeRanges.length &&
+      codeRanges[codeRangeIndex][0] <= m.index
+    ) {
+      continue;
+    }
     const raw = m[1];
     if (/^(https?:|mailto:)/.test(raw)) continue;
     let linkFile = raw;

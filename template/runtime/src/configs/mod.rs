@@ -1,15 +1,21 @@
 pub mod actor_config;
 pub mod address_event_ingress;
 pub(crate) mod assets_config;
+#[cfg(test)]
+pub(crate) mod close_binding;
 pub mod deos_router_config;
 pub mod governance_config;
 pub mod oracle_config;
+#[cfg(any(test, feature = "runtime-benchmarks"))]
+pub(crate) mod parent_service;
 pub mod preimage_config;
 pub mod resource_meter;
 pub mod staking_config;
 pub(crate) mod tmc_config;
 pub mod unsigned;
 mod xcm_config;
+#[cfg(feature = "runtime-benchmarks")]
+pub(crate) mod xcm_deposit;
 
 use cumulus_pallet_parachain_system::RelayNumberMonotonicallyIncreases;
 use cumulus_primitives_core::{AggregateMessageOrigin, ParaId};
@@ -18,7 +24,7 @@ use frame_support::{
   dispatch::DispatchClass,
   parameter_types,
   traits::{
-    ConstBool, ConstU8, ConstU32, ConstU64, EitherOfDiverse, Get, TransformOrigin, VariantCountOf,
+    ConstBool, ConstU8, ConstU32, ConstU64, EitherOfDiverse, Get, TransformOrigin,
     fungible::{Balanced, Credit},
     fungibles::Inspect as FungiblesInspect,
   },
@@ -34,9 +40,8 @@ use polkadot_runtime_common::{
   BlockHashCount, SlowAdjustingFeeUpdate, xcm_sender::ExponentialPrice,
 };
 use polkadot_sdk::pallet_asset_conversion::PoolLocator;
+use polkadot_sdk::staging_xcm_builder as xcm_builder;
 use polkadot_sdk::{staging_parachain_info as parachain_info, staging_xcm as xcm, *};
-#[cfg(not(feature = "runtime-benchmarks"))]
-use polkadot_sdk::{staging_xcm_builder as xcm_builder, staging_xcm_executor as xcm_executor};
 use sp_consensus_aura::sr25519::AuthorityId as AuraId;
 use sp_runtime::traits::Zero;
 use sp_staking::SessionIndex;
@@ -70,6 +75,8 @@ pub use tmc_config::TmcPalletId;
 pub use xcm_config::{
   ActorAwareAssetTransactor, NativeLocation, RelayLocation, XcmOriginToTransactDispatchOrigin,
 };
+#[cfg(all(test, not(feature = "runtime-benchmarks")))]
+pub(crate) use xcm_config::{retained_parent, with_split_cover};
 
 parameter_types! {
   pub const Version: RuntimeVersion = VERSION;
@@ -197,8 +204,6 @@ impl pallet_balances::Config for Runtime {
   type ReserveIdentifier = [u8; 8];
   type RuntimeHoldReason = RuntimeHoldReason;
   type RuntimeFreezeReason = RuntimeFreezeReason;
-  type FreezeIdentifier = RuntimeFreezeReason;
-  type MaxFreezes = VariantCountOf<RuntimeFreezeReason>;
   type DoneSlashHandler = ();
 }
 
@@ -247,10 +252,13 @@ parameter_types! {
     pub ReservedDmpWeight: Weight = DmpFixedWeight::get();
     /// Legacy compatibility allowance; subtraction does not qualify an XCMP owner.
     /// Its zero ProofSize cannot fund cold bootstrap. No provisional replacement is installed.
+    /// The patched queue settles the decoder extra and enqueue attempt fallibly.
+    /// A refusal limits the reported charge; it does not bound work already performed
+    /// to decode a message or determine the batch footprint.
     pub ReservedXcmpWeight: Weight =
       MaximumContextMeasuredWeight::get().saturating_sub(DmpFixedWeight::get());
     /// Candidate allowance plus explicit outer DB increments, not a complete context bound.
-    /// The local SDK backport repairs meter admission; full context qualification remains open.
+    /// Internal meter containment does not qualify the outer context cost.
     pub XcmpRegisteredFixedWeight: Weight = ReservedXcmpWeight::get().saturating_add(
       <Runtime as frame_system::Config>::DbWeight::get().reads_writes(2, 3),
     );
@@ -260,12 +268,21 @@ parameter_types! {
 impl cumulus_pallet_parachain_system::Config for Runtime {
   type WeightInfo = cumulus_pallet_parachain_system::weights::SubstrateWeight<Runtime>;
   type RuntimeEvent = RuntimeEvent;
+  #[cfg(not(test))]
   type OnSystemEvent = ();
+  #[cfg(test)]
+  type OnSystemEvent = close_binding::CloseBinding;
   type SelfParaId = parachain_info::Pallet<Runtime>;
+  #[cfg(not(test))]
   type OutboundXcmpMessageSource = XcmpQueue;
+  #[cfg(test)]
+  type OutboundXcmpMessageSource = close_binding::CloseBinding;
   type RelayParentOffset = ConstU32<0>;
   type SchedulingSignatureVerifier = ();
+  #[cfg(not(test))]
   type DmpQueue = frame_support::traits::EnqueueWithOrigin<MessageQueue, RelayOrigin>;
+  #[cfg(test)]
+  type DmpQueue = close_binding::CloseBinding;
   type ReservedDmpWeight = ReservedDmpWeight;
   type XcmpMessageHandler = XcmpQueue;
   type ReservedXcmpWeight = ReservedXcmpWeight;
@@ -280,6 +297,12 @@ parameter_types! {
     pub const MessageQueueServiceWeight: Weight = Weight::from_parts(350_000_000_000, 875_000);
 }
 
+type RuntimeXcmProcessor = xcm_builder::ProcessXcmMessage<
+  AggregateMessageOrigin,
+  xcm_config::RuntimeXcmExecutor,
+  RuntimeCall,
+>;
+
 impl pallet_message_queue::Config for Runtime {
   type RuntimeEvent = RuntimeEvent;
   type WeightInfo = pallet_message_queue::weights::SubstrateWeight<Runtime>;
@@ -287,12 +310,10 @@ impl pallet_message_queue::Config for Runtime {
   type MessageProcessor = pallet_message_queue::mock_helpers::NoopMessageProcessor<
     cumulus_primitives_core::AggregateMessageOrigin,
   >;
-  #[cfg(not(feature = "runtime-benchmarks"))]
-  type MessageProcessor = xcm_builder::ProcessXcmMessage<
-    AggregateMessageOrigin,
-    xcm_executor::XcmExecutor<xcm_config::XcmConfig>,
-    RuntimeCall,
-  >;
+  #[cfg(all(not(feature = "runtime-benchmarks"), not(test)))]
+  type MessageProcessor = RuntimeXcmProcessor;
+  #[cfg(all(not(feature = "runtime-benchmarks"), test))]
+  type MessageProcessor = close_binding::CloseBinding;
   type Size = u32;
   // The XCMP queue pallet is only ever able to handle the `Sibling(ParaId)` origin:
   type QueueChangeHandler = NarrowOriginToSibling<XcmpQueue>;
@@ -331,7 +352,6 @@ impl cumulus_pallet_xcmp_queue::Config for Runtime {
   type VersionWrapper = ();
   // Enqueue XCMP messages from siblings for later processing.
   type XcmpQueue = TransformOrigin<MessageQueue, AggregateMessageOrigin, ParaId, ParaIdToSibling>;
-  type MaxInboundPageSize = <Runtime as pallet_message_queue::Config>::HeapSize;
   type MaxInboundSuspended = sp_core::ConstU32<1_000>;
   type MaxActiveOutboundChannels = ConstU32<128>;
   type MaxPageSize = ConstU32<{ 1 << 16 }>;

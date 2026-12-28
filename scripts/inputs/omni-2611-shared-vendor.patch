@@ -1,0 +1,115 @@
+diff --git a/sdk/Cargo.lock b/sdk/Cargo.lock
+index 7b648b05910ca231f16ea8da58aa217dda4fbe1e..c9d040c202302660ea25e8acdf15f364addac9ee 100644
+--- a/sdk/Cargo.lock
++++ b/sdk/Cargo.lock
+@@ -1697,0 +1698,6 @@ dependencies = [
++[[package]]
++name = "array-const-fn-init"
++version = "0.1.1"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "8bcb85e548c05d407fa6faff46b750ba287714ef32afc0f5e15b4641ffd6affb"
++
+@@ -4048,0 +4055,6 @@ dependencies = [
++[[package]]
++name = "cmov"
++version = "0.5.4"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "0c9ea0ac24bc397ab3c98583a3c9ba74fa56b09a4449bbe172b9b1ddb016027a"
++
+@@ -4853,3 +4865 @@ name = "crypto-bigint"
+-version = "0.5.2"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "cf4c2f4e1afd912bc40bfd6fed5d9dc1f288e0ba01bfcc835cc5bc3eb13efe15"
++version = "0.5.5"
+@@ -4856,0 +4867 @@ dependencies = [
++ "ctutils",
+@@ -4936,0 +4948,9 @@ dependencies = [
++[[package]]
++name = "ctutils"
++version = "0.4.8"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "261af4dc7a06ea8a527a8717d8cbba3417530d6ea14e1edb3de6b67806be474f"
++dependencies = [
++ "cmov",
++]
++
+@@ -8817 +8837 @@ name = "hickory-net"
+-version = "0.26.3"
++version = "0.26.4"
+@@ -8819 +8839 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "c480823ed7c2c5d0f09c41020cb6b7c28029ce60ec42dc942158dcf22f8e0a4d"
++checksum = "ea9b43710d47761c90da994eeec7e1bee50095f2b4bcdfd42acd67ca5f814e47"
+@@ -8827 +8847 @@ dependencies = [
+- "hickory-proto 0.26.3",
++ "hickory-proto 0.26.4",
+@@ -8842,2 +8861,0 @@ version = "0.24.4"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "92652067c9ce6f66ce53cc38d1169daa36e6e7eb7dd3b63b5103bd9d97117248"
+@@ -8891 +8909 @@ name = "hickory-proto"
+-version = "0.26.3"
++version = "0.26.4"
+@@ -8893 +8911 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "12b92608f679a6fa515dd1d15c1ff89443026e391200a2c840c7afcba482893d"
++checksum = "927c672dc4fd1e4b7cfcb7b751fe1d5766638080b8d243b78165ef660c2061e7"
+@@ -8953 +8971 @@ name = "hickory-resolver"
+-version = "0.26.3"
++version = "0.26.4"
+@@ -8955 +8973 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "3f3da5255c95d5a716857d54b5b8f4e8d67c3484d3beaaaae2ce25063b3ba981"
++checksum = "e847eb9a1b4e6bd038c2ff9400aff8ba02b450baa7f691bc56359c9af0418145"
+@@ -8960 +8978 @@ dependencies = [
+- "hickory-proto 0.26.3",
++ "hickory-proto 0.26.4",
+@@ -8971 +8989 @@ dependencies = [
+- "system-configuration 0.7.0",
++ "system-configuration 0.8.0",
+@@ -11097 +11115 @@ dependencies = [
+- "webpki-roots 0.25.2",
++ "webpki-roots 0.25.4",
+@@ -11352 +11370 @@ dependencies = [
+- "hickory-resolver 0.26.3",
++ "hickory-resolver 0.26.4",
+@@ -11427,2 +11444,0 @@ version = "0.7.8"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "e999beba7b6e8345721bd280141ed958096a2e4abdf74f67ff4ce49b4b54e47a"
+@@ -11436,2 +11451,0 @@ version = "0.12.3"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "d3262e75e648fce39813cb56ac41f3c3e3f65217ebf3844d818d1f9398cfb0dc"
+@@ -11634,2 +11647,0 @@ version = "0.5.10"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "83faa42c0a078c393f6b29d5db232d8be22776a891f8f56e5284faee4a20b327"
+@@ -19463 +19475 @@ name = "prefix-trie"
+-version = "0.8.4"
++version = "0.10.2"
+@@ -19465 +19477 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "4cf6e3177f0684016a5c209b00882e15f8bdd3f3bb48f0491df10cd102d0c6e7"
++checksum = "77fe9ec8fb906114b52bc2e9aa142ac11817d0fcd33a32fb2feb94d823ad9a4d"
+@@ -19466,0 +19479 @@ dependencies = [
++ "array-const-fn-init",
+@@ -19469,0 +19483 @@ dependencies = [
++ "smallvec",
+@@ -28746 +28760 @@ name = "system-configuration"
+-version = "0.7.0"
++version = "0.8.0"
+@@ -28748 +28762 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "a13f3d0daba03132c0aa9767f98351b3488edc2c100cda2d2ec2b04f3d8d3c8b"
++checksum = "501336eb7ba9e417300a6a0fa985721065467aa83a6dcf0422a8e43e4c0328fa"
+@@ -28751 +28765 @@ dependencies = [
+- "core-foundation 0.9.4",
++ "core-foundation 0.10.1",
+@@ -30985,3 +30999 @@ name = "webpki-roots"
+-version = "0.25.2"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "14247bb57be4f377dfb94c72830b8ce8fc6beac03cf4bf7b9732eadd414123fc"
++version = "0.25.4"
+diff --git a/sdk/Cargo.toml b/sdk/Cargo.toml
+index ba7970b3f18aaae4a8dcbb5b5a3adb0c477d975d..ab7de2c93e4dcb137323bba92030ea6b56aaf15f 100644
+--- a/sdk/Cargo.toml
++++ b/sdk/Cargo.toml
+@@ -1594,0 +1595,6 @@ str0m-openssl = { path = "../vendor/str0m-openssl-0.7.0" }
++webpki-roots = { path = "../vendor/webpki-roots" }
++crypto-bigint = { path = "../vendor/crypto-bigint" }
++hickory-proto = { path = "../vendor/hickory-proto" }
++lru-07 = { package = "lru", path = "../vendor/lru-0.7.8" }
++lru-012 = { package = "lru", path = "../vendor/lru-0.12.3" }
++memmap2-05 = { package = "memmap2", path = "../vendor/memmap2-0.5.10" }

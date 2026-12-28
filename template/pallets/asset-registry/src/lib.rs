@@ -32,6 +32,8 @@ mod tests;
 
 #[cfg(feature = "runtime-benchmarks")]
 mod benchmarking;
+#[cfg(feature = "runtime-benchmarks")]
+pub use benchmarking::BenchmarkDestructionGuard;
 
 #[frame::pallet]
 pub mod pallet {
@@ -61,6 +63,9 @@ pub mod pallet {
     /// Origin that can register foreign assets (e.g. Governance or Root)
     type RegistryOrigin: EnsureOrigin<Self::RuntimeOrigin>;
 
+    /// Whether the registry authority may relocate an existing binding. Must be storage-free.
+    type AllowLocationMigration: Get<bool>;
+
     /// Strategy to generate a deterministic AssetId from a Location for NEW registrations.
     /// This is used only once upon registration. Afterward, the ID is persisted in storage.
     type AssetIdGenerator: Convert<Location, Self::AssetId>;
@@ -82,6 +87,35 @@ pub mod pallet {
   pub struct Pallet<T>(_);
 
   const STORAGE_VERSION: StorageVersion = StorageVersion::new(1);
+
+  /// Fresh foreign classes, in registration order. Empty unless the host opts in.
+  #[pallet::genesis_config]
+  #[derive(frame::prelude::DefaultNoBound)]
+  pub struct GenesisConfig<T: Config> {
+    /// Location, metadata, minimum balance and account sufficiency.
+    pub registrations: Vec<(Location, CurrencyMetadata, T::Balance, bool)>,
+  }
+
+  #[pallet::genesis_build]
+  impl<T: Config> BuildGenesisConfig for GenesisConfig<T>
+  where
+    T::AssetId: Into<u32> + Copy,
+    T::AssetIdParameter: Copy,
+  {
+    fn build(&self) {
+      // Keep origin checks, collision handling, ledger creation and the host hook identical.
+      for (location, metadata, minimum, sufficient) in &self.registrations {
+        Pallet::<T>::register_foreign_asset(
+          frame_system::RawOrigin::Root.into(),
+          location.clone(),
+          metadata.clone(),
+          *minimum,
+          *sufficient,
+        )
+        .expect("foreign asset genesis registration failed"); // deos-bypass: panic-owner — invalid genesis must not launch.
+      }
+    }
+  }
 
   #[pallet::hooks]
   impl<T: Config> Hooks<BlockNumberFor<T>> for Pallet<T>
@@ -156,7 +190,8 @@ pub mod pallet {
     /// - `location`: The XCM location of the asset.
     /// - `metadata`: Name, Symbol, and Decimals.
     /// - `min_balance`: The minimum balance (ED) for the asset.
-    /// - `is_sufficient`: Whether the asset can be used to pay fees (requires `pallet-assets` support).
+    /// - `is_sufficient`: Whether a holding can sustain an account without a provider.
+    ///   This does not select a fee currency.
     #[pallet::call_index(0)]
     #[pallet::weight(<T as crate::pallet::Config>::WeightInfo::register_foreign_asset())]
     #[transactional]
@@ -304,7 +339,7 @@ pub mod pallet {
     /// Link an existing asset to a foreign location.
     ///
     /// Useful if the asset was created manually via `force_create` and now needs XCM binding.
-    /// The AssetId must exist and have the correct FOREIGN mask.
+    /// The foreign class must exist and must not have entered destruction.
     #[pallet::call_index(2)]
     #[pallet::weight(<T as crate::pallet::Config>::WeightInfo::link_existing_asset())]
     #[transactional]
@@ -329,10 +364,11 @@ pub mod pallet {
         !ForeignAssetMapping::<T>::contains_key(&location),
         Error::<T>::AssetAlreadyRegistered
       );
-      // 3. Check existence in pallet-assets
+      // 3. Destruction retains the ledger row until cleanup finishes.
+      let class = pallet_assets::Asset::<T>::get(asset_id).ok_or(Error::<T>::AssetNotFound)?;
       ensure!(
-        pallet_assets::Pallet::<T>::asset_exists(asset_id),
-        Error::<T>::AssetNotFound
+        class.status != pallet_assets::AssetStatus::Destroying,
+        pallet_assets::Error::<T>::IncorrectStatus
       );
       // 4. Bijectivity guard: ensure asset_id is not already mapped to a different location
       ensure!(
@@ -364,6 +400,7 @@ pub mod pallet {
       new_location: Location,
     ) -> DispatchResult {
       T::RegistryOrigin::ensure_origin(origin)?;
+      ensure!(T::AllowLocationMigration::get(), DispatchError::BadOrigin);
       let asset_id =
         ForeignAssetMapping::<T>::get(&old_location).ok_or(Error::<T>::AssetNotFound)?;
       ensure!(

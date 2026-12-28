@@ -24,8 +24,8 @@
           },
           "page_type": "getting-started",
           "summary": {
-            "en": "Build and inspect the runtime from source, or run a local network with separately accepted operator inputs.",
-            "ru": "Сборка среды исполнения из исходников и запуск локальной сети при наличии отдельно принятых операторских артефактов."
+            "en": "Build and inspect the runtime from source and understand why network startup is disabled.",
+            "ru": "Сборка и проверка среды исполнения из исходников. Почему запуск сети отключён."
           }
         },
         {
@@ -659,8 +659,8 @@
           },
           "page_type": "usage",
           "summary": {
-            "en": "Operator and developer automation, including local bootstrap, metadata export, authorized-upgrade checks, and native staking bootstrap call preparation.",
-            "ru": "Автоматизация для операторов и разработчиков: запуск локальной сети, экспорт метаданных, проверка обновлений среды исполнения и подготовка нативного стейкинга без неявной отправки транзакций."
+            "en": "Operator and developer automation, including startup restrictions, metadata export, authorized-upgrade checks, and native staking bootstrap call preparation.",
+            "ru": "Автоматизация для операторов и разработчиков: ограничения запуска сети, экспорт метаданных, проверка обновлений среды исполнения и подготовка нативного стейкинга без неявной отправки транзакций."
           }
         },
         {

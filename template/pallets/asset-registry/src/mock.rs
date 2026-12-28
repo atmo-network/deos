@@ -2,6 +2,7 @@ use crate as pallet_asset_registry;
 use polkadot_sdk::frame_support::{
   construct_runtime,
   traits::{ConstU32, ConstU64, ConstU128, Contains},
+  weights::Weight,
 };
 use polkadot_sdk::frame_system::{EnsureRoot, EnsureSigned};
 use polkadot_sdk::sp_runtime::{
@@ -66,11 +67,20 @@ impl polkadot_sdk::pallet_balances::Config for Test {
   type ExistentialDeposit = ConstU128<1>;
   type AccountStore = System;
   type WeightInfo = ();
-  type FreezeIdentifier = ();
-  type MaxFreezes = ();
   type RuntimeHoldReason = RuntimeHoldReason;
   type RuntimeFreezeReason = RuntimeFreezeReason;
   type DoneSlashHandler = ();
+}
+
+pub struct RegistryGuard;
+
+impl polkadot_sdk::pallet_assets::AssetsCallback<u32, AccountId, Balance> for RegistryGuard {
+  fn destruction_guard() -> (Weight, fn(&u32) -> bool) {
+    // Test-only sentinel, not a measured cost for a host runtime.
+    (Weight::from_parts(17, 23), |id| {
+      !crate::ForeignAssetLocationByAssetId::<Test>::contains_key(id)
+    })
+  }
 }
 
 impl polkadot_sdk::pallet_assets::Config for Test {
@@ -92,7 +102,7 @@ impl polkadot_sdk::pallet_assets::Config for Test {
   type ReserveData = ();
   type WeightInfo = ();
   type RemoveItemsLimit = ConstU32<1000>;
-  type CallbackHandle = ();
+  type CallbackHandle = RegistryGuard;
   type AssetIdAllocator = ();
   #[cfg(feature = "runtime-benchmarks")]
   type BenchmarkHelper = ();
@@ -157,6 +167,7 @@ impl Contains<polkadot_sdk::staging_xcm::latest::Location> for ReservedLocations
 
 impl pallet_asset_registry::Config for Test {
   type RegistryOrigin = EnsureRoot<AccountId>; // Only root can register in tests
+  type AllowLocationMigration = polkadot_sdk::frame_support::traits::ConstBool<true>;
   type AssetIdGenerator = MockLocationToAssetId;
   type AssetOwner = MockAssetOwner;
   type ReservedLocations = ReservedLocations;

@@ -207,6 +207,7 @@ fn replay_block_inner<H: sc_executor::HostFunctions>(
     &mut extensions,
     &runtime_code,
     IMPORT_CONTEXT,
+    crate::VERSION.state_version(),
   )
   .set_parent_hash(*block.header().parent_hash())
   .execute();
@@ -292,6 +293,7 @@ fn replay_block_inner<H: sc_executor::HostFunctions>(
     &mut verifier_extensions,
     &runtime_code,
     IMPORT_CONTEXT,
+    crate::VERSION.state_version(),
   )
   .set_parent_hash(*block.header().parent_hash())
   .execute()
@@ -391,6 +393,7 @@ pub(crate) fn replay_prepass_framing(
       &mut extensions,
       &runtime_code,
       CallContext::Onchain { import: false },
+      crate::VERSION.state_version(),
     )
     .set_parent_hash(parent_hash)
     .execute()
@@ -406,9 +409,14 @@ pub(crate) fn replay_prepass_framing(
     };
     let body_proof = recorder.to_storage_proof();
     let root = H256::decode_all(
-      &mut polkadot_sdk::sp_state_machine::Ext::new(&mut overlay, &proving, None)
-        .storage_root(state_version)
-        .as_slice(),
+      &mut polkadot_sdk::sp_state_machine::Ext::new(
+        &mut overlay,
+        &proving,
+        None,
+        crate::VERSION.state_version(),
+      )
+      .storage_root_with_version(state_version)
+      .as_slice(),
     )
     .map_err(|error| format!("Phase root: {error}"))?;
     // This full-state map is diagnostic output only. Proof-only execution below receives none.
@@ -457,14 +465,20 @@ pub(crate) fn replay_prepass_framing(
         &mut verifier_extensions,
         &runtime_code,
         CallContext::Onchain { import: false },
+        crate::VERSION.state_version(),
       )
       .set_parent_hash(parent_hash)
       .execute()
       .map_err(|error| error.to_string());
       let root = H256::decode_all(
-        &mut polkadot_sdk::sp_state_machine::Ext::new(&mut verifier_overlay, &checking, None)
-          .storage_root(state_version)
-          .as_slice(),
+        &mut polkadot_sdk::sp_state_machine::Ext::new(
+          &mut verifier_overlay,
+          &checking,
+          None,
+          crate::VERSION.state_version(),
+        )
+        .storage_root_with_version(state_version)
+        .as_slice(),
       )
       .map_err(|error| format!("Proof phase {index} root: {error}"))?;
       if output != observed.output || root != observed.root {
@@ -630,6 +644,7 @@ fn check_inherents<B: Backend<Blake2Hasher>, H: sc_executor::HostFunctions>(
     &mut extensions,
     runtime_code,
     IMPORT_CONTEXT,
+    crate::VERSION.state_version(),
   )
   .set_parent_hash(*block.header().parent_hash())
   .execute()
@@ -835,6 +850,59 @@ fn key_proof_overlap_keeps_iterator_nodes_unattributed() {
       .map(Vec::len)
       .sum::<usize>(),
   );
+}
+
+#[test]
+fn key_proof_overlap_separates_overlay_successors_from_parent_values() {
+  let prefix = b"rows/";
+  let removed = b"rows/a";
+  let inserted = b"rows/b";
+  let terminal = b"rows0/outside";
+  for original in [false, true] {
+    let mut storage = Storage::default();
+    storage.top.insert(terminal.to_vec(), vec![9; 256]);
+    if original {
+      storage.top.insert(removed.to_vec(), vec![7; 128]);
+    }
+    let mut ext = sp_io::TestExternalities::new_with_state_version(storage, StateVersion::V1);
+    let root = *ext.backend.root();
+    ext.execute_with(|| {
+      sp_io::storage::clear(removed);
+      sp_io::storage::set(inserted, &[8; 128]);
+    });
+    let recorder = Recorder::<Blake2Hasher>::default();
+    ext.execute_with_recorder(recorder.clone(), || {
+      assert_eq!(sp_io::storage::next_key(prefix), Some(inserted.to_vec()));
+      assert_eq!(sp_io::storage::next_key(inserted), Some(terminal.to_vec()));
+      assert!(recorded_trie_keys(&recorder).is_empty());
+      let proof = recorder.to_storage_proof();
+      let sparse = create_proof_check_backend::<Blake2Hasher>(root, proof.clone()).unwrap();
+      // Replay the original backend candidates, not the overlay's visible order.
+      let first: &[u8] = if original { removed } else { terminal };
+      assert_eq!(
+        sparse.next_storage_key(prefix).unwrap(),
+        Some(first.to_vec())
+      );
+      assert_eq!(
+        sparse.next_storage_key(removed).unwrap(),
+        Some(terminal.to_vec())
+      );
+      assert_eq!(sparse.storage(inserted).unwrap(), None);
+      assert!(sparse.storage(terminal).is_err());
+      if original {
+        assert!(sparse.storage(removed).is_err());
+      } else {
+        assert_eq!(sparse.storage(removed).unwrap(), None);
+      }
+      assert_eq!(sp_io::storage::get(inserted).unwrap().as_ref(), &[8; 128]);
+      assert!(sp_io::storage::get(removed).is_none());
+      assert_eq!(recorder.to_storage_proof(), proof);
+      assert_eq!(sp_io::storage::get(terminal).unwrap().as_ref(), &[9; 256]);
+      let full =
+        create_proof_check_backend::<Blake2Hasher>(root, recorder.to_storage_proof()).unwrap();
+      assert_eq!(full.storage(terminal).unwrap(), Some(vec![9; 256]));
+    });
+  }
 }
 
 #[test]

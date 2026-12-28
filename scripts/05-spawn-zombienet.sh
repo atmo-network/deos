@@ -18,7 +18,8 @@ usage() {
     cat <<'EOF'
 Usage: 05-spawn-zombienet.sh [OPTIONS]
 
-Spawns the local Zombienet network from the prepared chain spec and config.
+Network launch disabled: source-only distribution. All modes refuse before
+preparation, even with a prepared spec. The retained launch contract follows.
 
 Options:
   -h, --help        Show this help message
@@ -50,13 +51,13 @@ Inputs:
   SDK marker and SHA-256 must agree. Custom topologies own their node commands.
 
 Outputs:
-  Foreground local Zombienet process and its runtime logs.
+  No process or runtime logs while launch is disabled. Retained contract:
   <NETWORK_WORK_DIR>/zombienet-network is the authoritative machine output path.
   Work directory must be plain absolute, canonical, owned and non-symlinked;
   the output path must not exist (including old databases or dangling symlinks).
 
 Side effects:
-  Starts local relay/parachain processes and creates Zombienet temporary state.
+  None on refusal. The retained workflow would start local relay/parachain processes.
 EOF
 }
 
@@ -75,6 +76,13 @@ parse_args() {
         esac
         shift
     done
+}
+
+# This development line cannot safely accept live Parent and XCMP traffic.
+# Reopen in source only after inbound custody, progress and operator qualification.
+require_network_launch() {
+    log_error "Network launch disabled: source-only distribution; Parent and XCMP are not qualified for live traffic." >&2
+    return 1
 }
 
 diagnostic_environment() {
@@ -161,6 +169,7 @@ verify_prerequisites() {
 }
 
 spawn_network() {
+    require_network_launch || return 1
     phase_banner "Step 3: Spawn Zombienet"
     log_info "Spawning Zombienet network"
     echo "  Work dir: $NETWORK_WORK_DIR"
@@ -192,6 +201,7 @@ spawn_network() {
 
 main() {
     parse_args "$@"
+    require_network_launch || return 1
     phase_banner "DEOS Zombienet spawn"
     check_prerequisites
     verify_prerequisites

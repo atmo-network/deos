@@ -275,8 +275,16 @@ export function projectBooks(corpus, assets, base = '/') {
       if (order.some(id => !placed.has(id))) throw new Error(`${plane.id}: navigation sections do not place every page`);
       for (const id of order) {
         const page = pageOf(id), path = pathOf(id), node = byId.get(qualified(plane, id));
-        for (const [name, svg] of page.diagrams) files.set(`books/${locale}/src/${posix.join(posix.dirname(path), name)}`, svg);
         const typeset = renderMath(localizeLinks(page.body, locale));
+        for (const { name } of typeset.pngs) {
+          if (!page.images.has(name)) throw new Error(`${page.sourcePath}: formula PNG is missing from validated assets: ${name}`);
+        }
+        for (const [name, content] of page.images) {
+          const destination = `books/${locale}/src/${posix.join(posix.dirname(path), name)}`;
+          if (files.has(destination)) {
+            if (!Buffer.from(files.get(destination)).equals(Buffer.from(content))) throw new Error(`${page.sourcePath}: conflicting image output ${destination}`);
+          } else files.set(destination, content);
+        }
         const diagrams = renderDiagrams(typeset.markdown, `${page.sourcePath}`);
         if (typeset.hasMath) mathPages.add(path);
         if (diagrams.hasDiagram) diagramPages.add(path);

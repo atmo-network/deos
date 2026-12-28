@@ -12,6 +12,309 @@ fn router_user_first_frontier_ledger_and_next_block() {
   assert_router_frontier(ActorType::User);
 }
 
+#[test]
+fn router_system_recurring_actors_first_drain() {
+  let profile = Baseline {
+    class: ActorType::System,
+    workload: Workload::RouterFourPredicates,
+    recurring: true,
+    actors: 128,
+    warmup: 0,
+    measured: 12,
+  };
+  let fixture = prepare_baseline(&[], profile);
+  let actors = &fixture.actors;
+  let mut fifo = VecDeque::new();
+  let mut checked = false;
+  visit_schedule_campaign(
+    &[],
+    actors,
+    UserDemand::ActorOnly,
+    profile.schedule(),
+    TransferCampaignWindow {
+      first_block: 3,
+      blocks: profile.blocks(),
+      replay_wasm: false,
+    },
+    |authored, _, trace| {
+      let block = authored.block.header.number;
+      inspect_block(
+        &[],
+        authored,
+        &fixture.members,
+        &mut fifo,
+        (actors.next_control_maximum, actors.next_effect_maximum),
+        block == 14,
+        StepPosition {
+          workload: profile.workload,
+          index: 0,
+          completes_cycle: true,
+        },
+      );
+      if block != 14 {
+        return;
+      }
+      assert!(authored.metrics.swap_out_steps > 0);
+      TestExternalities::new(authored.post_state.clone()).execute_with(|| {
+        let head = Actors::service_header().cursor.unwrap().actor_id;
+        assert_eq!(fifo.front(), Some(&head));
+        let node = Actors::service_nodes(head).unwrap();
+        // A populated ring is not a busy eligible frontier: this latch is for B+1.
+        assert_eq!(node.eligible_from, block + 1);
+        assert_eq!(trace.actors[&head].pending_signal_block, Some(block));
+        assert!(Actors::actor_hot(head).unwrap().pending_signal);
+        let telemetry = Actors::finalized_block_resource_telemetry().unwrap();
+        assert_eq!(telemetry.block_number(), block);
+        assert_eq!(
+          telemetry.budget(),
+          crate::configs::BlockResourceBudgetValue::get()
+        );
+        assert_router_idle(authored, telemetry.budget().limits().actor_control(), true);
+        checked = true;
+      });
+    },
+  );
+  assert!(checked);
+}
+
+#[test]
+fn router_system_manual_wave_actors_first_drain() {
+  let profile = Baseline {
+    workload: Workload::RouterFourPredicates,
+    ..Baseline::full(ActorType::System, false)
+  };
+  let length = 12;
+  let steps = vec![profile.workload.steps()[0].clone(); length as usize];
+  let fixture = prepare_baseline_with_funding(
+    &[],
+    profile,
+    steps.try_into().unwrap(),
+    FundingHorizon::CompleteManualCycle,
+  );
+  let actors = fixture.actors;
+  assert_eq!(actors.actor_ids.len(), 128);
+  let mut wave = ManualWave::new(profile.workload, length, &actors.actor_ids);
+  let mut fifo = actors.actor_ids.iter().copied().collect::<VecDeque<_>>();
+  let mut authority = BTreeMap::new();
+  let mut state = actors.storage;
+  let mut parent = parent_header_for(state.clone(), &[], 2);
+  let mut swaps = 0;
+  let mut mixed = false;
+  for block in 3..=14 {
+    let authored = author_complete_block_after(
+      state,
+      &[],
+      &parent,
+      block,
+      UserDemand::ActorOnly,
+      &actors.signer,
+      0,
+      &actors.actor_profiles,
+    );
+    assert_complete_block_replays_natively(&authored, &[]);
+    let m = &authored.metrics;
+    assert_eq!(m.non_successful_steps, 0);
+    assert_eq!(m.actor_steps, m.swap_out_steps);
+    assert_eq!(m.actor_steps, m.distinct_actors);
+    swaps += m.swap_out_steps;
+    mixed |= m
+      .progressed_steps
+      .windows(2)
+      .any(|pair| pair[0].1 != pair[1].1);
+    // Fork the independent oracle before either block-14 suffix advances it.
+    if block == 14 {
+      assert_eq!(authority.len(), actors.actor_ids.len());
+    }
+    let signed =
+      (block == 14).then(|| matched_router_remarks(&authored, &parent, &actors.actor_profiles));
+    let mut check = |arm: &AuthoredBlock,
+                     fifo: &mut VecDeque<ActorId>,
+                     wave: &mut ManualWave,
+                     signed: bool| {
+      let m = &arm.metrics;
+      let accounting = inspect_block(
+        &[],
+        arm,
+        &fixture.members,
+        fifo,
+        (actors.next_control_maximum, actors.next_effect_maximum),
+        block == 14,
+        ExpectedSteps::Manual(wave),
+      );
+      assert_eq!(accounting["successfulActions"], m.swap_out_steps);
+      assert_eq!(accounting["transactionFees"]["count"], m.user_calls);
+      TestExternalities::new(arm.post_state.clone()).execute_with(|| {
+        for (&id, &index) in &wave.cursors {
+          let hot = Actors::actor_hot(id).unwrap();
+          assert_eq!(hot.pending_signal, index == 0);
+          if index > 0 && index < length {
+            assert_eq!(hot.cycle_state, CycleState::Running);
+            let run = Actors::actor_run_state(id).unwrap();
+            let opening = authority.entry(id).or_insert(run.contract_authority);
+            assert_eq!(run.contract_authority, *opening);
+          } else {
+            assert_eq!(hot.cycle_state, CycleState::Idle);
+          }
+        }
+        if block == 14 {
+          let head = Actors::service_header().cursor.unwrap();
+          let id = head.actor_id;
+          let node = Actors::service_nodes(id).unwrap();
+          let run = Actors::actor_run_state(id).expect("busy Running head");
+          let censored = wave.cursors.values().filter(|&&i| i < length).count();
+          eprintln!("Manual Router signed={signed} calls={} censored={censored} head_cursor={} eligible={} last={} block_swaps={}", m.user_calls, run.cursor, run.eligible_at, node.last_considered, m.swap_out_steps);
+          assert_eq!(fifo.front(), Some(&id));
+          assert_eq!(fifo.len(), censored);
+          assert_eq!(head.generation, fixture.members[&id].generation);
+          assert_eq!(node.generation, head.generation);
+          assert!(node.eligible_from <= block && node.last_considered < block);
+          assert!(run.eligible_at <= block && run.last_committed_step_block.unwrap() < block);
+          assert!(!m.progressed_steps.iter().any(|(actor, _)| *actor == id));
+          assert!(m.swap_out_steps > 0 && mixed);
+          let telemetry = Actors::finalized_block_resource_telemetry().unwrap();
+          assert_eq!(telemetry.block_number(), block);
+          assert_eq!(telemetry.budget(), crate::configs::BlockResourceBudgetValue::get());
+          let control = telemetry.budget().limits().actor_control();
+          if signed {
+            assert_router_settlement(arm, control, true);
+          } else {
+            assert_router_idle(arm, control, true);
+          }
+        }
+      });
+    };
+    if let Some(signed) = signed {
+      let mut branch = ManualWave {
+        workload: wave.workload,
+        length,
+        cursors: wave.cursors.clone(),
+      };
+      check(&signed, &mut fifo.clone(), &mut branch, true);
+    }
+    check(&authored, &mut fifo, &mut wave, false);
+    parent = authored.block.header;
+    state = authored.post_state;
+  }
+  assert_eq!(swaps, wave.cursors.values().sum::<u32>());
+}
+
+fn matched_router_remarks(
+  base: &AuthoredBlock,
+  parent: &Header,
+  profiles: &BTreeMap<ActorId, WorkloadActorProfile>,
+) -> AuthoredBlock {
+  use polkadot_sdk::sp_keyring::Sr25519Keyring;
+  let payer = Sr25519Keyring::Charlie.to_account_id();
+  let funding = TestExternalities::new(base.pre_state.clone()).execute_with(|| {
+    assert_eq!(System::account_nonce(&payer), 0);
+    Balances::free_balance(&payer)
+  });
+  assert_eq!(funding, 1u128 << 60);
+  let signed = author_complete_block_after_with_context(
+    base.pre_state.clone(),
+    &[],
+    parent,
+    base.block.header.number,
+    UserDemand::ContinuousShared,
+    &Sr25519Keyring::Charlie.pair(),
+    0,
+    profiles,
+    &[],
+    base.inherent_data.clone(),
+  );
+  assert_complete_block_replays_natively(&signed, &[]);
+  let m = &signed.metrics;
+  assert!(m.user_calls > 0 && m.swap_out_steps > 0);
+  assert_eq!(m.non_successful_steps, 0);
+  assert_eq!(
+    m.user_admission_refusal,
+    Some(InvalidTransaction::ExhaustsResources.into())
+  );
+  let split = signed.block.extrinsics.len() - m.user_calls as usize;
+  assert_eq!(
+    signed.block.extrinsics[..split].encode(),
+    base.block.extrinsics.encode()
+  );
+  assert_eq!(m.prepass_actor_control, base.metrics.prepass_actor_control);
+  assert_eq!(m.prepass_actor_effect, base.metrics.prepass_actor_effect);
+  assert_eq!(m.prepass_steps, base.metrics.prepass_steps);
+  let room = base.metrics.pre_idle_remaining;
+  let charged = room.checked_sub(&m.pre_idle_remaining).unwrap();
+  assert_eq!(charged.ref_time(), m.user_dispatch.ref_time());
+  TestExternalities::new(signed.post_state.clone()).execute_with(|| {
+    assert_eq!(System::account_nonce(&payer), m.user_calls);
+    assert!(Balances::free_balance(&payer) < funding);
+  });
+  check_drain_headroom(m, room, charged);
+  check_signed_proof_corrections(&signed, split, charged);
+  signed
+}
+
+fn assert_router_idle(authored: &AuthoredBlock, control: Weight, actors_first: bool) {
+  use polkadot_sdk::frame_support::traits::IsInherent;
+  assert_eq!(authored.metrics.user_calls, 0);
+  assert_eq!(authored.metrics.user_dispatch, Weight::zero());
+  assert_eq!(authored.block.extrinsics.len(), 3);
+  assert!(authored.block.extrinsics.iter().all(Runtime::is_inherent));
+  assert_router_settlement(authored, control, actors_first);
+}
+
+// Derive the argument from this block's ledger, not a second invocation of the idle tuple.
+fn assert_router_settlement(authored: &AuthoredBlock, control: Weight, actors_first: bool) {
+  use pallet_deos_actors::WeightInfo as _;
+  use polkadot_sdk::{frame_support::traits::PalletsInfoAccess, frame_system};
+  type W = <Runtime as pallet_deos_actors::Config>::WeightInfo;
+  // Inherent-only finalization can still call PostInherents and OnPoll. The current tuple's
+  // zero poll charge is also checked by the final FRAME reconciliation below.
+  fn require_unit_hooks<
+    T: frame_system::Config<MultiBlockMigrator = (), PostInherents = (), PostTransactions = ()>,
+  >() {
+  }
+  require_unit_hooks::<Runtime>();
+  let m = &authored.metrics;
+  let pallets = crate::AllPalletsWithSystem::infos();
+  let first = pallets
+    .iter()
+    .cycle()
+    .skip(authored.block.header.number as usize % pallets.len())
+    .take(pallets.len())
+    .find(|p| matches!(p.name, "Actors" | "XcmpQueue"))
+    .unwrap();
+  assert_eq!(
+    first.name,
+    if actors_first { "Actors" } else { "XcmpQueue" }
+  );
+  let xcmp = crate::XcmpQueue::on_idle_weight();
+  let argument = if actors_first {
+    m.pre_idle_remaining
+  } else {
+    m.pre_idle_remaining.checked_sub(&xcmp).unwrap()
+  };
+  let cap = <Runtime as pallet_deos_actors::Config>::ActorOnIdleReserve::get();
+  let available = argument.min(cap);
+  let control_room = available.min(control.checked_sub(&m.prepass_actor_control).unwrap());
+  let floor = W::scheduler_on_idle_base() + W::block_resource_finalize();
+  let settled = m
+    .actor_control
+    .checked_sub(&m.prepass_actor_control)
+    .unwrap();
+  assert!(floor.all_lte(settled) && settled.all_lte(control_room));
+  let effects = m.actor_effect.checked_sub(&m.prepass_actor_effect).unwrap();
+  let drain = settled.checked_add(&effects).unwrap();
+  assert!(drain.all_lte(available));
+  if actors_first {
+    assert!(xcmp.all_lte(argument.checked_sub(&drain).unwrap()));
+  }
+  let before = crate::configs::RuntimeBlockWeights::get()
+    .max_block
+    .checked_sub(&m.pre_idle_remaining)
+    .unwrap();
+  assert_eq!(
+    System::block_weight().total().checked_sub(&before).unwrap(),
+    xcmp.checked_add(&drain).unwrap()
+  );
+}
+
 fn assert_router_frontier(class: ActorType) {
   let profile = Baseline {
     workload: Workload::RouterFourPredicates,
@@ -59,6 +362,8 @@ fn assert_router_frontier(class: ActorType) {
         let fixed = budget.fixed_envelope();
         let schedulable = maximum.checked_sub(&fixed).unwrap();
         let control = budget.limits().actor_control();
+        assert_eq!(telemetry.block_number(), block);
+        assert_router_idle(&authored, control, false);
         assert_eq!(control, Weight::from_parts(schedulable.ref_time() / 3, schedulable.proof_size() / 3));
         assert_eq!(control.proof_size(), 2_499_209);
         assert_eq!(maximum.proof_size() / 3 - control.proof_size(), 996_044);

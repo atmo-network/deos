@@ -8,6 +8,8 @@ import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseFrontmatter, readConcept, splitFrontmatter } from './frontmatter.mjs';
 import { assertTrustedMarkdown, assertTrustedSvg } from './trust.mjs';
+import { readStaticPng } from './png.mjs';
+import { formulaPngMarker, renderMath } from './math.mjs';
 
 const atom = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 export const defaultWikiRoot = fileURLToPath(new URL('../../layers/', import.meta.url));
@@ -58,9 +60,11 @@ function concepts(root) {
   return paths;
 }
 
+const svgImage = /^!\[([^\]\r\n]*)\]\(([a-z0-9]+(?:-[a-z0-9]+)*\.svg)\)[ \t]*$/gm;
+
 function loadDiagrams(body, path) {
   const diagrams = new Map();
-  for (const [, alt, name] of body.matchAll(/^!\[([^\]\r\n]*)\]\(([a-z0-9]+(?:-[a-z0-9]+)*\.svg)\)[ \t]*$/gm)) {
+  for (const [, alt, name] of body.matchAll(svgImage)) {
     if (!alt.trim()) throw new Error(`${path}: empty diagram alternative text`);
     if (diagrams.has(name)) continue;
     const file = join(dirname(path), name);
@@ -70,6 +74,39 @@ function loadDiagrams(body, path) {
     diagrams.set(name, svg);
   }
   return diagrams;
+}
+
+const pngName = /^[a-z0-9]+(?:-[a-z0-9]+)*\.png$/;
+
+export function loadImageAssets(body, path) {
+  const assets = loadDiagrams(body, path);
+  if (/<\/?(?:img|image|picture|source)\b/i.test(body)) throw new Error(`${path}: use Markdown for local images`);
+  const svgOffsets = new Set([...body.matchAll(svgImage)].map(match => match.index));
+  // The corpus admits a closed image syntax rather than resolving arbitrary Markdown URLs.
+  // Also inspect image-shaped text in code examples; it must escape the opening marker.
+  for (const marker of body.matchAll(/(?<!\\)(?:\\\\)*!\[/g)) {
+    const start = marker.index + marker[0].length - 2;
+    if (svgOffsets.has(start)) continue;
+    const image = /^!\[((?:\\[^\r\n]|[^\\[\]\r\n])*)\]\(([^\s()]+)\)/.exec(body.slice(start));
+    if (!image) throw new Error(`${path}: expected ![description](sibling.png) or a standalone SVG diagram`);
+    const [, alt, name] = image;
+    if (!pngName.test(name)) throw new Error(`${path}: PNG image must use a plain lowercase sibling filename: ${name}`);
+    // Do not count formatting, invisible characters, or entity spellings as a description.
+    if (!/[\p{L}\p{N}\p{S}]/u.test(alt.replace(/&(?:#[xX][\da-fA-F]+|#\d+|[A-Za-z][A-Za-z0-9]*);/g, ''))) throw new Error(`${path}: empty PNG alternative text: ${name}`);
+    if (!assets.has(name)) assets.set(name, readStaticPng(join(dirname(path), name)));
+  }
+  if (body.includes(formulaPngMarker)) {
+    try {
+      for (const { name, width, height } of renderMath(body).pngs) {
+        const bytes = assets.get(name) ?? readStaticPng(join(dirname(path), name));
+        if (bytes.readUInt32BE(16) !== width || bytes.readUInt32BE(20) !== height) throw new Error(`Formula PNG dimensions differ from selection: ${name}`);
+        assets.set(name, bytes);
+      }
+    } catch (error) {
+      throw new Error(`${path}: ${error.message}`, { cause: error });
+    }
+  }
+  return assets;
 }
 
 function loadPlane(wikiRoot, declaration) {
@@ -109,7 +146,7 @@ function loadPlane(wikiRoot, declaration) {
     }
     const key = `${locale}/${pageId}`;
     if (plane.pages.has(key)) throw new Error(`${id}: duplicate page identity ${key}`);
-    const page = { id: pageId, locale, sourcePath, meta, body, diagrams: loadDiagrams(body, path) };
+    const page = { id: pageId, locale, sourcePath, meta, body, images: loadImageAssets(body, path) };
     plane.pages.set(key, page);
     plane.byPath.set(sourcePath, page);
     identities.add(pageId);

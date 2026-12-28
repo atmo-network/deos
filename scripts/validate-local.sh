@@ -17,8 +17,9 @@ Usage: validate-local.sh <framework|client|wiki|--self-test>
 Scopes (independent results):
   framework  Pinned Rust and Node setup, tool checks, TMCTOL tests, workspace
              format/Clippy/tests/docs/check, the feature-enabled runtime
-             invariant reconciliation, no-std checks and isolated PVF host.
-             No npm dependencies, browser workspace, Skills or Git checkout.
+             invariant reconciliation and no-std checks. Host-free in checkout
+             and payload: no PVF Host route, npm dependencies, browser
+             workspace, Skills or Git checkout.
   client     Optional browser setup and smoke/build checks; does not run framework checks.
   wiki       Optional Wiki corpus/trust checks, pinned mdBook build, structural output checks and
              native search data tests; Node only, no browser. Uses WIKI_BASE_PATH and
@@ -80,7 +81,12 @@ run_framework_checks() {
     run_script_step "Validation composition self-test" "validate-local.sh" --self-test
     run_script_step "Runtime output self-test" "03-build-runtime.sh" --self-test
     run_script_step "Corrected-node build contract self-test" "build-corrected-node.sh" --self-test
+    run_script_step "Builder23 candidate wrapper self-test" "materialize-builder23-candidate.sh" --self-test
     run_script_step "Chain spec producer self-test" "04-generate-chain-spec.sh" --self-test
+    run_shell_step "Framework contents self-test" "" \
+        "node '$PROJECT_ROOT/scripts/framework-contents.mjs' --self-test"
+    run_shell_step "Framework link self-test" "" \
+        "node '$PROJECT_ROOT/scripts/framework-links.mjs' --self-test"
     run_shell_step "Simulator tests" "" "node '$PROJECT_ROOT/simulators/tmctol/tests.js'"
     # Actual guest artifact generation/export are separate, explicit operations.
     SKIP_WASM_BUILD=1 run_script_step "Rust workspace CI" "ci-local.sh"
@@ -170,13 +176,28 @@ self_test() (
     [[ " ${routed[*]} ${shell_steps[*]} " != *pvf-validation* ]] || {
         log_error "Source-only profile must not route the absent PVF host"; return 1;
     }
-    local reconciliation=0 item
+    local reconciliation=0 contents_self_test=0 links_self_test=0 builder23_self_test=0 item
     for item in "${routed[@]}"; do
         if [[ "$item" == "ci-local.sh --only tests --package deos-runtime --features try-runtime" ]]; then
             reconciliation=$((reconciliation + 1))
         fi
+        if [[ "$item" == "materialize-builder23-candidate.sh --self-test" ]]; then
+            builder23_self_test=$((builder23_self_test + 1))
+        fi
     done
     [[ "$reconciliation" == 1 ]] || { log_error "Missing or duplicate runtime invariant reconciliation route"; return 1; }
+    [[ "$builder23_self_test" == 1 ]] || {
+        log_error "Missing or duplicate Builder23 candidate wrapper self-test route"; return 1; }
+    for item in "${shell_steps[@]}"; do
+        case "$item" in
+            "node '$PROJECT_ROOT/scripts/framework-contents.mjs' --self-test")
+                contents_self_test=$((contents_self_test + 1)) ;;
+            "node '$PROJECT_ROOT/scripts/framework-links.mjs' --self-test")
+                links_self_test=$((links_self_test + 1)) ;;
+        esac
+    done
+    [[ "$contents_self_test" == 1 && "$links_self_test" == 1 ]] || {
+        log_error "Missing or duplicate framework contents or link self-test route"; return 1; }
     [[ " ${routed[*]} " == *" ci-local.sh --only check --package pallet-deos-governance "* ]] || {
         log_error "Missing independent pallet package route"; return 1; }
     [[ " ${routed[*]} " == *" ci-local.sh --only check --package pallet-deos-governance --no-default-features --target wasm32v1-none "* ]] || {

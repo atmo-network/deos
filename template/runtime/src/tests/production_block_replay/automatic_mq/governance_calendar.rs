@@ -169,7 +169,8 @@ fn import_sample(authored: &AuthoredBlock, parent: &Header) -> (Header, Weight, 
   ext.register_extension(ProofSizeExt::new(RecordingProofSizeProvider::new(
     recorder.clone(),
   )));
-  let elapsed = ext.execute_with_recorder(recorder.clone(), || {
+  // Prechecks decide before recording starts; the recorder sees block execution only.
+  ext.execute_with(|| {
     crate::apis::validate_context_inherent_geometry(&authored.inherent_data).unwrap();
     assert!(
       authored
@@ -177,6 +178,8 @@ fn import_sample(authored: &AuthoredBlock, parent: &Header) -> (Header, Weight, 
         .check_extrinsics(&sealed.clone().into())
         .ok()
     );
+  });
+  let elapsed = ext.execute_with_recorder(recorder.clone(), || {
     let start = std::time::Instant::now();
     <BlockExecutor<Runtime, Executive> as ExecuteBlock<Block>>::execute_block(
       sealed.clone().into(),

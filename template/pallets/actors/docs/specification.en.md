@@ -1317,6 +1317,7 @@ AwaitFundingNotAllowedForSystemActor, AwaitFundingUnavailable,
   SystemActorTopologyInvalid,
   AdmissionBoundOverflow, StateHoldUnavailable, StateHoldInvariant, StateHoldOverflow,
   PrepassDuplicateOrStale, ResourceProtocolFailed, PrepassContextIncomplete,
+  DeclarativeLifecycleUnavailable, DeclarativeLifecycleInvariant,
 }
 ```
 
@@ -1337,6 +1338,7 @@ enum CloseReason {
   BehaviorPolicySatisfied,
   FundingGraceExpired,
   SchedulerIndexExhausted,
+  FundingThresholdCrossed,
 }
 
 enum CancellationReason {

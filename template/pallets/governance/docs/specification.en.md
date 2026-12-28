@@ -161,7 +161,7 @@ That confirm path is optional; the public reaction buffer is the enactment delay
 
 The governance system MAY mark specific domain + payload-kind combinations as `expeditable`.
 If an expeditable proposal receives raw protection-track `Pass` support that meets the runtime-configured urgent-pass threshold against that domain's total eligible protection supply, the proposal MUST enter urgent fast-track cadence.
-For the default public contract that threshold SHOULD be `strictly greater than 50%`, while the current TMCTOL strategic runtime-upgrade line intentionally tightens `L1RootAction` to unanimous raw protection-track `Pass` over the full eligible `$VETO` supply.
+For the default public contract that threshold SHOULD be `strictly greater than 50%`, while the current TMCTOL strategic runtime-upgrade line intentionally tightens `L1RootAction` to unanimous raw protection-track `Pass` over the full eligible `$VETO` supply. For an exact-opted-in pair, the exact decision below governs both urgent authorization and immediate execution; the normalized raw-threshold path is not a fallback.
 
 Urgent fast-track rules:
 
@@ -177,6 +177,14 @@ Urgent fast-track rules:
 10. A runtime MAY define an even narrower unanimous-protection special case for specific payload kinds if the constitution demands it; on the current TMCTOL line, only `L1RootAction` may use such a rule
 11. Under that special case, if raw protection-track `Pass` reaches the full eligible protection supply for that runtime-upgrade payload, the runtime MAY bypass the ordinary/urgent primary-track vote entirely and execute the already-authorized runtime-upgrade path immediately
 12. That unanimous protection path MUST remain payload-kind-scoped and MUST NOT generalize into a blanket positive-governance override for unrelated referendum families
+
+#### Exact unanimity for the protocol upgrade exception
+
+An explicitly opted-in exact-unanimity policy MUST use one decision for urgent authorization and immediate execution, after applying the existing immediate `Veto` cancellation precedence. In the reference policy this applies only to protocol `L1RootAction`. The decision compares the checked sum of the vote-time exact backing of distinct current `Pass` ballots to one positive current eligible supply observation. Both measures MUST use the same domain, backing source and base units (`$VETO` units in the reference policy), without normalization or saturation. A known zero supply is a valid observation and does not authorize either transition. This rule does not change ordinary protection thresholds or the meaning of normalized ballot and query values.
+
+An opted-in `Pass` ballot MUST freeze its exact backing in the same transaction that commits the ballot and its custody. For transferable backing, the captured amount MUST match the resulting custody position for that source, not just the newly locked increment. If this exact measure cannot be captured, is unrepresentable or does not match the committed backing, reject that `Pass` with a typed error and roll back its ballot, custody and events. Replacement removes the prior frozen contribution; it never substitutes the holder's current balance for the removed contribution.
+
+If a validly captured ballot set cannot be evaluated because the exact current supply is unavailable or the checked sum cannot be represented, neither urgent authorization nor immediate execution may occur. This is a distinct evaluation failure, not zero supply or measured non-unanimity. It MUST NOT reject an otherwise valid vote, custody update or immediate cancellation solely because acceleration cannot be decided. Reconsideration uses only the existing eligible decision points; failure does not create a pending authorization or a new scheduler path. Without exact opt-in there is no exact authorization path, and no existing ordinary governance policy is implicitly changed.
 
 Rationale: urgent runtime/security actions need speed, but they should not reward whoever reached the vote screen first with extra primary-track temporal weight.
 
@@ -318,7 +326,7 @@ protection-track Veto / Pass base = runtime-declared protection surface for that
 Canonical protection surfaces are:
 
 ```text
-protocol / network governance => live Assets::balance(VETO_ASSET_ID, account)
+protocol / network governance => free $VETO balance + existing per-source $VETO custody position, before protection-power normalization
 canonical tactical $BLDR governance => Staking::stake_value(NTVE_ASSET_ID, account)
 ```
 

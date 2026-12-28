@@ -49,6 +49,7 @@ export type ActorStateHoldView = {
     contractBody: bigint;
     detector: bigint;
     run: bigint;
+    declarativeLifecycle: bigint;
   };
   total: bigint;
 };
@@ -232,6 +233,7 @@ function projectStateHold(value: unknown): ActorStateHoldView {
     'contract_body',
     'detector',
     'run',
+    'declarative_lifecycle',
   ];
   if (
     Object.keys(breakdown).length !== keys.length ||
@@ -245,6 +247,10 @@ function projectStateHold(value: unknown): ActorStateHoldView {
     contractBody: asUnsigned(breakdown.contract_body, 'Contract body hold'),
     detector: asUnsigned(breakdown.detector, 'detector hold'),
     run: asUnsigned(breakdown.run, 'run hold'),
+    declarativeLifecycle: asUnsigned(
+      breakdown.declarative_lifecycle,
+      'declarative lifecycle hold',
+    ),
   };
   const total = asUnsigned(hold.total, 'Actor state hold total');
   const componentTotal = Object.values(components).reduce(

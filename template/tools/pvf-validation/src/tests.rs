@@ -21,6 +21,56 @@ fn option_args(suffix: &[&str]) -> Vec<String> {
 }
 
 #[test]
+fn trace_contract_matches_locked_pvf_host() {
+  let rev = cpu_trace::TIMING_CONTRACT_SDK_COMMIT;
+  let source =
+    format!("source = \"git+https://github.com/paritytech/polkadot-sdk?rev={rev}#{rev}\"");
+  let host = "name = \"polkadot-node-core-pvf\"";
+  let hosts: Vec<_> = include_str!("../Cargo.lock")
+    .split("[[package]]")
+    .filter(|pkg| pkg.lines().any(|line| line == host))
+    .collect();
+  assert_eq!(hosts.len(), 1);
+  assert!(
+    hosts[0].lines().any(|line| line == source),
+    "review trace contract against locked PVF host"
+  );
+}
+
+#[test]
+fn worker_version_guard_accepts_compiled_node_version() {
+  assert_eq!(NODE_VERSION, "1.26.0");
+  for name in [pvf::PREPARE_BINARY_NAME, pvf::EXECUTE_BINARY_NAME] {
+    let path = Path::new(name);
+    assert!(check_worker_version(path, NODE_VERSION).is_ok());
+  }
+}
+
+#[test]
+fn worker_version_guard_rejects_stale_sdk2611_worker() {
+  let path = Path::new(pvf::PREPARE_BINARY_NAME);
+  assert_eq!(
+    check_worker_version(path, "1.25.2").unwrap_err(),
+    format!(
+      "worker {} reports 1.25.2; SDK requires {NODE_VERSION}",
+      path.display()
+    )
+  );
+}
+
+#[test]
+fn worker_version_guard_rejects_prepare_and_execute_individually() {
+  for name in [pvf::PREPARE_BINARY_NAME, pvf::EXECUTE_BINARY_NAME] {
+    let path = Path::new(name);
+    assert!(check_worker_version(path, NODE_VERSION).is_ok());
+    assert_eq!(
+      check_worker_version(path, "1.25.2").unwrap_err(),
+      format!("worker {name} reports 1.25.2; SDK requires {NODE_VERSION}")
+    );
+  }
+}
+
+#[test]
 fn optional_trace_arguments_are_unambiguous() {
   let parse = |suffix: &[&str]| {
     let args = option_args(suffix);

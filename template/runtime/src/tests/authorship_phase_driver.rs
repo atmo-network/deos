@@ -254,7 +254,7 @@ fn replay(r0: H256, proof: StorageProof, expected: H256, outputs_expected: &Outp
     return Replay::BackendReadFault;
   }
   let mut overlay = OverlayedChanges::default();
-  let mut ext = Ext::new(&mut overlay, &backend, None);
+  let mut ext = Ext::new(&mut overlay, &backend, None, crate::VERSION.state_version());
   set_and_run_with_externalities(&mut ext, || {
     unobserved();
     let actual = polkadot_sdk::sp_io::storage::root(crate::VERSION.state_version());

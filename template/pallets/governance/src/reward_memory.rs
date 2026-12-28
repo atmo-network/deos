@@ -527,6 +527,7 @@ impl<T: Config> Pallet<T> {
             .chain(votes.amplifies.iter()) // deos-bypass: bounded-iter — MaxVotesPerProposal ballots
             .chain(votes.approves.iter()) // deos-bypass: bounded-iter — MaxVotesPerProposal ballots
             .chain(votes.reduces.iter()) // deos-bypass: bounded-iter — MaxVotesPerProposal ballots
+            .map(|ballot| &ballot.account)
             .collect::<alloc::vec::Vec<_>>(),
         ),
         (
@@ -535,15 +536,16 @@ impl<T: Config> Pallet<T> {
             .vetoes
             .iter() // deos-bypass: bounded-iter — MaxVotesPerProposal ballots
             .chain(votes.passes.iter()) // deos-bypass: bounded-iter — MaxVotesPerProposal ballots
+            .map(|ballot| &ballot.account)
             .collect::<alloc::vec::Vec<_>>(),
         ),
       ];
-      for (track, ballots) in track_ballots {
+      for (track, voters) in track_ballots {
         let Some(lock_id) = T::VotePowerCustody::lock_id(domain, track) else {
           continue;
         };
-        for ballot in ballots {
-          let Some(position) = VotePowerCustodyByAccount::<T>::get(&ballot.account, lock_id) else {
+        for voter in voters {
+          let Some(position) = VotePowerCustodyByAccount::<T>::get(voter, lock_id) else {
             return Err(TryRuntimeError::Other(
               "live transferable ballot has no aggregate custody position",
             ));

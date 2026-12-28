@@ -11,6 +11,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { createServer } from 'vite';
 
 import { auditTextDetailed } from '../../wiki/scripts/audit-native-russian.mjs';
 import {
@@ -37,6 +38,60 @@ const relationSource = readFileSync(
 );
 const titlesById = new Map(graph.nodes.map((node) => [node.id, node.title.ru]));
 const relationTypes = [...new Set(graph.edges.map(({ type }) => type))].sort();
+
+// Exercise the real Vite asset glob and base handling without opening a port.
+test('legacy Wiki pilot keeps localized chart alternatives and formula text', async (t) => {
+  const vite = await createServer({
+    root: resolve(scriptDir, '..'),
+    configFile: false,
+    base: '/client-test/',
+    server: { middlewareMode: true, watch: null, ws: false },
+  });
+  t.after(() => vite.close());
+  const { loadTrustedWikiPage, renderTrustedWikiMarkdown } =
+    await vite.ssrLoadModule('/src/lib/wiki/trusted.ts');
+  const cases = [
+    ['en', 'In the fee-free XYK model'],
+    ['ru', 'В модели XYK без комиссий'],
+  ];
+  for (const [locale, alt] of cases) {
+    const { html } = await loadTrustedWikiPage(`tmctol-formulas.${locale}.md`);
+    const images = html.match(/<img [^>]+>/g) ?? [];
+    assert.equal(images.length, 1, locale);
+    assert.match(
+      images[0],
+      /src="\/client-test\/[^" ]*tmctol-selloff-chart\.png(?:\?[^" ]*)?"/,
+    );
+    assert.ok(images[0].includes(`alt="${alt}`), locale);
+    assert.match(html, /\$\$\\mathrm\{spot_price\}/);
+    assert.match(html, /\$\\Delta S\$/);
+    assert.doesNotMatch(html, /formula-png:/);
+  }
+
+  const render = (href, source = 'tmctol-formulas.en.md') =>
+    renderTrustedWikiMarkdown(`![Chart "example"](${href})`, source);
+  assert.match(
+    render('tmctol-selloff-chart.png'),
+    /alt="Chart &quot;example&quot;"/,
+  );
+  for (const href of [
+    'https://example.test/tmctol-selloff-chart.png',
+    '//example.test/tmctol-selloff-chart.png',
+    'data:image/png;base64,iVBORw==',
+    '/tmctol-selloff-chart.png',
+    './tmctol-selloff-chart.png',
+    '../tmctol-selloff-chart.png',
+    '%2e%2e%2ftmctol-selloff-chart.png',
+    'missing.png',
+    'tmctol-selloff-chart.svg',
+  ]) {
+    assert.equal(render(href), '<p>Chart &quot;example&quot;</p>\n', href);
+  }
+  assert.doesNotMatch(
+    render('tmctol-selloff-chart.png', 'nested/page.en.md'),
+    /<img/,
+  );
+});
 
 function findBalancedObject(text, start) {
   let depth = 0;

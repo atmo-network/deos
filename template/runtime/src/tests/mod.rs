@@ -68,3 +68,9 @@ pub mod tmctol_integration_tests;
 pub mod tmctol_invariants;
 #[cfg(test)]
 mod wasm_replay;
+#[cfg(all(
+  test,
+  feature = "runtime-benchmarks",
+  not(feature = "benchmark-authority-scaffolding")
+))]
+mod xcm_deposit_benchmark;

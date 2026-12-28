@@ -9,13 +9,10 @@
 # will likely look very different (and much more reasonable).
 # See Cargo.toml.orig for the original contents.
 
-[workspace]
-resolver = "2"
-
 [package]
 edition = "2021"
 name = "cumulus-pallet-xcmp-queue"
-version = "0.35.0"
+version = "0.36.0"
 authors = ["Parity Technologies <admin@parity.io>"]
 build = false
 autolib = false
@@ -90,7 +87,7 @@ version = "0.3.2"
 default-features = false
 
 [dependencies.bp-xcm-bridge-hub-router]
-version = "0.26.0"
+version = "0.27.0"
 optional = true
 default-features = false
 
@@ -101,32 +98,32 @@ default-features = false
 package = "parity-scale-codec"
 
 [dependencies.cumulus-primitives-core]
-version = "0.27.0"
+version = "0.28.0"
 default-features = false
 
 [dependencies.frame-benchmarking]
-version = "50.0.0"
+version = "51.0.0"
 optional = true
 default-features = false
 
 [dependencies.frame-support]
-version = "49.0.1"
+version = "50.0.0"
 default-features = false
 
 [dependencies.frame-system]
-version = "49.0.0"
+version = "50.0.0"
 default-features = false
 
 [dependencies.pallet-message-queue]
-version = "53.0.0"
+version = "54.0.0"
 default-features = false
 
 [dependencies.polkadot-runtime-common]
-version = "34.0.0"
+version = "35.0.0"
 default-features = false
 
 [dependencies.polkadot-runtime-parachains]
-version = "30.0.0"
+version = "31.0.0"
 default-features = false
 
 [dependencies.scale-info]
@@ -135,15 +132,15 @@ features = ["derive"]
 default-features = false
 
 [dependencies.sp-core]
-version = "43.0.0"
+version = "44.0.0"
 default-features = false
 
 [dependencies.sp-io]
-version = "49.0.0"
+version = "50.0.0"
 default-features = false
 
 [dependencies.sp-runtime]
-version = "49.0.0"
+version = "50.0.0"
 default-features = false
 
 [dependencies.tracing]
@@ -151,34 +148,21 @@ version = "0.1.37"
 default-features = false
 
 [dependencies.xcm]
-version = "25.0.0"
+version = "26.0.0"
 default-features = false
 package = "staging-xcm"
 
 [dependencies.xcm-builder]
-version = "31.0.0"
+version = "32.0.0"
 default-features = false
 package = "staging-xcm-builder"
 
 [dependencies.xcm-executor]
-version = "29.0.1"
+version = "30.0.0"
 default-features = false
 package = "staging-xcm-executor"
 
 [dev-dependencies]
-
-[dev-dependencies.frame-support]
-version = "49.0.1"
-features = ["experimental"]
-
-[dev-dependencies.pallet-balances]
-version = "51.0.2"
-
-[dev-dependencies.sp-core]
-version = "43.0.0"
-
-[dev-dependencies.cumulus-pallet-parachain-system]
-version = "0.32.0"
 
 [lints.clippy.all]
 level = "allow"
@@ -291,4 +275,5 @@ check-cfg = [
     "cfg(ignore_flaky_test)",
     "cfg(revive_debug)",
     "cfg(substrate_runtime)",
+    "cfg(without_inherent_upgrade_pallet)",
 ]

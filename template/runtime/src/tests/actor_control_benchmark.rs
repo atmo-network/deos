@@ -1181,16 +1181,7 @@ fn check_actor_control_source_sdk_with(
             row.proof_size,
             u64::from(row.reads) + u64::from(row.repeat_reads),
           ));
-          // A nested Wasm StateMachine does not clear the outer Ext's cached reads.
-          let restored = host
-            .pairs(Default::default())
-            .unwrap()
-            .map(Result::unwrap)
-            .collect::<std::collections::BTreeMap<_, _>>();
-          assert!(
-            restored == parent.top,
-            "{parent_name}: SDK wipe restores the complete parent"
-          );
+          common::assert_benchmark_parent(host, &parent, parent_name);
         });
       }
       assert_eq!(
@@ -1859,154 +1850,19 @@ fn deadline_c0_caller_recording_matches_sdk_baseline() {
 #[cfg(not(feature = "benchmark-authority-scaffolding"))]
 mod wasm_frozen {
   use super::*;
-  use codec::{DecodeAll, Encode};
-  use polkadot_sdk::{
-    frame_benchmarking::{BenchmarkBatch, BenchmarkConfig, BenchmarkList},
-    frame_support::traits::StorageInfo,
-    sp_core::traits::{CallContext, RuntimeCode, WrappedRuntimeCode},
-    sp_externalities::Extensions,
-    sp_runtime::traits::Hash,
-    sp_state_machine::{OverlayedChanges, StateMachine},
-    sp_trie::proof_size_extension::ProofSizeExt,
-    sp_version::RuntimeVersion,
-  };
-  use sc_executor::{HeapAllocStrategy, WasmExecutor};
-  use std::{borrow::Cow, ffi::OsString};
-
-  type HostFunctions = (
-    polkadot_sdk::sp_io::SubstrateHostFunctions,
-    polkadot_sdk::frame_benchmarking::benchmarking::HostFunctions,
-    cumulus_primitives_proof_size_hostfunction::storage_proof_size::HostFunctions,
-  );
-
-  fn digest(bytes: &[u8]) -> String {
-    polkadot_sdk::sp_io::hashing::sha2_256(bytes)
-      .iter()
-      .map(|byte| format!("{byte:02x}"))
-      .collect()
-  }
-
-  fn read_bound_wasm(
-    path: Option<OsString>,
-    expected: Option<OsString>,
-  ) -> Result<Vec<u8>, String> {
-    let path = path.ok_or("DEOS_ACTOR_CONTROL_WASM is required")?;
-    let expected = expected
-      .ok_or("DEOS_ACTOR_CONTROL_WASM_SHA256 is required")?
-      .into_string()
-      .map_err(|_| "Wasm digest must be lowercase ASCII hex")?;
-    if expected.len() != 64
-      || !expected
-        .bytes()
-        .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-    {
-      return Err("Wasm digest must contain 64 lowercase hex digits".into());
-    }
-    let code = std::fs::read(path).map_err(|error| format!("Explicit Wasm input: {error}"))?;
-    if digest(&code) != expected {
-      return Err("Explicit Wasm SHA-256 mismatch".into());
-    }
-    Ok(code)
-  }
-
-  #[test]
-  fn artifact_input_refuses_missing_malformed_and_mismatched_identity() {
-    let source = OsString::from(concat!(
-      env!("CARGO_MANIFEST_DIR"),
-      "/src/tests/actor_control_benchmark.rs"
-    ));
-    assert!(read_bound_wasm(None, Some("0".repeat(64).into())).is_err());
-    assert!(read_bound_wasm(Some(source.clone()), None).is_err());
-    for value in [
-      "".into(),
-      "0".repeat(63),
-      "G".repeat(64),
-      "A".repeat(64),
-      format!("{}\n", "0".repeat(64)),
-    ] {
-      assert!(read_bound_wasm(Some(source.clone()), Some(value.into())).is_err());
-    }
-    let bytes = std::fs::read(&source).unwrap();
-    let actual = digest(&bytes);
-    let mut mismatch = actual.clone();
-    mismatch.replace_range(..1, if actual.starts_with('0') { "1" } else { "0" });
-    assert_eq!(
-      read_bound_wasm(Some(source.clone()), Some(mismatch.into())).unwrap_err(),
-      "Explicit Wasm SHA-256 mismatch"
-    );
-    assert_eq!(
-      read_bound_wasm(Some(source), Some(actual.into())).unwrap(),
-      bytes
-    );
-  }
-
-  fn call_api<R: DecodeAll>(
-    host: &sc_client_db::BenchmarkingState<BlakeTwo256>,
-    executor: &WasmExecutor<HostFunctions>,
-    code: &RuntimeCode<'_>,
-    method: &str,
-    input: &[u8],
-  ) -> R {
-    let mut extensions = Extensions::default();
-    extensions.register(ProofSizeExt::new(
-      host.recorder().expect("SDK recorder is required"),
-    ));
-    let mut overlay = OverlayedChanges::default();
-    let bytes = StateMachine::new(
-      host,
-      &mut overlay,
-      executor,
-      method,
-      input,
-      &mut extensions,
-      code,
-      CallContext::Offchain,
-    )
-    .execute()
-    .unwrap_or_else(|error| panic!("Wasm {method} execution: {error}"));
-    R::decode_all(&mut bytes.as_slice())
-      .unwrap_or_else(|error| panic!("Wasm {method} decode: {error}"))
-  }
+  use common::benchmark_wasm::BenchmarkWasm;
+  use polkadot_sdk::frame_benchmarking::BenchmarkConfig;
 
   #[test]
   #[ignore = "Requires an explicitly source-bound benchmark Wasm and SHA-256; no timing evidence"]
   fn caller_bound_public_prepass_c0_conforms() {
-    assert!(
-      std::env::var_os("RUST_LOG").is_none() && std::env::var_os("RUNTIME_LOG").is_none(),
-      "Unset timing trace selectors for conformance"
-    );
-    let wasm = read_bound_wasm(
-      std::env::var_os("DEOS_ACTOR_CONTROL_WASM"),
-      std::env::var_os("DEOS_ACTOR_CONTROL_WASM_SHA256"),
-    )
-    .unwrap();
-    let code_fetcher = WrappedRuntimeCode(Cow::Borrowed(&wasm));
-    let code = RuntimeCode {
-      code_fetcher: &code_fetcher,
-      heap_pages: Some(8192),
-      hash: BlakeTwo256::hash(&wasm).as_bytes().to_vec(),
-    };
-    // Offchain benchmark APIs use the executor's offchain allocator, not RuntimeCode.heap_pages.
-    let executor = WasmExecutor::<HostFunctions>::builder()
-      .with_onchain_heap_alloc_strategy(HeapAllocStrategy::Static { extra_pages: 8192 })
-      .with_offchain_heap_alloc_strategy(HeapAllocStrategy::Static { extra_pages: 8192 })
-      .build();
+    let guest = BenchmarkWasm::load("DEOS_ACTOR_CONTROL_WASM");
     let method = b"mandatory_prepass_control".as_slice();
     // Probes use a disposable parent, not a body cell's live backend/recorder.
     common::with_benchmarking_host(control_source_parents()[1].1.clone(), |host| {
-      let mut version: RuntimeVersion = call_api(host, &executor, &code, "Core_version", &[]);
-      let mut expected = crate::VERSION;
-      version.apis.to_mut().sort_unstable();
-      expected.apis.to_mut().sort_unstable();
-      assert_eq!(version, expected, "actual Wasm Core/API coordinate");
+      guest.check_version(host);
       for extra in [false, true] {
-        let (list, _): (Vec<BenchmarkList>, Vec<StorageInfo>) = call_api(
-          host,
-          &executor,
-          &code,
-          "Benchmark_benchmark_metadata",
-          &extra.encode(),
-        );
+        let (list, _) = guest.metadata(host, extra);
         let selected = list
           .iter()
           .filter(|entry| entry.pallet == b"pallet_deos_actors" && entry.instance == b"Actors")
@@ -2032,37 +1888,16 @@ mod wasm_frozen {
         verify,
         internal_repeats: 1,
       };
-      let batches: Result<Vec<BenchmarkBatch>, String> = call_api(
-        host,
-        &executor,
-        &code,
-        "Benchmark_dispatch_benchmark",
-        &config.encode(),
+      let rows = guest.dispatch(host, &config);
+      assert!(
+        rows.iter().all(|row| !row.keys.is_empty()),
+        "weightless substitution is not source conformance"
       );
-      let mut batches = batches.unwrap_or_else(|error| panic!("Wasm benchmark API: {error}"));
-      assert_eq!(batches.len(), 1);
-      let batch = batches.pop().unwrap();
-      assert_eq!(batch.pallet, config.pallet);
-      assert_eq!(batch.instance, config.instance);
-      assert_eq!(batch.benchmark, config.benchmark);
-      for row in &batch.results {
-        assert!(
-          !row
-            .keys
-            .iter()
-            .any(|(key, _, _, _)| key == b"Benchmark Override"),
-          "overrides are not source conformance"
-        );
-        assert!(
-          !row.keys.is_empty(),
-          "weightless substitution is not source conformance"
-        );
-      }
-      batch.results
+      rows
     });
     println!(
       "WASM_FROZEN_CONTROL_CONFORMANCE sha256={} parents=2 cells=1 verify_modes=2 body_dispatches=4 timings_discarded=true",
-      digest(&wasm)
+      guest.sha256()
     );
   }
 }
@@ -2075,7 +1910,12 @@ fn reference_context_helper_verifies_its_actual_abridged_operand() {
     actor_config::RuntimeActorsBenchmarkHelper as Helper,
   };
   use codec::Encode;
+  use cumulus_primitives_parachain_inherent::MessageQueueChain;
   use pallet_deos_actors::BenchmarkHelper;
+  use polkadot_sdk::cumulus_pallet_parachain_system::parachain_inherent::{
+    InboundHrmpMessageId, InboundHrmpMessages,
+  };
+  use polkadot_sdk::cumulus_pallet_parachain_system::{LastHrmpMqcHeads, LastProcessedHrmpMessage};
   use polkadot_sdk::frame_support::assert_ok;
 
   common::seeded_test_ext().execute_with(|| {
@@ -2108,11 +1948,89 @@ fn reference_context_helper_verifies_its_actual_abridged_operand() {
         .len(),
       MaxInboundHorizontalChannelsPerContext::get() as usize
     );
+    let original_hrmp = full.to_vec();
+    let first = original_hrmp
+      .first()
+      .expect("maximum-context HRMP input is nonempty");
+    let first_sender = first.0;
+    let first_sent_at = first.1.sent_at;
+    let remaining_same_sender_same_height = original_hrmp[1..]
+      .iter()
+      .filter(|(sender, message)| *sender == first_sender && message.sent_at == first_sent_at)
+      .count();
+    assert!(
+      original_hrmp.len() - 1 > remaining_same_sender_same_height,
+      "the unprocessed suffix extends beyond the first sender's same-height group"
+    );
+    let mut first_prefix = MessageQueueChain::default();
+    first_prefix.extend_hrmp(&first.1);
+    let first_prefix_head = first_prefix.head();
     assert_ok!(crate::apis::validate_inbound_messages_geometry(&inbound));
     assert_ok!(Helper::execute_maximum_context_inherent((data, inbound)));
     assert_eq!(
       polkadot_sdk::cumulus_pallet_parachain_system::ProcessedDownwardMessages::<Runtime>::get(),
       expected
+    );
+    let stored_last_processed = LastProcessedHrmpMessage::<Runtime>::get()
+      .expect("dispatch persists the processed HRMP prefix identity");
+    assert_eq!(
+      stored_last_processed,
+      InboundHrmpMessageId::Specific {
+        sent_at: first_sent_at,
+        sender: first_sender,
+        reverse_idx: 1023,
+      },
+      "the persisted cursor advances past the first sender's remaining same-height messages"
+    );
+    let persisted_heads = LastHrmpMqcHeads::<Runtime>::get();
+    assert_eq!(
+      persisted_heads.keys().copied().collect::<Vec<_>>(),
+      vec![first_sender],
+      "the processed prefix persists only the first sender's channel"
+    );
+    assert_eq!(
+      persisted_heads
+        .get(&first_sender)
+        .expect("first sender prefix head is persisted")
+        .head(),
+      first_prefix_head,
+      "persisted prefix head extends only the first packet"
+    );
+    let mut reoffered = InboundHrmpMessages::new(original_hrmp.clone());
+    reoffered.drop_hrmp_processed_messages(&stored_last_processed);
+    let mut observe_limit = usize::MAX;
+    let retained_abridged = reoffered.into_abridged(&mut observe_limit);
+    let (retained, retained_hashed) = retained_abridged.messages();
+    assert!(retained_hashed.is_empty());
+    assert_eq!(
+      retained,
+      &original_hrmp[1..],
+      "reoffering the original group retains exactly the unprocessed suffix"
+    );
+    // The dispatched fixture repeats identical bodies within each sender/height group,
+    // so a separate distinguishable-body control proves the drop keeps the exact tail.
+    let synthetic_control = original_hrmp
+      .iter()
+      .enumerate()
+      .map(|(index, (sender, message))| {
+        let mut message = message.clone();
+        message.data = u32::try_from(index)
+          .expect("synthetic HRMP index fits u32")
+          .to_le_bytes()
+          .to_vec();
+        (*sender, message)
+      })
+      .collect::<Vec<_>>();
+    let mut synthetic_reoffered = InboundHrmpMessages::new(synthetic_control.clone());
+    synthetic_reoffered.drop_hrmp_processed_messages(&stored_last_processed);
+    let mut synthetic_limit = usize::MAX;
+    let synthetic_abridged = synthetic_reoffered.into_abridged(&mut synthetic_limit);
+    let (synthetic_retained, synthetic_hashed) = synthetic_abridged.messages();
+    assert!(synthetic_hashed.is_empty());
+    assert_eq!(
+      synthetic_retained,
+      &synthetic_control[1..],
+      "dropping the stored cursor from same-shape distinguishable bodies keeps exactly the ordered tail"
     );
     Helper::verify_maximum_context_inherent();
     // A deliberately inconsistent counter must not turn verification into a no-op.

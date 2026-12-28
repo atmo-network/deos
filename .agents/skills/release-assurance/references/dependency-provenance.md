@@ -12,13 +12,397 @@ The JSON source proofs under `config/` intentionally keep absolute paths in each
 
 ### Installed Root Verification
 
+**Baseline for historical comparisons.** “Installed” in the earlier comparisons below means the expired ledger at `f78d977c` (49 Cargo decisions, caller digest `3f64b10c…`). The [candidate](#root-decision-reconciliation) replaces the absence entries at `357dd1f4` and the caller inventory at `ef6551cb`. Its 36 Cargo entries do not cover `0620`; `0387` still binds the earlier advisory. Neither change renews Source-A.
+
+**2611 namespace preflight, not a Root pass.** At `eda53f8c` (tree `7d66b8d129b0b61e0fad68ef6f9bef024d10ed50`), a clean index checkout including the installed policy matched Git before and after the check. Network-disabled rootless Podman (local Linux/amd64 image ID `1f1453fb64adc905678ae5cbd13e2c99b48c9513ba7726b3126b4b0090700e2d`) mounted it read-only at `/repo`. Private default homes supplied Cargo/Rust 1.94.1 with the pinned `rustc -vV` digest, cargo-audit 0.22.2 and cargo-deny 0.20.2; Node was 22.23.5. Pre-create Rustup's empty `update-hashes/` directory before a read-only mount. UID, home, real paths and absent Cargo configs were checked separately: `--check-cargo-environment` exits at the Source-A expiry **before** its configuration check. No dependency cache, reports or full gate were exercised in that namespace.
+
+**Root report pair at `8b91b5d8`, not acceptance.** Cargo-audit 0.22.2 scanned the actual 2611 lock and the exact retained version view below with `--db <private checkout> --url https://github.com/RustSec/advisory-db.git --file <lock> --json`. RustSec HEAD `a2b2d223778c83426a56eee2f20ae3eb3127c50e` (`2026-12-27T13:38:24+01:00`, 1,695 advisories) stayed clean including untracked/ignored files before and after each scan. Both reports have identical database, unfiltered settings and 1,641 dependency counts. Both exited 1 with findings. A registry timeout on the first actual scan was resolved by a clean retry with identical JSON. Reject the separate `--no-fetch` output: both database identity fields were null.
+
+| Lock view | Report SHA-256 | Vulnerabilities | Unsound warnings |
+| --- | --- | ---: | ---: |
+| Actual | `9c9ccf428f0fa76fd0ccc70085a0c1ab96204edc5a4d70b7f14602f0ef9ffedd` | 14 | 13 |
+| Version | `991de6ae6b2d0904a667e484ef9093432e39f1cfa6393394c8394db2e9f160c1` | 28 | 13 |
+
+Compare material rows by advisory ID and package source/name/version. All 27 actual tuples recur in the version view. Its 14 additional tuples concern the projected local Hickory Proto (12), WebPKI Roots and bigint packages (one each), not registry provenance. Resolver `0514` appears in both; only its nested Proto dependency source changes. The 15 direct file/feature entries below match by advisory and package name/version. Six retained absence pairs match including source; the four missing pairs have no findings. This reconciles identities, not applicability or expiry.
+
+The 41 tuples cover 39 distinct IDs, 36 shared with the 49 installed Cargo decisions. New in both views: `RUSTSEC-2026-0620` (`curve25519-dalek 4.1.3`), `0691` and `0693` (`wasmtime 36.0.24`). The reported fixes start at 5.1.0 and, on Wasmtime's 36 line, 36.0.25. Existing 4.x requirements do not admit 5.1.0. The [decision comparison](#root-decision-reconciliation) accounts for 13 IDs no longer reported. Reassess on changed inputs. No proof, exception, approval or artifact is renewed.
+
+**Wasmtime correction.** Against `092417eb`, Root lock SHA-256 `49c68ac56cbaa7a0fc8d0463b8a747f088bcc7f99ce91bad613b4fdb7b3259bf` changes only 13 Cranelift and 16 Wasmtime/Pulley/Winch version-checksum pairs. All 29 registry archives matched their new checksums. Locked offline metadata selects only Wasmtime 36.0.25, within both reports' patched range for `0691/0693`. The workspace normal/build tree includes the engine via `substrate-wasm-builder` → `sc-executor` → `sc-executor-wasmtime`; this is not a guest dependency claim. The reports above remain the pre-update baseline. The separate historical compiler input in the [materializer stream](../../../../scripts/inputs/chain-spec-builder/README.md#builder23-candidate-caller-boundary) is not operator remediation.
+
+### Root 0620 review input
+
+Independent review at `fd986143` found sufficient evidence to recommend consideration for this exact Root source instance only. The tagged changelog names PR 933 and the same issue 934 as RustSec. The reviewer confirmed the lock, both findings, six selections and 65-slot digest, relying on the retained 51-blob comparison. This establishes maintenance attribution, not independent validation of the fix. Formal independent approval remains required unless corrected RustSec coverage supersedes this case.
+
+**Dalek 4.1.4 and updated Root pair.** The [upstream backport](https://github.com/dalek-cryptography/curve25519-dalek/blob/ebc5d1d3ce48dd144c48e3c45cc3f096e982795a/curve25519-dalek/CHANGELOG.md#414) addresses issue 934, the subject of `RUSTSEC-2026-0620`. The registry archive matched the sparse index. Its VCS identity matches tag `curve25519-4.1.4` and branch `backport-4.1.x` at that commit. The archive and extracted cache matched all 51 checked Git blobs (48 under `curve25519-dalek/src`, `build.rs`, `Cargo.toml` as `Cargo.toml.orig`, and `CHANGELOG.md`). Against `3ec41212` only this package's version, checksum and eight version-qualified references changed. The separate 5.1.0 selection remains. The no-default-feature Wasm dependency tree selects 4.1.4 through Ed25519 Dalek, Zebra and Schnorrkel.
+
+```json
+{
+  "status": "unapproved-review-input",
+  "scope": "root-workspace-normal-build",
+  "advisory": "RUSTSEC-2026-0620",
+  "database": "a2b2d223778c83426a56eee2f20ae3eb3127c50e",
+  "advisorySha256": "b8f10a5494324da9df47439ae7bd2c3f23b98e0847c6e0bb3a54ef0c481c5150",
+  "packageId": "registry+https://github.com/rust-lang/crates.io-index#curve25519-dalek@4.1.4",
+  "archiveSha256": "00ec63202285a38b173f6a32e4d8accb41002d00329bffad4e59b9f2741dc8e2",
+  "upstreamTag": "curve25519-4.1.4",
+  "commit": "ebc5d1d3ce48dd144c48e3c45cc3f096e982795a",
+  "srcTree": "1e97077bada560791b2b0c38a68d22b3f4c50277",
+  "callerProofSha256": "0f542ef415f24d7d5114b1069e64871ee2f68a4d9ce550780acab3a1f33b4e7c",
+  "ownerSlots": 65,
+  "ownerSlotsSha256": "02dd3fc0ea5871d94e23a69805de5d1e17d4c56bba118328c23f0bbf9daa2f6f"
+}
+```
+
+[checkRootDalek](../scripts/dependency-provenance.mjs) rejects an exception even for matching evidence. It binds the ordered report bytes and both locks below, advisory bytes, cached archive, metadata identity, resolve node and the complete 65-slot owner (64 published files and Cargo marker). The 51 upstream comparisons are a subset. Use the [owner-relative slot format](#installed-root-verification). A changed report, including corrected RustSec coverage, requires reassessment. No transfer to 5.1.0 or other roles. The expired Source-A check still stops the public Root route before acquisition.
+
+Offline replay: `scripts/dependency-provenance.sh --self-test --root-0620 PAIR GRAPH CARGO_HOME` from this Skill with pinned Node. Supply the retained `actual.json`, `version.json`, `version-view.lock` and `advisory-db/` in PAIR, `metadata.json` and six `<role>.tree` files in GRAPH, and the isolated registry cache and extracted sources in CARGO_HOME. The test checks one exact finding per view and rejects drift in each role tree. It runs the framework CLI with swapped reports and requires the specific binding error, not merely a nonzero exit. With the original reports the shared routing and decision logic leaves `0620` unreviewed; an external workspace cannot import the Root proof. Mutations use memory and temporary copies. This is not a new audit, live Root verdict or approval.
+
+An isolated Rust 1.94.1 checkout compiled 4.1.4 for native tests and passed the locked `wasm32v1-none` runtime check without default features. On each named preset, `sealed_aura_blocks_preserve_native_parachain_context_and_custody` checked 34 native blocks, four signed calls and four rejected seals. `signed_parent_holder_cannot_remap_rebind_or_destroy` also passed. These are compatibility checks, not evidence for every backend or a replacement for replay against the final production-profile guest.
+
+| View | Lock SHA-256 | Report SHA-256 | Vulnerabilities / unsound |
+| --- | --- | --- | --- |
+| Actual | `1d7ccac91de37fa908ddedd8eb5464e0afce93a25ad2be66042e4c364159b107` | `69505f9b83d2915d5828b73d6f14d476d7740229fa522bb0b7fcf4d1387d890f` | 12 / 13 |
+| Version | `367502260ebfeb18ac59347bd5171cea2d92dc4e1a99e4db563fe8de6a7f484d` | `1abda1c748ed152db3ca00f8421d8f42f4f8c2daecc7db080b5eb6fc18b9a360` | 26 / 13 |
+
+The same clean RustSec revision and settings as above produced two exit-1 reports with empty stderr. Only `0691/0693` disappeared and `0620` moved to 4.1.4. All 25 actual tuples recur among 39 projected tuples (37 distinct IDs). The installed projection adds only five source lines and preserves 1,641 identities, 1,623 checksums and 9,602 directed edges (sorted edge SHA-256 `b6f10b3de959411a33f5d40b093d3e067a8fd6941a0ec19e2c806f4befcd4d14`). RustSec still lists only `>=5.1.0` as patched. Require a corrected database or an independently reviewed, source-bound Root disposition. Do not ignore the finding or infer approval for the SDK, other locks or roles.
+
+**2611 input drift, not a verdict.** At `0869ba7e` and in the existing off-Git `c9d69466` Framework extraction, the helper's `rootTreeArgs` run from `template/` with Cargo 1.94.1 produced the same 2,750 lines (12 blank separators; 644 distinct nonempty package labels before the feature separator, after stripping depth). Replacing the project root with literal `$REPO` yielded SHA-256 `6a1a9fe178a8859333066500d158a8d613a010b6662fa89f486cf4a68d53736f`, not installed `rootNormalBuildProof.treeSha256` `f3dda4a1…`. Both snapshots match each other on `Cargo.toml` (`1b42dcf6…`), `Cargo.lock` (`59cc03ce…`) and `rust-toolchain.toml` (`65c209bb…`); only the toolchain matches the installed input pins. Package labels are not reviewed file owners. Identical graph output does not bind source bytes, renew the expired horizon or replace the paired advisory review.
+
+**Paired-report input at `10d2a621` — offline projection only.** Given the committed lock and Cargo 1.94.1 locked all-feature metadata v1, the installed [`--project`](../scripts/dependency-provenance.mjs) produced SHA-256 `c1c11a1fcfc69200d6f72cae50d6d14f99d64d9fb99a22817a8a25b3012aef71`. The only edits were five crates.io `source` lines (325 bytes), one per non-workspace path package below. Removing those lines recovered the original bytes. All 13 workspace members stayed local and all 1,623 archive checksums stayed intact. The inserted sources support version matching, not registry origin or a buildable replacement lock.
+
+| Projected owner | Incoming lock edges | Outgoing lock edges |
+| --- | ---: | ---: |
+| `crypto-bigint@0.5.5` | 1 | 5 |
+| `cumulus-pallet-xcmp-queue@0.36.0` | 5 | 20 |
+| `hickory-proto@0.24.4` | 2 | 17 |
+| `pallet-assets@55.0.0` | 10 | 9 |
+| `webpki-roots@0.25.4` | 1 | 0 |
+
+All 1,641 `name@version` pairs are unique within each lock. Resolving 7,888 bare and 1,714 versioned dependency references in each gave the same 9,602 directed edges, including 70 touching the five owners. SHA-256 of bytewise sorted UTF-8 `parent@version<TAB>child@version<LF>` rows: `5e9b4c5f6d2c61cb8a65c6ff2fcaa7e6d51efe2d8f66e705f4ad49bf79d78ff0`. Redirecting one Hickory reference from 0.24.4 to 0.26.4 in memory preserved counts but failed edge comparison. Omitting the local WebPKI package record from metadata made `--project` refuse.
+
+Do not rebuild this input from resolved metadata: its 1,640 packages and 9,595 distinct directed pairs omit only `cxxbridge-cmd@1.0.206` and its seven incident edges (one in, six out). Both locks retain them. This comparison checks neither role reachability nor advisory findings; no audit ran.
+
+**Root absence bindings — updated against the `ef622629` pair and metadata.** The eight `root-normal-build-absent` entries at `f78d977c` bind ten entry/package pairs, eight distinct crates.io IDs and six names. The `07cc26de` lock matches the `rootNormalBuildProof` input hash and contains all eight IDs. The 2611 lock retains five IDs with unchanged checksums (six pairs across four entries), each with a unique package and resolve node in locked offline all-feature metadata v1. The other three IDs (four pairs across four entries) are missing from both, not merely unselected. None of the six updated trees selects a bound ID. For the six retained associations, the per-advisory source/name/version sets equal the findings in both reports. This does not satisfy the expired proof or its old lock, manifest and tree pins.
+
+| Installed crates.io ID | `RUSTSEC-2026-` suffixes | 2611 lock and metadata |
+| --- | --- | --- |
+| `libp2p-quic@0.11.1` | `0525` | Exact |
+| `lru@0.7.8` | `0253` | Exact |
+| `lru@0.12.5` | `0002`, `0253` | Exact |
+| `lru@0.16.4` | `0253` | Exact |
+| `memmap2@0.5.10` | `0186` | Exact; separate `0.9.12` |
+| `libz-sys@1.1.29` | `0544` | Missing; now `1.1.33` |
+| `quinn-proto@0.11.16` | `0523`, `0524` | Missing; now `0.11.19` |
+| `quinn-udp@0.5.15` | `0538` | Missing; now `0.5.16`; separate `0.6.3` |
+
+**Historical controls at `07e41b39`.** Walking normal/build edges from workspace members in unfiltered unified metadata reaches ten current IDs for these names: five retained and five outside the bindings. For example, `sc-tracing@50.0.0` requests `tracing-log@0.2.0` with `interest-cache`, enabling the optional `lru@0.7.8` edge there. The raw selection omits `sc-tracing` and shows only `log-tracer,std` on `tracing-log`. The metadata traversal is not a compilation trace.
+
+Changing only the edge selector to `normal,build,dev` brings in just one of these IDs: `deos-runtime` → `sc-client-db@0.57.0` → `parity-db@0.4.13` → `memmap2@0.5.10`. Only the first edge is dev. Control tree SHA-256 after the same substitution: `fb3915d35495e9b77e99f432b991c9ce7c3c4554d80da57f0576fdf4d8cfe891`.
+
+[`assertRootAbsence`](../scripts/dependency-provenance.mjs) compares the set of `(source, name, version)` tuples per entry against the paired reports. Dropping `0253` → `lru@0.12.5` in memory preserves both the eight entry IDs and the eight package IDs but loses a required pair. Each tuple must match unique metadata and be absent from the pinned tree. A missing version cannot satisfy the first condition. The later report pair above does not transfer approval to new versions or exact matches.
+
+**Registry identity reconciliation at `e81358bc`.** In the retained tree above, 16 labels are local and 628 are registry packages. Ignore blank separators and the `(proc-macro)` annotation, not versions: 41 of 568 registry names have multiple selected versions. Each registry name/version joined exactly one crates.io row in committed `template/Cargo.lock` (`59cc03ce…`), with no ambiguous or unmatched labels. Another 995 registry lock rows are outside this tree. The earlier count of 645 included the empty label.
+
+The installed `sourceCallerRoot` contains 622 registry IDs, checked against the `07cc26de` lock matching its input pin. Comparing exact `source#name@version` IDs, 335 remain with identical lock checksums, 287 leave and 293 enter the selection. Three departing IDs remain locked (`crypto-mac@0.8.0`, `hmac-drbg@0.3.0`, `hmac@0.8.1`); one entrant was already locked (`strsim@0.11.1`). The new registry set includes `sp-api-proc-macro@29.0.1`. SHA-256 of unique IDs sorted bytewise with LF after each: installed `3abee86c2ee9c77e0d2de5cb0ecef0ce6d45b371eeae6034d5a89340fa4806a4`, selected `2ad720dae3406077d605a51026046109f04a4f2cc80e98542826df4b74039190`. This comparison identifies packages only, not file equivalence, feature coverage or review transfer.
+
+**Registry files at `0e818344` — local provenance only.** Cargo 1.94.1 reproduced the same `rootTreeArgs` output before and after the replay. For every selected crates.io ID above, SHA-256 of the cached `name-version.crate` matched its unique committed lock row. Comparing regular files under the archive’s `name-version/` prefix with the corresponding extracted directory found no missing or changed path, duplicate member, symlink or extra file except one Cargo-created `.cargo-ok` per owner (exactly `{"v":1}`, no LF). Count the marker in `rootCallerInventory` slots, not in the archive payload.
+
+| Registry selection vs installed IDs | Locked archives | Archive files | Cached slots | Cached slot-set SHA-256 |
+| --- | ---: | ---: | ---: | --- |
+| Retained | 335 | 14,117 | 14,452 | `46bebe3ae6afad762b4b46f33a1907e10586461d06d8971b6c343ff6c1ee40ae` |
+| Incoming | 293 | 9,899 | 10,192 | `13fdfacb394eb868e414b40375713e838b9113b88327fc934b8ac36e802b39c1` |
+| Total | 628 | 24,016 | 24,644 | `5f792bc12f352e6f0eca3818aa6ffc3bcb78e92bd086153504f1a5fe83de5e40` |
+
+Every retained ID matched its complete installed `sourceCallerRoot` relative path and SHA-256 map, including the marker. The 287 departing IDs account for the other 9,350 of 23,802 installed registry slots. Incoming files have no same-ID installed baseline. GNU tar 1.35 member hashes and a separate Node 22.23.5 `tar` 7.5.22 byte comparison agreed. In-memory controls distinguished a wrong archive checksum, changed, missing and additional files and the extra marker.
+
+To reproduce the set hashes, sort complete UTF-8 rows bytewise and append LF to each before SHA-256. Use tab-separated `ID, relative path, lowercase file SHA-256` for slots; omit only the marker to obtain the archive payload set (`09ab22416854f924fdd5a870676fd699997ad7d8606c688f87e499485a72e8fc`, 629,241,864 file bytes). Use `ID, lowercase archive SHA-256` for the compressed set (`6b193834eb87aabb02177f2264dd9ffbd14099138bfb12a238bb5fa81438041f`, 92,287,151 bytes). ID is the full `source#name@version` above. These compare names and contents, not filesystem metadata.
+
+**Root graph at `ef622629` — independently checked review input, not approval.** Tree `5a97d892f16aa198e547dd7273afc8cc93e721d1` supplied all 1,610 blobs and modes at read-only `/repo` in the preflight namespace above. The private Cargo home used lock-matched sparse rows and archives, not the developer's extracted directories. Rust 1.94.1, no applicable Cargo configuration or `RUSTFLAGS`, locked offline metadata and the six [caller selections](../scripts/dependency-provenance.mjs) reproduced byte-for-byte before and after the inventory. The version projection matched the updated report input above. All six tree pins differ from the proof at `357dd1f4`. Substitute literal `$REPO` for `/repo` only in tree text, not package IDs or paths.
+
+| Role | Nonempty rows | Distinct IDs | Joined | Reached (registry + path) | Tree SHA-256 after `$REPO` substitution |
+| --- | ---: | ---: | ---: | --- | --- |
+| `all` | 2,738 | 644 | 643 | 622 + 16 | `f8692594f9be0ebd606db5faf1b7c7393ff8890363bcdd0675b4cc62376a87d0` |
+| `wasm-v1-normal`, `wasm-unknown-normal` | 1,652 each | 354 | 354 | 341 + 13 | `b331de901dc1d6c5d8a29da6e7fe1386dd6bd63e7e5f3dbef384f3d2546bf04d` |
+| `wasm-v1-extended`, `wasm-unknown-extended` | 1,719 each | 357 | 357 | 344 + 13 | `3bb7e2237d7e03bef452e1e2dec0499e0996549bc2e18d5070e851acf7beb32b` |
+| `native-runtime` | 2,126 | 497 | 497 | 484 + 13 | `0f08789eb7fad4013bdbe88fbcbbd45ca17d724b67b30abe5f946e5e1cb327ae` |
+
+Join each tree to locked offline all-feature `cargo metadata` v1 by exact package, version and source or local manifest directory. Follow only resolved edges between joined IDs, from the 13 workspace members for `all` or `deos-runtime` otherwise. Include normal edges and, except for Wasm, build edges. This induced graph overapproximates feature and target combinations; it is not a compilation trace. In `all`, the depth tree has 2,522 distinct directed package pairs and the induced graph 2,612 before traversal: 97 metadata-only pairs and seven tree-only pairs, all seven incident to the missing command below.
+
+Both Wasm targets match byte-for-byte within each mode. Extended adds `pallet-asset-rate@30.0.0`, `pallet-mmr@51.0.0` and `pallet-session-benchmarking@51.0.0` and changes feature lists; neither mode enables `sp-core`'s `std` or `full_crypto`. Substituting only previous package versions in the depth rows recovers all six pre-update hashes recorded at `ef622629` for the `b284e1ab` comparison. Only Dalek changed in the four guest trees and native-runtime; `all` also changed 26 Wasmtime-family entries. The separate historical [destruction caller check](../../../../docs/deos/actors.integration.en.md#registered-class-destruction-boundary) used `--cfg substrate_runtime`; its 347-ID result is not a current unflagged tree.
+
+**Why six IDs fall outside the traversal.** Of 628 registry IDs, 627 join. Metadata retains the exact `cfg(any())` build-dependency declaration from `cxx@1.0.206` but has no package, resolve node or inbound resolved edge for `cxxbridge-cmd@1.0.206`. Five more IDs join but are disconnected: `clap@4.6.10` → `clap_builder@4.6.10` → `anstyle@1.0.15`, `clap_lex@1.1.2`, `strsim@0.11.1`. All 16 resolved edges entering those five from outside that group start outside the selection. This is not an exclusion in other roles.
+
+Removing the command from the raw depth graph leaves precisely the 638 reached IDs. Its other direct dependencies (`codespan-reporting@0.13.1`, `indexmap@2.15.0`, `proc-macro2@1.0.107`, `quote@1.0.47`, `syn@3.0.10`) remain reachable. Do not remove all descendants. The six separate IDs account for 329 archive files and six markers. Of 622 reached registry IDs, 334 match installed IDs and all 14,388 of their slots; 288 differ in each direction. Reached registry ID SHA-256 in the format above: `24802e7b223a2b90d46674d3587fae81e4b18857b3b4625be11fef0ad8337724`.
+
+**Verifier boundary.** The candidate pins all six role trees and five changes among eleven exact `rootCallerRoots`: `sp-core` 43.0.0 → 44.0.0, `sp-runtime` and `sp-io` 49.0.0 → 50.0.0, `frame-support` 49.1.0 → 50.0.0 and `substrate-wasm-builder` 35.0.0 → 36.0.0. The diagnostic explicitly selected these versions plus the six unchanged seeds. Their reverse closure includes 124 IDs. Adding that closure to the 13 workspace members before forward traversal still reaches 638. The verifier retains only the exact registry command above as tree-only, once in `all`, without inventing a metadata node. It compares `outsideTraversal` with the raw selection minus the caller closure and checks both groups’ complete owner-relative inventories. Replay against the saved trees and metadata matched all slots. Candidate digest `0f542ef415f24d7d5114b1069e64871ee2f68a4d9ce550780acab3a1f33b4e7c` preserves the old advisory pin and expired gate pending independent review; it is not acceptance.
+
+The installed advisory pin differs from the paired database. See the [Root 0387 review input](#root-0387-review-input) for the unapproved replacement.
+
+**Local owners at `d0ca1dc5`.** For 13 workspace members (0.7.29 → 0.7.30) and three vendors, the files on disk within `rootCallerInventory` scope matched committed blobs. Rust files and manifests alone miss six workspace fixtures (three Actors, two Router, one runtime). Compare with installed `sourceCallerRoot.packages` by repository-relative owner directory, package name and owner-relative file path, then SHA-256. This aligns slots across versions without equating Cargo IDs. The toolchain and Scripts 03, common and CI match four of six input pins. At `07cc26de` all six matched, yet 36 local slots already differed and 18 were added. The release tag is not the installed file baseline.
+
+| Installed path owners → selected | Same bytes | Changed | Added | Removed |
+| --- | ---: | ---: | ---: | ---: |
+| 13 workspace members, including nested fixture slots | 178 | 71 | 34 | 0 |
+| `crypto-bigint` 0.5.5 | 100 | 0 | 0 | 0 |
+| `cumulus-pallet-xcmp-queue` 0.35.0 → 0.36.0 | 6 | 7 | 4 | 2 |
+| `pallet-assets` 54.1.0 → 55.0.0 | 7 | 12 | 0 | 0 |
+| `sp-api-proc-macro` 29.0.0 → registry 29.0.1 | 0 | 0 | 0 | 10 |
+| All local owner slots | 291 | 90 | 38 | 12 |
+| Distinct repository paths | 286 | 88 | 38 | 12 |
+
+Seven paths belong to both a pallet and its `embedding-runtime` member: three in Actors, two in Oracle and two in Router. Five matched the installed bytes; the Actors and Router fixture `src/lib.rs` files changed. Dropping one fixture’s manifest slot in memory left the path and hash map intact but changed the slot set. Count both owners; reject conflicting hashes for the same path.
+
+Since `dd092fa4` (418 slots, 411 paths), 395 slots matched and 23 changed: 16 in the runtime, three in Asset Registry and four in XCMP. Only `template/runtime/src/tests/production_block_replay/parent_dmp/relay_wire.rs` was added; nothing was removed. Four documentation changes and four relay harness changes under `template/` fall outside this inventory. The `hickory-proto` and `webpki-roots` patches are lock-only in this view; do not infer exclusion in other roles.
+
+**Package inventory.** The current traversal reaches 622 of 628 registry IDs. Keep the six other owners separate. Deduplicate full paths only for the last column, never for owner-relative slots. The six caller inputs are separate from package slots.
+
+| Inventory | Owners | Registry slots | Local slots | Total slots | Distinct paths |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Expired baseline at `f78d977c` | 639 | 23,802 | 393 | 24,195 | 24,188 |
+| Reached at `d0ca1dc5` | 638 | 24,309 | 419 | 24,728 | 24,721 |
+| Reached at `ef622629` | 638 | 24,310 | 427 | 24,737 | 24,730 |
+| Outside traversal at `ef622629` | 6 | 335 | 0 | 335 | 335 |
+| Combined candidate at `ef6551cb` | 644 | 24,645 | 427 | 25,072 | 25,065 |
+
+At `d0ca1dc5`, of the 24,309 registry slots, 23,687 are archive files and 622 are cache markers. The tracked XCMP `.cargo-ok` belongs to the local inventory. All 335 retained registry IDs matched their installed slot maps (14,452 slots). Only `crypto-bigint` retained the same local owner directory, name and version; all 100 slots matched. These local comparisons neither bind the canonical namespace nor transfer review.
+
+**Current slot binding.** For `ef622629`, SHA-256 over bytewise sorted UTF-8 `full Cargo ID<TAB>owner-relative path<TAB>lowercase SHA-256<LF>` rows is `9079dc0e1b8849a030a1e80d1cffca3c7096f308b1231040c0afb8a0ec15c93d` for the reached owners and `667905fbfd8c485ee5b0859dd79aa02ae15cc6802a9bd1c5fa2150090fdc170e` for the six outside traversal. Include cache markers. Removing the Actors fixture's manifest slot preserves the absolute path/hash set but changes this binding. The 427 local slots matched Git, including both updated SDK vendor notes. Against installed owner directory, name and relative path: 291 unchanged, 90 changed, 46 added, 12 removed.
+
+Across both groups, all 24,017 registry payload files matched their 628 locked archives. Independent read-only review recomputed the six tree hashes, reproduced the workspace traversal from saved metadata, and matched all 25,072 owner/file slots against the isolated materialization, including the seven dual paths. It did not rerun Cargo, approve the new seeds, adjudicate advisories or qualify binaries.
+
+**2611 vendor bases at `d0ca1dc5`.** Cached crate SHA-256 matched the local crates.io index for both replacement vendors. Against XCMP `0e165caf2dac491d5e839f2616761a972939bcbff8d873902529d89d98770b6f`, 12 files match, `src/{benchmarking,lib,tests}.rs` differ, and `.cargo-ok` and `DEOS-CORRECTION.md` are local additions. Against Assets `cab36c3236feaa371796d6f7761663ecf95a00179d4eedfc59abe18b13d5994c`, ten match; `Cargo.{toml,lock}` and `src/{functions,impl_fungibles,lib,mock,tests}.rs` differ; `DEOS-BACKPORT.md` and `LICENSE-APACHE` are additions. Neither comparison found an omitted archive member. These are source comparisons, not approvals.
+
+**Independent SDK patch review at `5ce19d0b`.** Both vendor trees still matched `d0ca1dc5`. Both archives declare VCS commit `0ef46015315b7fb3579422d3ce0f20951dc36d7d`, not SDK tag commit `ab6dc25243abd566abec27f3024e80b104759edc`. Comparing Git blobs directly, all eight locally modified Rust files **before patching** matched that tag under `substrate/frame/assets` and `cumulus/pallets/xcmp-queue`, as did Assets benchmarking and both packages' weight files. This establishes file correspondence, not commit ancestry or graph equality.
+
+Assets `src` tree `fc4f8c15bc2bded1221237a51a25dad4b870cbba` matches the [declared corrections](../../../../template/vendor/pallet-assets/DEOS-BACKPORT.md). The prior standalone run (120 passed) covers swept dust at maximum issuance, late credit failure with caller-owned rollback on direct transfer, authority on zero amounts, zero cleanup limits and the pre-destruction tuple cost. The standalone manifest adds Balances 52, sp-io 50 and a local bigint patch; its lock is not Root's.
+
+XCMP `src` tree `a0904c8684fd1d0fe176f1d21eeae913131eee9b` matches the [two settlements, empty-selection guard and page rollback](../../../../template/vendor/cumulus-pallet-xcmp-queue/DEOS-CORRECTION.md). The prior isolated 46-test run restored frame-support (experimental), pallet-balances, sp-core and parachain-system for testing; handler, mock, tests, benchmarks and weights match. The cold post-state does not isolate the guard. The earlier Wasm comparison checked the old processed count; `eb32a122` changed the handler and benchmark assertion. Recheck changed package notes in final source proofs. No new builds, physical qualification or M7 verdict.
+
+**Direct file and feature pins — updated against `ef622629`.** Fifteen installed Root Cargo entries have these pins: 14 use `reviewedSources`, 11 use `excludedFeatures` and ten use both. Each of the four IDs matched the 2611 lock, one non-workspace package and one resolve node in locked offline all-feature metadata v1. Local means `source: null` with the exact `template/vendor/<name>/Cargo.toml`, not a registry-equivalent version.
+
+| Package | Source | File links / paths | Feature exclusions | Enabled in unified metadata |
+| --- | --- | ---: | --- | --- |
+| `hickory-proto@0.24.4` | Local | 34 / 8 | `dnssec` × 7, `text-parsing` × 3 | `mdns,socket2,tokio,tokio-runtime` |
+| `hickory-resolver@0.24.4` | crates.io | 0 / 0 | `dnssec` × 1 | `ipconfig,resolv-conf,system-config,tokio,tokio-runtime` |
+| `webpki-roots@0.25.4` | Local | 2 / 2 | None | None |
+| `crypto-bigint@0.5.5` | Local | 3 / 3 | None | `generic-array,rand_core,zeroize` |
+
+All 39 entry/file links matched the exact Git blobs, including each local manifest. Each decision matched its reported name/version and the actual metadata source; the three local packages have synthetic registry sources only in the version view. The 13 distinct paths alone cannot prove coverage: removing `0550` → `template/vendor/hickory-proto/src/lib.rs` in memory leaves the path and hash set unchanged because `0551` still binds that file.
+
+The 11 exclusions cover two feature names and three distinct package/feature pairs. In each pair the package declares the feature but its resolve node does not enable it. The two parallel registry Hickory packages at 0.26.4 are not substitutes: neither declares `dnssec`.
+
+For the feature-only `0514` entry, the `30588446` cached resolver archive matched the lock (`cbb117a1…`) and its `Cargo.toml` matched the extracted manifest (`184a2392…`). The [off-tree maintenance check](#root-off-tree-provider-maintenance) also compares the relevant source. Neither adds a policy file binding or an archive to the 628 selected above.
+
+**Caller overlap.** Each of the six captured trees selects `crypto-bigint` with the listed features and none of the other three IDs. Three file links belong to its 100 caller slots. The other 36 (ten paths) and all 11 feature exclusions remain obligations outside the 638-owner graph. Tree absence does not prove a feature exclusion; use the unified resolve node. Neither observation transfers the old source review.
+
 The earlier installed Root-only policy and helper at `d0aa265` have SHA-256 `d1c2410359190d048698997fd260439fc8ce4889d30407fdbf2d70efae096f48` and `d58453dcc2d44548d9381ff31c1c304f654fc1a35b35b28fa25ecf69ddf5cad2`. Independent review `ef07ab825d16c544dbb843edea39ee74a218a6c85d7348e57d76eba90311f74f` accepts this finite binding in `/repo`. The graph-derived proof binds 639 owners and 24,195 file slots; the raw-tree-only CXX version constraint and its five exclusive dependency leaves are not file-bound by that closure. No exception, rationale or expiry was extended.
 
 The installed gate receipt `~/.cache/deos-source-assurance.H7CGbZ/root-proof-draft.MytTW2/reviewed-installation/installed-gate/outputs/SHA256SUMS` (`d66cbbda2170b2b380ba83446cc9f60e638e0da1d2edd6ec57e099758e2930e2`) binds base `d1ae15ff73de352f84ba8e573d812c7ffc23c9e8` and local tree `14b3d4a4113b8a8b97f7567d0ecc588679f88a46`. With a read-only materialization of that installed tree, `--root` and the proof-bound self-test passed against clean RustSec `8b75c83c3c9142dd18e93d75b8d895a13d285861` (49 unique material advisory IDs; licenses and sources pass). The result applies to the recorded inputs and exclusive Source-A horizon, not a committed release tree, Host, Native, production or packaging.
 
 Independent review `2f2db641f503b737c3aafe1f19e1bae6aecbb2cd0556e5284fff4b6426338884` accepted the three-file Governance test/benchmark rebind for `621f46e`; the 639 owners and 24,195 file slots, role and expiry are unchanged. Policy/helper SHA-256 are `9a7d3a256c0e223ad3aa2cb36c7f6da8c6c63d1bfdb5197607a4de1dbff2ba79` and `da5dc7473b34ef70964509ea8d993e881b9bdec1a7fead95174edb60b5f9b4e6`. Disposable diagnostic `~/.cache/deos-source-assurance.H7CGbZ/root-source-rebind-621f46e/outputs/SHA256SUMS` (`0ecf42c12289f4e1eb892e1dc769db9c298690785bbfe72889e512aad2f7537e`) demonstrates the old file-drift refusal and passes with the reviewed rebind on identical locked audits. The old seal refused the first changed slot; the candidate differed only in the three reviewed slots and their proof pin.
 
-The current installed gate receipt `~/.cache/deos-source-assurance.H7CGbZ/root-source-rebind-621f46e/installed-gate/outputs/SHA256SUMS` (`7ba4add36f56b237998d2f3f7a95b60332931f9aaf32189e75c721992b2e6d23`) binds base `621f46e6a0b83dc5badcc07ba1c72b43d3933719` and the read-only installed snapshot tree `9a7bc72331a862b8d61d66014442c93dad7a2361`. Canonical `--root`, proof-bound self-test, and license/source checks passed against the same clean pinned RustSec snapshot; 49 unique material advisory IDs remain reviewed. The subsequent receipt prose is not part of the tested tree and changes none of the inputs consumed by the gate. This is Root source evidence only, subject to the unchanged scope and horizon above.
+The historical gate receipt `~/.cache/deos-source-assurance.H7CGbZ/root-source-rebind-621f46e/installed-gate/outputs/SHA256SUMS` (`7ba4add36f56b237998d2f3f7a95b60332931f9aaf32189e75c721992b2e6d23`) binds base `621f46e6a0b83dc5badcc07ba1c72b43d3933719` and the read-only installed snapshot tree `9a7bc72331a862b8d61d66014442c93dad7a2361`. Canonical `--root`, proof-bound self-test, and license/source checks passed against the same clean pinned RustSec snapshot; 49 unique material advisory IDs remain reviewed. The subsequent receipt prose is not part of the tested tree and changes none of the inputs consumed by the gate. This is Root source evidence only, subject to the unchanged scope and horizon above.
+
+### Root 0387 review input
+
+Only the upgrade guidance changed between the parent of `8dd68b7c` and the paired RustSec snapshot. The recommendation moved from 0.7.6 to 0.7.9 or later because 0.7.6–0.7.8 were yanked for an unrelated breaking change. The machine-readable patched range remains `>=0.7.6`. Neither threshold admits the local 0.5.5 as upstream-patched. The retained `elliptic-curve@0.13.8` requirement `^0.5` admits neither upgrade. The recommendation change alone neither invalidates nor re-establishes the old caller rationale.
+
+```json
+{
+  "status": "unapproved-review-input",
+  "scope": "root-workspace-normal-build",
+  "advisory": "RUSTSEC-2026-0387",
+  "database": "a2b2d223778c83426a56eee2f20ae3eb3127c50e",
+  "change": "8dd68b7c17215d78c6e099d5b13e1443128276df",
+  "priorSha256": "7c9f3f944105638e613e83e97690035198e453d701e56506ee911e1fbfcb46f3",
+  "notice": {
+    "path": "crates/crypto-bigint/RUSTSEC-2026-0387.md",
+    "sha256": "f2e83c7dadee96380588d1d862c06326f2be2c862f5aefb4491dbe16a1697fac"
+  },
+  "packageId": "path+file:///repo/template/vendor/crypto-bigint#0.5.5",
+  "vendorTree": "db858b4a3dd8769247acbf2fb15a09a16591b53c",
+  "ownerSlots": 100,
+  "ownerSlotsSha256": "0c5386dc3e8de789102f10047aa0ee3438ebf564f59d8821f6c4c39ebc01c64f",
+  "baseProofSha256": "0f542ef415f24d7d5114b1069e64871ee2f68a4d9ce550780acab3a1f33b4e7c",
+  "proposedProofSha256": "325bc21f17f8d70290bdf544d4ba9a405adb27ebeb8fa763230207137ca220f4"
+}
+```
+
+Unlike [0620](#root-0620-review-input), the same retained pair has **zero** actual and **one** version-view finding for this ID. The projection reports `crypto-bigint@0.5.5` with the crates.io source and no checksum. It does not identify a downloaded registry package. All six trees select the local path owner. Bind all 100 [owner-relative slots](#installed-root-verification), retaining the three per-entry file bindings separately.
+
+For review only, verify the base digest and old advisory path and hash, then replace only `sourceCallerRoot.advisory` with `notice` in memory. Compute the proposed digest with the verifier’s canonical JSON encoding. Independent review at `39320070` confirmed both digests, the report asymmetry, all 100 local slots and three separate ledger bindings. The proposed digest is not installed or accepted. The 0620 review input still references the base digest; its 65 slots are unchanged. Reconcile both references before any authorized change. Require independent disposition of the updated notice and exact Root caller scope. No other workspace, build or approval inherits this comparison.
+
+### Root 0387 caller scope
+
+**Do not carry the expired rationale forward.** At `1719e549` the ledger’s claim that native std derivation uses C secp256k1 is false for SDK 2611. In `sp-core@44.0.0/src/ecdsa.rs:28–33`, only the preceding Vec import is conditional on no std. The ECDSA secret key alias is unconditionally k256. Both Pair types delegate seed construction to `GenericPair::from_seed_slice` (230–242, 279–280, 397–402); derivation returns through seed construction (370–381). Signing at 405–417 requires `full_crypto`, construction does not. A separate secp256k1 dependency does not establish backend choice here.
+
+In the retained `ef622629` metadata restricted to each role’s reached IDs and edge kinds, only elliptic-curve 0.13.8 directly selects local bigint. In every role the three direct k256 0.13.4 consumers are below. The eleven-seed reverse closure has 124 IDs: six exact IDs and 118 same-name replacements against `357dd1f4` caller packages. This comparison tests identity, not execution or a change in all 118 implementations.
+
+| Consumer | Source boundary | Operation |
+| --- | --- | --- |
+| frame-support 50.0.0 | `src/crypto/ecdsa.rs:35–46` | Public key to address |
+| sp-core 44.0.0 | `src/ecdsa.rs:397–417` | Construction and conditional signing |
+| polkadot-runtime-common 35.0.0 | `src/claims/mod.rs:725–746,759` | Test and benchmark signing helpers |
+
+Both `all` and `native-runtime` enable sp-core std and full_crypto; all four Wasm selections omit both. The claims helpers in `src/claims/benchmarking.rs` use deterministic benchmark inputs. Only `all` and the two extended trees select runtime-benchmarks for that package. Do not equate fixture inputs with protected keys or ordinary guest execution.
+
+`sp-runtime@50.0.0/src/traits/mod.rs:150–156` checks public signatures via recovery. Separately, `sp-application-crypto@50.0.0/src/ecdsa.rs:49,67` and `sp-io@50.0.0/src/relay_chain.rs:1064–1088` expose host keystore operations. In `sp-keystore@0.50.0`, `src/lib.rs:24–25` exports testing under std, not only tests; `src/testing.rs:52–95,209–235` supports supplied or generated keys through ECDSA Pair. These interfaces neither prove that DEOS selects that implementation nor establish protected-key use.
+
+**DEOS entrypoints at `08d32e81`.** The retained Root source paths below do not show a DEOS operation constructing an ECDSA pair from a user secret. This is a source review of the reference composition, not a dynamic trace, an assertion about all transitive code or an exemption based on disabled signing features.
+
+| Entry | Input origin | Operation |
+| --- | --- | --- |
+| Signed extrinsic | Caller’s encoded signature and message | Verify Ecdsa or Eth; no private key input |
+| Session API | Optional caller seed or host generation | Aura sr25519 only |
+| Session benchmark | No supplied seed | Same Aura host route |
+| Named presets | Development keyring | sr25519 accounts and public authorities |
+| Replay and Actor examples | Named development pairs and fixed test seeds | sr25519 signatures and Aura seals |
+| Metadata and Wasm replay | Selected guest, storage, block or API arguments | No ECDSA keystore provided |
+| SDK claims benchmarks | Deterministic benchmark parameters | Signing helpers not registered by DEOS |
+
+- **Transaction boundary:** `template/runtime/src/lib.rs:95–96,120–121` uses MultiSignature. The relevant implementation is `sp-runtime@50.0.0/src/lib.rs:468–497`, not just the standalone Signature implementation. Both ECDSA variants use public recovery and account comparison. This says nothing about the external signer or arbitrary bytes in call data.
+- **Session boundary:** `src/apis.rs:362–373,518–520` under the runtime supplies the optional seed or benchmark None. The owner is the proof subject, not a seed. `src/lib.rs:138–141` and `src/configs/mod.rs:45,815–823` bind only Aura sr25519. Follow `sp-runtime/src/traits/mod.rs:2200–2225` through `sp-application-crypto/src/sr25519.rs:44–62` to `sp-io/src/relay_chain.rs:1007–1017`. A caller seed can be sensitive; it is not a development fixture by definition.
+- **Fixtures:** `src/genesis_config_presets.rs:182–219`, `src/tests/production_block_replay.rs:6139–6162`, `tests/signed_wide_close.rs:136–139` and `examples/actor_retention_fixture/{block,pvf}.rs` distinguish preset public keys, fixed sr25519 test pairs and Alice/Bob seals. The benchmark list in `src/benchmarks.rs` feeds both listing and dispatch in `src/apis.rs:491,540`; it does not register SDK claims.
+- **Guest hosts:** `examples/export_metadata.rs:23–45` creates TestExternalities (default extensions in `sp-state-machine@0.55.0/src/testing.rs:106`). `src/tests/wasm_replay.rs:196–207,284–293` registers proof-size support, not KeystoreExt. Exposing SDK host functions does not supply a signing backend or establish what an arbitrary guest attempts.
+
+Independent static review at `d148023d` confirmed these named entrypoints. Session generation actually delegates to a host keystore for sr25519; neither direct SDK ECDSA constructors nor ECDSA keystore operations with user secrets were established on those paths. This does not cover arbitrary downstream hosts, external signers or unrestricted SDK use. Require a formal decision on this finite scope and a compatible correction or enforceable exclusion for uncovered protected-key uses before acceptance. The [candidate ledger](../config/dependency-provenance-exceptions.json) now describes this scope in the `0387` rationale only. It retains the expired date and previous advisory pin. Neither the proposed notice nor a new approval is installed.
+
+### Root decision reconciliation
+
+Independent comparison of `f78d977c..ef6551cb` found no discrepancy in the 12 absence decisions (14 tuples), 13 retirements, six tree hashes, eleven seeds or the two owner sets against retained reports, metadata and inventories. It checked the verifier and refusal fixtures by inspection, not by regenerating the graph or running tests. All seven dual paths have identical hashes under both owners. This verifies candidate consistency, not advisory applicability or approval.
+
+Independent review at `545586f5` checked the [retained pair and six trees](#installed-root-verification) from `ef622629` against the expired ledger. The six project input hashes were unchanged. Join the union of vulnerabilities and unsound warnings by advisory ID and reported source/name/version. Resolve projected package names and versions to the actual lock and metadata owner before checking selection. Of 49 expired Cargo decisions, 36 IDs recur and 13 do not. Dalek `0620` is new. The 37 current IDs cover 39 tuples because `0253` names three versions. Four-digit IDs below mean `RUSTSEC-2026-` unless a year is given.
+
+| Selected roles | Actual package | IDs | Tuples |
+| --- | --- | --- | ---: |
+| All six | Local bigint / Dalek 4.1.4 | `0387`, `0620` respectively; both open | 2 |
+| Workspace and native-runtime | zstd-safe 6.0.6 | `0395,0397,0399–0404,0406` | 9 |
+| None | Hickory Proto 0.24.4 | `0119,0487,0489–0491,0505,0511,0512,0530,0531,0550,0551` | 12 |
+| None | Hickory Resolver / WebPKI Roots | `0514`, `0381` respectively | 2 |
+| None | Exact absence bindings above | `0002,0186,0253,0525` | 6 |
+| None | rustls-webpki 0.101.7 | `0098,0099,0104,0382` | 4 |
+| None | h2 0.3.27 / ruzstd 0.8.3 | `0258`, `0344` respectively | 2 |
+| None | ring 0.16.20 / tracing-subscriber 0.2.25 | `2025-0009`, `2025-0055` respectively | 2 |
+
+**Off-tree registry rationales at `8f67f147`.** Beyond [Hickory and WebPKI Roots](#root-off-tree-provider-maintenance), 12 advisory IDs cover 14 registry tuples in both retained reports. Reuse the six present-but-unselected associations above for `0002/0186/0253/0525` (four decisions, five packages). The other eight IDs name five packages. Each has one matching locked metadata package and resolve node, one direct parent in unified metadata, and no selection in any of the six trees. The parents below are dependency constraints, not evidence of execution.
+
+| Reported package | IDs | Metadata parent | Declared range |
+| --- | --- | --- | --- |
+| tracing-subscriber 0.2.25 | `2025-0055` | ark-relations 0.5.1 | `^0.2`, optional |
+| h2 0.3.27 | `0258` | hyper 0.14.32 | `^0.3.24`, optional |
+| rustls-webpki 0.101.7 | `0098/0099/0104/0382` | libp2p-tls 0.5.0 | `^0.101.4` |
+| ring 0.16.20 | `2025-0009` | rcgen 0.11.3 | `^0.16` |
+| ruzstd 0.8.3 | `0344` | smoldot 2.2.0 | `^0.8.0` |
+
+**Replace the native rationale.** Both reports name only `tracing-subscriber@0.2.25` for `2025-0055`. The expired `native-observability-only` rationale cites 0.3.19, now absent. The workspace and native-runtime trees show `sp-tracing@19.0.0` → 0.3.20, which meets the report's `>=0.3.20` threshold. Unified metadata also lists `sc-tracing@50.0.0` as a parent of 0.3.20, but the trees do not. All four Wasm trees select `sp-tracing` without either subscriber. The remaining review concerns absence of the reported 0.2.25, not acceptance of native logging risk or a general guarantee about logs.
+
+**Limit the seven lock-only claims.** For `0258`, the SDK refresh retained the reported instance; `hyper@1.13.1` selects h2 0.4.21 in workspace and native-runtime, not the earlier 0.4.16. For `0382`, metadata retains rustls-webpki 0.103.17, not 0.103.16; neither it nor 0.101.7 appears in any of the six trees. Do not conflate this package with WebPKI Roots, attribute ring 0.16.20 to libp2p-tls (its ring dependency is 0.17.14), or substitute the native zstd links for ruzstd. No parallel version removes a reported tuple. None of the five declared ranges above admits its report's first patched stable line.
+
+**Root absence candidate (not approval).** The [ledger](../config/dependency-provenance-exceptions.json) binds all 12 entries to 14 exact registry tuples, including all three `0253` versions and both lru 0.12.5 associations. Its absence proof pins the `ef622629` lock, manifest, toolchain and normalized `all` tree. [The verifier](../scripts/dependency-provenance.mjs) rejects Root `lockfile-only` and `native-observability-only` labels and requires exactly one resolved node per matching package. Missing packages are not absence proofs. This does not cover dev/test or external roles. The old approval remains expired; the caller candidate still requires advisory reassessment and independent review.
+
+**Stale decisions, not new absence proofs.** The retired entries and prior lock identified six versions missing from both the updated lock and metadata. Neither report contains these 13 IDs. Nine decisions were `lockfile-only`; the other four were exact absence decisions. The new versions below are lock observations, not proof of why RustSec stopped reporting an ID.
+
+| Former version | Lock-only IDs | Absence IDs | Current versions |
+| --- | --- | --- | --- |
+| quinn-proto 0.11.16 | `0338–0342` | `0523,0524` | 0.11.19 |
+| quinn-udp 0.5.15 | — | `0538` | 0.5.16, 0.6.3 |
+| libz-sys 1.1.29 | `0418` | `0544` | 1.1.33 |
+| ruint 1.19.0 | `0220` | — | 1.21.1 |
+| event-listener 5.4.1 | `0221` | — | 2.5.3, 5.4.2 |
+| webpki-root-certs 1.0.8 | `0383` | — | 0.26.11, 1.0.12 |
+
+**Review identity.** Sort UTF-8 rows bytewise, append LF to each and hash with SHA-256. For 39 tab-separated rows of `advisory ID, reported source, name@version, view, actual Cargo ID, roles`: `adece130bb8c5d8f8e67b1bf59144e20f4fda4d6cab750b51487eea1b25da069`. Use `both` or `version`, full IDs and unmodified paths. Join selected roles with commas in verifier order, or use `-` for no selection. This comparison uses retained data, not a fresh audit, applicability decision, approval or exception change.
+
+### Root off-tree provider maintenance
+
+At `d46cb994`, the [Hickory Proto note](../../../../template/vendor/hickory-proto/SECURITY-BACKPORT.md) and [WebPKI Roots note](../../../../template/vendor/webpki-roots/SECURITY-BACKPORT.md) matched the isolated `ef622629` inputs. Both package trees, including standalone locks and tests, remain byte-identical to `7cf52668`: `8a45b6d8543772b664e2c4dd1651f0e47a8e358e` and `7fd38d9d04e811e861e3a0e2fcb4c70b0b4aa6db` respectively. The two retained base archives matched the package-owned SHA-256 and VCS declarations; both original manifests and all three license files matched the corresponding archive members.
+
+**Three source changes.** Compare the [historical maintenance evidence](#3-reviewed-baseline-and-current-crypto-closure) with the actual path packages, not their synthetic registry identities. All three rows below occur only in the version view. Prior standalone results and parent checks remain historical; the comparison did not fetch upstream patches, rerun suites or renew any decision.
+
+| ID | Verified delta from the named base | Regression boundary |
+| --- | --- | --- |
+| `0119` | 64 stored candidates, 120 eligible names | Canonical names can seed without spending attempts |
+| `0491` | Two initial reservations capped at eight; full queries use the shared reader | Not a record limit |
+| `0381` | Exactly the named emSign entry removed | 146 ordered anchors, not a trust-store refresh |
+
+For `0491`, all three record sections still use the capped record reader; the package tests distinguish malformed counts from valid growth. For `0381`, the removed certificate's decoded DER matched the note's fingerprint. Omitting that one entry from the 147-anchor archive source reproduced the local file up to the test suffix. This compares a specific trust-data change, not TLS behavior.
+
+**Eleven prerequisites, not repairs.** The Hickory note's dated list is not the current report set. The [role comparison](#root-decision-reconciliation) and [feature pins](#installed-root-verification) apply separately. In local Proto 0.24.4 the four gate files match the base archive. `serialize/mod.rs` gates text parsing (`0487/0489/0490`); `rr/mod.rs` and `xfer/mod.rs` gate DNSSEC (`0505/0511/0512/0530/0531/0550/0551`). Preserve the two extra `lib.rs` re-export bindings for `0550/0551`. All ten rows occur only in the version view.
+
+Registry Resolver 0.24.4 (`0514`, both views) is a separate owner. The isolated `src/async_resolver.rs` matched the locked archive member (file SHA-256 `50f26b63be0507e1b541abc8d6c0b7c04aea361a135a9305b20b70e178e63010`). In `new_with_conn`, requesting validation without `dnssec` warns and selects `Retry`, not `Secure`. No DNSSEC assurance follows. Reassess changed sources, features or consumers at selection; the expired decisions and separate Host, Builder and Native roles gain no authority here.
+
+### Root zstd source and build evidence
+
+Independent review of `886927f3..896d36ba` against the retained reports, trees and source/link evidence supported all nine [Root ledger](../config/dependency-provenance-exceptions.json) rationales: five feature prerequisites, two named-caller checks and two build-specific conclusions. The review did not rerun acquisition or builds. The executable prefixes in `0403/0406` refer to the full SHA-256 values for the [outer build script and exporter](#root-development-guest-native-links) and [instrumented replay](#root-native-replay-link-boundary) below. They identify evidence, not executable allowlists. No approval or automatic enforcement of those native build conditions follows from the rationale text.
+
+At `2758f46f` the retained `ef622629` sources and six selections still apply. The nine `zstd-safe@6.0.6` findings are in both reports (`0403` vulnerability, eight unsound warnings). Only `all` and `native-runtime` select that package. Their displayed path is `substrate-wasm-builder@36.0.0` → `sp-maybe-compressed-blob@11.1.0` → `zstd@0.12.4` → safe 6.0.6. This is a build dependency even for native-runtime, not an import in the four normal-edge Wasm trees. `all` also shows `sc-executor-common@0.48.0` → the blob helper and `wasmtime-internal-cache@36.0.25` → zstd 0.13.6 → safe 7.4.2. The lock and unified metadata also name `polkadot-node-primitives@29.0.0` as a parent of 0.12.4, but neither tree selects it.
+
+**Rust feature evidence.** Both safe lines and their shared `zstd-sys@2.2.0+zstd.1.6.0` show only `std` where selected. In safe 6.0.6 `src/lib.rs`, the following items require absent features. These are source checks against the saved selections, not installed `excludedFeatures` bindings or evidence about every compilation.
+
+| IDs | Item and line | Required feature |
+| --- | --- | --- |
+| `0395` | `StableInBuffer` 2022, not the entire parameter API | `experimental` |
+| `0399` | `init_using_cdict` 389, `init_using_ddict` 992 | `experimental` |
+| `0402`, `0404` | Encoder and decoder `try_clone` 740, 1210 | `experimental` |
+| `0401` | `train_from_buffer` 2160 | `zdict_builder` |
+
+**Named callers, not an exhaustive compiler trace.** The builder's `try_compress_blob` calls `compress_strongly`; the executor's `RuntimeBlob::uncompress_if_needed` calls `decompress`. The helper creates a write encoder and, for prefixed input, a read decoder. In zstd 0.12.4, `stream/{write,read}/mod.rs` passes empty dictionaries to fresh `CCtx` and `DCtx` instances in `stream/raw.rs`. These paths use streaming operations, not a one-shot dictionary call on an open stream (`0400`). The decoder can concatenate frames. `take(bomb_limit + 1)` bounds output read, not the decoder window or number of frames. The `stream/zio` reader and writer construct `OutBuffer::around` at position zero, not `around_pos` (`0397`). The latter remains available. The read path still calls `decompress_stream` (`0403`); source selection does not establish native legacy support.
+
+**Native selection.** With only `std`, the sys build script normally uses bundled C via `cc`. It omits the legacy source directory and does not request `ZSTD_MULTITHREAD`. The decompressor defaults `ZSTD_LEGACY_SUPPORT` to zero if undefined; the explicit zero in the build script is in the unselected `thin` branch. Neither `NbWorkers` in safe 6.0.6 nor the bundled `zstdmt_compress.o` member proves multithreading (`0406`): the C source has a non-threaded branch. At `build.rs:510–513` even an empty but present `ZSTD_SYS_USE_PKG_CONFIG` selects a system library probe on this feature set. [Script 03](../../../../scripts/03-build-runtime.sh) controls guest remapping and profile, not the full native build and link environment.
+
+**Why inspect the link?** The two historical `d772e0ca` run-build-script fingerprints were identical (`89243c51e60c727a969fe91c541937b772a503101bdaf81465ac4c33fb431e3b`) but the static archives differed (`9719e9aa…` versus `64263e2c…`). The run fingerprint’s empty feature field does not describe library features. Neither a Cargo link request nor archive membership establishes section selection.
+
+The 17 checked files reproduce SHA-256 `410ec8d8853fd0d212bbbc8bc9e26d83ac17aea1d46b1619faef784dab3d0af0` using the [current slot format](#installed-root-verification). Use the builder's `src/wasm_project.rs`, executor-common's `src/runtime_blob/runtime_blob.rs`, blob and Wasmtime cache `src/lib.rs`, zstd 0.12.4 and safe 6.0.6 `Cargo.toml` and `src/lib.rs`, zstd 0.12.4 `src/stream/{mod.rs,read/mod.rs,write/mod.rs,raw.rs,zio/reader.rs,zio/writer.rs}`, and sys `build.rs` plus `zstd/lib/{decompress/zstd_decompress.c,compress/zstdmt_compress.c}`.
+
+### Root development guest native links
+
+Script 03 at `9aff616d` reused the read-only `ef622629` checkout at `/repo` (unchanged `template`, `scripts`, `.node-version`), its verified registry sources and Rust 1.94.1. The Linux x86-64 container ran offline with a fresh target and no pkg-config override. Image SHA-256 `1f1453fb64adc905678ae5cbd13e2c99b48c9513ba7726b3126b4b0090700e2d`; GCC 13.3.0 driver `1b99826121ae6682a634e5efe09bd3e3df58ce58e0b28f849114ab5b89139c26`. The output matched the SDK compact compressed production-profile file: 1,562,915 bytes, `bf201b59f9160b02add6834114206df0e00083c402a0715da9a187ce9c1352b9`. This is a source-stage observation, not final archive reproduction.
+
+**Method.** Observe native CC and the target linker only. Record argv, ask GCC for dependencies with `-MD -MF`, replay preprocessing with the same options and `-E -dM` instead of object output, and request a per-link LLD map with `-Wl,-Map=…`. Check the package files against their owner slots, system headers against the same image, and each object's bytes against the corresponding members of both the archive and the link-selected Rust rlib. Match mapped sections to their member and symbol address and verify the resulting executable hash. Recheck library features and versions using its Cargo fingerprint and depfile. The preprocessing evidence is a companion invocation, not a dynamic trace.
+
+**Bundled C inputs.** Script 03 used `-O0` and the metadata exporter used `-O3`. Both used `-ffunction-sections -fdata-sections -fPIC -m64 -march=x86-64`, hidden visibility and defines `ZSTD_LIB_DEPRECATED=0`, `XXH_PRIVATE_API=`, `ZSTDLIB_VISIBILITY=`, `ZSTDERRORLIB_VISIBILITY=`. No translation unit reported `ZSTD_MULTITHREAD`. Only `zstd_decompress.c` reported `ZSTD_LEGACY_SUPPORT`, value zero. In each build all 26 native objects matched the corresponding archive and rlib members. For each set below hash sorted LF-terminated `path<TAB>sha256` rows, using package-relative paths, absolute system paths or archive member names respectively.
+
+| Checked inputs | SHA-256 |
+| --- | --- |
+| 64 package files | `1edb8fe769b0adcaf9464947d1ead5ed3f52e74347d3fa91579f9978c843ac72` |
+| Builder: 69 system headers | `d17b36814b6e7cbd0411df0fb0356988173c1375c8165ef3ea636d17ef4ffacb` |
+| Exporter: 75 system headers | `f8df310aa937d2e97addb5bed8db65e09b7b9e2bcfeb6cb294efa78e24d71590` |
+| Builder: 26 objects | `67a706897aeccc47ffdc884cc0c6fe9dd07edb250b83c6e47031d2dff944b4f2` |
+| Exporter: 26 objects | `7ad6f4527704634eea00da9b2e504b2af312bfe5208ced97f1c5a1d0e55adb98` |
+
+The outer runtime build script links sections from 18 of those members, including `zstd_compress.o:.text.ZSTD_compressStream`, not `zstdmt_compress.o` or `zstd_decompress.o`. Its map contains `compress_strongly`; the inner guest build script did not link the sys rlib. Independent review matched the compressor object through both archives, the mapped section, executable and guest bytes. A linked section is not an execution trace; the compressor alone cannot establish decoder behavior.
+
+[Metadata export](../../../../scripts/export-papi-metadata.sh) used the same target directory with `--wasm` set to the observed compressed guest. The release example's link arguments include both Rust wrapper lines, unlike the builder. Both programs select safe 6.0.6 and sys with only `std`. The exporter map shows 22 native members including `zstd_decompress.o:.text.ZSTD_decompressStream` at `0xfa6d00`, plus `ZSTD_compressStream`. Neither map selects `zstdmt_compress.o`; neither ELF declares a direct dynamic libzstd dependency. Swapping the two archives fails the byte comparison: the exporter's decoder object starts with SHA-256 `5ea16011`, the builder archive's with `93bf8a2f`.
+
+| Native link identity | SHA-256 |
+| --- | --- |
+| Builder libzstd.a | `8ab5b477435a83833b502228aa0de470277d5ab6255029f95560365e1fff1b43` |
+| Builder zstd-sys rlib | `87d073838e1808838e97d378133f52168d725b721da0d9d977116896ed724829` |
+| Outer link map | `6298047f4ce668769879830af05f1e47a49a99c0c0c70c7b06221bca4b201afb` |
+| Outer build script | `dcfded5c4bd0e5b8bdb27b009c3610c3862e4c7cdbcb13decdb577c54c3e343d` |
+| Exporter libzstd.a | `b4facf95b809ee454a0bcdad8910b4d36ab9f378f970bc82f2f2a81bf66446fd` |
+| Exporter zstd-sys rlib | `b478d4257a86f1640ff332229a15c210819e3911fdbca2fe38eabab602e4ba20` |
+| Exporter link map | `8319403e9a85c72e2110b54bbc137fb4a431b926a8fd9b4fd6dee51156e575bc` |
+| Exporter executable | `cd3f2f721d99b9bd7b0d19a9579b5e7ba25e06cd58978cfc265362e33276942d` |
+
+**Scope.** These builds supply evidence against the legacy decoder prerequisite for `0403` and multithreaded compression prerequisite for `0406`, not a general exception. Actual guest v16 metadata matched native without fallback and was byte-identical to the earlier `d772e0ca` export documented under [Custody guest](../../../../docs/deos/framework-distribution.en.md#custody-guest) (`2395c8bbe9b2472a517149c231d2590a2681f13e99e1f205757675cf4409c804`, 300,544 bytes). The same evidence owner records both hash-bound replays for the changed guest. Do not extend these links to other builds, profiles or the isolated Host. Recheck changed inputs and any other relied-on native consumer before a Root decision. No policy or approval changed.
+
+### Root native replay link boundary
+
+At `2a7f2cdc` the [Parent replays](../../../../docs/deos/framework-distribution.en.md#custody-guest) used a fresh native debug target in the [same offline build environment](#root-development-guest-native-links). The isolated `ef622629` inputs still matched the runtime, locks and scripts; only `template/vendor/README.md` differed under `template`. The existing `bf201b59…` guest was mounted read-only with `SKIP_WASM_BUILD=1`. No operator build or guest regeneration was involved.
+
+**C and link evidence.** The observer captured the sys compilation and final unit-test link together. The 64 package inputs, 69 system headers, GCC flags including `-O0`, 26 object hashes and static archive bytes matched the builder above. All 26 members matched the corresponding sys rlib objects. The link arguments include both Rust wrapper lines with only `std` on both safe versions and sys. The LLD map selects sections from 22 native members; `zstd_compress.o` and `zstd_decompress.o` supply the stream functions at `0x564e60e` and `0x575d597`, matching the ELF symbol addresses. No direct dynamic libzstd dependency was declared.
+
+| Replay identity | SHA-256 |
+| --- | --- |
+| zstd-sys rlib | `fd013b90f290b44d13104b0a1168b268e1805b44aec3013f12a4910d9d5ff1a9` |
+| Test link map | `b7acf0269b31c053d67d7c1a3d37230123ba040d4a749d55c5a460ec5309e7ab` |
+| Test executable | `21315a4874425ff0837325c7939addbf53804c26ecee3cda67918821c4c1ed31` |
+| Four invocation records | `aa91f2b0c74b75fa354897c4cefe532233dc82052e5f5a7a2c3dc6b684ebd83e` |
+
+**Execution binding.** A Cargo target runner checked the link-time executable digest and guest SHA-256 before listing and executing each [exact ignored test](../../../../template/README.md#named-genesis-parity). Record each invocation in order as the executable's `sha256sum` line without LF, guest digest and command with space-joined arguments, tab-separated with final LF. Both post-run executable checks passed. The two preset genesis records per filter, claim outcomes and all 26 block records including proof lengths matched `55c4f59c` byte-for-byte, without native fallback. This compares logged lengths, not proof bytes.
+
+**Scope for `0403/0406`.** Companion preprocessing reported `ZSTD_LEGACY_SUPPORT=0` for the decoder and no `ZSTD_MULTITHREAD` across all units; no `zstdmt_compress.o` section appeared in the map. This supplies the missing evidence for the observed test build only, not a tracing or approval claim. The older warmed executable had no invocation hash or link map. Its sys rlib had the same basename (`libzstd_sys-9667324373639798.rlib`) but a different SHA-256 (`7ccb206c…`); neither the name nor matching replay output transfers the new receipt.
 
 ### Host replacement review intake
 
@@ -29,6 +413,17 @@ The fresh Host-only audit pair at `~/.cache/deos-source-assurance.H7CGbZ/host-fr
 The [fresh inventory scope](#host-replacement-inventory) binds both audit views. The [independent Pi findings](#independent-pi-review-and-report-projection) withhold source-policy approval. Do not install a replacement proof before independent acceptance of the actual selected inputs and applicable Host preflight and operational requirements. Root, Native and worker artifact approvals are not transferable.
 
 #### Host replacement inventory
+
+**Selected 2611 graph — version check only.** At `88cd1eb3`, Host lock SHA-256 `549b50678d80ee347fceaba266fa25a3db5e3ab5135362ebb77efa2acb6881c7`, Rust 1.94.1 `cargo tree --locked --offline -e normal,build` selected 830 packages with `--target x86_64-unknown-linux-gnu` and 940 with `--target all --all-features`. Against local RustSec revision `472a4c9a785030434f15d7da84964d60fbe789ab`, neither view removes any of the five historical review obligations. This is not a new advisory inventory, an assessment of the complete backport, or a transfer of the earlier review.
+
+| Historical cases | Selection in both views | Version disposition |
+| --- | --- | --- |
+| `0387` | Local `crypto-bigint 0.5.5` via `elliptic-curve 0.13.8` on Linux | Outside upstream `>=0.7.6`; retain separate local-source review |
+| `0397`, `0400`, `0403`, `0406` | `zstd-safe 6.0.6` and `7.4.2`, both with only `std` | Only the latter meets `^7.4.0` or `>=8.2.0`; no listed unaffected range covers 6.0.6 |
+
+Linux reverse edges still select `zstd 0.12.4` through SDK `polkadot-node-primitives 29.0.0` and `sp-maybe-compressed-blob 11.0.0`. The parallel `zstd 0.13.6` does not replace it. Both safe wrappers now share `zstd-sys 2.2.0+zstd.1.6.0` (`std` only), not the historical `2.1.2+zstd.1.5.7` below. Rebind native build and link evidence to the selected inputs; Cargo features do not identify the linked C library.
+
+**Historical inventory and review.**
 
 Offline Podman recomputed the Host source inventory and both locked Cargo graphs from off-Git `4677b954e1d3681eb6c677ebd2baa05e2bb2add9` / `5bc615197f849286804be060add2838822b6e6d4` at `/repo`. Receipt `~/.cache/deos-source-assurance.H7CGbZ/host-fresh-review-7d09c312.wUeEb8/inventory-4677b954/outputs/SHA256SUMS` (`574fa3c326628be443c0883fedb0c8b6ed36f4d714d8173ec8d9393a79d34ffe`) binds 957 instances, 46,277 regular file slots and the one SDK `docs` symlink with all 105 target-file hashes. Metadata, role trees, projection and inventory match the previous capture byte-for-byte. All 87 material observations in the fresh pair join unambiguously to 53 cases, of which 31 are in the Linux normal/build view. No operations were exercised.
 
@@ -80,7 +475,7 @@ For `0403`/`0406` the same packet rejoins the 26 recorded original `/usr/bin/cc`
 
 **Host Rand logging boundary:** Both selected `rand` instances (0.8.5 and 0.9.0) retain the optional `log` feature but do not select it or resolve a `log` edge in the recorded locked metadata and Host views. Their reseed diagnostics use crate-local macros whose logging callbacks compile only with `log`. Other Host packages do select `log`; this is not a closure-wide logging exclusion. The check binds both source identities and both `RUSTSEC-2026-0097` cases under pinned RustSec, with a feature-selection negative control. Receipt `~/.cache/deos-source-assurance.H7CGbZ/host-fresh-review-7d09c312.wUeEb8/rand-log-roles-2aea7183/SHA256SUMS` (`654afc5946b860a7903417aa0c35553f8d1266b572c59d5667efb86d0cfd2c26`). This prerequisite relies on the reviewed compiler/configuration guard; it does not qualify binaries, arbitrary logger configuration or other Rand roles.
 
-**Role separation for the old wrapper line:** `zstd 0.12.4` → `zstd-safe` 6.0.6 is not exclusive to the isolated Host. The shipped `template/Cargo.lock` also selects it through registry `polkadot-node-primitives` 28.0.0 and `sp-maybe-compressed-blob` 11.1.0, so a source-only payload without the Host utility still contains the crate. The Root role carries reviewed feature-graph dispositions for these records; the Host role withholds its own because its graph, features and callers are different evidence. Removing the Host therefore reduces surface but neither removes the crate nor transfers the Root dispositions, and the Host gate keeps its own status.
+**Role separation for the old wrapper line:** The [Root zstd evidence](#root-zstd-source-and-build-evidence) distinguishes displayed callers from parents present only in the lock and unified metadata. Omitting the isolated Host utility does not remove zstd-safe 6.0.6 from Root, and neither role inherits the other’s source or artifact verdict.
 
 **Host zstd feature boundary:** `zstd` 0.12.4 is the sole resolved direct parent of `zstd-safe` 6.0.6; both safe-wrapper lines share `zstd-sys` 2.1.2+zstd.1.5.7. Both Host views and locked metadata omit `experimental`, `zdict_builder`, `legacy` and `zstdmt`. The installed source hashes bind the named Rust API gates for `0395`, `0399`, `0401`, `0402` and `0404`. The `NbWorkers` Rust parameter remains present. Receipt `~/.cache/deos-source-assurance.H7CGbZ/host-fresh-review-7d09c312.wUeEb8/zstd-features-6bfa4eb5/SHA256SUMS` (`16a95b9cb0c376c35119d894dab0397b4cf8e57e34fd84675ffcb71664e8f7b5`) binds all nine case identities and the feature/role check.
 
@@ -152,20 +547,20 @@ Each package's `SECURITY-BACKPORT.md` owns archive/commit/patch provenance, comp
 
 The baseline union contains43 material affected-version records/40 unique Rust IDs, including unsound warnings. The ledger has43 material decisions:16 lock-only,19 source-prerequisite, one native-observability risk acceptance, four trusted-generation npm aggregates and three reviewed source backports. One Rust ID remains unexcepted. Reviewed-at/expiry remain2026-11-12/2026-12-12; package/source/feature/caller changes invalidate applicable decisions before that date.
 
-| Conditional exclusions | Bound prerequisite |
+| Baseline conditional exclusions | Bound prerequisite |
 | --- | --- |
-| Hickory text `0487/0489/0490` | Local0.24.4 retains the `text-parsing` module gate; current all-feature metadata lacks activation. Source hashes and expected local-source identity are bound. |
+| Hickory text `0487/0489/0490` | Local 0.24.4 retains the `text-parsing` module gate; baseline all-feature metadata lacks activation. Source hashes and expected local-source identity are bound. |
 | Hickory DNSSEC `0505/0511/0512` | Affected validation modules remain gated by absent `dnssec` in `rr/mod.rs` and `xfer/mod.rs`; they are excluded, not repaired. |
 | Resolver `0514` | Registry resolver0.24.4 constructs `DnssecDnsHandle` only under absent `dnssec`. Expected registry identity and feature absence are enforced; an unreviewed local replacement fails. Validation requested without DNSSEC falls back to ordinary resolution, not DNSSEC security. |
 | Retained prior exclusions | Their16 lock-only identities and selected zstd6/lru/memmap caller/feature prerequisites remain in the single ledger at unchanged package versions. No broad native-safety renewal is implied. |
 
 IDs abbreviated above have prefix `RUSTSEC-2026-`. Source-backport decisions require exact current Cargo.toml and patched-file hashes; source-bound local exclusions additionally retain gate-file hashes. Feature guards require exact package/version/source and reject newly enabled prerequisites. Hash agreement proves identity, not correctness. CLI regression coverage includes hidden path findings, version/edge drift, DB/filter mismatch, unknown/stale/expired decisions, source hash/substitution drift, feature activation and critical npm refusal despite inconsistent summary counters. Missing view or old argument shape fails closed. Independent remedy response SHA256 `98511176c6abe68398574451f56dcd661bea37f90f53dd85d41e159942bf1787` accepts the registry-to-local source-drift guard and prefix-preserving acquisition tests; the helper passes5 positive/24 negative CLI cases. This acceptance does not qualify external executable behavior or whole-release security.
 
-**Crypto treatment baseline:** `RUSTSEC-2026-0387` remains material. Section4 records the subsequently accepted finite Root source-role exception; Native and published-artifact obligations remain separate. The official patched range is still `>=0.7.6`; its raw advisory and original five corrective PR patches match the retained capture. Current0.7.6 is yanked; non-yanked0.7.11 requires ctutils0.4.8 and Rust1.87. Current official indexes provide no patched0.5 release satisfying elliptic-curve0.13.8's `^0.5` requirement. The actual0.7.11 parent probe first rejects `generic-array`, then produces25 compiler errors after the array/subtle feature substitution: integer/Copy/constants, randomness, Choice and ownership contracts require a broader parent port.
+**Crypto treatment baseline:** `RUSTSEC-2026-0387` remains material. Section4 records the subsequently accepted finite Root source-role exception; Native and published-artifact obligations remain separate. The patched range remains `>=0.7.6`; the historical raw advisory digest no longer matches the Root review input above. Current0.7.6 is yanked; non-yanked0.7.11 requires ctutils0.4.8 and Rust1.87. Current official indexes provide no patched0.5 release satisfying elliptic-curve0.13.8's `^0.5` requirement. The actual0.7.11 parent probe first rejects `generic-array`, then produces25 compiler errors after the array/subtle feature substitution: integer/Copy/constants, randomness, Choice and ownership contracts require a broader parent port.
 
 **Selected compatible mechanism:** Root Cargo now selects local crypto-bigint0.5.5 whose shared Choice, limb subtraction/count/predicate and division-support owners delegate to unmodified registry ctutils0.4.8; its only new transitive package is cmov0.5.4. [The package note](../../../../template/vendor/crypto-bigint/SECURITY-BACKPORT.md) owns exact archive/commit/file identities, MSRV1.87, companion corrections and representation limits. This is a project-maintained compatibility integration using maintained primitives, not an upstream-maintained0.5 release. The earlier neg_mod-only local barrier is removed; its source/support rejection `658b2c740ea579d4028376d02f76e06182db1c06ad4120aef5e292714fdf3ea0` is not reversed or relabelled.
 
-**Graph binding:** The [SDK integration owner](../../../../docs/deos/actors.integration.en.md#sdk-dependency-line) binds the new root lock. Full all-feature metadata SHA256 is `76474ca9d2066bbdba322b45e0de30358694903ddeffed07e1bd35d255bd7b3d`:1,601 packages versus1,599 before; only ctutils/cmov are added, no package is removed, and the sole normalized retained-node change is bigint's ctutils edge. Old package features and unrelated edges remain unchanged; standard `cargo update --workspace --offline` locks zero further packages. Bigint retains `generic-array,rand_core,zeroize`; libp2p-identity retains only `ed25519,peerid,rand`. This inventory is not executable secret-call reachability.
+**Historical graph binding:** The [SDK integration](../../../../docs/deos/actors.integration.en.md#sdk-dependency-line) and [Root inventory](#installed-root-verification) describe the selected line. The earlier all-feature metadata SHA-256 was `76474ca9d2066bbdba322b45e0de30358694903ddeffed07e1bd35d255bd7b3d`:1,601 packages versus1,599 before; only ctutils/cmov are added, no package is removed, and the sole normalized retained-node change is bigint's ctutils edge. Old package features and unrelated edges remain unchanged; standard `cargo update --workspace --offline` locks zero further packages. Bigint retains `generic-array,rand_core,zeroize`; libp2p-identity retains only `ed25519,peerid,rand`. This inventory is not executable secret-call reachability.
 
 | Applicable operation / owner | Selected caller, inputs and positive boundary | Treatment / remaining qualification |
 | --- | --- | --- |
@@ -316,7 +711,7 @@ The smallest external input is an authenticated statement naming each exact raw 
 
 Report `~/.cache/deos-rc-0728/prospective-resource-model/external-provenance.md` SHA256 `aa8c956c739f9573e47fe637395dfb682320721332230f1cce7e3710b8a75360` and independent review SHA256 `29251af70234c152e27174ab1c891861796e305a933c7df83d995c4318c5b50d` support this bounded blocker assessment, not external-role approval. Exact Omni/Host/Builder/actual-relay acceptances retain their own predicates; Native Source0387 remains RED. Source-A entry remains strictly before `2026-12-12T00:00:00Z`, not a continuous lease or renewed by this analysis.
 
-**Root policy boundary:** Exact-source/absent-DNSSEC guards retain0530/0531. Independently accepted review `974c470e1defd135c9f9194d9473800980176c31027fcf4244227484d2a20cf6` closes the four ROOT prerequisites: registry quinn-proto0.11.16 (0523/0524), libp2p-quic0.11.1 (0525) and quinn-udp0.5.15 (0538) are absent from freshly regenerated locked/offline workspace/all-feature/all-target normal/build selection. Tree SHA256 is `1d203b3f57845658825602ce5100aeaa725dc99524cb994f71a6344d29b22de5`,1,066 packages. Source/parent features/targets, stale metadata, unknown/conflicting/narrowed inputs and activation fail closed;8-positive/48-negative tests and independent real-Cargo Windows-activation cases pass. That earlier gate rejected only 0387; the separately accepted and installed finite Root caller proof above now closes that remaining source case. These are source-role decisions, not an interlock on dev/test, SDK native code or arbitrary binary launches. No supported transport was removed. Full globally unified metadata's1,601 packages remain a distinct context, not a substitute tree.
+**Historical Root policy boundary:** Exact-source/absent-DNSSEC guards retained 0530/0531. Independent review `974c470e1defd135c9f9194d9473800980176c31027fcf4244227484d2a20cf6` covered four decisions for three registry IDs: `quinn-proto@0.11.16` (0523/0524), `libp2p-quic@0.11.1` (0525) and `quinn-udp@0.5.15` (0538). The locked offline all-feature/all-target workspace normal/build tree had 1,066 packages (SHA-256 `1d203b3f57845658825602ce5100aeaa725dc99524cb994f71a6344d29b22de5`), not the 1,601 in unified metadata. Tests (8 positive, 48 negative) and independent Cargo Windows activation cases passed; source, parent feature or target drift, stale metadata, unknown/conflicting/narrowed inputs and activation fail closed. Only 0387 remained; the later finite caller proof covered its reviewed snapshot, not the [2611 inputs](#installed-root-verification). No supported transport was removed; those decisions did not cover dev/test, SDK native code or arbitrary binaries.
 
 **Finite residual owner/actions:** The ledger retains every package instance/source and its primary advisory conditions; the following compiles the material work rather than requesting another unrestricted SDK audit. Source/target exclusions remain conditional and published-build attribution remains independently open.
 
@@ -384,6 +779,12 @@ Standalone Assets uses its own test lock, not the Root/runtime or Host lock. Com
 
 The separate client gate reviews five material npm findings. Kit's exact locked version/URL/integrity and absent remote-function prerequisite are guarded, including same-version source substitution negatives. This does not qualify a Kit server or the optional Zombienet npm graph. Builder19's prior source/artifact/preset receipt remains valid only at its historical caller closure; Script 04 refuses it at the new one.
 
+**Out-of-0.7.30-scope client diagnostic (not a release gate or disposition).** The retained `npm audit --omit=dev` report (`669a8a3e3eb7c94090cc8623819615b142fa4b415d41a83b99995f27d6abbe6a`, lock `9cc6cf31cdc6730f74ee36eb7c091b8d90f302bb39393a52529e198d293803dc`) joins the high transitive rows `polkadot-api 2.2.2` → `@polkadot-api/cli 0.21.10` → `write-package 7.2.0` → `deepmerge-ts 7.1.5`. This is not the separate `deepmerge` package. Installed entrypoints establish the Node build role: `papi generate` reaches `bin/cli.js`, the CLI's generator imports `write-package::updatePackage`, and that module imports `deepmerge-ts`. The browser library's export and the CLI's bin are different entrypoints of the same top-level package.
+
+The clean `f5d8604b335107f5593fa1873c7a9a5fa3afb4ec` client export was reused with unchanged metadata and lock; its browser/Wiki inputs are unchanged at `98af3c61`. An observation-only Vite 8.4.5 plugin in a disposable copy captured resolved modules, emitted module origins and output imports (including dynamic imports), with pinned Node 22.23.5/npm 11.21.3. Across 141 client chunks it found 29 emitted `polkadot-api` module rows and four generated descriptor modules as positive controls, but no CLI, CLI codegen, `write-package` or `deepmerge-ts` resolution, emitted rows or output imports. The 15 SSR chunks built for the static adapter also had no such resolution or output imports. Of the 152 static output files, 145 were byte-identical to the ordinary build; the other seven matched after replacing only the SvelteKit build version, its derived global and the four affected filenames. The module observations are sealed by client digest `edb60e0b2f9815d52face879b8e7baf407887b8c6780ee570790544774564664` and SSR digest `61683ba3e4b6436070ef0855e3dab3c4c9defda2fce66c160ecf9ad4021dd89a` in the private Git common directory's `deos-client-papi-reachability.dsbQ7mQB` receipt.
+
+This supports a build-tool role, not absence from installs, absence from every possible browser/server configuration, or safety of the descriptor generator. Reassess in 0.8, when browser-client assurance returns to scope, including the exact final artifact, CLI/build input boundary and a current advisory report. No production files or locks changed; no advisory, exception or approval was refreshed.
+
 **Builder19 current caller, source preparation only.** At commit `984a7b41`, Script 02's Linux x86_64 source-only route completed in `attempt.VdO6Gr`. The maintained lock digest was `84f701e7f87d8c21b31583b9dfaac8d13069401cea6e9a42c83f8a67dad55459`. All six caller-file hashes matched the checkout; the recorded verifier matched Node 22.23.5 (ELF SHA-256 `2f822d544601dfff107f57d945b649d15c5bf6302595735a6bd9cdc7ee9669bd`). The canonical construction digest recomputed to `949af0e8fdfd36416a40231da72ef8fcaf8597143acd8daca024c147297c2c3f`, distinct from the historical review. Source receipt SHA-256 `6672e572fa7018d0993047993a724444230ed3bf89bd5f28fd731a1adf27c651` binds equal before/after inputs, `purpose=source-only` and `securityQualified=false`. There is no compiled subject or artifact-producer receipt in this attempt. Reuse this basis for independent review, not as self-authorization to build, install or run the CLI.
 
 **Source review remains insufficient.** Two read-only reviews of this attempt returned degraded evidence (merged report SHA-256 `ef81c5f2a0ecfbd8b5455affe027c70de7a8db68e12f58714141af5979b2cba6`). Follow-up at `9eaf9a1e` compared all six receipt entries directly to Git blobs, compared the staged scripts, Node pin and vendor file contents to a fresh archive, and recomputed `949af0e8…` from the saved canonical JSON projection. The pinned container preflight loaded the required Perl modules and ran protoc 3.21.12; this is prerequisite evidence, not execution of Cargo build scripts. None of these checks reconstructs the 81 historical per-finding premises or verifies them against current feature, source/API, build and caller reachability. The maintained basis contains 688 resolved package records, not an observed compiled-unit set. Historical summaries and role counts cannot substitute for the decision rows. No construction approval or ELF decision was changed.
@@ -394,7 +795,93 @@ Reconstruction used the checksum-verified original Builder19 crate and its uncha
 
 Rust/Cargo 1.94.1 `tree --locked --offline --target x86_64-unknown-linux-gnu -e normal,build --prefix none --format '{p}'` in the original extracted crate selected 589 distinct package coordinates. Resolve each tree name/version to a unique package source in locked platform metadata before joining the audit rows. A metadata-only normal/build traversal yielded 680 coordinates and is not the selected build tree. The join gives 54 vulnerability and 27 unsound instances across 60 IDs; it matches the historical total, not a byte-verified copy of the missing ledger. At the same DB revision the maintenance lock alone has 32 vulnerability and 12 unsound instances **before** role selection. Do not equate 97−44 with fixes or drop an original row because a patched local package has a different identity. The [maintained Linux role map](builder19-role-map.md) resolves the 81 finding keys against the selected graph, with current versions, local substitutions and a reverse check for newly selected audit rows. Source, advisory-range and caller dispositions remain separate.
 
+#### Builder23 published and staged graphs
+
+**Baseline.** Compare the published crate, not the SDK workspace. Use the archive and before/after pins in [the materializer](../../../../scripts/inputs/builder23-candidate.mjs): archive `05101ac4…`, manifest/lock `e306cab7…/da2d6d28…` → `aff24707…/ce966ed3…`. The latter is the [archived caller’s stage](../../../../docs/deos/framework-distribution.en.md#artifacts-and-qualification), not the provider-only intermediate. Both checks used isolated offline Linux namespaces, clean Cargo homes and read-only index/cache inputs. All 832 / 831 registry archives matched their respective lock checksums. The candidate adds only three relative path overrides to the manifest. Source selection is not evidence that a call reaches a dependency at runtime.
+
+**Reproduction.** With Rust/Cargo 1.94.1 run `cargo tree --locked --offline -p staging-chain-spec-builder --target x86_64-unknown-linux-gnu -e normal,build --prefix indent --charset ascii --format '{p}|{f}'` in each root; repeat with `-e normal,build,features` for feature requests. Join each name/version to its unique lock row and check actual paths first. Count distinct parent/child coordinates by dependency kind; distinguish feature sets for the same coordinate. In this ASCII tree a `[build-dependencies]` header belongs to the package **at the header’s depth**. Its direct children one level deeper are build edges. Cross-check the 40 edges against the 27 parents’ manifests. Both Wasmtime and its JIT debug package depend on the versioned export macro in both kinds; count each kind separately. These are tree projections, not compilation units.
+
+| Default CLI | Published | Candidate |
+| --- | ---: | ---: |
+| Lock packages | 833 | 835 |
+| Selected name/version pairs | 620 | 621 |
+| Distinct selected pair + feature set | 654 | 655 |
+| Normal edges | 2,071 | 2,073 |
+| Build edges | 40 | 40 |
+
+| Registry → candidate path | Direct normal consumers and feature requests | Effective features on both sides |
+| --- | --- | --- |
+| `hickory-proto` 0.24.4 | `hickory-resolver` 0.24.2 (`tokio-runtime`), `libp2p-mdns` 0.46.0 (`mdns`) | `mdns,socket2,tokio,tokio-runtime` |
+| `lru` 0.12.3 | `libp2p-identify` 0.45.0 and `libp2p-swarm` 0.45.1 (both `default`) | `default,hashbrown` |
+| `webpki-roots` 0.25.2 → 0.25.4 | `libp2p-websocket` 0.44.0 (`default`) | Empty |
+
+**Selection delta.** The first two substitutions preserve name/version but replace registry sources. Besides the `webpki-roots` update, 26 selected Wasmtime/Pulley/Cranelift packages move from 36.0.19/0.123.19 to 36.0.24/0.123.24, registry Hickory resolver/net/proto from 0.26.3 to 0.26.4 and `prefix-trie` from 0.8.4 to 0.10.2. Map only these 31 version changes for structural comparison. All former selected edges and feature sets remain under that mapping. The `system-configuration`, `core-foundation`, Wasmtime internal fiber/winch and `winch-codegen` lock deltas are outside this Linux selection. Do not import the [SDK-tag comparison](../../../../scripts/inputs/chain-spec-builder/README.md#builder23-source-comparison): neither published nor staged tree enables `hyper-util/server-graceful`.
+
+**New host input despite equal build-edge counts.** The only new normal edges are default requests from `prefix-trie` to already-selected `smallvec` 1.16.5 (unchanged features) and newly selected `array-const-fn-init` 0.1.1 (empty feature set). The latter is a [compiler-host input](#builder23-compiler-host-inputs) despite entering via a normal edge. A matching feature set does not establish source or build equivalence. No compilation, Builder execution, cross-target coverage or [exact-path construction approval](../../../../scripts/inputs/chain-spec-builder/README.md#builder23-candidate-caller-boundary) follows.
+
+**Builder23 two-root diagnostic, not approval.** Read-only in-memory Node 22.23.5 comparison used the disposable `/var/tmp/builder23-two-root-discriminator-20261215T042905Z` fixture (`metadata-a/b.json`, `root-a/b`; not a project input) with identical `Cargo.toml` SHA-256 `aff24707f406e1cc78b9aaf98bdbc11878e8a76d246a1835aba8916fcb2cf8c9` and `Cargo.lock` SHA-256 `ce966ed3a894681bf152e90dcc2294b03d35ebbb910fe2f94c125780a5ef73db`. Raw metadata had 42 differing scalar fields: 21 path fields (`src_path` 14, `manifest_path` 4, `workspace_root` 1, `target_directory` 1, `build_directory` 1) and 21 file-URL fields (`id` 8, `dependencies[]` 5, `pkg` 5, `workspace_members[]` 1, `workspace_default_members[]` 1, `root` 1), with zero structural or other differences. Normalizing only exact corresponding root prefixes in those path/file-URL fields to `/__ROOT__` changed 42 fields per side and left zero residuals; `SHA256(JSON.stringify([normalizedMetadata, manifestSha256, lockSha256]))` was `2e19d7e91401549c8387389fd9a6e95902757543084044a169a4acef55d050ae` on both sides.
+
+Applying the existing `provenance.mjs` `constructionBasis` workspace-root normalization (only `rootId`, `workspace_root`, `target_directory`, `build_directory`, `workspace_members`, `resolve.root` and root-package paths) to the same metadata left 29 residual differences, all `root-a`/`root-b` absolute paths for the three external patches `hickory-proto`, `lru-0.12.3` and `webpki-roots` in `packages[].id/manifest_path/targets[].src_path` and `resolve.nodes[].id/dependencies/deps[].pkg`; vendor packages are not normalized there. This is consistent with the earlier 29 being the same external-patch-layout residual rather than a workspace-root residual, but byte equality with the old set is not asserted without the old metadata file.
+
+Extending the digest with sorted `[packageName, packageSourceInventory(root/vendor/packageName)]` entries (excluding only package-root `.git` and `target`; hashing regular-file bytes, executable bit and symlink targets) gave baseline extended digest `b01ecc3c9ba7dda3e6a24e82ed9c6082237d400952e3747a1a7b4e9e94cdd788` for both sides, with inventories `hickory-proto` 174 files `4f192287f05b80e81bffe1c879ffd6fb8bc0fd258f3b7c703dcdaefbdb56f2e8`, `lru-0.12.3` 8 files `a55deff7910bc57f656e2ae57d92dd44c17bafd5b95e69f804645ef121a763d8` and `webpki-roots` 15 files `5e9445fff8f78a24d7ca9ef8b4849d228f6e27f6bdd1430b72893fce407ae509`. Flipping one byte in memory at `hickory-proto/src/lib.rs` offset 0 (`0x2f` to `0x2e`, XOR `0x01`; file SHA-256 `33d38f344ebf2162f26fc1cfc06e78089672c019ac78f50995ce25ccb2d6d25c` to `1c43d2173fd340ec90713f9672a6354525bce47096edcf15e5de00b858f57468`) changed exactly one inventory entry while the three-part digest stayed `2e19d7e9…50ae`; the extended digest became `9f64feda3281950972277dd459fa55f9c53a5706d644e50bbae7cdf60666e8e8`. A separate one-byte lock probe (`0x23` to `0x22` at offset 0; lock SHA-256 `adac84f7fa81ccd14f4bd38fd14334e3218555daf5278cd24b66dd867e0324d9`) changed both sides' combined digest to `28cc7cacc314040b53291f59df50f85f2ca47e61315b51b197909129c427dcc1`; changing only lock B changed only B's digest.
+
+These are narrow in-memory diagnostics, not `constructionBasis` or acceptance evidence and not schema-1 actual patch bindings: they do not establish metadata semantics, build reproducibility, provenance, dependency completeness, actual vendor patch bindings, or any approval/policy/expiry change. Digests depend on `JSON.stringify` key order/representation; only exact corresponding root prefixes in path/file-URL fields are normalized, never arbitrary strings or the shared base path; one-byte mutations are synthetic hash-sensitivity probes. No writes, builds, network, staging, approvals, refs or delegation occurred; the fixture is evidence only and adds no scratch path dependency or new notebook.
+
 The [distribution support table](../../../../docs/deos/framework-distribution.en.md) owns the public limits of the signed diagnostic Wasm and secure Assets PVF result. The finite receipt binds the exact guest and Host ELF, two matched complete results and six typed negative results, verified startup and teardown, and synthetic unauthenticated ancestry. It does not promote either artifact or prove producer provenance.
+
+#### Builder23 independent technical review
+
+At `d1df478b`, three separate read-only reviews checked the existing [staged Linux selection](#builder23-published-and-staged-graphs) (`aff24707…/ce966ed3…`) against the source anchors below. They complement the [caller review](../../../../scripts/inputs/chain-spec-builder/README.md#builder23-candidate-caller-boundary). No contradiction surfaced in the checked paths. This is not a new inventory, a complete source/API/graph disposition, a build or an execution receipt.
+
+| Reviewed boundary | Discriminator | Still required for acceptance |
+| --- | --- | --- |
+| [Provider interfaces](#builder23-staged-provider-sources) | `libp2p-mdns` uses `Message::from_vec`; the reservation cap is not a record limit. Compression may change wire bytes. `libp2p-swarm` still receives `Option<V>` from `pop`. WebSocket consumes the changed roots. | Assess upstream trust-list changes separately from the local emSign removal. Selection proves neither named-preset reachability nor unchanged TLS outcomes. |
+| [Compiler inputs](#builder23-compiler-host-inputs) | Changing only the enclosing Git repository can change generated version data. A failed Git command and an unavailable executable need not produce the same cache revision. | Bind actual tool paths, Git discovery at the crate directories, target/features, generated settings, macro inputs and C/Rust linkage to the producer. |
+| [Named preset](#builder23-named-preset-execution) | Only the default and build requests share an executor. No configured disk cache does not exclude profiler writes outside the staging directory. | Bind selected Wasm and executable, argv, working directory, environment including presence/value of `WASMTIME_PROFILING_STRATEGY` and the observed result to the invocation. |
+
+**Producer mismatch before compilation.** Even after a version change, `provenance.mjs::snapshot` compares each non-root local package directory to `maintenanceInputs` paths under the project's `template/vendor`. The stage instead uses its own `vendor/` copies. Equal file digests cannot satisfy that path equality. The approved basis must cover the actual provider layout and both caller sets; do not broaden path normalization or transfer Builder19 approval. Follow the [separate approval boundaries](../../../../scripts/inputs/chain-spec-builder/README.md#separate-approval-boundaries).
+
+#### Builder23 staged provider sources
+
+The [selected Linux graph](#builder23-published-and-staged-graphs) uses three path providers. All 197 staged files matched the corresponding tracked paths, bytes and non-executable modes at `5c6f3162`. Recomputing the sorted per-provider inventories reproduced [the materializer’s pin](../../../../scripts/inputs/builder23-candidate.mjs) `fc24c43a…`. Compare complete package trees, including dotfiles, against fresh extracts of the published lock’s checksum-bound archives. For roots, first advance to the separate [0.25.4 base](../../../../template/vendor/webpki-roots/SECURITY-BACKPORT.md) (`5f20c57d…`); the Builder lock starts at 0.25.2 (`14247bb5…`).
+
+| Published base → local | Files | Changed / added / omitted | Production source delta |
+| --- | ---: | ---: | --- |
+| [Hickory 0.24.4](../../../../template/vendor/hickory-proto/SECURITY-BACKPORT.md) | 172 → 174 | 5 / 2 / 0 | `message.rs`: initial reservations capped at eight, shared question reader. `name.rs` and `encoder.rs`: 120 compression attempts and 64 candidates |
+| [LRU 0.12.3](../../../../template/vendor/lru-0.12.3/SECURITY-BACKPORT.md) | 9 → 8 | 1 / 3 / 4 | `lib.rs`: detach before reclaiming the node in `pop`, shared key references in both mutable iterator directions |
+| Roots 0.25.4 | 15 → 15 | 3 / 2 / 2 | `lib.rs`: remove only emSign ECC Root CA - G3 |
+
+**Packaging.** All three include a backport note, standalone lock and regression coverage. Hickory changes its lock and manifest (workspace, test target, duplicate OpenSSL dev dependency removed). LRU keeps the manifest and omits VCS metadata, CI workflow, ignore file and changelog. Roots omits two GitHub files, tracks its lock and disables automatic integration tests while removing dev dependencies. Its original manifest and upstream tests remain. None of these standalone locks selects Builder dependencies.
+
+**Upstream trust data versus local removal.** Recompute SHA-256 over each embedded certificate’s decoded DER and match the comment fingerprint, then compare the ordered Rust `TrustAnchor` literals separately. The upstream 0.25.2 → 0.25.4 update changes the generator input from mkcert.org to Mozilla’s CCADB report (`tests/codegen.rs`, not run) and takes 141 certificates to 147. It adds eight (four CommScope, two Telekom Security, two TrustAsia) and drops Security Communication Root CA and one Firmaprofesional certificate (`04048028…`). The latter shares its exact anchor literal with the retained `57de0583…` certificate. The distinct literals therefore change by eight additions and just one removal (140 → 147). All 139 common certificates retain order and identical literals.
+
+Removing just the 27-line emSign entry from 0.25.4 reproduces the staged source through the end of the 146-entry list byte-for-byte; only a test follows. The selected `libp2p-websocket 0.44.0` (`888b2ff2…`) maps each subject, key and constraints into `client_root_store` in `src/tls.rs`. Relative to published Builder23 the staged list gains eight distinct literals and loses two. Review the upstream changes separately from the local deletion. This comparison establishes the source inputs, not certificate policy approval, invocation by the named-preset CLI, upstream patch equivalence, compilation or an independent construction verdict.
+
+#### Builder23 compiler-host inputs
+
+**Source comparison.** Reuse the [Linux selection](#builder23-published-and-staged-graphs), not a whole SDK lock. Checked 27 published and 28 candidate archives against their respective locks: 26 family packages per side plus the two `prefix-trie` versions and the new macro. The family archives report VCS revisions `0d6b8ead4e94b0ce76f925611b831b56570aef94` → `2149bf18474fcb1f9cc64a29b424bd6d8916c289`. Within those 26 pairs, `Cargo.toml` and `Cargo.toml.orig` match after substituting only the family versions. Outside those manifests, embedded locks and VCS records, 32 Rust files changed and four were added across five packages: Cranelift codegen and its meta crate, Wasmtime, its environment and Cranelift adapter.
+
+**Generators.** All seven family `build.rs` files, both procedural macro source trees (Pulley and versioned exports), both C sources and all 57 ISLE files match byte-for-byte. The changed generator input is `cranelift-codegen-meta/src/shared/settings.rs`. The unchanged codegen script calls `meta::generate`, which emits shared `settings.rs` with a new `enable_licm` flag defaulting to true. Wasmtime’s `wasmtime-internal-cranelift/src/builder.rs::set_tunables` disables loop-invariant code motion when consuming fuel. Explicit compiler settings follow tunables in `wasmtime/src/config.rs`; the [named-preset caller](#builder23-named-preset-execution) determines which settings apply.
+
+**Same source, different inputs.** `wasmtime-internal-versioned-export-macros` reads its package version, so `versioned_suffix!` changes from `_36_0_19` to `_36_0_24`. Wasmtime’s selected Linux x86_64 runtime passes it to `helpers.c`; Unix Rust imports use `versioned_link`. The JIT debug script also depends on the macro and `cc`, but skips `gdbjit.c` without `gdb_jit_int`, absent on both sides. A build edge does not prove a C compilation.
+
+**Construction boundary.** Cranelift’s script writes the package version to `version.rs`, appending the first nine revision characters on a successful Git probe. The cache script instead sets `GIT_REV` from trimmed `git rev-parse HEAD` stdout even on nonzero exit; only a command I/O error falls back to the version. The installed Builder19 [producer](../../../../scripts/02-install-tools.sh) restricts PATH but its [tool inventory](../../../../scripts/inputs/chain-spec-builder/provenance.mjs) does not identify Git or bind repository discovery. A Builder23 basis must account for both probes, the generator environment and C toolchain; do not infer generated bytes from script equality.
+
+**New macro.** In `array-const-fn-init 0.1.1/src/lib.rs`, the procedure parses an identifier, semicolon and size literal and emits an array of calls with consecutive `usize` indices starting at zero. In `prefix-trie 0.10.2`, three `node.rs` patterns request 80 calls each and `lex_order.rs` requests 63. These match `table.rs`’s `K = 5`: `5 × 16` and `31 + 32`. The 303 call expressions are a source inference, not 303 macro invocations or runtime calls. No generator, macro, compiler or Builder was run for this comparison.
+
+#### Builder23 named-preset execution
+
+**Static scope.** Follow the [raw preset calls](../../../../scripts/inputs/chain-spec-builder/README.md#builder23-candidate-caller-boundary) for DEOS Wasm through the [selected Linux graph](#builder23-published-and-staged-graphs), not a node or PVF worker. In `sc-chain-spec 55.0.0/src/genesis_config_builder.rs:63–83`, each caller builds its own `WasmExecutor`, setting only `with_allow_missing_host_functions(true)`. It uses ordinary `CodeExecutor::call` with `CallContext::Offchain`, not the timeout entrypoint. In `sc-executor 0.52.0`, `executor.rs::with_instance` uses that executor’s in-memory `RuntimeCache` keyed by code hash and execution method. The default-config and build-state requests share it; the named lookup does not.
+
+**Compilation is separate from dispatch.** `wasm_runtime.rs::create_versioned_wasm_runtime` prepares the ordinary module on a miss, can call `Core_version` if no version is embedded and requests background compilation of an epoch-interruptible variant. Thread creation can fail. The GenesisBuilder calls use the ordinary module with epoch interruption off. Neither preparing the other variant nor enabling epoch interruption is fuel metering. The default requests `PoolingCopyOnWrite`; on Linux `sc-executor-wasmtime 0.48.0/src/util.rs::replace_strategy_if_broken` can fall back to pooling without copy-on-write.
+
+| Decision | Selected Wasm route | Source check |
+| --- | --- | --- |
+| Fuel | Off | Wasmtime 36.0.24 `Config::validate` starts with target defaults. `wasmtime-environ/src/tunables.rs::default_u64` inherits `consume_fuel: false`; the executor does not override it |
+| Loop-invariant code motion | Enabled, no explicit override | `common_config` selects `SpeedAndSize`; automatic strategy resolves to Cranelift. The [fuel-dependent disable](#builder23-compiler-host-inputs) does not run and no later flag replaces the generated default |
+| Wasmtime disk cache | Not configured despite the `cache` feature | `WasmExecutorBuilder::new` leaves `cache_path: None`. `runtime.rs::do_create_runtime` skips cache setup. Wasmtime `Config::new` starts with no cache; `compile/runtime.rs` reaches `ModuleCacheEntry::get_data_raw`’s direct compute branch |
+
+The cache script’s `GIT_REV` remains a construction input, not evidence of disk reuse. Profiling is a separate file writer. Script04 does not fix `WASMTIME_PROFILING_STRATEGY`; `common_config` selects no profiler when unset. With the selected Linux `profiling` feature, `jitdump` targets `./jit-<pid>.dump` in the generation directory and `perfmap` targets `/tmp/perf-<pid>.map` outside it (Wasmtime `src/profiling_agent/{jitdump,perfmap}.rs`). These are configuration conclusions, not evidence that a specific loop was hoisted, a profiler ran, the CLI succeeded or the candidate was approved.
 
 ## 5. Invoice CID Source-Graph Review
 

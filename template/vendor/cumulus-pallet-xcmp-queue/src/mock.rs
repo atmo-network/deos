@@ -126,8 +126,8 @@ impl<RuntimeOrigin: OriginTrait> ConvertOrigin<RuntimeOrigin>
 		kind: OriginKind,
 	) -> Result<RuntimeOrigin, Location> {
 		let origin = origin.into();
-		if kind == OriginKind::Superuser
-			&& matches!(
+		if kind == OriginKind::Superuser &&
+			matches!(
 				origin.unpack(),
 				(1,	[Parachain(id)]) if ParaId::from(*id).is_system(),
 			) {
@@ -139,8 +139,27 @@ impl<RuntimeOrigin: OriginTrait> ConvertOrigin<RuntimeOrigin>
 }
 
 parameter_types! {
-	pub static EnqueuedMessages: Vec<(ParaId, Vec<u8>)> = Default::default();
+	// pub static EnqueuedMessages: Vec<(ParaId, Vec<u8>)> = Default::default();
 	pub static FirstPagePos: BTreeMap<ParaId, usize> = Default::default();
+}
+
+pub struct EnqueuedMessages {}
+
+impl EnqueuedMessages {
+	pub fn set(msgs: Vec<(ParaId, Vec<u8>)>) {
+		frame_support::storage::unhashed::put(b"TestEnqueuedMessages", &msgs)
+	}
+
+	pub fn reset() {
+		frame_support::storage::unhashed::put(
+			b"TestEnqueuedMessages",
+			&Vec::<(ParaId, Vec<u8>)>::new(),
+		)
+	}
+
+	pub fn get() -> Vec<(ParaId, Vec<u8>)> {
+		frame_support::storage::unhashed::get(b"TestEnqueuedMessages").unwrap_or(vec![])
+	}
 }
 
 /// An `EnqueueMessage` implementation that puts all messages in thread-local storage.
@@ -163,6 +182,7 @@ impl<T: OnQueueChanged<ParaId>> EnqueueMessage<ParaId> for EnqueueToLocalStorage
 		let mut msgs = EnqueuedMessages::get();
 		msgs.extend(iter.map(|m| (origin, m.to_vec())));
 		EnqueuedMessages::set(msgs);
+
 		T::on_queue_changed(origin, Self::footprint(origin));
 	}
 
@@ -188,11 +208,6 @@ impl<T: OnQueueChanged<ParaId>> QueueFootprintQuery<ParaId> for EnqueueToLocalSt
 		}
 		// Let's consider that we add one message per page
 		footprint.pages = footprint.storage.count as u32;
-		// A nonzero injected append position represents an existing ready tail, even
-		// when no new test messages have been appended to its synthetic prefix yet.
-		if FirstPagePos::get().get(&origin).copied().unwrap_or_default() > 0 {
-			footprint.pages = footprint.pages.max(1);
-		}
 		footprint.ready_pages = footprint.pages;
 		footprint
 	}
@@ -240,7 +255,6 @@ impl Config for Test {
 	type ChannelInfo = MockedChannelInfo;
 	type VersionWrapper = ();
 	type XcmpQueue = EnqueueToLocalStorage<Pallet<Test>>;
-	type MaxInboundPageSize = ConstU32<{ 103 * 1024 }>;
 	type MaxInboundSuspended = ConstU32<1_000>;
 	type MaxActiveOutboundChannels = ConstU32<128>;
 	// Most on-chain HRMP channels are configured to use 102400 bytes of max message size, so we
@@ -253,10 +267,7 @@ impl Config for Test {
 }
 
 pub fn new_test_ext() -> sp_io::TestExternalities {
-	frame_system::GenesisConfig::<Test>::default()
-		.build_storage()
-		.unwrap()
-		.into()
+	frame_system::GenesisConfig::<Test>::default().build_storage().unwrap().into()
 }
 
 /// A para that we have an HRMP channel with.

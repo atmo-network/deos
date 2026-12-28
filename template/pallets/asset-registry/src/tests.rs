@@ -9,6 +9,74 @@ use primitives::assets::{CurrencyMetadata, TYPE_FOREIGN};
 use std::sync::Arc;
 
 #[test]
+fn genesis_uses_the_host_generator_and_rejects_invalid_registrations() {
+  use polkadot_sdk::sp_runtime::BuildStorage;
+  let location = Location::new(1, [Parachain(1000)]);
+  let id = TYPE_FOREIGN | 1000;
+  let metadata = CurrencyMetadata {
+    name: b"Sibling Token".to_vec(),
+    symbol: b"SIBL".to_vec(),
+    decimals: 12,
+  };
+  let entry = (location.clone(), metadata, 10, false);
+  let build = |registrations| {
+    RuntimeGenesisConfig {
+      asset_registry: crate::GenesisConfig { registrations },
+      ..Default::default()
+    }
+    .build_storage()
+    .unwrap()
+  };
+  polkadot_sdk::sp_io::TestExternalities::new(build(vec![entry.clone()])).execute_with(|| {
+    assert_eq!(AssetRegistry::location_to_asset(&location), Some(id));
+    assert_eq!(AssetRegistry::asset_to_location(id), Some(location.clone()));
+    assert_eq!(Assets::total_issuance(id), 0);
+    assert_eq!(Assets::minimum_balance(id), 10);
+    assert!(!Assets::is_sufficient(id));
+    assert_eq!(
+      pallet_assets::Metadata::<Test>::get(id).symbol,
+      entry.1.symbol
+    );
+    #[cfg(feature = "try-runtime")]
+    assert_ok!(AssetRegistry::do_try_state());
+  });
+
+  let mut reserved = entry.clone();
+  reserved.0 = Location::here();
+  let mut invalid_id = entry.clone();
+  invalid_id.0 = Location::parent(); // Not a sibling under the mock generator.
+  let mut collision = entry.clone();
+  collision.0 = Location::new(1, [Parachain(1000 + (1 << 28))]);
+  let mut long = entry.clone();
+  long.1.symbol = vec![b'x'; 51];
+  let mut zero = entry.clone();
+  zero.0 = Location::new(1, [Parachain(2000)]);
+  zero.2 = 0;
+  for (invalid, reason) in [
+    (reserved, "ReservedLocation"),
+    (invalid_id, "InvalidAssetIdMask"),
+    (entry.clone(), "AssetAlreadyRegistered"),
+    (collision, "AssetIdCollision"),
+    (long, "MetadataTooLong"),
+    (zero, "MinBalanceZero"),
+  ] {
+    let error = std::panic::catch_unwind(|| build(vec![entry.clone(), invalid])).unwrap_err();
+    let message = error.downcast_ref::<String>().unwrap();
+    assert!(message.contains(reason), "expected {reason}, got {message}");
+  }
+  set_token_domain_hook_failure(true);
+  let result = std::panic::catch_unwind(|| build(vec![entry]));
+  set_token_domain_hook_failure(false);
+  let error = result.unwrap_err();
+  assert!(
+    error
+      .downcast_ref::<String>()
+      .unwrap()
+      .contains("TokenDomainHookRejected")
+  );
+}
+
+#[test]
 fn register_foreign_asset_works() {
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);
@@ -340,6 +408,87 @@ fn failed_link_hook_rolls_back_both_identity_directions() {
     assert!(crate::Pallet::<Test>::asset_to_location(asset_id).is_none());
     assert!(<pallet_assets::Pallet<Test> as Inspect<u64>>::asset_exists(asset_id));
     assert_eq!(frame_system::Pallet::<Test>::event_count(), events_before);
+  });
+}
+
+#[test]
+fn reverse_mapping_guards_destruction_without_blocking_unlinked_cleanup() {
+  use polkadot_sdk::frame_support::traits::fungibles::Destroy;
+
+  new_test_ext().execute_with(|| {
+    System::set_block_number(1);
+    let location = Location::new(1, Junctions::X1(Arc::new([Parachain(3003)])));
+    let linked = TYPE_FOREIGN | 80;
+    let unlinked = TYPE_FOREIGN | 81;
+    for id in [linked, unlinked] {
+      assert_ok!(Assets::force_create(RuntimeOrigin::root(), id, 1, true, 1));
+    }
+    assert_ok!(AssetRegistry::link_existing_asset(
+      RuntimeOrigin::root(),
+      location.clone(),
+      linked
+    ));
+    let events = System::events();
+    assert_noop!(
+      Assets::start_destroy(RuntimeOrigin::signed(2), linked),
+      pallet_assets::Error::<Test>::NoPermission
+    );
+    for origin in [RuntimeOrigin::root(), RuntimeOrigin::signed(1)] {
+      assert_noop!(
+        Assets::start_destroy(origin, linked),
+        pallet_assets::Error::<Test>::CallbackFailed
+      );
+    }
+    assert_noop!(
+      <Assets as Destroy<u64>>::start_destroy(linked, None),
+      pallet_assets::Error::<Test>::CallbackFailed
+    );
+    assert_eq!(System::events(), events);
+    assert_ok!(Assets::mint(RuntimeOrigin::signed(1), linked, 2, 100));
+    assert_noop!(
+      <Assets as Destroy<u64>>::start_destroy(linked, Some(1)),
+      pallet_assets::Error::<Test>::CallbackFailed
+    );
+    assert_ok!(Assets::start_destroy(RuntimeOrigin::signed(1), unlinked));
+    assert_ok!(Assets::finish_destroy(RuntimeOrigin::signed(1), unlinked));
+    assert!(!Assets::asset_exists(unlinked));
+    assert_eq!(Assets::balance(linked, 2), 100);
+    assert_eq!(
+      AssetRegistry::location_to_asset(location.clone()),
+      Some(linked)
+    );
+    assert_eq!(AssetRegistry::asset_to_location(linked), Some(location));
+    #[cfg(feature = "try-runtime")]
+    assert_ok!(AssetRegistry::do_try_state());
+  });
+}
+
+#[test]
+fn link_existing_asset_refuses_destruction_but_accepts_frozen_class() {
+  new_test_ext().execute_with(|| {
+    frame_system::Pallet::<Test>::set_block_number(1);
+    let location = Location::new(1, Junctions::X1(Arc::new([Parachain(3002)])));
+    let destroying = TYPE_FOREIGN | 78;
+    let frozen = TYPE_FOREIGN | 79;
+    for id in [destroying, frozen] {
+      assert_ok!(Assets::force_create(RuntimeOrigin::root(), id, 1, true, 1));
+    }
+    assert_ok!(Assets::start_destroy(RuntimeOrigin::root(), destroying));
+    assert_noop!(
+      crate::Pallet::<Test>::link_existing_asset(
+        RuntimeOrigin::root(),
+        location.clone(),
+        destroying
+      ),
+      pallet_assets::Error::<Test>::IncorrectStatus
+    );
+    assert_ok!(Assets::finish_destroy(RuntimeOrigin::signed(1), destroying));
+    assert_ok!(Assets::freeze_asset(RuntimeOrigin::signed(1), frozen));
+    assert_ok!(crate::Pallet::<Test>::link_existing_asset(
+      RuntimeOrigin::root(),
+      location,
+      frozen
+    ));
   });
 }
 
