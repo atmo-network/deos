@@ -5,7 +5,9 @@ use std::cell::Cell;
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub enum Phase {
   PrepassBody,
-  DrainBody,
+  DrainBody {
+    argument: [u64; 2],
+  },
   Pass,
   Encounter,
   Preflight,

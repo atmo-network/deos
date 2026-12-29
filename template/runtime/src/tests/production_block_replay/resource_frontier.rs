@@ -111,7 +111,9 @@ fn router_system_manual_wave_actors_first_drain() {
       0,
       &actors.actor_profiles,
     );
-    assert_complete_block_replays_natively(&authored, &[]);
+    // Block 13 starts at XCMP; the next rotation reaches Actors first.
+    let actors_first = block == 14;
+    assert_manual_drain_argument(&authored, actors_first);
     let m = &authored.metrics;
     assert_eq!(m.non_successful_steps, 0);
     assert_eq!(m.actor_steps, m.swap_out_steps);
@@ -121,8 +123,8 @@ fn router_system_manual_wave_actors_first_drain() {
       .progressed_steps
       .windows(2)
       .any(|pair| pair[0].1 != pair[1].1);
-    // Fork the independent oracle before any block-14 suffix advances it.
-    if block == 14 {
+    // Fork the independent oracle before either matched suffix advances it.
+    if block >= 13 {
       assert_eq!(authority.len(), actors.actor_ids.len());
     }
     let mut check = |arm: &AuthoredBlock,
@@ -154,7 +156,7 @@ fn router_system_manual_wave_actors_first_drain() {
             assert_eq!(hot.cycle_state, CycleState::Idle);
           }
         }
-        if block == 14 {
+        if block >= 13 {
           let head = Actors::service_header().cursor.unwrap();
           let id = head.actor_id;
           let node = Actors::service_nodes(id).unwrap();
@@ -174,14 +176,14 @@ fn router_system_manual_wave_actors_first_drain() {
           assert_eq!(telemetry.budget(), crate::configs::BlockResourceBudgetValue::get());
           let control = telemetry.budget().limits().actor_control();
           if signed {
-            assert_router_settlement(arm, control, true);
+            assert_router_settlement(arm, control, actors_first);
           } else {
-            assert_router_idle(arm, control, true);
+            assert_router_idle(arm, control, actors_first);
           }
         }
       });
     };
-    if block == 14 {
+    if block >= 13 {
       // (Signer, recipient). Charlie alone signs remarks. Separate recipients first,
       // then move both swaps off Charlie and vary only the second payer.
       let (charlie, dave, eve, ferdie, stash) = (0, 1, 2, 3, 4);
@@ -198,7 +200,13 @@ fn router_system_manual_wave_actors_first_drain() {
         &[(eve, stash), (dave, ferdie)],
         &[(eve, stash), (eve, ferdie)],
       ] {
-        let signed = matched_router_demand(&authored, &parent, &actors.actor_profiles, swaps);
+        let signed = matched_router_demand(
+          &authored,
+          &parent,
+          &actors.actor_profiles,
+          swaps,
+          actors_first,
+        );
         let control_left = crate::configs::BlockResourceBudgetValue::get()
           .limits()
           .actor_control()
@@ -247,11 +255,65 @@ fn router_system_manual_wave_actors_first_drain() {
   eprintln!("Manual Router control: blocks=12 swaps={swaps}");
 }
 
+// Observe native Executive import before the cap. Do not invoke the idle tuple again.
+fn assert_manual_drain_argument(authored: &AuthoredBlock, actors_first: bool) {
+  use pallet_deos_actors::{
+    WeightInfo as _,
+    benchmark_observation::{self, Phase},
+  };
+  use std::cell::Cell;
+  type W = <Runtime as pallet_deos_actors::Config>::WeightInfo;
+  thread_local! {
+    static ARGUMENT: Cell<Option<Weight>> = const { Cell::new(None) };
+  }
+  ARGUMENT.set(None);
+  benchmark_observation::with_observer(
+    |phase, entering| {
+      if let (
+        Phase::DrainBody {
+          argument: [time, proof],
+        },
+        true,
+      ) = (phase, entering)
+      {
+        assert!(
+          ARGUMENT
+            .replace(Some(Weight::from_parts(time, proof)))
+            .is_none()
+        );
+      }
+    },
+    || assert_complete_block_replays_natively(authored, &[]),
+  );
+  let argument = ARGUMENT
+    .take()
+    .expect("Executive must invoke Actor Drain exactly once");
+  let room = authored.metrics.pre_idle_remaining;
+  let xcmp = crate::XcmpQueue::on_idle_weight();
+  let floor = W::scheduler_on_idle_base() + W::block_resource_finalize();
+  let joint = xcmp.checked_add(&floor).unwrap();
+  let surplus = room.checked_sub(&joint).expect("both axes cover J");
+  assert_eq!(
+    argument,
+    if actors_first {
+      room
+    } else {
+      room.checked_sub(&xcmp).unwrap()
+    }
+  );
+  assert!(floor.all_lte(argument));
+  eprintln!(
+    "Manual Drain import: block={} calls={} joint={joint:?} surplus={surplus:?} argument={argument:?}",
+    authored.block.header.number, authored.metrics.user_calls
+  );
+}
+
 fn matched_router_demand(
   base: &AuthoredBlock,
   parent: &Header,
   profiles: &BTreeMap<ActorId, WorkloadActorProfile>,
   routes: &[(usize, usize)],
+  actors_first: bool,
 ) -> AuthoredBlock {
   use polkadot_sdk::sp_keyring::Sr25519Keyring::{AliceStash, Charlie, Dave, Eve, Ferdie};
   use primitives::AssetKind::{Foreign, Native};
@@ -296,7 +358,7 @@ fn matched_router_demand(
     &prefix,
     base.inherent_data.clone(),
   );
-  assert_complete_block_replays_natively(&signed, &[]);
+  assert_manual_drain_argument(&signed, actors_first);
   let m = &signed.metrics;
   assert_eq!(
     signed.block.header.parent_hash,

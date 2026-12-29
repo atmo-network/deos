@@ -155,8 +155,8 @@ fn notice(phase: Phase, entering: bool) {
   let name = match (phase, entering) {
     (Phase::PrepassBody, true) => "prepass_body_enter",
     (Phase::PrepassBody, false) => "prepass_body_exit",
-    (Phase::DrainBody, true) => "drain_body_enter",
-    (Phase::DrainBody, false) => "drain_body_exit",
+    (Phase::DrainBody { .. }, true) => "drain_body_enter",
+    (Phase::DrainBody { .. }, false) => "drain_body_exit",
     _ => panic!("unexpected phase in the default-profile caller"),
   };
   CAPTURE.with_borrow_mut(|capture| {
@@ -170,7 +170,7 @@ fn notice(phase: Phase, entering: bool) {
   boundary(name);
   region(match (phase, entering) {
     (Phase::PrepassBody, true) => "prepass_preparation_to_freeze",
-    (Phase::DrainBody, true) => "actor_drain",
+    (Phase::DrainBody { .. }, true) => "actor_drain",
     (_, false) => "remaining_fixed_and_common",
     _ => unreachable!("phase admission above is exhaustive"),
   });

@@ -12925,7 +12925,9 @@ pub mod pallet {
     fn on_idle(now: BlockNumberFor<T>, remaining_weight: Weight) -> Weight {
       #[cfg(all(feature = "native-observation", not(feature = "runtime-benchmarks")))]
       let _observation =
-        crate::benchmark_observation::enter(crate::benchmark_observation::Phase::DrainBody);
+        crate::benchmark_observation::enter(crate::benchmark_observation::Phase::DrainBody {
+          argument: [remaining_weight.ref_time(), remaining_weight.proof_size()],
+        });
       let reserved = T::ActorOnIdleReserve::get();
       let available = Weight::from_parts(
         remaining_weight.ref_time().min(reserved.ref_time()),
