@@ -806,26 +806,7 @@ fn replay_parent_after_outer_rollback(
       // The SDK retries the single failed deposit inside this same service call.
       // Compare ordered events, not just totals: the tail must restart at two keys.
       let crosses = offsets[31] == 32;
-      let (length, puts): (usize, &[usize]) = match (page, crosses) {
-        (0, false) => (62, &[2, 10, 12, 22, 24, 34, 36, 46, 48, 57, 59]),
-        (0, true) => (57, &[2, 10, 12, 22, 24, 34, 36, 46, 48, 55]),
-        (1, false) => (4, &[2]),
-        (1, true) => (9, &[2, 7]),
-        _ => unreachable!(),
-      };
-      assert_eq!(operations.len(), length * if refused { 2 } else { 1 });
-      for attempt in operations.chunks_exact(length) {
-        for (index, (method, bytes, missing)) in attempt.iter().enumerate() {
-          let expected = match (page, index) {
-            (0, _) => 161,
-            (_, 0 | 1) => 11,
-            _ => 6,
-          };
-          assert!(!missing);
-          assert_eq!(*bytes, expected);
-          assert_eq!(method, if puts.contains(&index) { "Put" } else { "Get" });
-        }
-      }
+      assert_deadline_page_attempts(page, crosses, if refused { 2 } else { 1 }, &operations);
     }
   }
 
@@ -869,6 +850,205 @@ fn replay_parent_after_outer_rollback(
     assert_eq!(restored, original);
   }
   (service, replay)
+}
+
+fn assert_deadline_page_attempts(
+  page: u64,
+  crosses: bool,
+  attempts: usize,
+  operations: &[(String, usize, bool)],
+) {
+  let (length, puts): (usize, &[usize]) = match (page, crosses) {
+    (0, false) => (62, &[2, 10, 12, 22, 24, 34, 36, 46, 48, 57, 59]),
+    (0, true) => (57, &[2, 10, 12, 22, 24, 34, 36, 46, 48, 55]),
+    (1, false) => (4, &[2]),
+    (1, true) => (9, &[2, 7]),
+    _ => unreachable!(),
+  };
+  assert_eq!(operations.len(), length * attempts);
+  for attempt in operations.chunks_exact(length) {
+    for (index, (method, bytes, missing)) in attempt.iter().enumerate() {
+      let expected = match (page, index) {
+        (0, _) => 161,
+        (_, 0 | 1) => 11,
+        _ => 6,
+      };
+      assert!(!missing);
+      assert_eq!(*bytes, expected);
+      assert_eq!(method, if puts.contains(&index) { "Put" } else { "Get" });
+    }
+  }
+}
+
+#[test]
+fn parent_queue_expired_policy_overclaim_commits_only_without_skipped_reserve() {
+  use crate::{
+    Actors,
+    tests::{
+      common::{policy_recipient, seeded_test_ext},
+      h1_storage_trace,
+    },
+  };
+  use pallet_deos_actors::{CloseReason, DeadlineIndexPages, WakeupClock};
+  use polkadot_sdk::{
+    pallet_message_queue::{Event as QueueEvent, Pages, WeightInfo},
+    sp_io::storage,
+  };
+  type W = <Runtime as pallet_message_queue::Config>::WeightInfo;
+
+  for skipped in [false, true] {
+    seeded_test_ext().execute_with(|| {
+      let class = register_relay_asset();
+      let end = <Runtime as pallet_deos_actors::Config>::MinWindowLength::get();
+      let mut offsets = (0..34).collect::<Vec<_>>();
+      offsets.swap(31, 32);
+      let (actor, recipient) = policy_recipient(end);
+      for offset in &offsets[1..] {
+        policy_recipient(end + offset);
+      }
+      trap(100, 1);
+      System::set_block_number(end + 1);
+      System::reset_events();
+      let identity = Actors::actor_identity(actor).unwrap();
+      let count = Actors::active_actor_count();
+      let mut steps = vec![
+        unpaid(),
+        ReserveAssetDeposited(assets(100)),
+        deposit(recipient.clone()),
+        claim(101),
+      ];
+      if skipped {
+        steps.push(ReserveAssetDeposited(assets(100)));
+      }
+      let wire = VersionedXcm::<RuntimeCall>::from(Xcm(steps)).encode();
+      let origin = AggregateMessageOrigin::Parent;
+      MessageQueue::enqueue_message(wire.as_slice().try_into().unwrap(), origin.clone());
+      let page = || Pages::<Runtime>::get(origin.clone(), 0).map(|p| p.encode());
+      let pending = page().unwrap();
+      let footprint = MessageQueue::footprint(origin.clone());
+      let root = || storage::root(crate::VERSION.state_version());
+      let before = root();
+      let check = |closed: bool| {
+        assert_parent_backing(class, 100);
+        assert_eq!(
+          Assets::balance(class, &recipient),
+          if closed { 100 } else { 0 }
+        );
+        assert_eq!(
+          Assets::total_issuance(class),
+          if closed { 200 } else { 100 }
+        );
+        assert_eq!(Actors::active_actor_count(), count - u32::from(closed));
+        assert_eq!(
+          Actors::actor_identity(actor),
+          (!closed).then_some(identity.clone())
+        );
+        assert_eq!(
+          Actors::sovereign_index(&recipient),
+          (!closed).then_some(actor)
+        );
+        check_parent_deadline_repair(end, &offsets, closed, |_, _, _| {});
+        let events = System::events();
+        let close = RuntimeEvent::Actors(pallet_deos_actors::Event::ActorClosed {
+          actor_id: actor,
+          reason: CloseReason::WindowExpired,
+        });
+        assert_eq!(
+          events.iter().filter(|r| r.event == close).count(),
+          usize::from(closed)
+        );
+        assert_eq!(
+          events
+            .iter()
+            .filter(|r| matches!(
+              r.event,
+              RuntimeEvent::PolkadotXcm(pallet_xcm::Event::ProcessXcmError {
+                error: XcmError::UnknownClaim,
+                ..
+              })
+            ))
+            .count(),
+          usize::from(closed)
+        );
+      };
+
+      // Inspect the processor result before its caller decides the item transaction.
+      let spent = frame_support::storage::with_transaction(|| {
+        let (result, spent) = execute(&wire, crate::configs::MessageQueueServiceWeight::get());
+        assert_eq!(
+          result,
+          if skipped {
+            Err(ProcessMessageError::Yield)
+          } else {
+            Ok(false)
+          }
+        );
+        check(true);
+        frame_support::storage::TransactionOutcome::Rollback(Ok::<_, DispatchError>(spent))
+      })
+      .unwrap();
+      assert_eq!(root(), before);
+      check(false);
+
+      // Observe each page in a separate replay of the same queue item. No re-enqueue.
+      // A lone yielding queue points to itself. It is visited once more before
+      // the no-progress loop stops. Neither deposit itself needs an SDK retry.
+      let visits = if skipped { 2 } else { 1 };
+      let mut observed = None;
+      if h1_storage_trace::enabled() {
+        for index in [0, 1] {
+          let key = DeadlineIndexPages::<Runtime>::hashed_key_for(WakeupClock::Block, index);
+          storage::start_transaction();
+          let (weight, operations) =
+            h1_storage_trace::key_operations("parent-overclaim", &key, service_queue);
+          assert_deadline_page_attempts(index, true, visits, &operations);
+          let outcome = (weight, root());
+          assert_eq!(observed.get_or_insert(outcome.clone()), &outcome);
+          storage::rollback_transaction();
+          assert_eq!(root(), before);
+        }
+      }
+      let service = service_queue();
+      let first = crate::configs::parent_service::single_head_control::<W>() + spent;
+      // The retired queue still pays an empty queue probe; Yield revisits the page.
+      let second = if skipped {
+        first - W::bump_service_head()
+      } else {
+        W::service_queue_base() + W::ready_ring_unknit()
+      };
+      assert_eq!(service, first + second);
+      if let Some(outcome) = observed {
+        assert_eq!((service, root()), outcome);
+      }
+      check(!skipped);
+      if skipped {
+        assert_eq!(
+          root(),
+          before,
+          "Yield must restore the complete queued state"
+        );
+        assert_eq!(page(), Some(pending));
+        assert_eq!(MessageQueue::footprint(origin), footprint);
+        assert!(!System::events().iter().any(|r| matches!(
+          r.event,
+          RuntimeEvent::MessageQueue(
+            QueueEvent::Processed { .. } | QueueEvent::ProcessingFailed { .. }
+          )
+        )));
+      } else {
+        assert_eq!(page(), None);
+        assert_eq!(parent_processor_weight(false), spent);
+      }
+    });
+  }
+}
+
+#[test]
+#[ignore = "isolated SDK state-event observation; run without concurrent subscribers"]
+fn parent_queue_overclaim_deadline_attempts() {
+  crate::tests::h1_storage_trace::recorded(
+    parent_queue_expired_policy_overclaim_commits_only_without_skipped_reserve,
+  );
 }
 
 #[test]
