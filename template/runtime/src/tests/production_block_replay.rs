@@ -22439,20 +22439,30 @@ fn full_executive_governance_expiry_competes_with_actor_and_user_demand() {
   }
 }
 
+// Each native arm starts with an independent parent overlay, recorder and provider stream.
+// Host rollback, signing before recording and injected proof streams have separate setup.
+fn fresh_signed_proof_replay(
+  parent: &Storage,
+) -> (
+  TestExternalities,
+  Recorder<polkadot_sdk::sp_core::Blake2Hasher>,
+  RecordingProofSizeProvider,
+) {
+  let mut ext =
+    TestExternalities::new_with_code_and_state(&[], parent.clone(), crate::VERSION.state_version());
+  let recorder = Recorder::default();
+  let provider = RecordingProofSizeProvider::new(recorder.clone());
+  ext.register_extension(ProofSizeExt::new(provider.clone()));
+  (ext, recorder, provider)
+}
+
 // Replay the unobserved Executive path first, then stop a separate clone at
 // each boundary before the outer extension samples proof. Never dispatch twice.
 fn first_signed_proof_boundary(authored: &AuthoredBlock, split: usize) -> (usize, Vec<usize>) {
   use polkadot_sdk::{frame_system, sp_runtime::traits::Checkable};
   let (inherents, signed) = authored.block.extrinsics.split_at(split);
   let replay = |staged: bool| {
-    let mut ext = TestExternalities::new_with_code_and_state(
-      &[],
-      authored.pre_state.clone(),
-      crate::VERSION.state_version(),
-    );
-    let recorder = Recorder::<polkadot_sdk::sp_core::Blake2Hasher>::default();
-    let provider = RecordingProofSizeProvider::new(recorder.clone());
-    ext.register_extension(ProofSizeExt::new(provider.clone()));
+    let (mut ext, recorder, provider) = fresh_signed_proof_replay(&authored.pre_state);
     ext.execute_with_recorder(recorder.clone(), || {
       Executive::initialize_block(&authored.block.header);
       for xt in inherents {
@@ -22519,14 +22529,7 @@ fn mandatory_proof_coverage_before_first_signed_remark() {
     assert_eq!(split, 3);
     let direct = first_signed_proof_boundary(&authored, split);
     let (inherents, signed) = authored.block.extrinsics.split_at(split);
-    let mut ext = TestExternalities::new_with_code_and_state(
-      &[],
-      authored.pre_state.clone(),
-      crate::VERSION.state_version(),
-    );
-    let recorder = Recorder::<polkadot_sdk::sp_core::Blake2Hasher>::default();
-    let provider = RecordingProofSizeProvider::new(recorder.clone());
-    ext.register_extension(ProofSizeExt::new(provider.clone()));
+    let (mut ext, recorder, provider) = fresh_signed_proof_replay(&authored.pre_state);
     ext.execute_with_recorder(recorder.clone(), || {
       let observe = |phase: &str| {
         let estimate = recorder.estimate_encoded_size() as u64;
@@ -22756,14 +22759,7 @@ fn check_proof_replay(
   ) -> Header,
 ) {
   use polkadot_sdk::frame_system;
-  let mut ext = TestExternalities::new_with_code_and_state(
-    &[],
-    authored.pre_state.clone(),
-    crate::VERSION.state_version(),
-  );
-  let recorder = Recorder::<polkadot_sdk::sp_core::Blake2Hasher>::default();
-  let provider = RecordingProofSizeProvider::new(recorder.clone());
-  ext.register_extension(ProofSizeExt::new(provider.clone()));
+  let (mut ext, recorder, provider) = fresh_signed_proof_replay(&authored.pre_state);
   let (prefixes, samples, increments, topups) = ext.execute_with_recorder(recorder.clone(), || {
     Executive::initialize_block(&authored.block.header);
     let (inherents, signed) = authored.block.extrinsics.split_at(split);
@@ -22822,14 +22818,7 @@ fn check_proof_replay(
   );
   // Check each reconstructed prefix on a second replay. Reject observer interference
   // by comparing the complete provider stream against the unobserved signed suffix.
-  let mut observed = TestExternalities::new_with_code_and_state(
-    &[],
-    authored.pre_state.clone(),
-    crate::VERSION.state_version(),
-  );
-  let recorder = Recorder::<polkadot_sdk::sp_core::Blake2Hasher>::default();
-  let provider = RecordingProofSizeProvider::new(recorder.clone());
-  observed.register_extension(ProofSizeExt::new(provider.clone()));
+  let (mut observed, recorder, provider) = fresh_signed_proof_replay(&authored.pre_state);
   observed.execute_with_recorder(recorder.clone(), || {
     Executive::initialize_block(&authored.block.header);
     let (inherents, signed) = authored.block.extrinsics.split_at(split);
@@ -23144,14 +23133,7 @@ fn check_host_rejected_remark(authored: &AuthoredBlock) {
 
 fn check_rejected_remark(authored: &AuthoredBlock, signer: &sr25519::Pair) {
   let replay = |reject: bool| {
-    let mut ext = TestExternalities::new_with_code_and_state(
-      &[],
-      authored.pre_state.clone(),
-      crate::VERSION.state_version(),
-    );
-    let recorder = Recorder::<polkadot_sdk::sp_core::Blake2Hasher>::default();
-    let provider = RecordingProofSizeProvider::new(recorder.clone());
-    ext.register_extension(ProofSizeExt::new(provider.clone()));
+    let (mut ext, recorder, provider) = fresh_signed_proof_replay(&authored.pre_state);
     ext.execute_with_recorder(recorder.clone(), || {
       Executive::initialize_block(&authored.block.header);
       for xt in &authored.block.extrinsics {
