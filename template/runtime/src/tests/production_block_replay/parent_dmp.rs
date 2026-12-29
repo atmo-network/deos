@@ -241,6 +241,24 @@ fn parent_queue_keeps_both_relay_splits_if_the_trader_skips_principal() {
 }
 #[test]
 fn parent_deposit_closes_expired_policy_during_initialization() {
+  check_parent_policy_expiry(&[0], &[]);
+}
+
+#[test]
+fn parent_deposit_repairs_surviving_deadline_pages_during_initialization() {
+  // The smaller child of 15 moves up from either side of the page boundary.
+  for child in [31, 32] {
+    let mut offsets = (0..34).collect::<Vec<_>>();
+    offsets.swap(31, child);
+    let mut repaired = offsets[..33].to_vec();
+    for (slot, replacement) in [(0, 1), (1, 3), (3, 7), (7, 15), (15, 31), (child, 33)] {
+      repaired[slot] = replacement;
+    }
+    check_parent_policy_expiry(&offsets, &repaired);
+  }
+}
+
+fn check_parent_policy_expiry(original: &[u32], repaired: &[u32]) {
   use crate::tests::common::policy_recipient_contract;
   use pallet_deos_actors::{
     ActorBehaviorMonitors, ActorBehaviorPolicies, DeadlineHandles, DeadlineHeaders,
@@ -262,12 +280,14 @@ fn parent_deposit_closes_expired_policy_during_initialization() {
       System::set_block_number(end - 1);
       prepare_canonical_system_hash_window(end - 1);
       let actor = Actors::next_actor_id();
-      assert_ok!(Actors::create_system_actor(
-        RuntimeOrigin::root(),
-        Sr25519Keyring::Alice.to_account_id(),
-        Mutability::Mutable,
-        Some(policy_recipient_contract(end)),
-      ));
+      for offset in original {
+        assert_ok!(Actors::create_system_actor(
+          RuntimeOrigin::root(),
+          Sr25519Keyring::Alice.to_account_id(),
+          Mutability::Mutable,
+          Some(policy_recipient_contract(end + offset)),
+        ));
+      }
       (
         current_top_storage(),
         class,
@@ -323,17 +343,30 @@ fn parent_deposit_closes_expired_policy_during_initialization() {
           assert_eq!(handle.key, due);
           let page = DeadlinePages::<Runtime>::get(due, handle.page).unwrap();
           assert_eq!(page.entries[usize::from(handle.slot)], Some(handle.actor));
-          assert_eq!(
-            DeadlineIndexPages::<Runtime>::get(WakeupClock::Block, 0).unwrap()[0],
-            due
-          );
         } else {
           assert!(!DeadlineHandles::<Runtime>::contains_key(actor));
-          assert!(!DeadlineIndexPages::<Runtime>::contains_key(
-            WakeupClock::Block,
-            0
-          ));
         }
+        let expected = if pending { original } else { repaired };
+        assert_eq!(
+          Actors::deadline_index_len(WakeupClock::Block),
+          expected.len() as u32
+        );
+        for (page, offsets) in expected.chunks(32).enumerate() {
+          let keys = DeadlineIndexPages::<Runtime>::get(WakeupClock::Block, page as u64).unwrap();
+          assert_eq!(keys.len(), offsets.len());
+          for (slot, &offset) in offsets.iter().enumerate() {
+            let key = WakeupKey::Block(end + 1 + offset);
+            assert_eq!(keys[slot], key);
+            assert_eq!(
+              DeadlineIndexPositions::<Runtime>::get(key),
+              Some((32 * page + slot) as u32)
+            );
+          }
+        }
+        assert!(!DeadlineIndexPages::<Runtime>::contains_key(
+          WakeupClock::Block,
+          expected.len().div_ceil(32) as u64
+        ));
         let amount = if delivered { 100 } else { 0 };
         assert_eq!(Assets::total_issuance(class), amount);
         assert_eq!(Assets::balance(class, &recipient), amount);
