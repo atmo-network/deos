@@ -262,13 +262,25 @@ fn parent_deposit_repairs_surviving_deadline_pages_during_initialization() {
 #[ignore = "large prepared parent: 8,193 distinct Block deadlines per preset; run serially"]
 fn parent_deposit_repairs_full_depth_during_initialization() {
   // After popping the sole entry of page 256, slot 8191 is the only depth-13 leaf.
+  check_leftmost_parent_expiry(8192);
+}
+
+#[test]
+#[ignore = "large prepared parent: 8,225 distinct Block deadlines per preset; run serially"]
+fn parent_deposit_repairs_max_read_geometry_during_initialization() {
+  // Slot 8192 (right sibling) stays at the start of page 256. The tail now
+  // occupies page 257 alone and replaces the left sibling at the end of page 255.
+  check_leftmost_parent_expiry(8224);
+}
+
+fn check_leftmost_parent_expiry(tail: u32) {
   // In ascending order each leftmost child wins. All off-path slots stay fixed.
-  let original = (0..=8192).collect::<Vec<u32>>();
-  let mut repaired = original[..8192].to_vec();
+  let original = (0..=tail).collect::<Vec<_>>();
+  let mut repaired = original[..tail as usize].to_vec();
   for level in 0..13 {
     repaired[(1 << level) - 1] = (1 << (level + 1)) - 1;
   }
-  repaired[8191] = 8192;
+  repaired[8191] = tail;
   check_parent_policy_expiry(&original, &repaired);
 }
 
