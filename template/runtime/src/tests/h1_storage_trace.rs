@@ -335,8 +335,40 @@ fn storage_owner() -> impl Fn(&[u8]) -> String {
 
 // Keep diagnostic snapshots out of the replay's proof recorder.
 #[cfg(not(feature = "runtime-benchmarks"))]
-pub(super) fn logical_owners<R>(focus: &[Vec<u8>], run: impl FnOnce() -> R) -> (R, Value) {
+pub(super) fn logical_owners<R>(
+  focus: &[Vec<u8>],
+  pattern: &[(&str, &[u8])],
+  run: impl FnOnce() -> R,
+) -> (R, Value) {
+  use codec::Encode;
   let (result, operations) = capture_operations("complete-prepass", run);
+  // Compare ordered access geometry, not just totals. Never filter the reported owner counts.
+  assert!(!pattern.is_empty());
+  let matches = |ops: &[Operation]| {
+    ops.len() >= pattern.len()
+      && ops
+        .iter()
+        .zip(pattern)
+        .all(|(op, &(method, key))| op.method == method && op.key == key)
+  };
+  let mut remaining = operations.as_slice();
+  let mut geometry = Vec::new();
+  let mut pairs = 0;
+  while let Some((op, rest)) = remaining.split_first() {
+    if matches(remaining) && matches(&remaining[pattern.len()..]) {
+      let (first, tail) = remaining.split_at(pattern.len());
+      for (a, b) in first.iter().zip(tail) {
+        assert_eq!((a.bytes, a.missing), (b.bytes, b.missing));
+      }
+      pairs += 1;
+      remaining = tail;
+    } else {
+      (&op.method, &op.key, op.bytes as u64, op.missing).encode_to(&mut geometry);
+      remaining = rest;
+    }
+  }
+  let digest = polkadot_sdk::sp_io::hashing::blake2_256(&geometry);
+  eprintln!("PREPASS_GEOMETRY adjacent_pairs={pairs} collapsed={digest:02x?}");
   let owner = storage_owner();
   let mut owners = BTreeMap::<String, Counts>::new();
   let mut selected = BTreeMap::<String, Counts>::new();

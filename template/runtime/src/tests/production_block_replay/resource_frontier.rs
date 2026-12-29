@@ -134,8 +134,42 @@ fn manual_router_prepass_logical_owners() {
   ];
   replay_prepass(
     &arm,
-    |xt| crate::tests::h1_storage_trace::logical_owners(&focus, || Executive::apply_extrinsic(xt)),
+    |xt| {
+      let [
+        semantic,
+        process,
+        node,
+        deadline,
+        pending,
+        _,
+        locator,
+        unsignaled,
+      ] = &focus;
+      let validation = [
+        ("Exists", locator.as_slice()),
+        ("Exists", unsignaled.as_slice()),
+        ("Get", semantic.as_slice()),
+        ("Get", process.as_slice()),
+        ("Get", node.as_slice()),
+        ("Get", deadline.as_slice()),
+        ("Get", pending.as_slice()),
+      ];
+      crate::tests::h1_storage_trace::logical_owners(&focus, &validation, || {
+        Executive::apply_extrinsic(xt)
+      })
+    },
     |trace| {
+      let m = &arm.metrics;
+      let events = polkadot_sdk::sp_io::hashing::blake2_256(&System::events().encode());
+      eprintln!(
+        "MANUAL_PREPASS_RECEIPT header={:?} events={events:?} steps={:?} control={:?} effect={:?} final_control={:?} final_effect={:?}",
+        arm.block.header,
+        m.progressed_steps,
+        m.prepass_actor_control,
+        m.prepass_actor_effect,
+        m.actor_control,
+        m.actor_effect
+      );
       let selected = trace["focus"].as_object().unwrap();
       assert_eq!(selected.len(), focus.len());
       for (name, row) in selected {

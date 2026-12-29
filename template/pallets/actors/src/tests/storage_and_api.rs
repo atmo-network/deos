@@ -13298,6 +13298,48 @@ fn canonical_loader_distinguishes_absence_dormancy_active_and_corruption() {
 }
 
 #[test]
+fn active_load_rechecks_residence_after_each_caller_boundary() {
+  for pending in [false, true] {
+    new_test_ext().execute_with(|| {
+      System::set_block_number(1);
+      let id = create_system_with(ALICE, manual_schedule(), None, inert_contract_steps());
+      if pending {
+        assert_ok!(Actors::manual_trigger(RuntimeOrigin::root(), id));
+      }
+      let before = polkadot_sdk::sp_io::storage::root(StateVersion::V1);
+      for fault in 0..5 {
+        let (state, admission) = Actors::load_actor_state_with_admission(id);
+        assert!(matches!(state, LoadedActorStateOf::Active(_)));
+        assert!(admission.is_some());
+        polkadot_sdk::frame_support::storage::with_transaction_unchecked(|| {
+          match fault {
+            0 => ActorProcesses::<Test>::remove(id),
+            1 => ActorProcesses::<Test>::mutate(id, |p| p.as_mut().unwrap().generation += 1),
+            2 if pending => ServiceNodes::<Test>::mutate(id, |n| {
+              n.as_mut().unwrap().kind = ServiceResidenceKind::Live;
+            }),
+            2 => ActorProcesses::<Test>::mutate(id, |p| {
+              p.as_mut().unwrap().residence =
+                Some(ProcessResidence::Service(ServiceResidenceKind::Live));
+            }),
+            _ => inject_control_conflict(id, fault == 3),
+          }
+          let broken = polkadot_sdk::sp_io::storage::root(StateVersion::V1);
+          assert_ne!(broken, before);
+          assert!(matches!(
+            Actors::load_actor_state_with_admission(id),
+            (LoadedActorStateOf::Corrupt, None)
+          ));
+          assert_eq!(polkadot_sdk::sp_io::storage::root(StateVersion::V1), broken);
+          polkadot_sdk::frame_support::storage::TransactionOutcome::Rollback(())
+        });
+        assert_eq!(polkadot_sdk::sp_io::storage::root(StateVersion::V1), before);
+      }
+    });
+  }
+}
+
+#[test]
 fn canonical_loader_classifies_every_primary_partition_presence_mask() {
   for mask in 0u8..8 {
     new_test_ext().execute_with(|| {
