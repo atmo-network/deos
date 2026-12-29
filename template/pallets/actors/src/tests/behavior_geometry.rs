@@ -31,7 +31,7 @@ fn stage_behavior_geometry_for_class(
 ) {
   let actor_id = match actor_type {
     ActorType::System => create_system_with(ALICE, manual_schedule(), None, inert_contract_steps()),
-    ActorType::User => create_inert_manual_user(ALICE),
+    ActorType::User => create_manual_user(ALICE, inert_contract_steps()),
   };
   let (mut contract, base) = Actors::load_admitted_contract_geometry(actor_id).unwrap();
   Actors::remove_admitted_contract_geometry_with_admission(actor_id, &base).unwrap();
@@ -682,7 +682,7 @@ pub(super) fn maximum_expression() -> Expression {
 fn behavior_storage_geometry_separates_actual_head_hold_from_declared_head_ceiling() {
   new_test_ext().execute_with(|| {
     System::set_block_number(1);
-    let actor_id = create_inert_manual_user(ALICE);
+    let actor_id = create_manual_user(ALICE, inert_contract_steps());
     let head = crate::ActorContractHeads::<Test>::get(actor_id).unwrap();
     let inline = InlinePolicyHead {
       head: head.clone(),
@@ -726,7 +726,7 @@ fn behavior_storage_geometry_separates_actual_head_hold_from_declared_head_ceili
 fn behavior_storage_geometry_inline_monitor_taxes_reserved_run_without_a_policy() {
   new_test_ext().execute_with(|| {
     System::set_block_number(1);
-    let actor_id = create_inert_manual_user(ALICE);
+    let actor_id = create_manual_user(ALICE, inert_contract_steps());
     assert!(Actors::actor_run_state(actor_id).is_none());
     let capacity = crate::ActorRunStateOf::<Test>::max_encoded_len();
     let base: Balance = <Test as crate::Config>::ActorStateHoldBase::get();

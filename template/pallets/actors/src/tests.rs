@@ -420,25 +420,8 @@ fn user_active_contract(
 }
 
 #[track_caller]
-fn create_inert_manual_user(owner: AccountId) -> ActorId {
-  create_user_with(
-    owner,
-    Mutability::Mutable,
-    manual_schedule(),
-    None,
-    inert_contract_steps(),
-  )
-}
-
-#[track_caller]
-fn create_manual_transfer_user(owner: AccountId, to: AccountId, amount: Balance) -> ActorId {
-  create_user_with(
-    owner,
-    Mutability::Mutable,
-    manual_schedule(),
-    None,
-    transfer_contract_steps(to, amount),
-  )
+fn create_manual_user(owner: AccountId, steps: crate::ContractSteps<Test>) -> ActorId {
+  create_user_with(owner, Mutability::Mutable, manual_schedule(), None, steps)
 }
 
 fn create_user_with(

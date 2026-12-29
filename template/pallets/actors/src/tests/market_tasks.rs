@@ -191,13 +191,7 @@ fn dex_adapter_receives_authoritative_actor_type() {
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);
     setup_temporary_retry_pool();
-    let actor_id = create_user_with(
-      ALICE,
-      Mutability::Mutable,
-      manual_schedule(),
-      None,
-      temporary_retry_swap_plan(),
-    );
+    let actor_id = create_manual_user(ALICE, temporary_retry_swap_plan());
     fund_native_and_trigger(actor_id, 1_000_000_000_000, ALICE);
     frame_system::Pallet::<Test>::set_block_number(2);
     run_idle(Weight::MAX);
@@ -331,13 +325,7 @@ fn liquidity_tasks_fail_before_effects_when_output_minima_are_unmet() {
       min_lp_out: 5,
     });
     add_step.on_error = StepErrorPolicy::RetryLater { max_attempts: 2 };
-    let add_id = create_user_with(
-      ALICE,
-      Mutability::Mutable,
-      manual_schedule(),
-      None,
-      contract_steps_with_step(add_step),
-    );
+    let add_id = create_manual_user(ALICE, contract_steps_with_step(add_step));
     fund_native(add_id, 1_000);
     let add_actor = sovereign_account(add_id);
     set_asset_balance(&add_actor, TestAsset::Local(1), 10);
@@ -362,11 +350,8 @@ fn liquidity_tasks_fail_before_effects_when_output_minima_are_unmet() {
       }))
     ));
 
-    let remove_id = create_user_with(
+    let remove_id = create_manual_user(
       BOB,
-      Mutability::Mutable,
-      manual_schedule(),
-      None,
       contract_steps_with_step(make_step(Task::RemoveLiquidity {
         lp_asset: TestAsset::Local(3),
         asset_a: TestAsset::Local(3),
@@ -593,11 +578,8 @@ fn swap_out_live_market_mode_uses_preservable_capacity_and_emits_swap_event() {
     let asset_out = TestAsset::Local(2);
     set_pool_reserves(asset_in, asset_out, 10_000, 10_000);
     set_asset_balance(&u64::MAX, asset_out, 10_000);
-    let actor_id = create_user_with(
+    let actor_id = create_manual_user(
       ALICE,
-      Mutability::Mutable,
-      manual_schedule(),
-      None,
       contract_steps_with_step(make_step(Task::SwapOut {
         asset_out,
         amount_out: AmountResolution::Fixed(100),
@@ -646,11 +628,8 @@ fn swap_out_never_spends_above_explicit_input_cap() {
     let asset_out = TestAsset::Local(2);
     set_pool_reserves(asset_in, asset_out, 10_000, 10_000);
     set_asset_balance(&u64::MAX, asset_out, 10_000);
-    let actor_id = create_user_with(
+    let actor_id = create_manual_user(
       ALICE,
-      Mutability::Mutable,
-      manual_schedule(),
-      None,
       contract_steps_with_step(make_step(Task::SwapOut {
         asset_out,
         amount_out: AmountResolution::Fixed(100),

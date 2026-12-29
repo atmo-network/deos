@@ -33,7 +33,7 @@ fn control_invocation_receipts_are_independent_of_actor_fee_exemption() {
             crate::ContractSteps::<Test>::try_from(steps).expect("small phase witness fits");
           let pipeline_fee = pipeline_opening_fee(&steps);
           let actor_id = if actor_type == ActorType::User {
-            create_user_with(ALICE, Mutability::Mutable, manual_schedule(), None, steps)
+            create_manual_user(ALICE, steps)
           } else {
             create_system_with(ALICE, manual_schedule(), None, steps)
           };
@@ -1086,7 +1086,7 @@ fn canonical_instance_readiness_state_tracks_lifecycle_and_schedule() {
 fn canonical_idle_contract_update_republishes_generation_bound_residence() {
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);
-    let actor_id = create_manual_transfer_user(ALICE, BOB, 10);
+    let actor_id = create_manual_user(ALICE, transfer_contract_steps(BOB, 10));
     let record_before = match crate::ActorSemanticStates::<Test>::get(actor_id) {
       Some(crate::ActorSemanticState::Active(record)) => record,
       _ => panic!("canonical semantic record"),
@@ -1326,7 +1326,7 @@ fn frame_only_running_abort_cycle_failure_never_materializes_scalar_hot() {
 fn manual_trigger_clears_when_cycle_starts() {
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);
-    let actor_id = create_manual_transfer_user(ALICE, BOB, 10);
+    let actor_id = create_manual_user(ALICE, transfer_contract_steps(BOB, 10));
     fund_native(actor_id, 1_000);
     assert_ok!(Actors::manual_trigger(
       RuntimeOrigin::signed(ALICE),
@@ -2383,13 +2383,7 @@ fn stop_cycle_commits_prefix_and_completes_before_unreachable_suffix() {
       ])
       .expect("three steps fit");
       let actor_id = match actor_type {
-        ActorType::User => create_user_with(
-          ALICE,
-          Mutability::Mutable,
-          manual_schedule(),
-          None,
-          contract_steps,
-        ),
+        ActorType::User => create_manual_user(ALICE, contract_steps),
         ActorType::System => create_system_with(ALICE, manual_schedule(), None, contract_steps),
       };
       let head = crate::ActorContractHeads::<Test>::get(actor_id).unwrap();
@@ -3642,7 +3636,7 @@ fn user_retry_admits_and_charges_only_each_current_step() {
     let retry_fee = user_step_fee(&plan[1]);
     let tail_fee = user_step_fee(&plan[2]);
     let pipeline_fee = pipeline_opening_fee(&plan);
-    let actor_id = create_user_with(ALICE, Mutability::Mutable, manual_schedule(), None, plan);
+    let actor_id = create_manual_user(ALICE, plan);
     fund_native(actor_id, 1_000_000_000_000_000_000);
     let sink = TestFeeSink::get();
     let bob_before = native_balance(&BOB);
@@ -4731,7 +4725,7 @@ fn cycle_nonce_max_value_is_the_last_executable_cycle() {
 fn cycle_nonce_exhaustion_closes_user_actor() {
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);
-    let actor_id = create_manual_transfer_user(ALICE, BOB, 1);
+    let actor_id = create_manual_user(ALICE, transfer_contract_steps(BOB, 1));
     fund_native(actor_id, 1_000);
     let bob_before = native_balance(&BOB);
     set_actor_cycle_nonce_coherent(actor_id, u64::MAX);
@@ -5390,7 +5384,7 @@ fn deferred_cycle_does_not_consume_auto_close_nonce_target() {
 fn pure_close_does_not_start_normal_cycle_or_execute_tasks() {
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);
-    let actor_id = create_inert_manual_user(ALICE);
+    let actor_id = create_manual_user(ALICE, inert_contract_steps());
     let sovereign = sovereign_account(actor_id);
     fund_native_raw(&sovereign, 1_000);
     assert_ok!(Actors::manual_trigger(
@@ -5776,13 +5770,7 @@ fn canonical_step_transition_matrix_has_production_simulation_parity() {
 fn simulation_zero_step_user_auto_close_preserves_budget_and_rollback_boundaries() {
   new_test_ext().execute_with(|| {
     System::set_block_number(1);
-    let actor_id = create_user_with(
-      ALICE,
-      Mutability::Mutable,
-      manual_schedule(),
-      None,
-      BoundedVec::default(),
-    );
+    let actor_id = create_manual_user(ALICE, BoundedVec::default());
     fund_native(actor_id, 100_000);
     assert_ok!(replace_auto_close(
       RuntimeOrigin::signed(ALICE),
@@ -5916,7 +5904,7 @@ fn simulation_non_ready_terminal_cleanup_is_budgeted_and_custody_neutral() {
 fn simulation_non_ready_terminal_refuses_real_user_hold_release_failure() {
   use polkadot_sdk::frame_support::traits::{fungible::MutateHold, tokens::Precision};
   new_test_ext().execute_with(|| {
-    let actor_id = create_inert_manual_user(ALICE);
+    let actor_id = create_manual_user(ALICE, inert_contract_steps());
     crate::ActorSemanticStates::<Test>::mutate(actor_id, |state| {
       let Some(crate::ActorSemanticState::Active(record)) = state else {
         panic!("active source");

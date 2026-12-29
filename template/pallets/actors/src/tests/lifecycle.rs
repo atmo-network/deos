@@ -179,7 +179,7 @@ fn service_removal_committed_root_proof_has_exact_three_node_inventory() {
         let actor_id = if system {
           create_system_with(ALICE, manual_schedule(), None, inert_contract_steps())
         } else {
-          create_inert_manual_user(ALICE)
+          create_manual_user(ALICE, inert_contract_steps())
         };
         assert_ok!(Actors::manual_trigger(
           if system {
@@ -338,7 +338,7 @@ fn unfunded_policy_is_authored_and_wait_admission_fails_before_effects() {
       let actor_id = if system {
         create_system_with(ALICE, manual_schedule(), None, steps)
       } else {
-        create_user_with(ALICE, Mutability::Mutable, manual_schedule(), None, steps)
+        create_manual_user(ALICE, steps)
       };
       let state = Actors::active_actor_state(actor_id).unwrap();
       assert_eq!(state.contract.on_unfunded, crate::OnUnfunded::Close);
@@ -419,7 +419,7 @@ fn close_when_contract_boundary_binds_authorship_and_refuses_unavailable_authori
       let actor_id = if system {
         create_system_with(ALICE, manual_schedule(), None, steps)
       } else {
-        create_user_with(ALICE, Mutability::Mutable, manual_schedule(), None, steps)
+        create_manual_user(ALICE, steps)
       };
       assert!(!Actors::active_actor_view(actor_id).unwrap().has_close_when);
       let before = root();
@@ -825,7 +825,7 @@ fn user_close_reclaims_park_and_pending_without_custody_or_hold_leak() {
         Residence::Parked => contract_steps_with_step(make_step(Task::StopCycle)),
         Residence::Pending => inert_contract_steps(),
       };
-      let actor_id = create_user_with(ALICE, Mutability::Mutable, manual_schedule(), None, steps);
+      let actor_id = create_manual_user(ALICE, steps);
       if matches!(residence, Residence::Parked) {
         let mut contract = Actors::load_actor_contract(actor_id).expect("User Contract exists");
         contract.parked_balance_activation = Some(
@@ -900,13 +900,7 @@ fn deactivation_removes_active_epoch_and_all_contract_fragments_without_orphans(
     frame_system::Pallet::<Test>::set_block_number(1);
     let inert_step = inert_contract_steps()[0].clone();
     let contract_steps = BoundedVec::try_from(vec![inert_step; 8]).expect("eight Steps fit");
-    let user_id = create_user_with(
-      ALICE,
-      Mutability::Mutable,
-      manual_schedule(),
-      None,
-      contract_steps.clone(),
-    );
+    let user_id = create_manual_user(ALICE, contract_steps.clone());
     let system_id = create_system_with(ALICE, manual_schedule(), None, contract_steps);
 
     for actor_id in [user_id, system_id] {
@@ -946,7 +940,7 @@ fn deactivation_removes_active_epoch_and_all_contract_fragments_without_orphans(
 fn deactivate_activate_preserves_nonce_but_resets_active_epoch_state_for_both_classes() {
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);
-    let user_id = create_inert_manual_user(ALICE);
+    let user_id = create_manual_user(ALICE, inert_contract_steps());
     let system_id = create_system_with(ALICE, manual_schedule(), None, inert_contract_steps());
     fund_native(user_id, 1_000_000_000_000);
     fund_native(system_id, 100);
@@ -1079,7 +1073,7 @@ fn owner_slot_capacity_is_enforced() {
     frame_system::Pallet::<Test>::set_block_number(1);
     let max_slots = <<Test as crate::Config>::MaxOwnerSlots as Get<u8>>::get() as u64;
     for _ in 0..max_slots {
-      let _ = create_manual_transfer_user(ALICE, BOB, 1);
+      let _ = create_manual_user(ALICE, transfer_contract_steps(BOB, 1));
     }
     assert_noop!(
       Actors::create_user_actor(
@@ -1180,7 +1174,7 @@ fn system_actor_count_is_not_limited_by_owner_slots() {
 fn actor_class_separates_user_slots_from_system_actors() {
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);
-    let user_id = create_manual_transfer_user(ALICE, BOB, 10);
+    let user_id = create_manual_user(ALICE, transfer_contract_steps(BOB, 10));
     assert_eq!(
       Actors::active_actor_view(user_id)
         .expect("user Actors exists")
@@ -1218,8 +1212,8 @@ fn actor_class_separates_user_slots_from_system_actors() {
 fn owner_slot_reused_after_close() {
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);
-    let id0 = create_manual_transfer_user(ALICE, BOB, 1);
-    let id1 = create_manual_transfer_user(ALICE, BOB, 1);
+    let id0 = create_manual_user(ALICE, transfer_contract_steps(BOB, 1));
+    let id1 = create_manual_user(ALICE, transfer_contract_steps(BOB, 1));
     let slot0 = Actors::active_actor_view(id0)
       .expect("id0 exists")
       .actor_class
@@ -1233,7 +1227,7 @@ fn owner_slot_reused_after_close() {
     assert_eq!(slot0, 0);
     assert_eq!(slot1, 1);
     assert_ok!(Actors::close_actor(RuntimeOrigin::signed(ALICE), id0));
-    let id2 = create_manual_transfer_user(ALICE, BOB, 1);
+    let id2 = create_manual_user(ALICE, transfer_contract_steps(BOB, 1));
     let slot2 = Actors::active_actor_view(id2)
       .expect("id2 exists")
       .actor_class
@@ -1356,7 +1350,7 @@ fn close_actor_emits_owner_initiated_reason() {
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);
     let active_before = Actors::active_actor_count();
-    let actor_id = create_manual_transfer_user(ALICE, BOB, 1);
+    let actor_id = create_manual_user(ALICE, transfer_contract_steps(BOB, 1));
     assert_eq!(Actors::active_actor_count(), active_before + 1);
     frame_system::Pallet::<Test>::reset_events();
     assert_ok!(Actors::close_actor(RuntimeOrigin::signed(ALICE), actor_id));
@@ -1654,7 +1648,7 @@ fn policy_only_contract_replacement_uses_frame_authority_with_canonical_control(
 fn user_contract_replacement_reconciles_state_hold_from_frame_authority() {
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);
-    let actor_id = create_inert_manual_user(ALICE);
+    let actor_id = create_manual_user(ALICE, inert_contract_steps());
     let hold_before = crate::ActorStateHolds::<Test>::get(actor_id).expect("User hold exists");
     let crate::LoadedActorStateOf::Active(state) = Actors::load_actor_state(actor_id) else {
       panic!("active User frame state");
@@ -2344,13 +2338,7 @@ fn deactivation_uses_frame_authority_with_canonical_control() {
 fn authored_ready_close_removes_frame_authority_with_canonical_control() {
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);
-    let actor_id = create_user_with(
-      ALICE,
-      Mutability::Mutable,
-      manual_schedule(),
-      None,
-      contract_steps_with_step(make_step(Task::StopCycle)),
-    );
+    let actor_id = create_manual_user(ALICE, contract_steps_with_step(make_step(Task::StopCycle)));
     assert_ok!(Actors::manual_trigger(
       RuntimeOrigin::signed(ALICE),
       actor_id
@@ -2655,7 +2643,7 @@ fn user_immutable_rejects_every_owner_mutation_and_close_path() {
 fn update_contract_rejects_mint_for_user_actor() {
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);
-    let actor_id = create_manual_transfer_user(ALICE, BOB, 1);
+    let actor_id = create_manual_user(ALICE, transfer_contract_steps(BOB, 1));
     let replacement = contract_steps_with_step(make_step(Task::Mint {
       asset: TestAsset::Native,
       amount: AmountResolution::Fixed(1),
@@ -2673,8 +2661,8 @@ fn permissionless_sweep_many_closes_multiple_and_reports_counts() {
     frame_system::Pallet::<Test>::set_block_number(1);
     let user_a_prefunded = user_prefunding_requirement(&transfer_contract_steps(BOB, 1));
     let user_b_prefunded = user_prefunding_requirement(&transfer_contract_steps(ALICE, 1));
-    let user_a = create_manual_transfer_user(ALICE, BOB, 1);
-    let user_b = create_manual_transfer_user(BOB, ALICE, 1);
+    let user_a = create_manual_user(ALICE, transfer_contract_steps(BOB, 1));
+    let user_b = create_manual_user(BOB, transfer_contract_steps(ALICE, 1));
     let _ = (user_a_prefunded, user_b_prefunded);
     set_actor_cycle_nonce_coherent(user_a, u64::MAX);
     set_actor_cycle_nonce_coherent(user_b, u64::MAX);
@@ -2708,8 +2696,8 @@ fn permissionless_sweep_many_rolls_back_prior_closes_on_late_failure() {
     frame_system::Pallet::<Test>::set_block_number(1);
     let user_a_prefunded = user_prefunding_requirement(&transfer_contract_steps(BOB, 1));
     let user_b_prefunded = user_prefunding_requirement(&transfer_contract_steps(ALICE, 1));
-    let user_a = create_manual_transfer_user(ALICE, BOB, 1);
-    let user_b = create_manual_transfer_user(BOB, ALICE, 1);
+    let user_a = create_manual_user(ALICE, transfer_contract_steps(BOB, 1));
+    let user_b = create_manual_user(BOB, transfer_contract_steps(ALICE, 1));
     let _ = (user_a_prefunded, user_b_prefunded);
     set_actor_cycle_nonce_coherent(user_a, u64::MAX);
     set_actor_cycle_nonce_coherent(user_b, u64::MAX);
@@ -2970,7 +2958,10 @@ fn control_authority_matrix_is_class_mutability_and_breaker_complete() {
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);
     let actors = [
-      (create_inert_manual_user(ALICE), ActorType::User),
+      (
+        create_manual_user(ALICE, inert_contract_steps()),
+        ActorType::User,
+      ),
       (
         create_user_with(
           ALICE,
@@ -3031,7 +3022,7 @@ fn control_authority_matrix_is_class_mutability_and_breaker_complete() {
 #[test]
 fn not_owner_on_foreign_actor() {
   new_test_ext().execute_with(|| {
-    let actor_id = create_manual_transfer_user(ALICE, BOB, 10);
+    let actor_id = create_manual_user(ALICE, transfer_contract_steps(BOB, 10));
     assert_noop!(
       Actors::pause_actor(RuntimeOrigin::signed(BOB), actor_id),
       Error::<Test>::NotOwner
@@ -3042,7 +3033,7 @@ fn not_owner_on_foreign_actor() {
 #[test]
 fn not_governance_on_user_actor_via_root() {
   new_test_ext().execute_with(|| {
-    let actor_id = create_manual_transfer_user(ALICE, BOB, 10);
+    let actor_id = create_manual_user(ALICE, transfer_contract_steps(BOB, 10));
     assert_noop!(
       Actors::pause_actor(RuntimeOrigin::root(), actor_id),
       Error::<Test>::NotGovernance
@@ -3602,7 +3593,7 @@ fn auto_close_replacement_uses_the_nonce_terminated_by_cancellation() {
       ]
       .try_into()
       .unwrap();
-      let id = create_user_with(ALICE, Mutability::Mutable, manual_schedule(), None, steps);
+      let id = create_manual_user(ALICE, steps);
       fund_native(id, 10_000_000_000);
       let bob = native_balance(&BOB);
       assert_ok!(Actors::manual_trigger(RuntimeOrigin::signed(ALICE), id));

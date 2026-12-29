@@ -337,13 +337,7 @@ fn machine_freeze_after_prepass_preserves_committed_prefix_and_halts_drain_after
   new_test_ext().execute_with(|| {
     System::set_block_number(1);
     let step = native_transfer_step(BOB, 10);
-    let actor_id = create_user_with(
-      ALICE,
-      Mutability::Mutable,
-      manual_schedule(),
-      None,
-      vec![step.clone(), step].try_into().unwrap(),
-    );
+    let actor_id = create_manual_user(ALICE, vec![step.clone(), step].try_into().unwrap());
     fund_native_and_trigger(actor_id, 1_000_000, ALICE);
     System::set_block_number(2);
     assert_ok!(Actors::actor_prepass(RuntimeOrigin::none()));
@@ -514,7 +508,7 @@ fn user_creation_setter_has_privileged_authority_and_preserves_existing_actors()
       for frozen in [false, true] {
         new_test_ext().execute_with(|| {
           System::set_block_number(1);
-          let actor_id = create_manual_transfer_user(ALICE, BOB, 10);
+          let actor_id = create_manual_user(ALICE, transfer_contract_steps(BOB, 10));
           fund_native(actor_id, 1_000_000);
           assert_ok!(Actors::manual_trigger(
             RuntimeOrigin::signed(ALICE),
@@ -708,7 +702,7 @@ fn user_pause_rejection_preserves_running_and_suspended_progress() {
         let step = native_transfer_step(BOB, 10);
         BoundedVec::try_from(vec![step.clone(), step]).expect("two economic Steps")
       };
-      let actor_id = create_user_with(ALICE, Mutability::Mutable, manual_schedule(), None, steps);
+      let actor_id = create_manual_user(ALICE, steps);
       fund_native(actor_id, 1_000_000_000_000_000);
       set_temporary_dex_failure(suspended);
       assert_ok!(Actors::manual_trigger(

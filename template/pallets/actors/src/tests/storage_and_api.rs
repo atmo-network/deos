@@ -10437,7 +10437,7 @@ fn geometry_certificate(
 #[test]
 fn actor_identity_resolves_lifecycle_owner_and_fails_closed_on_missing_primary() {
   new_test_ext().execute_with(|| {
-    let actor_id = create_manual_transfer_user(ALICE, BOB, 2);
+    let actor_id = create_manual_user(ALICE, transfer_contract_steps(BOB, 2));
     let identity = Actors::actor_identity(actor_id).expect("active identity exists");
     let semantic = crate::ActorSemanticStates::<Test>::take(actor_id)
       .expect("Manual Actor starts with one semantic authority");
@@ -10499,13 +10499,7 @@ fn state_hold_encoding_consumers_separate_actual_body_from_control_capacity() {
   new_test_ext().execute_with(|| {
     for count in [0, 1, 5] {
       let step = transfer_contract_steps(BOB, 2)[0].clone();
-      let actor_id = create_user_with(
-        ALICE,
-        Mutability::Mutable,
-        manual_schedule(),
-        None,
-        vec![step; count].try_into().unwrap(),
-      );
+      let actor_id = create_manual_user(ALICE, vec![step; count].try_into().unwrap());
       let before = polkadot_sdk::sp_io::storage::root(polkadot_sdk::sp_runtime::StateVersion::V1);
       let head = ActorContractHeads::<Test>::get(actor_id).unwrap();
       let admission = Actors::load_control_admission(actor_id).unwrap();
@@ -10572,7 +10566,7 @@ fn state_hold_encoding_consumers_separate_actual_body_from_control_capacity() {
 fn actor_cost_quote_keeps_fee_boundaries_and_state_hold_provenance_separate() {
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);
-    let actor_id = create_manual_transfer_user(ALICE, BOB, 2);
+    let actor_id = create_manual_user(ALICE, transfer_contract_steps(BOB, 2));
     let quote = Actors::actor_cost_quote(actor_id).expect("active User cost quote exists");
     assert_eq!(quote.actor_type, ActorType::User);
     assert_eq!(quote.creation_fee, 10);
@@ -11175,7 +11169,7 @@ fn quote_and_host_metadata_bounds_cover_compact_weights() {
     crate::AdmissionCertificateAuthority::max_encoded_len()
   );
   new_test_ext().execute_with(|| {
-    let actor_id = create_manual_transfer_user(ALICE, BOB, 2);
+    let actor_id = create_manual_user(ALICE, transfer_contract_steps(BOB, 2));
     let mut quote = Actors::actor_cost_quote(actor_id).unwrap();
     // Alter a detached codec value only; these are not host-admitted execution weights.
     quote
@@ -12204,7 +12198,7 @@ fn try_state_rejects_pipeline_machine_envelope_drift() {
 #[test]
 fn try_state_rejects_actor_state_hold_geometry_drift() {
   new_test_ext().execute_with(|| {
-    let actor_id = create_manual_transfer_user(ALICE, BOB, 1);
+    let actor_id = create_manual_user(ALICE, transfer_contract_steps(BOB, 1));
     assert_ok!(crate::Pallet::<Test>::do_try_state());
     crate::ActorStateHolds::<Test>::mutate(actor_id, |maybe| {
       maybe
@@ -13143,7 +13137,7 @@ fn fresh_genesis_baseline_carries_no_migration_ceremony() {
 fn owner_slot_bitmap_try_state_rejects_invalid_and_orphaned_bits() {
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);
-    create_manual_transfer_user(ALICE, BOB, 1);
+    create_manual_user(ALICE, transfer_contract_steps(BOB, 1));
     assert_ok!(crate::Pallet::<Test>::do_try_state());
     OwnerSlotBitmaps::<Test>::mutate(ALICE, |bitmap| bitmap[31] |= 0b1000_0000);
     assert!(crate::Pallet::<Test>::do_try_state().is_err());
@@ -13238,8 +13232,8 @@ fn reverse_index_corruption_matrix_fails_closed_for_user_close() {
   for corruption in 0u8..3 {
     new_test_ext().execute_with(|| {
       frame_system::Pallet::<Test>::set_block_number(1);
-      let actor_id = create_inert_manual_user(ALICE);
-      let other = create_inert_manual_user(BOB);
+      let actor_id = create_manual_user(ALICE, inert_contract_steps());
+      let other = create_manual_user(BOB, inert_contract_steps());
       let identity = Actors::actor_identity(actor_id).expect("user identity");
       match corruption {
         0 => SovereignIndex::<Test>::remove(&identity.sovereign_account),

@@ -229,7 +229,7 @@ fn maximum_contract_admission_uses_one_step_envelope_instead_of_suffix_sum() {
 #[test]
 fn plan_updates_reject_a_prospective_run_above_the_idle_budget() {
   new_test_ext().execute_with(|| {
-    let actor_id = create_inert_manual_user(ALICE);
+    let actor_id = create_manual_user(ALICE, inert_contract_steps());
     let before = Actors::active_actor_view(actor_id).expect("Actors exists");
     let replacement = transfer_contract_steps(BOB, 10);
     let required = Actors::contract_steps_admission_weight_upper(ActorType::User, &replacement);
@@ -410,7 +410,7 @@ fn control_transition_fails_closed_at_transaction_depth_limit() {
 
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);
-    let actor_id = create_manual_transfer_user(ALICE, BOB, 1);
+    let actor_id = create_manual_user(ALICE, transfer_contract_steps(BOB, 1));
 
     assert_ok!(run_nested(
       u32::from(polkadot_sdk::frame_support::storage::transactional::TRANSACTIONAL_LIMIT) - 2,
@@ -421,7 +421,7 @@ fn control_transition_fails_closed_at_transaction_depth_limit() {
 
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);
-    let actor_id = create_manual_transfer_user(ALICE, BOB, 1);
+    let actor_id = create_manual_user(ALICE, transfer_contract_steps(BOB, 1));
     let root_before = polkadot_sdk::sp_io::storage::root(StateVersion::V1);
     let events_before = System::events();
 
@@ -447,7 +447,7 @@ fn control_transition_fails_closed_at_transaction_depth_limit() {
 fn deactivation_checkpoint_failure_rolls_back_state_and_event() {
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);
-    let actor_id = create_manual_transfer_user(ALICE, BOB, 1);
+    let actor_id = create_manual_user(ALICE, transfer_contract_steps(BOB, 1));
     let root_before = polkadot_sdk::sp_io::storage::root(StateVersion::V1);
     let events_before = System::events();
     set_fail_create_checkpoint(true);
@@ -1369,7 +1369,7 @@ fn permissionless_sweep_many_ignores_missing_and_preserves_unfunded_idle_users()
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);
     let prefunded = user_prefunding_requirement(&transfer_contract_steps(BOB, 1));
-    let user_a = create_manual_transfer_user(ALICE, BOB, 1);
+    let user_a = create_manual_user(ALICE, transfer_contract_steps(BOB, 1));
     deplete_user_sovereign(user_a, prefunded);
     let missing_id = user_a.saturating_add(10_000);
     let sweep_ids: BoundedVec<u64, <Test as crate::Config>::MaxSweepBatch> =
@@ -1432,7 +1432,7 @@ fn frozen_sweep_refuses_and_thawed_sweep_does_not_predict_pipeline_affordability
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);
     let prefunded = user_prefunding_requirement(&transfer_contract_steps(BOB, 1));
-    let actor_id = create_manual_transfer_user(ALICE, BOB, 1);
+    let actor_id = create_manual_user(ALICE, transfer_contract_steps(BOB, 1));
     deplete_user_sovereign(actor_id, prefunded);
     assert_ok!(Actors::set_global_circuit_breaker(
       RuntimeOrigin::root(),
@@ -1462,11 +1462,8 @@ fn frozen_sweep_refuses_and_thawed_sweep_does_not_predict_pipeline_affordability
 fn any_verified_ingress_accepts_each_verified_context_field_but_not_all_none() {
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);
-    let actor_id = create_user_with(
+    let actor_id = create_manual_user(
       ALICE,
-      Mutability::Mutable,
-      manual_schedule(),
-      None,
       contract_steps_with_step(native_transfer_step(BOB, 1)),
     );
     assert_ok!(update_contract_partial!(
@@ -1586,7 +1583,7 @@ fn identity_control_clock_tracks_creation_and_survives_deactivation() {
 fn canonical_control_replacements_are_exact_noops_before_rate_limiting() {
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);
-    let actor_id = create_manual_transfer_user(ALICE, BOB, 10);
+    let actor_id = create_manual_user(ALICE, transfer_contract_steps(BOB, 10));
     let before = Actors::active_actor_view(actor_id).expect("actor exists");
     let funding_policy_before = Actors::load_actor_contract(actor_id)
       .expect("active Actor Contract")

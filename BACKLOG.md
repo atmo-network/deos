@@ -54,7 +54,7 @@ Detailed evidence lives in its owners: [framework distribution](docs/deos/framew
 | template/runtime/src/weights and *.generated.* | 7,230 | 7,233 | +3 |
 | fixtures, proptest-regressions, ledgers, research/, architecture-experiments/tracks, release-assurance/{config,evidence}, .agents and scripts/inputs JSON | 123,424 | 123,699 | +275 |
 
-The SDK/custody interval to `6971a2b5` netted −3,882 total, then correctness, assurance and other work to `1e8d8f99` added 5,011 net. Neither interval isolates migration from cleanup. The 638-line replay series and 1,849 subsequent fixture lines saved through this checkpoint are already counted, including rustfmt reflow. Runtime tests fell 137,566 → 136,271 but config-local XCM tests grew 1,708 → 4,792, including extraction from mixed modules. Together +1,789, not a pure addition count. Next compare repeated Mutable Manual User creation with explicit plans in Actors tests; retain owner, plan construction, funding and authority checks without stacking redundant helpers.
+The SDK/custody interval to `6971a2b5` netted −3,882 total, then correctness, assurance and other work to `1e8d8f99` added 5,011 net. Neither interval isolates migration from cleanup. The 638-line replay series and 1,849 subsequent fixture lines saved through this checkpoint are already counted, including rustfmt reflow. Runtime tests fell 137,566 → 136,271 but config-local XCM tests grew 1,708 → 4,792, including extraction from mixed modules. Together +1,789, not a pure addition count. Next compare Manual System Actor creation with explicit plans in Actors tests; distinguish Root creation from User signing, retain owner and plan inputs, and avoid redundant helper layers.
 
 ### Implementation priorities
 

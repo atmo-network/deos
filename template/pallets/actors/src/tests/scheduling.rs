@@ -648,7 +648,7 @@ fn user_pipeline_insolvency_closes_before_effect_capacity_deferral() {
     ] {
       new_test_ext().execute_with(|| {
         System::set_block_number(1);
-        let actor_id = create_manual_transfer_user(ALICE, BOB, 10);
+        let actor_id = create_manual_user(ALICE, transfer_contract_steps(BOB, 10));
         fund_native_and_trigger(actor_id, 1_000_000_000_000_000, ALICE);
         let sovereign = sovereign_account(actor_id);
         if !solvent {
@@ -742,7 +742,7 @@ fn canonical_weight_refusal_reads_no_actor_cold_state() {
       System::set_block_number(1);
       let actor_id = match actor_type {
         ActorType::System => create_manual_transfer_system(ALICE, BOB, 10),
-        ActorType::User => create_manual_transfer_user(ALICE, BOB, 10),
+        ActorType::User => create_manual_user(ALICE, transfer_contract_steps(BOB, 10)),
       };
       fund_native_and_trigger(actor_id, 1_000_000_000_000_000, ALICE);
       // The occurrence published at block 1 is served at B+1.
@@ -2870,7 +2870,7 @@ fn stop_cycle_service_owns_control_with_exhausted_effect_and_checked_overflow() 
           System::set_block_number(1);
           let steps = contract_steps_with_step(make_step(Task::StopCycle));
           let actor_id = if actor_type == ActorType::User {
-            create_user_with(ALICE, Mutability::Mutable, manual_schedule(), None, steps)
+            create_manual_user(ALICE, steps)
           } else {
             create_system_with(ALICE, manual_schedule(), None, steps)
           };
@@ -3001,13 +3001,7 @@ fn stop_cycle_service_owns_control_with_exhausted_effect_and_checked_overflow() 
 fn frame_only_manual_zero_step_uses_only_canonical_control() {
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);
-    let actor_id = create_user_with(
-      ALICE,
-      Mutability::Mutable,
-      manual_schedule(),
-      None,
-      BoundedVec::default(),
-    );
+    let actor_id = create_manual_user(ALICE, BoundedVec::default());
     fund_native(actor_id, 1_000_000_000_000_000_000);
     let installed_hold =
       crate::ActorStateHolds::<Test>::get(actor_id).expect("User state hold is installed");
@@ -3054,13 +3048,7 @@ fn frame_only_manual_zero_step_uses_only_canonical_control() {
 fn frame_only_opening_stop_cycle_uses_only_canonical_control() {
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);
-    let actor_id = create_user_with(
-      ALICE,
-      Mutability::Mutable,
-      manual_schedule(),
-      None,
-      contract_steps_with_step(make_step(Task::StopCycle)),
-    );
+    let actor_id = create_manual_user(ALICE, contract_steps_with_step(make_step(Task::StopCycle)));
     fund_native(actor_id, 1_000_000_000_000_000_000);
     let installed_hold =
       crate::ActorStateHolds::<Test>::get(actor_id).expect("User state hold is installed");
@@ -3370,7 +3358,7 @@ fn mandatory_hook_preserves_canonical_running_successor_and_q1() {
       make_step(Task::StopCycle),
     ])
     .expect("two Steps fit");
-    let actor_id = create_user_with(ALICE, Mutability::Mutable, manual_schedule(), None, steps);
+    let actor_id = create_manual_user(ALICE, steps);
     fund_native(actor_id, 1_000_000_000_000_000_000);
 
     assert_ok!(Actors::manual_trigger(
@@ -3901,7 +3889,7 @@ fn mandatory_hook_resolves_percent_against_current_balance_between_adjacent_step
       }),
     ])
     .expect("two percent Steps fit");
-    let actor_id = create_user_with(ALICE, Mutability::Mutable, manual_schedule(), None, steps);
+    let actor_id = create_manual_user(ALICE, steps);
     fund_native(actor_id, 1_000_000_000_000_000_000);
     let sovereign = sovereign_account(actor_id);
     set_asset_balance(&sovereign, TestAsset::Local(77), 1_000);
@@ -3962,7 +3950,7 @@ fn mandatory_hook_reresolves_percent_on_a_recovered_retry_attempt() {
       on_error: StepErrorPolicy::RetryLater { max_attempts: 3 },
     };
     let steps = BoundedVec::try_from(vec![retry_step]).expect("retry Step fits");
-    let actor_id = create_user_with(ALICE, Mutability::Mutable, manual_schedule(), None, steps);
+    let actor_id = create_manual_user(ALICE, steps);
     fund_native(actor_id, 1_000_000);
     let sovereign = sovereign_account(actor_id);
     let pool_before = native_balance(&u64::MAX);
@@ -4734,9 +4722,7 @@ fn pass_owned_control_matches_direct_service_actual_accounting() {
             transfer_contract_steps(BOB, 1)
           };
           let id = match actor_type {
-            ActorType::User => {
-              create_user_with(ALICE, Mutability::Mutable, manual_schedule(), None, steps)
-            }
+            ActorType::User => create_manual_user(ALICE, steps),
             ActorType::System => create_system_with(ALICE, manual_schedule(), None, steps),
           };
           fund_native(id, 1_000);
@@ -4908,13 +4894,7 @@ fn paired_service_refusal_recovers_without_progress_or_fee_loss() {
             BoundedVec::try_from(vec![transfer_contract_steps(BOB, 1)[0].clone(); 3]).unwrap();
           let ids = (0..2)
             .map(|_| {
-              let id = create_user_with(
-                ALICE,
-                Mutability::Mutable,
-                manual_schedule(),
-                None,
-                steps.clone(),
-              );
+              let id = create_manual_user(ALICE, steps.clone());
               fund_native(id, 10_000);
               assert_ok!(Actors::manual_trigger(RuntimeOrigin::signed(ALICE), id));
               assert_eq!(Actors::service_nodes(id).unwrap().eligible_from, 2);
@@ -5180,14 +5160,8 @@ fn paired_service_business_failure_consumes_attempt_and_allows_successor() {
       set_max_consecutive_failures(3);
       let mut failed_step = transfer_contract_steps(BOB, 1)[0].clone();
       failed_step.on_error = StepErrorPolicy::AbortCycle;
-      let first = create_user_with(
-        ALICE,
-        Mutability::Mutable,
-        manual_schedule(),
-        None,
-        contract_steps_with_step(failed_step),
-      );
-      let second = create_manual_transfer_user(ALICE, ALICE, 1);
+      let first = create_manual_user(ALICE, contract_steps_with_step(failed_step));
+      let second = create_manual_user(ALICE, transfer_contract_steps(ALICE, 1));
       for id in [first, second] {
         fund_native(id, 10_000);
         assert_ok!(Actors::manual_trigger(RuntimeOrigin::signed(ALICE), id));
@@ -5519,13 +5493,7 @@ fn simulation_and_scheduler_reject_the_same_protected_fee_floor_boundary() {
     let contract = user_active_contract(manual_schedule(), None, contract_steps.clone())
       .expect("direct Actor Contract");
     let prefunded = user_prefunding_requirement(&contract_steps);
-    let actor_id = create_user_with(
-      ALICE,
-      Mutability::Mutable,
-      manual_schedule(),
-      None,
-      contract_steps,
-    );
+    let actor_id = create_manual_user(ALICE, contract_steps);
     deplete_user_sovereign(actor_id, prefunded);
     let attempt_fee = Actors::maximum_contract_step_fee(ActorType::User, &contract.steps, 0)
       .expect("current-Step fee is bounded")
@@ -5643,9 +5611,9 @@ fn scheduler_retries_manual_continuation_after_cooldown_without_new_signal() {
 fn canonical_fifo_executes_global_ticket_order_across_actor_types() {
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);
-    let user_a = create_inert_manual_user(ALICE);
+    let user_a = create_manual_user(ALICE, inert_contract_steps());
     let system_a = create_system_with(ALICE, manual_schedule(), None, inert_contract_steps());
-    let user_b = create_inert_manual_user(BOB);
+    let user_b = create_manual_user(BOB, inert_contract_steps());
     let system_b = create_system_with(ALICE, manual_schedule(), None, inert_contract_steps());
     fund_native(user_a, 1_000_000_000_000_000);
     fund_native(user_b, 1_000_000_000_000_000);
@@ -5855,9 +5823,9 @@ fn canonical_fifo_uses_one_physical_ticket_sequence() {
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);
     let system_a = create_system_with(ALICE, manual_schedule(), None, inert_contract_steps());
-    let user_a = create_inert_manual_user(ALICE);
+    let user_a = create_manual_user(ALICE, inert_contract_steps());
     let system_b = create_system_with(ALICE, manual_schedule(), None, inert_contract_steps());
-    let user_b = create_inert_manual_user(BOB);
+    let user_b = create_manual_user(BOB, inert_contract_steps());
 
     let triggered = [system_a, user_a, system_b, user_b];
     for (owner, actor_id) in [
@@ -6557,7 +6525,7 @@ fn breaker_defers_pipeline_admission_apoptosis_without_partial_events() {
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);
     let prefunded = user_prefunding_requirement(&transfer_contract_steps(BOB, 1));
-    let actor_id = create_manual_transfer_user(ALICE, BOB, 1);
+    let actor_id = create_manual_user(ALICE, transfer_contract_steps(BOB, 1));
     deplete_user_sovereign(actor_id, prefunded);
     fund_native(actor_id, 60 + manual_trigger_fee());
     assert_ok!(Actors::manual_trigger(
@@ -6739,7 +6707,7 @@ fn latched_at_time_replacement_does_not_retrigger_running_pipeline() {
         .collect::<Vec<_>>(),
     )
     .expect("six-Step Contract fits");
-    let actor_id = create_user_with(ALICE, Mutability::Mutable, manual_schedule(), None, steps);
+    let actor_id = create_manual_user(ALICE, steps);
     fund_native(actor_id, 1_000_000);
     assert_ok!(Actors::manual_trigger(
       RuntimeOrigin::signed(ALICE),
@@ -9503,9 +9471,7 @@ fn pending_service_opening_promotes_in_place_and_rejects_stale_kind() {
     for actor_type in [ActorType::User, ActorType::System, ActorType::User] {
       let steps = BoundedVec::try_from(vec![native_transfer_step(BOB, 1); 2]).unwrap();
       let actor_id = match actor_type {
-        ActorType::User => {
-          create_user_with(ALICE, Mutability::Mutable, manual_schedule(), None, steps)
-        }
+        ActorType::User => create_manual_user(ALICE, steps),
         ActorType::System => create_system_with(ALICE, manual_schedule(), None, steps),
       };
       fund_native(actor_id, 1_000_000);
@@ -10665,7 +10631,7 @@ fn mandatory_prepass_stops_after_apoptosis_before_a_fitting_transfer() {
 
   new_test_ext().execute_with(|| {
     System::set_block_number(1);
-    let create = || create_manual_transfer_user(ALICE, BOB, 10);
+    let create = || create_manual_user(ALICE, transfer_contract_steps(BOB, 10));
     let head = create();
     let next = create();
     fund_native(next, 1_000_000);
@@ -10841,7 +10807,7 @@ fn mandatory_prepass_stops_after_apoptosis_before_a_fitting_transfer() {
 fn scheduler_continues_after_in_loop_close_and_executes_following_ready_actors() {
   new_test_ext().execute_with(|| {
     System::set_block_number(1);
-    let close_id = create_inert_manual_user(ALICE);
+    let close_id = create_manual_user(ALICE, inert_contract_steps());
     deplete_user_sovereign(
       close_id,
       user_prefunding_requirement(&inert_contract_steps()),
@@ -10850,8 +10816,8 @@ fn scheduler_continues_after_in_loop_close_and_executes_following_ready_actors()
       close_id,
       TestMinUserBalance::get().saturating_add(manual_trigger_fee()),
     );
-    let live_id_1 = create_inert_manual_user(ALICE);
-    let live_id_2 = create_inert_manual_user(ALICE);
+    let live_id_1 = create_manual_user(ALICE, inert_contract_steps());
+    let live_id_2 = create_manual_user(ALICE, inert_contract_steps());
     fund_native(live_id_1, 1_000);
     fund_native(live_id_2, 1_000);
     assert_ok!(Actors::manual_trigger(
@@ -10888,10 +10854,10 @@ fn scheduler_continues_after_in_loop_close_and_executes_following_ready_actors()
 fn queue_progress_handles_adjacent_removal() {
   new_test_ext().execute_with(|| {
     System::set_block_number(1);
-    let id0 = create_inert_manual_user(ALICE);
-    let id1 = create_inert_manual_user(ALICE);
-    let id2 = create_inert_manual_user(ALICE);
-    let id3 = create_inert_manual_user(ALICE);
+    let id0 = create_manual_user(ALICE, inert_contract_steps());
+    let id1 = create_manual_user(ALICE, inert_contract_steps());
+    let id2 = create_manual_user(ALICE, inert_contract_steps());
+    let id3 = create_manual_user(ALICE, inert_contract_steps());
     deplete_user_sovereign(id3, user_prefunding_requirement(&inert_contract_steps()));
     fund_native(
       id3,
@@ -10941,9 +10907,9 @@ fn queue_progress_matrix_keeps_progress_and_coverage() {
     new_test_ext().execute_with(|| {
       System::set_block_number(1);
       let ids = [
-        create_inert_manual_user(ALICE),
-        create_inert_manual_user(ALICE),
-        create_inert_manual_user(ALICE),
+        create_manual_user(ALICE, inert_contract_steps()),
+        create_manual_user(ALICE, inert_contract_steps()),
+        create_manual_user(ALICE, inert_contract_steps()),
       ];
       for (idx, actor_id) in ids.iter().enumerate() {
         deplete_user_sovereign(
@@ -11192,7 +11158,7 @@ fn eligibility_projection_reports_exact_cadence_gate_without_actor_phase() {
 fn canonical_in_place_hot_mutation_requires_no_legacy_primary() {
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);
-    let actor_id = create_inert_manual_user(ALICE);
+    let actor_id = create_manual_user(ALICE, inert_contract_steps());
     assert!(!ActorControlLocators::<Test>::contains_key(actor_id));
     assert!(!crate::ActorUnsignaledControlCells::<Test>::contains_key(
       actor_id

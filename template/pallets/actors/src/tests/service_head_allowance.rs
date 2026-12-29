@@ -9,7 +9,7 @@ use crate::{
 fn prepare_head(class: ActorType, steps: crate::ContractSteps<Test>) -> (ActorRef, u64) {
   System::set_block_number(1);
   let id = match class {
-    ActorType::User => create_user_with(ALICE, Mutability::Mutable, manual_schedule(), None, steps),
+    ActorType::User => create_manual_user(ALICE, steps),
     ActorType::System => create_system_with(ALICE, manual_schedule(), None, steps),
   };
   fund_native(id, 1_000_000);
