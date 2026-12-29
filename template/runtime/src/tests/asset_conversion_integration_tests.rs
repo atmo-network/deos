@@ -1,13 +1,4 @@
-//! Integration tests for DEX functionality using pallet-asset-conversion.
-//!
-//! These tests cover the complete lifecycle of DEX operations including:
-//! - Asset creation and management
-//! - Pool creation and liquidity provision
-//! - Token swapping functionality
-//! - Edge cases and error conditions
-//!
-//! IMPORTANT: All tests use the 75% rule for conservative transaction amounts
-//! to respect Substrate's account protection mechanisms.
+//! Exercise the underlying Asset Conversion ledger directly. Public swaps use DEOS Router.
 
 use super::common::{
   ALICE, ASSET_A, ASSET_FOREIGN, BOB, CHARLIE, MINT_AMOUNT, add_liquidity, create_pool,
@@ -19,9 +10,46 @@ use crate::{
 };
 use alloc::{boxed::Box, vec::Vec};
 use polkadot_sdk::{
-  frame_support::{assert_ok, dispatch::DispatchResult, traits::fungibles::Inspect},
-  pallet_asset_conversion::PoolLocator,
+  frame_support::{assert_noop, assert_ok, dispatch::DispatchResult, traits::fungibles::Inspect},
+  pallet_asset_conversion::{Error as ConversionError, Event as ConversionEvent, PoolLocator},
 };
+
+/// Fund both sides equally while leaving BOB a quarter of the minted balance.
+#[track_caller]
+fn seed_native_pool(asset_id: u32, funding: Balance) -> Balance {
+  let native = AssetKind::Native;
+  let local = AssetKind::Local(asset_id);
+  let deposit = funding * 3 / 4;
+  assert_ok!(create_test_asset(asset_id, &ALICE));
+  assert_ok!(mint_tokens(asset_id, &ALICE, &BOB, funding));
+  assert_ok!(create_pool(RuntimeOrigin::signed(ALICE), native, local));
+  assert_ok!(add_liquidity(
+    RuntimeOrigin::signed(BOB),
+    native,
+    local,
+    deposit,
+    deposit,
+    1,
+    1,
+    &BOB
+  ));
+  deposit
+}
+
+#[track_caller]
+fn assert_minimum_refused(asset_id: u32, amount: Balance, minimum: Balance) {
+  assert_ok!(mint_tokens(asset_id, &ALICE, &CHARLIE, amount));
+  assert_noop!(
+    swap_exact_tokens_for_tokens(
+      RuntimeOrigin::signed(CHARLIE),
+      vec![AssetKind::Local(asset_id), AssetKind::Native],
+      amount,
+      minimum,
+      CHARLIE,
+    ),
+    ConversionError::<crate::Runtime>::ProvidedMinimumNotSufficientForSwap
+  );
+}
 
 /// Helper to swap exact tokens for tokens along a specified path.
 fn swap_exact_tokens_for_tokens(
@@ -245,38 +273,14 @@ fn test_pool_creation_duplicate_fails() {
 #[test]
 fn test_liquidity_provision_success() {
   new_test_ext().execute_with(|| {
-    let admin = ALICE;
-    let lp = BOB;
-    let asset_id = 10;
-    let native_asset = AssetKind::Native;
-    let local_asset = AssetKind::Local(asset_id);
-    let liquidity_amount = 100 * EXISTENTIAL_DEPOSIT;
-    // Use 75% of balance to respect Substrate's account protection for consumers/providers
-    let safe_liquidity_amount = (liquidity_amount * 3) / 4;
-    assert_ok!(create_test_asset(asset_id, &admin));
-    assert_ok!(mint_tokens(asset_id, &admin, &lp, liquidity_amount));
-    assert_ok!(create_pool(
-      RuntimeOrigin::signed(admin.clone()),
-      native_asset,
-      local_asset
-    ));
-    assert_ok!(add_liquidity(
-      RuntimeOrigin::signed(lp.clone()),
-      native_asset,
-      local_asset,
-      safe_liquidity_amount,
-      safe_liquidity_amount,
-      1,
-      1,
-      &lp
-    ));
-    // Verify liquidity was added successfully
-    // Verify that AssetConversion events were emitted (simplified check)
-    assert!(
-      System::events()
-        .iter()
-        .any(|r| matches!(&r.event, crate::RuntimeEvent::AssetConversion(_)))
-    );
+    let deposit = seed_native_pool(10, 100 * EXISTENTIAL_DEPOSIT);
+    assert!(System::events().iter().any(|r| matches!(
+      &r.event,
+      crate::RuntimeEvent::AssetConversion(ConversionEvent::LiquidityAdded {
+        who, mint_to, amount1_provided, amount2_provided, lp_token_minted, ..
+      }) if who == &BOB && mint_to == &BOB && *amount1_provided == deposit
+        && *amount2_provided == deposit && *lp_token_minted > 0
+    )));
   });
 }
 
@@ -318,37 +322,14 @@ fn test_liquidity_provision_insufficient_balance_fails() {
 #[test]
 fn test_token_swap_success() {
   new_test_ext().execute_with(|| {
-    let admin = ALICE;
-    let lp = BOB;
-    let trader = CHARLIE;
     let asset_id = 12;
     let native_asset = AssetKind::Native;
     let local_asset = AssetKind::Local(asset_id);
-    let liquidity_amount = 100 * EXISTENTIAL_DEPOSIT;
-    // Use 75% rule for providing liquidity
-    let safe_liquidity_amount = (liquidity_amount * 3) / 4;
-    // Swap a small amount relative to liquidity to ensure success
-    let swap_amount = safe_liquidity_amount / 10;
-    // Setup pool and liquidity
-    assert_ok!(create_test_asset(asset_id, &admin));
-    assert_ok!(mint_tokens(asset_id, &admin, &lp, liquidity_amount));
-    assert_ok!(create_pool(
-      RuntimeOrigin::signed(admin.clone()),
-      native_asset,
-      local_asset
-    ));
-    assert_ok!(add_liquidity(
-      RuntimeOrigin::signed(lp.clone()),
-      native_asset,
-      local_asset,
-      safe_liquidity_amount,
-      safe_liquidity_amount,
-      1,
-      1,
-      &lp
-    ));
+    let deposit = seed_native_pool(asset_id, 100 * EXISTENTIAL_DEPOSIT);
+    let trader = CHARLIE;
+    let swap_amount = deposit / 10;
     // Mint swap tokens to trader
-    assert_ok!(mint_tokens(asset_id, &admin, &trader, swap_amount));
+    assert_ok!(mint_tokens(asset_id, &ALICE, &trader, swap_amount));
     // Quote and execution consume the same full physical reserve source.
     let quoted = AssetConversion::quote_price_exact_tokens_for_tokens(
       local_asset,
@@ -367,59 +348,20 @@ fn test_token_swap_success() {
     ));
     let final_native_balance = Balances::free_balance(&trader);
     assert_eq!(final_native_balance - initial_native_balance, quoted);
-    // Verify that AssetConversion events were emitted (simplified check)
-    assert!(
-      System::events()
-        .iter()
-        .any(|r| matches!(&r.event, crate::RuntimeEvent::AssetConversion(_)))
-    );
+    assert!(System::events().iter().any(|r| matches!(
+      &r.event,
+      crate::RuntimeEvent::AssetConversion(ConversionEvent::SwapExecuted {
+        who, send_to, amount_in, amount_out, ..
+      }) if who == &trader && send_to == &trader && *amount_in == swap_amount && *amount_out == quoted
+    )));
   });
 }
 
 #[test]
 fn test_token_swap_high_minimum_output_fails() {
   new_test_ext().execute_with(|| {
-    let admin = ALICE;
-    let lp = BOB;
-    let trader = CHARLIE;
-    let asset_id = 13;
-    let native_asset = AssetKind::Native;
-    let local_asset = AssetKind::Local(asset_id);
-    // Provide reasonable liquidity
-    let liquidity_amount = 100 * EXISTENTIAL_DEPOSIT;
-    let safe_liquidity_amount = (liquidity_amount * 75) / 100;
-    // Attempt to swap more than available liquidity
-    let swap_amount = safe_liquidity_amount * 2;
-    assert_ok!(create_test_asset(asset_id, &admin));
-    assert_ok!(mint_tokens(asset_id, &admin, &lp, liquidity_amount));
-    assert_ok!(create_pool(
-      RuntimeOrigin::signed(admin.clone()),
-      native_asset,
-      local_asset
-    ));
-    assert_ok!(add_liquidity(
-      RuntimeOrigin::signed(lp.clone()),
-      native_asset,
-      local_asset,
-      safe_liquidity_amount,
-      safe_liquidity_amount,
-      1,
-      1,
-      &lp
-    ));
-    // Mint swap tokens to trader
-    assert_ok!(mint_tokens(asset_id, &admin, &trader, swap_amount));
-    // Attempt swap with impossibly high minimum output
-    assert!(
-      swap_exact_tokens_for_tokens(
-        RuntimeOrigin::signed(trader.clone()),
-        vec![local_asset, native_asset],
-        swap_amount,
-        swap_amount * 2, // Unreasonably high minimum output
-        trader.clone(),
-      )
-      .is_err()
-    );
+    let amount = seed_native_pool(13, 100 * EXISTENTIAL_DEPOSIT) * 2;
+    assert_minimum_refused(13, amount, amount * 2);
   });
 }
 
@@ -481,35 +423,13 @@ fn test_token_swap_invalid_path_fails() {
 #[test]
 fn test_liquidity_removal_success() {
   new_test_ext().execute_with(|| {
-    let admin = ALICE;
-    let lp = BOB;
     let asset_id = 15;
     let native_asset = AssetKind::Native;
     let local_asset = AssetKind::Local(asset_id);
-    let liquidity_amount = 100 * EXISTENTIAL_DEPOSIT;
-    let safe_liquidity_amount = (liquidity_amount * 3) / 4;
-    // Setup pool and liquidity
-    assert_ok!(create_test_asset(asset_id, &admin));
-    assert_ok!(mint_tokens(asset_id, &admin, &lp, liquidity_amount));
-    assert_ok!(create_pool(
-      RuntimeOrigin::signed(admin.clone()),
-      native_asset,
-      local_asset
-    ));
-    let _after_liquidity_native = Balances::free_balance(&lp);
-    let _after_liquidity_asset = Assets::balance(asset_id, &lp);
-    assert_ok!(add_liquidity(
-      RuntimeOrigin::signed(lp.clone()),
-      native_asset,
-      local_asset,
-      safe_liquidity_amount,
-      safe_liquidity_amount,
-      1,
-      1,
-      &lp
-    ));
+    let deposit = seed_native_pool(asset_id, 100 * EXISTENTIAL_DEPOSIT);
+    let lp = BOB;
     // Removal math uses the same full reserves reported by the runtime API.
-    let burn = safe_liquidity_amount / 4;
+    let burn = deposit / 4;
     let pool_id =
       <crate::Runtime as polkadot_sdk::pallet_asset_conversion::Config>::PoolLocator::pool_id(
         &native_asset,
@@ -545,12 +465,12 @@ fn test_liquidity_removal_success() {
       Assets::balance(asset_id, &lp) - asset_before,
       expected_asset
     );
-    // Verify that AssetConversion events were emitted (simplified check)
-    assert!(
-      System::events()
-        .iter()
-        .any(|r| matches!(&r.event, crate::RuntimeEvent::AssetConversion(_)))
-    );
+    assert!(System::events().iter().any(|r| matches!(
+      &r.event,
+      crate::RuntimeEvent::AssetConversion(ConversionEvent::LiquidityRemoved {
+        who, withdraw_to, amount1, amount2, ..
+      }) if who == &lp && withdraw_to == &lp && *amount1 == expected_native && *amount2 == expected_asset
+    )));
   });
 }
 
@@ -628,46 +548,8 @@ fn test_multi_hop_swap_success() {
 #[test]
 fn test_swap_with_minimum_output_fails_when_too_high() {
   new_test_ext().execute_with(|| {
-    let admin = ALICE;
-    let lp = BOB;
-    let trader = CHARLIE;
-    let asset_id = 19;
-    let native_asset = AssetKind::Native;
-    let local_asset = AssetKind::Local(asset_id);
-    let liquidity_amount = 100 * EXISTENTIAL_DEPOSIT;
-    let safe_liquidity_amount = (liquidity_amount * 3) / 4;
-    let swap_amount = safe_liquidity_amount / 10;
-    // Setup
-    assert_ok!(create_test_asset(asset_id, &admin));
-    assert_ok!(mint_tokens(asset_id, &admin, &lp, liquidity_amount));
-    assert_ok!(create_pool(
-      RuntimeOrigin::signed(admin.clone()),
-      native_asset,
-      local_asset
-    ));
-    assert_ok!(add_liquidity(
-      RuntimeOrigin::signed(lp.clone()),
-      native_asset,
-      local_asset,
-      safe_liquidity_amount,
-      safe_liquidity_amount,
-      1,
-      1,
-      &lp
-    ));
-    assert_ok!(mint_tokens(asset_id, &admin, &trader, swap_amount));
-    // Try to swap with an unreasonably high minimum output
-    let impossibly_high_min_output = swap_amount * 10;
-    assert!(
-      swap_exact_tokens_for_tokens(
-        RuntimeOrigin::signed(trader.clone()),
-        vec![local_asset, native_asset],
-        swap_amount,
-        impossibly_high_min_output,
-        trader.clone(),
-      )
-      .is_err()
-    );
+    let amount = seed_native_pool(19, 100 * EXISTENTIAL_DEPOSIT) / 10;
+    assert_minimum_refused(19, amount, amount * 10);
   });
 }
 
@@ -713,33 +595,12 @@ fn test_account_reference_counters_on_liquidity_provision() {
 #[test]
 fn test_native_token_integration() {
   new_test_ext().execute_with(|| {
-    let admin = ALICE;
-    let lp = BOB;
-    let trader = CHARLIE;
     let asset_id = 21;
     let native_asset = AssetKind::Native;
     let local_asset = AssetKind::Local(asset_id);
-    let liquidity_amount = 100 * EXISTENTIAL_DEPOSIT;
-    let safe_liquidity_amount = (liquidity_amount * 3) / 4;
-    let swap_amount = safe_liquidity_amount / 10;
-    // Setup pool with native token
-    assert_ok!(create_test_asset(asset_id, &admin));
-    assert_ok!(mint_tokens(asset_id, &admin, &lp, liquidity_amount));
-    assert_ok!(create_pool(
-      RuntimeOrigin::signed(admin.clone()),
-      native_asset,
-      local_asset
-    ));
-    assert_ok!(add_liquidity(
-      RuntimeOrigin::signed(lp.clone()),
-      native_asset,
-      local_asset,
-      safe_liquidity_amount,
-      safe_liquidity_amount,
-      1,
-      1,
-      &lp
-    ));
+    let deposit = seed_native_pool(asset_id, 100 * EXISTENTIAL_DEPOSIT);
+    let trader = CHARLIE;
+    let swap_amount = deposit / 10;
     // Test native -> asset swap
     let initial_asset_balance = Assets::balance(asset_id, &trader);
     assert_ok!(swap_exact_tokens_for_tokens(
@@ -768,43 +629,17 @@ fn test_native_token_integration() {
 #[test]
 fn test_zero_amount_swap_fails() {
   new_test_ext().execute_with(|| {
-    let admin = ALICE;
-    let lp = BOB;
-    let trader = CHARLIE;
-    let asset_id = 22;
-    let native_asset = AssetKind::Native;
-    let local_asset = AssetKind::Local(asset_id);
-    let liquidity_amount = 100 * EXISTENTIAL_DEPOSIT;
-    let safe_liquidity_amount = (liquidity_amount * 3) / 4;
-    // Setup pool
-    assert_ok!(create_test_asset(asset_id, &admin));
-    assert_ok!(mint_tokens(asset_id, &admin, &lp, liquidity_amount));
-    assert_ok!(create_pool(
-      RuntimeOrigin::signed(admin.clone()),
-      native_asset,
-      local_asset
-    ));
-    assert_ok!(add_liquidity(
-      RuntimeOrigin::signed(lp.clone()),
-      native_asset,
-      local_asset,
-      safe_liquidity_amount,
-      safe_liquidity_amount,
-      1,
-      1,
-      &lp
-    ));
-    assert_ok!(mint_tokens(asset_id, &admin, &trader, EXISTENTIAL_DEPOSIT));
-    // Attempt zero amount swap
-    assert!(
+    seed_native_pool(22, 100 * EXISTENTIAL_DEPOSIT);
+    assert_ok!(mint_tokens(22, &ALICE, &CHARLIE, EXISTENTIAL_DEPOSIT));
+    assert_noop!(
       swap_exact_tokens_for_tokens(
-        RuntimeOrigin::signed(trader.clone()),
-        vec![local_asset, native_asset],
+        RuntimeOrigin::signed(CHARLIE),
+        vec![AssetKind::Local(22), AssetKind::Native],
         0,
         1,
-        trader.clone(),
-      )
-      .is_err()
+        CHARLIE,
+      ),
+      ConversionError::<crate::Runtime>::ZeroAmount
     );
   });
 }
@@ -812,99 +647,50 @@ fn test_zero_amount_swap_fails() {
 #[test]
 fn test_fee_calculation_accuracy() {
   new_test_ext().execute_with(|| {
-    let admin = ALICE;
-    let lp = BOB;
-    let trader = CHARLIE;
     let asset_id = 23;
-    let native_asset = AssetKind::Native;
-    let local_asset = AssetKind::Local(asset_id);
-    let liquidity_amount = 1000 * EXISTENTIAL_DEPOSIT;
-    let safe_liquidity_amount = (liquidity_amount * 3) / 4;
-    let swap_amount = safe_liquidity_amount / 100; // Small swap to minimize price impact
-    // Setup pool with significant liquidity
-    assert_ok!(create_test_asset(asset_id, &admin));
-    assert_ok!(mint_tokens(asset_id, &admin, &lp, liquidity_amount));
-    assert_ok!(create_pool(
-      RuntimeOrigin::signed(admin.clone()),
-      native_asset,
-      local_asset
-    ));
-    assert_ok!(add_liquidity(
-      RuntimeOrigin::signed(lp.clone()),
-      native_asset,
-      local_asset,
-      safe_liquidity_amount,
-      safe_liquidity_amount,
-      1,
-      1,
-      &lp
-    ));
-    assert_ok!(mint_tokens(asset_id, &admin, &trader, swap_amount));
-    // Record initial balances for fee calculation verification
-    let _initial_lp_asset_balance = Assets::balance(asset_id, &lp);
-    let _initial_lp_native_balance = Balances::free_balance(&lp);
-    // Perform swap
+    let local = AssetKind::Local(asset_id);
+    let native = AssetKind::Native;
+    let input = seed_native_pool(asset_id, 1000 * EXISTENTIAL_DEPOSIT) / 100;
+    assert_ok!(mint_tokens(asset_id, &ALICE, &CHARLIE, input));
+    let pool_id =
+      <crate::Runtime as polkadot_sdk::pallet_asset_conversion::Config>::PoolLocator::pool_id(
+        &local, &native,
+      )
+      .unwrap();
+    assert_eq!(AssetConversion::pool_fee(&pool_id).deconstruct(), 0);
+    let reserves = || AssetConversion::get_reserves(local, native).unwrap();
+    let (x, y) = reserves();
+    // With zero XYK fee the full input reaches the pool. Price impact still applies.
+    let output = input.checked_mul(y).unwrap() / (x + input);
+    let lp_balances = || {
+      (
+        Assets::balance(asset_id, &BOB),
+        Balances::free_balance(&BOB),
+      )
+    };
+    let lp_before = lp_balances();
+    let before = Balances::free_balance(&CHARLIE);
+    assert_eq!(
+      AssetConversion::quote_price_exact_tokens_for_tokens(local, native, input, true),
+      Some(output)
+    );
     assert_ok!(swap_exact_tokens_for_tokens(
-      RuntimeOrigin::signed(trader.clone()),
-      vec![local_asset, native_asset],
-      swap_amount,
+      RuntimeOrigin::signed(CHARLIE),
+      vec![local, native],
+      input,
       1,
-      trader.clone(),
+      CHARLIE,
     ));
-    // Verify fee calculation infrastructure
-    // In test environment, focus on successful execution rather than precise fee amounts
-    let _final_lp_asset_balance = Assets::balance(asset_id, &lp);
-    let _final_lp_native_balance = Balances::free_balance(&lp);
-    // LP balances should change due to swap (fees are collected in the pool)
-    // In test environment, balances may not change due to simplified implementation
-    // Focus on successful execution rather than precise balance changes
-    // Fee calculation infrastructure verified
+    assert_eq!(reserves(), (x + input, y - output));
+    assert_eq!(Balances::free_balance(&CHARLIE) - before, output);
+    assert_eq!(lp_balances(), lp_before);
   });
 }
 
 #[test]
 fn test_slippage_protection() {
   new_test_ext().execute_with(|| {
-    let admin = ALICE;
-    let lp = BOB;
-    let trader = CHARLIE;
-    let asset_id = 24;
-    let native_asset = AssetKind::Native;
-    let local_asset = AssetKind::Local(asset_id);
-    let liquidity_amount = 100 * EXISTENTIAL_DEPOSIT;
-    let safe_liquidity_amount = (liquidity_amount * 3) / 4;
-    let swap_amount = safe_liquidity_amount / 2; // Large swap to trigger slippage
-
-    // Setup pool with limited liquidity
-    assert_ok!(create_test_asset(asset_id, &admin));
-    assert_ok!(mint_tokens(asset_id, &admin, &lp, liquidity_amount));
-    assert_ok!(create_pool(
-      RuntimeOrigin::signed(admin.clone()),
-      native_asset,
-      local_asset
-    ));
-    assert_ok!(add_liquidity(
-      RuntimeOrigin::signed(lp.clone()),
-      native_asset,
-      local_asset,
-      safe_liquidity_amount,
-      safe_liquidity_amount,
-      1,
-      1,
-      &lp
-    ));
-    assert_ok!(mint_tokens(asset_id, &admin, &trader, swap_amount));
-    // Set minimum output too high to account for slippage
-    let minimum_output_too_high = swap_amount; // Unrealistic minimum output
-    assert!(
-      swap_exact_tokens_for_tokens(
-        RuntimeOrigin::signed(trader.clone()),
-        vec![local_asset, native_asset],
-        swap_amount,
-        minimum_output_too_high,
-        trader.clone(),
-      )
-      .is_err()
-    );
+    let amount = seed_native_pool(24, 100 * EXISTENTIAL_DEPOSIT) / 2;
+    assert_minimum_refused(24, amount, amount);
   });
 }

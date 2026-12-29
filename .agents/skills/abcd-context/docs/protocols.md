@@ -11,7 +11,8 @@ Root and subtree `README.md` files form the human navigation plane.
 - Root `README.md` should link to the durable protocol, canonical open work, completed history when present, and primary docs index.
 - A subtree `README.md` becomes managed when the subtree acts as a real human entrypoint.
 - Update the nearest relevant README when setup, topology, ownership, usage semantics, or same-domain operator/developer knowledge changes.
-- Keep subtree entrypoints reachable from a parent README, root README, or docs index.
+- Keep subtree entrypoints reachable from a parent README, root README, or docs index. The validator reports missing inbound links. An inbound link alone cannot prove reachability from the root.
+- Under `docs/`, the nearest `README.md` indexes the documents in its subtree. A nested index owns its documents and needs a link from its parent index. Inline examples and unrelated shortcuts do not establish coverage.
 
 ### Durable Protocol
 

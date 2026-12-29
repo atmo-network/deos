@@ -4,6 +4,7 @@ Project skills form a small Domain DAG for agent-facing workflow ownership. They
 
 | Skill | Owns | Explicitly excludes | Public route |
 | --- | --- | --- | --- |
+| `abcd-context` | Reconciliation of durable rules, open work, delivery history and navigation | Subsystem semantics and release approval | [Guide](abcd-context/README.md), `abcd-context/SKILL.md` and `abcd-context/scripts/validate-context.mjs` |
 | `alignment` | Changed-scope DEOS audits, completion judgement, and durable failure memory | Project CI/release validation; subsystem implementation policy | `alignment/SKILL.md`; `alignment/scripts/completion-gate.sh` |
 | `architecture-experiments` | One decision record per physical mechanism family, kept only while current work consumes it, with frozen obligations, controlled production-Weight evidence, bounded comparative research with outcome classes and finite stopping, and bounded optimization gradients | Protocol semantics; benchmark command execution; open-work and architecture truth | `architecture-experiments/SKILL.md` |
 | `domain-dag` | Independent generic ownership/DAG review and validator | DEOS subsystem policy; project acceptance | `domain-dag/SKILL.md`; `domain-dag/scripts/validate-domain-dag.sh` |

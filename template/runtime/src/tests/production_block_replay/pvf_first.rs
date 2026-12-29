@@ -1,4 +1,4 @@
-//! Finite native I/K reachability and opt-in proof-bound export, without physical timing.
+//! Model-only native reachability of first inspection and completion on both presets.
 
 use super::*;
 use crate::{
@@ -98,12 +98,8 @@ fn credit(
   ));
 }
 
-fn run(
-  preset: &PresetId,
-  case: Case,
-  wasm: &[u8],
-  output: Option<&std::path::Path>,
-) -> serde_json::Value {
+fn run(preset: &PresetId, case: Case) {
+  let wasm = &[];
   let signer = polkadot_sdk::sp_keyring::Sr25519Keyring::Alice.pair();
   let owner = crate::AccountId::from(signer.public());
   let storage = preset_genesis_storage(wasm, preset);
@@ -206,11 +202,8 @@ fn run(
     Digest::default(),
   );
   let data = inherent_data_for(&parent, 2);
-  let mut author = TestExternalities::new_with_code_and_state(
-    wasm,
-    storage.clone(),
-    crate::VERSION.state_version(),
-  );
+  let mut author =
+    TestExternalities::new_with_code_and_state(wasm, storage, crate::VERSION.state_version());
   let recorder = Recorder::<Blake2Hasher>::default();
   author.register_extension(ProofSizeExt::new(RecordingProofSizeProvider::new(
     recorder.clone(),
@@ -330,17 +323,18 @@ fn run(
     }
     assert!(!System::events().iter().any(|record| matches!(record.event, RuntimeEvent::Actors(Event::TransferExecuted { actor_id, .. } | Event::StepSkipped { actor_id, .. } | Event::StepFailed { actor_id, .. }) if actor_id == target)));
   });
-  let block = Block { header, extrinsics };
   author.commit_all().unwrap();
-  let expected = author.execute_with(current_top_storage);
-  assert_eq!(*author.as_backend().root(), *block.header.state_root());
-  if let Some(output) = output {
-    let label: PresetId = format!("{preset}.{}", case.label()).into();
-    pvf_fixture::export(output, &label, (storage, expected, &parent, block, data)).unwrap();
-  }
+  assert_eq!(*author.as_backend().root(), *header.state_root());
+  assert_eq!(
+    BlakeTwo256::ordered_trie_root(
+      extrinsics.iter().map(Encode::encode).collect(),
+      crate::VERSION.extrinsics_root_state_version(),
+    ),
+    *header.extrinsics_root(),
+  );
   let report = serde_json::json!({
     "preset":preset, "case":case.label(), "prefix_actors":prefix.len(), "signed_remarks":remarks,
-    "target":target, "native_reachable":true, "exported":output.is_some(),
+    "target":target, "native_reachable":true, "exported":false,
     "scope":"prepared ordinary-composition native full Executive; model identity capacity, Root-enabled permission, synthetic relay; not default authority/public genesis/Wasm/PVF",
     "identityCapacityModel":cfg!(feature = "benchmark-authority-scaffolding"),
     "runtimeBenchmarks":cfg!(feature = "runtime-benchmarks"),
@@ -349,68 +343,21 @@ fn run(
     "physical_observation":false,
   });
   eprintln!("pvf_first_native {report}");
-  report
 }
 
 #[test]
 fn pvf_first_service_scenarios_are_natively_reachable() {
-  let wasm = std::env::var_os("DEOS_PVF_FIRST_WASM");
-  let output = std::env::var_os("DEOS_PVF_FIRST_OUTPUT");
-  if wasm.is_some() || output.is_some() {
-    crate::tests::common::ensure_artifact_profile().expect("PVF export request profile");
-  }
-  assert_eq!(
-    wasm.is_some(),
-    output.is_some(),
-    "PVF export requires both explicit Wasm and new output path"
+  let reason = crate::tests::common::ensure_artifact_profile()
+    .expect_err("first-service fixture must use model authority");
+  assert!(
+    std::env::var_os("DEOS_PVF_FIRST_WASM").is_none()
+      && std::env::var_os("DEOS_PVF_FIRST_OUTPUT").is_none(),
+    "PVF export request profile: {reason}"
   );
-  let code = wasm
-    .map(|path| std::fs::read(path).unwrap())
-    .unwrap_or_default();
-  let output = output.map(std::path::PathBuf::from);
-  if let Some(path) = &output {
-    std::fs::create_dir(path).expect("PVF export directory must be new");
-  }
-  let mut cases = Vec::new();
-  for preset in <Runtime as GenesisBuilder<Block>>::preset_names() {
-    for case in [Case::Inspection, Case::Complete] {
-      cases.push(run(&preset, case, &code, output.as_deref()));
-    }
-  }
-  assert_eq!(
-    cases.len(),
-    4,
-    "the profile freezes two presets and two source cases"
-  );
-  if let Some(output) = output {
-    let mut files = std::fs::read_dir(&output)
-      .unwrap()
-      .map(|entry| entry.unwrap().path())
-      .collect::<Vec<_>>();
-    files.sort();
-    assert_eq!(
-      files.len(),
-      20,
-      "four complete five-file candidate sets are required"
-    );
-    let digest = |bytes: &[u8]| {
-      format!(
-        "{}",
-        polkadot_sdk::sp_core::hexdisplay::HexDisplay::from(
-          &polkadot_sdk::sp_io::hashing::sha2_256(bytes)
-        )
-      )
-    };
-    let inputs = files.iter().map(|path| serde_json::json!({"file":path.file_name().unwrap().to_str().unwrap(), "sha256":digest(&std::fs::read(path).unwrap())})).collect::<Vec<_>>();
-    let manifest = serde_json::json!({"profile":"pvf-first-service-v1", "stage":"NATIVE_VERIFIED_EXPORTED_NOT_PVF_ACCEPTED", "wasm_sha256":digest(&code), "para_id":crate::PARACHAIN_ID, "cases":cases, "inputs":inputs, "physical_observation":false, "physical_envelope_qualified":false});
-    use std::io::Write;
-    let mut file = std::fs::OpenOptions::new()
-      .write(true)
-      .create_new(true)
-      .open(output.join("profile.json"))
-      .unwrap();
-    file
-      .write_all(serde_json::to_string_pretty(&manifest).unwrap().as_bytes())
-      .unwrap();
+  let presets = <Runtime as GenesisBuilder<Block>>::preset_names();
+  assert_eq!(presets.len(), 2, "this profile freezes two presets");
+  for preset in presets {
+    run(&preset, Case::Inspection);
+    run(&preset, Case::Complete);
   }
 }

@@ -748,6 +748,148 @@ fn parent_partial_claim_cannot_sweep_the_outstanding_remainder() {
 }
 
 #[test]
+fn parent_queue_expired_policy_close_retries_from_backed_custody() {
+  use crate::{
+    Actors,
+    tests::common::{expired_policy_recipient, seeded_test_ext},
+  };
+  use pallet_deos_actors::{
+    ActiveActorCount, ActorBehaviorMonitors, ActorBehaviorPolicies, CloseReason,
+  };
+
+  seeded_test_ext().execute_with(|| {
+    let class = register_relay_asset();
+    let (actor, recipient) = expired_policy_recipient();
+    let count = Actors::active_actor_count();
+    let identity = Actors::actor_identity(actor).unwrap();
+    let send = |source| {
+      let wire =
+        VersionedXcm::<RuntimeCall>::from(Xcm(vec![unpaid(), source, deposit(recipient.clone())]))
+          .encode();
+      MessageQueue::enqueue_message(
+        wire.as_slice().try_into().unwrap(),
+        AggregateMessageOrigin::Parent,
+      );
+    };
+    // Inject an inconsistent finalization counter, not a preflight or ledger refusal.
+    // The failed deposit must leave the entire Parent credit claimable.
+    ActiveActorCount::<Runtime>::put(0);
+    send(ReserveAssetDeposited(assets(100)));
+    assert_processed_once(false, || {
+      assert_eq!(Assets::balance(class, &recipient), 0);
+      assert_eq!(Assets::total_issuance(class), 100);
+      assert_parent_backing(class, 100);
+      assert_eq!(Actors::actor_identity(actor), Some(identity.clone()));
+      assert!(ActorBehaviorPolicies::<Runtime>::contains_key(actor));
+      assert!(ActorBehaviorMonitors::<Runtime>::contains_key(actor));
+      assert_eq!(Actors::sovereign_index(&recipient), Some(actor));
+    });
+    ActiveActorCount::<Runtime>::put(count);
+    send(claim(100));
+    assert_processed_once(true, || {
+      assert_eq!(Actors::active_actor_count(), count - 1);
+      assert!(Actors::actor_identity(actor).is_none());
+      assert!(!ActorBehaviorPolicies::<Runtime>::contains_key(actor));
+      assert!(!ActorBehaviorMonitors::<Runtime>::contains_key(actor));
+      assert_eq!(Actors::sovereign_index(&recipient), None);
+      System::assert_has_event(RuntimeEvent::Actors(
+        pallet_deos_actors::Event::ActorClosed {
+          actor_id: actor,
+          reason: CloseReason::WindowExpired,
+        },
+      ));
+      assert_eq!(Assets::balance(class, &recipient), 100);
+      assert_eq!(Assets::total_issuance(class), 100);
+      assert_parent_backing(class, 0);
+    });
+    send(claim(100));
+    assert_processed_once(false, || {
+      assert_eq!(Assets::balance(class, &recipient), 100);
+      assert_eq!(Assets::total_issuance(class), 100);
+      assert_parent_backing(class, 0);
+    });
+  });
+}
+
+#[test]
+fn parent_queue_tracks_the_effective_claimer_across_origin_changes() {
+  new_test_ext().execute_with(|| {
+    let class = register_relay_asset();
+    let relay = Location::parent();
+    let child = Location::new(1, [PalletInstance(42)]);
+    let descend = || DescendOrigin([PalletInstance(42)].into());
+    let account = crate::configs::fixture_trap_account();
+    let send = |program, complete, parent, descendant, delivered| {
+      let wire = VersionedXcm::<RuntimeCall>::from(Xcm(program)).encode();
+      MessageQueue::enqueue_message(
+        wire.as_slice().try_into().unwrap(),
+        AggregateMessageOrigin::Parent,
+      );
+      assert_processed_once(complete, || {
+        assert_eq!(held(&relay, relay.clone()), parent);
+        assert_eq!(held(&child, relay.clone()), descendant);
+        assert_eq!(Assets::balance(class, &account), parent + descendant);
+        assert_eq!(Assets::balance(class, &BOB), delivered);
+        assert_eq!(
+          Assets::total_issuance(class),
+          parent + descendant + delivered
+        );
+        assert_ok!(PolkadotXcm::try_state_trap_account());
+      });
+    };
+    // A terminal trap uses the current origin. Clearing it restores the initial
+    // claimer without moving an earlier entitlement in the same class.
+    let reserve = || ReserveAssetDeposited(assets(100));
+    send(
+      vec![unpaid(), reserve(), descend(), Trap(0)],
+      false,
+      0,
+      100,
+      0,
+    );
+    send(
+      vec![unpaid(), reserve(), descend(), ClearOrigin, Trap(1)],
+      false,
+      100,
+      100,
+      0,
+    );
+    send(vec![unpaid(), claim(100), deposit(BOB)], true, 0, 100, 100);
+    send(vec![unpaid(), claim(1), deposit(BOB)], false, 0, 100, 100);
+    let assert_unknown_claim = || {
+      assert!(matches!(
+        xcm_events().as_slice(),
+        [pallet_xcm::Event::ProcessXcmError {
+          error: XcmError::UnknownClaim,
+          ..
+        }]
+      ));
+    };
+    assert_unknown_claim();
+    // A partial take trapped under the same origin returns all 40 units to its book.
+    send(
+      vec![unpaid(), descend(), claim(40), Trap(2)],
+      false,
+      0,
+      100,
+      100,
+    );
+    let events = xcm_events();
+    assert!(matches!(events.as_slice(), [
+      pallet_xcm::Event::AssetsClaimed { origin: from, assets: taken, .. },
+      pallet_xcm::Event::ProcessXcmError { error: XcmError::Trap(2), .. },
+      pallet_xcm::Event::AssetsTrapped { origin: to, assets: returned, .. },
+    ] if from == &child && to == &child && taken == &xcm::VersionedAssets::from(assets(40))
+      && returned == taken));
+    let settle = |amount| vec![unpaid(), descend(), claim(amount), deposit(BOB)];
+    send(settle(40), true, 0, 60, 140);
+    send(settle(60), true, 0, 0, 200);
+    send(settle(1), false, 0, 0, 200);
+    assert_unknown_claim();
+  });
+}
+
+#[test]
 fn parent_claim_cannot_sweep_a_second_claimers_subminimum_backing() {
   new_test_ext().execute_with(|| {
     let id = register_relay_asset_with_minimum(100);
@@ -979,13 +1121,7 @@ fn parent_queue_refuses_an_overclaim_without_reverting_prior_reserve_credit() {
         // A committed withdrawal followed by a failed delivery must restore the whole credit.
         System::reset_events();
         process_parent(retry(refused_deposit()), 2, false);
-        let events: Vec<_> = System::events()
-          .into_iter()
-          .filter_map(|r| match r.event {
-            RuntimeEvent::PolkadotXcm(event) => Some(event),
-            _ => None,
-          })
-          .collect();
+        let events = xcm_events();
         assert!(matches!(events.as_slice(), [
             pallet_xcm::Event::AssetsClaimed { hash: claimed, .. },
             pallet_xcm::Event::ProcessXcmError { error: XcmError::FailedToTransactAsset(_), .. },

@@ -823,16 +823,15 @@ impl<T: Config> Pallet<T> {
     ) {
       return Err(cause);
     }
-    if !Self::close_dispatch_weight_upper().all_lte(cleanup_allowance) {
+    if !Self::close_cleanup_weight_upper().all_lte(cleanup_allowance) {
       return Err(AttemptTransactionError::Invariant);
     }
     // A current-Step reconstruction or failed successor is not full terminal authority.
     let LoadedActorStateOf::Active(state) = Self::load_actor_state(actor.actor_id) else {
       return Err(AttemptTransactionError::Invariant);
     };
-    if state.contract.close_when.is_some()
-      && !Self::close_control_weight_for_contract(&state.contract)
-        .is_some_and(|weight| weight.all_lte(cleanup_allowance))
+    if !Self::close_control_weight_for_contract(&state.contract)
+      .is_some_and(|weight| weight.all_lte(cleanup_allowance))
     {
       return Err(AttemptTransactionError::Invariant);
     }
@@ -7422,6 +7421,7 @@ impl<T: Config> Pallet<T> {
       Some(&provenance),
       TriggerCauseProvenance::ExternalPhase,
     )
+    .map(|_| ())
   }
 
   pub fn notify_internal_address_event(
@@ -7439,6 +7439,7 @@ impl<T: Config> Pallet<T> {
       Some(&provenance),
       TriggerCauseProvenance::Deferred,
     )
+    .map(|_| ())
   }
 
   pub fn notify_xcm_address_event(
@@ -7456,6 +7457,7 @@ impl<T: Config> Pallet<T> {
       Some(&provenance),
       TriggerCauseProvenance::Deferred,
     )
+    .map(|_| ())
   }
 
   pub fn notify_address_event_without_source(
@@ -7471,6 +7473,7 @@ impl<T: Config> Pallet<T> {
       None,
       TriggerCauseProvenance::Deferred,
     )
+    .map(|_| ())
   }
 
   pub fn preflight_funding_event(
@@ -7560,11 +7563,18 @@ impl<T: Config> Pallet<T> {
   pub fn notify_ingress(
     event: &AddressEvent<T::AccountId, T::AssetId, T::Balance>,
   ) -> Result<(), IngressFailure> {
+    Self::notify_ingress_with_close(event).map(|_| ())
+  }
+
+  /// Report synchronous destruction to the producer without a second storage lookup.
+  pub fn notify_ingress_with_close(
+    event: &AddressEvent<T::AccountId, T::AssetId, T::Balance>,
+  ) -> Result<Option<CloseReason>, IngressFailure> {
     if event.amount.is_zero() || event.source.as_ref() == Some(&event.destination) {
-      return Ok(());
+      return Ok(None);
     }
     let Some(actor_id) = Self::sovereign_index(&event.destination) else {
-      return Ok(());
+      return Ok(None);
     };
     Self::notify_address_event_with_context(
       actor_id,
@@ -7602,10 +7612,10 @@ impl<T: Config> Pallet<T> {
     source: Option<&T::AccountId>,
     provenance: Option<&FundingProvenance>,
     cause_provenance: TriggerCauseProvenance,
-  ) -> DispatchResult {
+  ) -> Result<Option<CloseReason>, DispatchError> {
     // Zero or self/no-op movement creates no Actors ingress.
     if amount.is_zero() {
-      return Ok(());
+      return Ok(None);
     }
     Self::preflight_funding_event(actor_id, asset, amount, source, provenance)?;
     Self::with_reused_transaction(|| {
@@ -7627,7 +7637,7 @@ impl<T: Config> Pallet<T> {
     source: Option<&T::AccountId>,
     provenance: Option<&FundingProvenance>,
     cause_provenance: TriggerCauseProvenance,
-  ) -> DispatchResult {
+  ) -> Result<Option<CloseReason>, DispatchError> {
     if let Some(waiting) = Self::load_financial_ingress_state(actor_id, source)? {
       let FinancialIngressState::Waiting {
         actor,
@@ -7638,7 +7648,7 @@ impl<T: Config> Pallet<T> {
         cleanup,
       } = waiting
       else {
-        return Ok(());
+        return Ok(None);
       };
       if let Some(reason) = terminal_reason {
         if !Self::close_control_weight_for_contract(&state.contract)
@@ -7648,13 +7658,14 @@ impl<T: Config> Pallet<T> {
         }
         let run = state.run_state.clone();
         return Self::remove_actor_publication_and_finalize(actor, state, run.as_ref(), reason)
+          .map(|()| Some(reason))
           .map_err(|_| Error::<T>::ActorInvariant.into());
       }
       if asset != T::FeeNativeAssetId::get()
         || !Self::financial_ingress_authorized(actor_id, &state, source, provenance)
         || matches!(process.residence, Some(ProcessResidence::Service(_)))
       {
-        return Ok(());
+        return Ok(None);
       }
       let custody = T::AssetOps::balance(
         &state.identity.sovereign_account,
@@ -7662,7 +7673,7 @@ impl<T: Config> Pallet<T> {
       );
       let spendable = custody.saturating_sub(T::MinUserBalance::get());
       if spendable < episode.record().unpaid_liability() {
-        return Ok(());
+        return Ok(None);
       }
       T::FinancialWaitBacking::secure_funded_ingress_return(
         source,
@@ -7687,6 +7698,7 @@ impl<T: Config> Pallet<T> {
         process,
         episode.record().unpaid_service(),
       )
+      .map(|()| None)
       .map_err(|error| match error {
         crate::FinancialWaitDueError::Service(ServiceRingMutationError::CapacityExceeded) => {
           Error::<T>::QueueCapacityUnavailable.into()
@@ -7695,12 +7707,12 @@ impl<T: Config> Pallet<T> {
       });
     }
     let state = match Self::load_actor_state_for_frame_control(actor_id) {
-      LoadedActorStateOf::NotRegistered | LoadedActorStateOf::Dormant(_) => return Ok(()),
+      LoadedActorStateOf::NotRegistered | LoadedActorStateOf::Dormant(_) => return Ok(None),
       LoadedActorStateOf::Active(state) => state,
       LoadedActorStateOf::Corrupt => return Err(Error::<T>::ActorInvariant.into()),
     };
     if source == Some(&state.identity.sovereign_account) {
-      return Ok(());
+      return Ok(None);
     }
     Self::ensure_machine_unfrozen()?;
     let run_state = state.run_state;
@@ -7708,7 +7720,8 @@ impl<T: Config> Pallet<T> {
     let classification = Self::classify_actor_loaded(&instance, run_state.as_ref())
       .map_err(Self::classification_dispatch_error)?;
     if classification.terminal_reason == Some(CloseReason::WindowExpired) {
-      return Self::finalize_actor(actor_id, &instance, CloseReason::WindowExpired);
+      return Self::finalize_actor(actor_id, &instance, CloseReason::WindowExpired)
+        .map(|()| Some(CloseReason::WindowExpired));
     }
     // A busy Actor may still account authorized funding, but the open Cycle owns all
     // process authority: the occurrence cannot pay for or latch a future Cycle.
@@ -7741,7 +7754,7 @@ impl<T: Config> Pallet<T> {
         cause_provenance,
       )?;
     }
-    Ok(())
+    Ok(None)
   }
 
   /// The common process selector precedes optional cold reads. Concrete certified producers must

@@ -5,7 +5,8 @@
 // staged tree before the tar is written.
 //
 // Ignored on purpose:
-//   - absolute URLs, anchors, mailto and `asset:` references;
+//   - external URLs, anchors, mailto and asset references. Links to this repository's
+//     main branch must use the selected local copy when the payload includes it;
 //   - Iverson brackets such as `[t>0]` followed by a parenthesised expression, which
 //     look like links but are mathematics;
 //   - upstream package sources under `template/vendor/<package>/`, whose own prose is
@@ -16,6 +17,7 @@ import assert from 'node:assert/strict';
 
 const LINK = /\[([^\]]{0,200}?)\]\(([^)\s]+)\)/g;
 const IGNORED_SCHEME = /^(?:https?:|mailto:|asset:|#)/;
+const MOVING_REPO_TARGET = /^https:\/\/github\.com\/atmo-network\/deos\/(?:blob|tree)\/main\/([^?#]+)/;
 // Our own notes live directly under `template/vendor/` or one package directory deep.
 const OUR_VENDOR_NOTE = /^template\/vendor\/(?:README\.md|[^/]+\/(?:DEOS-BACKPORT|DEOS-CORRECTION|SECURITY-BACKPORT)\.md)$/;
 // Iverson brackets pair a comparison label with an arithmetic neighbour such as
@@ -56,16 +58,21 @@ export function scan(root) {
     const text = fs.readFileSync(absolute, 'utf8');
     for (const match of text.matchAll(LINK)) {
       const [, label, raw] = match;
-      if (IGNORED_SCHEME.test(raw)) continue;
-      const target = decode(raw);
+      const moving = MOVING_REPO_TARGET.exec(raw);
+      if (!moving && IGNORED_SCHEME.test(raw)) continue;
+      const target = decode(moving ? moving[1] : raw);
       if (!target || isIverson(label, target)) continue;
-      const resolved = path.resolve(path.dirname(absolute), target);
+      const resolved = path.resolve(moving ? root : path.dirname(absolute), target);
       const inside = path.relative(root, resolved);
       if (inside.startsWith('..') || path.isAbsolute(inside)) {
         broken.push({ file: rel, target: raw, reason: 'outside payload' });
         continue;
       }
-      if (!fs.existsSync(resolved)) {
+      if (moving) {
+        if (fs.existsSync(resolved)) {
+          broken.push({ file: rel, target: raw, reason: 'use the packaged target instead of main' });
+        }
+      } else if (!fs.existsSync(resolved)) {
         broken.push({ file: rel, target: raw, reason: 'missing target' });
       }
     }
@@ -83,6 +90,15 @@ function selfTest(work) {
     'Iverson: `[t>0]` with (48 + 2t - 1) stays prose; `[t>0](48+2t-1)` stays math.\n';
   fs.writeFileSync(path.join(root, 'docs', 'good.md'), good);
   assert.deepEqual(scan(root), [], 'a valid payload has no findings');
+
+  const repo = 'https://github.com/atmo-network/deos/blob/';
+  const moving = `${repo}main/shipped/target.md#target`;
+  fs.writeFileSync(path.join(root, 'docs', 'navigation.md'),
+    `[selected](${moving}) [full repository](${repo}main/BACKLOG.md) [history](${repo}v0.7.30/shipped/target.md)\n`);
+  assert.deepEqual(scan(root), [
+    { file: 'docs/navigation.md', target: moving, reason: 'use the packaged target instead of main' },
+  ]);
+  fs.rmSync(path.join(root, 'docs', 'navigation.md'));
 
   fs.writeFileSync(path.join(root, 'docs', 'bad.md'), '# Bad\n\n[excluded](../../README.md)\n');
   const findings = scan(root);
@@ -118,7 +134,7 @@ function selfTest(work) {
 
   fs.writeFileSync(path.join(root, 'template', 'vendor', 'README.md'), '[ours](../../absent.md)\n');
   assert.equal(scan(root).length, 1, 'our own vendor note is still checked');
-  console.log('framework links: valid payload, excluded, missing and vendor-prose cases pass');
+  console.log('framework links: selected sources, full checkout, missing and vendor-prose cases pass');
 }
 
 const [action, root] = process.argv.slice(2);

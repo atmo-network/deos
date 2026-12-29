@@ -260,7 +260,7 @@ fn signed_assets_transfer_all_at_max_issuance() {
       // Shared settlement precedes AddressEventIngress refunds and outer proof correction.
       assert_eq!(after.usage().user_dispatch_used(), reserved);
       assert_eq!(after.outstanding_reservations(), 0);
-      let refund = AddressEventIngressExtension::post_dispatch_refund(blocked, false);
+      let refund = AddressEventIngressExtension::unsubmitted_refund();
       let applied = System::events().last().unwrap().event.clone();
       let applied_info = match applied {
         RuntimeEvent::System(frame_system::Event::ExtrinsicSuccess { dispatch_info })

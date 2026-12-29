@@ -39,9 +39,9 @@
 
 - `Canonical Memory Split`: `AGENTS.md` owns durable protocol, `BACKLOG.md` owns open work, and `CHANGELOG.md` owns completed delivery history.
 - `Open Work`: Start repository work from `BACKLOG.md`; add newly discovered in-scope work there and remove completed items immediately.
-- `Backlog Shape`: Format open work as `- [ ] \`Domain\`: Description` with uppercase prose after the colon; track closable deliverables and explicit gates only, while evergreen disciplines belong in this protocol, subsystem docs, or skill contracts.
+- `Backlog Shape`: Format open work as ``- [ ] `Domain`: Description`` with uppercase prose after the colon; track closable deliverables and explicit gates only, while evergreen disciplines belong in this protocol, subsystem docs, or skill contracts.
 - `Delivery History`: Record meaningful completed outcomes and impact in `CHANGELOG.md`, not in backlog or durable protocol prose.
-- `Changelog Shape`: Format delivery entries as `- \`Domain\`: Description`, using slash-separated domain qualifiers when needed; keep at most 8 single-line entries per release and at most 512 characters per entry; exclude package-marker chores, intermediate implementation diaries, and duplicated architecture explanations.
+- `Changelog Shape`: Format delivery entries as ``- `Domain`: Description``, using slash-separated domain qualifiers when needed; keep at most 8 single-line entries per release and at most 512 characters per entry; exclude package-marker chores, intermediate implementation diaries, and duplicated architecture explanations.
 - `Spec Ownership`: Specifications own intended subsystem contracts, rationale, invariants, and public semantics.
 - `Contract Closure`: Follow specification → implementation → tests → evidence-selected correction of specification and implementation → architectural description of the verified implementation. Classify discrepancies as contract, implementation, or test defects; never ratify accidental behavior by rewriting the specification. A release freeze requires these surfaces to agree, with affected evidence refreshed after corrections.
 - `Package Architecture Ownership`: Package-owned architecture docs describe the shipped implementation of the independently reusable crate: storage topology, bounded algorithms, modules, generic interfaces, package evidence, and code anchors.
@@ -65,7 +65,7 @@
 - `/scripts`: Shared human/CI/skill automation; numbered scripts are independent atoms, while named scripts are deterministic compositions or admin utilities.
 - `/simulators`: Independent economic models with their own assumptions, configuration, tests and entrypoints; `simulators/tmctol/` is the historical TMCTOL hypothesis lab and authoritative mathematical reference for its formulas, thresholds, conservation, floor/compression scenarios and parameters. No common engine or downstream registry is required.
 - `/wiki`: Optional monorepo domain owning the reviewed knowledge planes in `wiki/layers/`, the standalone mdBook site and its validation/publication tooling.
-- `/.agents/skills`: Repository-local agent workflow control plane; its README owns the skill graph map, each `SKILL.md` owns one domain contract, and project-specific audits belong in `alignment`.
+- `/.agents/skills`: The [project skill map](.agents/skills/README.md) connects repository-local workflows. Each `SKILL.md` owns one domain contract. Project-specific audits belong in `alignment`.
 - `Support Priority`: Routine stabilization starts with `/docs/deos`, then `/template`, `/web-client`, and `/scripts`; consult `/simulators/tmctol` whenever tokenomics or invariant math moves.
 - `Core Entry`: Start system-wide architecture work with `docs/deos/core.architecture.en.md`.
 - `Runtime Entry`: Start Rust workspace work with `template/README.md` and the owning pallet/runtime docs.

@@ -11,6 +11,7 @@ available_locales:
 sources:
   - resource: ../../../../template/pallets/router/docs/architecture.en.md
   - resource: ../../../../template/pallets/actors/docs/architecture.en.md
+  - resource: ../../../../template/pallets/actors/docs/specification.en.md
   - resource: ../../../../docs/deos/tmctol.specification.en.md
   - resource: ../../../../template/pallets/staking/docs/architecture.en.md
 status: stable
@@ -66,7 +67,7 @@ flowchart TD
   E --> H["Transfer can signal another Actor"]
 ```
 
-**1 Signal → 2 readiness → 3 Service → 4 effect.** A configured timer or matching ingress can signal an `Idle` Actor in block `N`. A successful readiness check latches one pending cycle; repeated signals cannot queue another. Service eligibility begins no earlier than `N + 1`. Opening and Steps are separately admitted. The flow delivers useful work only when its intended effect commits, not just because readiness was latched or a cycle ended.
+**1 Signal → 2 readiness → 3 Service → 4 effect.** A configured timer or matching ingress can signal an `Idle` Actor in block `N`. A successful useful-readiness transition latches one pending cycle; a User Actor pays its Trigger fee at this transition, and repeated signals cannot queue another. Service eligibility begins no earlier than `N + 1`. Opening and Steps are separately admitted. Capacity refusal is not an insolvency decision and does not erase the paid readiness. The flow delivers useful work only when its intended effect commits, not just because readiness was latched or a cycle ended.
 
 **Handoff and 5 custody only.** A committed transfer can be matching ingress for another Actor and may latch readiness if that receiver is `Idle`. For a `Running` or `Suspended` receiver, successful ingress changes custody without requesting another cycle.
 
@@ -77,7 +78,7 @@ Owner pages: [Actors System](../overview/actor-system.en.md), [AA-Actor](../over
 1. A Mutable plan executes `SwapIn`, then attempts `AddLiquidity`, then intends to `Transfer` the result.
 2. The swap succeeds and commits. The liquidity adapter reports an explicitly Temporary failure.
 3. `RetryLater` rolls back only the failed task and stores a sparse Continuation at the `AddLiquidity` cursor.
-4. After the cooldown, the retry returns through the same Service ring and Deadline scheduler without a new external trigger. Retry charges and admits only `AddLiquidity → Transfer`.
+4. After the cooldown, the retry returns through the same Service ring and Deadline scheduler without a new external trigger. The already-paid Pipeline Machine fee covers cycle control, including bounded retries. Each Action attempt is separately admitted; a committed invocation, including a typed failure, pays its actual Action fee. A rolled-back attempt pays no Action fee, and the committed swap is not repeated.
 5. Success removes Continuation and emits one cumulative summary for the original logical-cycle nonce. Cancellation instead keeps the swap committed and performs no compensation.
 
 Current cursor and attempt are bounded chain truth. A long attempt timeline belongs to a materialized event index.
@@ -92,8 +93,8 @@ Current cursor and attempt are bounded chain truth. A long attempt timeline belo
 
 1. Mint-side reserve flow increases protocol-owned liquidity.
 2. TOL bucket policy segments that liquidity so not every reserve performs the same job.
-3. A bucket or LP-unwind actor can wake when the right balance appears or the right schedule arrives.
-4. Unwound assets move toward paired treasury lanes instead of collapsing all reserves into one undifferentiated account.
+3. An activated bucket or LP-unwind actor can receive a readiness signal when matching ingress occurs or its schedule arrives.
+4. The configured transfer and paired Treasury unwind occur in separately admitted cycles; their effects depend on successful execution.
 5. Governance can reason about segmented treasury surfaces without owning the launch physics of the curve.
 
 This is intentionally a domain-level walkthrough. Bucket ratios and formulas belong to [TMCTOL Standard](tmctol-standard.en.md) and [TMCTOL Formulas](../tmctol-formulas.en.md).

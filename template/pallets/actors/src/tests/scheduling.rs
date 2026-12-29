@@ -7944,7 +7944,7 @@ fn park_review_cleanup_capacity_precedes_extraction_and_releases_nonterminal_all
               Weight::zero()
             };
             let old = selector.saturating_add(Actors::dependency_review_weight_upper());
-            let full = old.saturating_add(Actors::close_dispatch_weight_upper());
+            let full = old.saturating_add(Actors::close_cleanup_weight_upper());
             let root = polkadot_sdk::sp_io::storage::root(StateVersion::V1);
             let count = Actors::active_actor_count();
             let next_id = Actors::next_actor_id();
@@ -9205,7 +9205,7 @@ fn namespace_service_terminal_preserves_prefix_and_reclaims_nonterminal_cleanup(
               .max(TestWeightInfo::service_member_retire_pair_cursor())
               .max(TestWeightInfo::service_member_retire_singleton());
             let step_only = inspection.saturating_add(base_control).saturating_add(suffix);
-            let full_control = step_only.saturating_add(Actors::close_dispatch_weight_upper());
+            let full_control = step_only.saturating_add(Actors::close_cleanup_weight_upper());
             let root = polkadot_sdk::sp_io::storage::root(StateVersion::V1);
             let recipient = native_balance(&BOB);
             let sovereign = sovereign_account(actor_id);
@@ -9271,7 +9271,7 @@ fn namespace_service_terminal_preserves_prefix_and_reclaims_nonterminal_cleanup(
               } else {
                 // A pass can discover the empty/closed round only when the released allowance
                 // fits its selector in both dimensions. That work is not lifecycle cleanup.
-                let discovery = if pass_owned && selector.all_lte(Actors::close_dispatch_weight_upper()) {
+                let discovery = if pass_owned && selector.all_lte(Actors::close_cleanup_weight_upper()) {
                   selector
                 } else {
                   Weight::zero()
@@ -9314,7 +9314,7 @@ fn namespace_service_cleanup_reservation_survives_late_collector_rollback() {
         let complete_control = inspection
           .saturating_add(step.resources.control)
           .saturating_add(suffix)
-          .saturating_add(Actors::close_dispatch_weight_upper());
+          .saturating_add(Actors::close_cleanup_weight_upper());
         let effect = step.resources.effect;
         let limits = crate::BlockResourceLimits::new(
           complete_control,
@@ -9422,7 +9422,7 @@ fn namespace_service_terminal_rejects_corruption_and_capacity_aliases() {
       }
       assert_eq!(polkadot_sdk::sp_io::storage::root(StateVersion::V1), root);
     }
-    let quote = Actors::close_dispatch_weight_upper();
+    let quote = Actors::close_cleanup_weight_upper();
     for allowance in [
       quote.saturating_sub(Weight::from_parts(1, 0)),
       quote.saturating_sub(Weight::from_parts(0, 1)),
@@ -9467,7 +9467,7 @@ fn namespace_service_terminal_rejects_corruption_and_capacity_aliases() {
               .max(TestWeightInfo::service_member_retire_pair_cursor())
               .max(TestWeightInfo::service_member_retire_singleton()),
           )
-          .saturating_add(Actors::close_dispatch_weight_upper());
+          .saturating_add(Actors::close_cleanup_weight_upper());
         let effect = loaded.resources.effect;
         let limits =
           crate::BlockResourceLimits::new(complete, effect.saturating_mul(2), effect, effect)
@@ -9544,7 +9544,7 @@ fn namespace_service_terminal_late_cleanup_restores_run_and_recovers_next_block(
           .max(TestWeightInfo::service_member_retire_pair_cursor())
           .max(TestWeightInfo::service_member_retire_singleton()),
       )
-      .saturating_add(Actors::close_dispatch_weight_upper());
+      .saturating_add(Actors::close_cleanup_weight_upper());
     let effect = loaded.resources.effect;
     let limits =
       crate::BlockResourceLimits::new(complete, effect.saturating_mul(2), effect, effect).unwrap();

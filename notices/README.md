@@ -8,14 +8,14 @@ This directory owns the verbatim third-party notice texts that DEOS-distributed 
 | `unicode-68f5b9f5ea36.txt` | Unicode-DFS-2016 | `unicode-ident` 1.0.11: the mandatory conjunctive Unicode notice |
 | `unicode-f367c1b8e1aa.txt` | Unicode-3.0 | ICU, `zerovec`, `yoke` and related packages of the accepted Omni reference bundle |
 
-Each bundle manifest owns the binding between its packages and these files. The accepted Linux Omni reference lists its packages in `notices` in [`scripts/inputs/canonical-linux-reference.json`](../scripts/inputs/canonical-linux-reference.json). Bundle assembly copies the referenced files into `bin/notices/` and verifies each digest.
+Each bundle manifest owns the binding between its packages and these files. The accepted Linux Omni reference lists its packages in `notices` in [`scripts/inputs/canonical-linux-reference.json`](../scripts/inputs/canonical-linux-reference.json). Bundle assembly copies the referenced files into `bin/notices/` and verifies each digest. The legacy manifest lists the Unicode text for `unicode-ident` 1.0.11 but not the selected MIT text. Verifying the listed files alone does not establish complete accompaniment. Resolve the omission and revalidate the manifest-bound receipts before any new promotion.
 
 ## `unicode-ident` 1.0.11
 
 - Registry source: `registry+https://github.com/rust-lang/crates.io-index`.
 - Source archive: https://static.crates.io/crates/unicode-ident/unicode-ident-1.0.11.crate, SHA-256 `301abaae475aa91687eb82514b328ab47a211a533026cb25fc3e519b86adfc3c`.
 - Declared SPDX expression: `(MIT OR Apache-2.0) AND Unicode-DFS-2016`. DEOS selects the MIT alternative and keeps the conjunctive Unicode notice, including its copyright, permission, warranty and name-use terms. Both texts are verbatim archive payloads.
-- Locked by the PVF validation host (`template/tools/pvf-validation`), the standalone Assets backport tests, the chain-spec-builder maintenance lock and the Omni reference bundle.
+- Locked by the standalone Assets and XCMP regression suites, the chain-spec-builder maintenance lock and the legacy Omni reference bundle. The runtime workspace and the separate PVF validation host select `unicode-ident` 1.0.27, not this version. Its Unicode-3.0 text differs from the ICU notice; do not substitute that file based on the license identifier alone.
 
 ## Distribution obligation
 

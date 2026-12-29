@@ -327,7 +327,9 @@ fn retained_geometry_predicate_retry_exhaustion() {
   let owner = crate::AccountId::from(signer.public());
   let sink = <Runtime as Config>::FeeSink::get();
   let fee = <crate::WeightToFee as WeightToFee>::weight_to_fee(&W::task_add_liquidity());
-  let prefix_fee = <crate::WeightToFee as WeightToFee>::weight_to_fee(&W::task_transfer());
+  let prefix_fee = <crate::WeightToFee as WeightToFee>::weight_to_fee(
+    &crate::configs::actor_config::TmctolTaskEffectWeight::transfer(),
+  );
   let (before, q, custody, lp, extra_native, extra_paired) =
     externalities_with_bound_code(storage.clone()).execute_with(|| {
       let before = Actors::active_actor_state(91).unwrap();
@@ -485,7 +487,10 @@ fn retained_geometry_predicate_retry_exhaustion() {
           ..
         }) => {
           assert_eq!(fee, prefix_fee);
-          assert_eq!(actual_effect_weight, W::task_transfer());
+          assert_eq!(
+            actual_effect_weight,
+            crate::configs::actor_config::TmctolTaskEffectWeight::transfer()
+          );
           actions += 1;
         }
         RuntimeEvent::Actors(

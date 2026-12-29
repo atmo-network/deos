@@ -77,9 +77,9 @@ These manifests support browsing, search, and graph traversal by agents. The pro
 
 `wiki/layers/` contains the knowledge planes. `wiki/layers/_meta/planes.json` declares its knowledge planes, and each plane is a self-contained bundle in its own directory. DEOS ships one base plane, `wiki/layers/deos/`. A fork that launches its own network adds an instance plane beside it and leaves the DEOS plane untouched, so every instance change stays visibly outside the base plane.
 
-One static website compiles all declared planes into a single graph. The graph stays behind the reader interface: it fixes page identity, order and layers, while readers see a contents page, a foldable sidebar tree and a layer tag on every page. mdBook renders the HTML, the reader switches language and light or dark theme, and search runs in the browser without a backend. Every link is relative, so the same site works from any address, including a GitHub Pages project path. Pages also carry descriptions, language alternates and a sitemap for search engines.
+One static website compiles all declared planes into a single graph. The graph stays behind the reader interface: it fixes page identity, order and layers, while readers see a contents page, a foldable sidebar tree and a layer tag on every page. mdBook renders the HTML, the reader switches language and light or dark theme, and search runs in the browser without a backend. Every link is relative, so the same site works from any address, including a GitHub Pages project path. Pages carry descriptions. A configured public site URL adds language alternates and a sitemap for search engines.
 
-A dedicated publication workflow validates and builds the static site on Node and commits it to the `gh-pages` branch. GitHub Pages serves that branch once the repository enables it. The workflow belongs to the wiki tooling, not to project validation.
+A dedicated publication workflow validates and builds the static site on Node and commits it to the `gh-pages` branch. GitHub Pages serves that branch once the repository enables it. The project also validates the wiki through an independent validation profile.
 
 ## Evidence Signals
 
@@ -89,7 +89,7 @@ These signals prove structure and traceability, not semantic correctness. Contra
 
 ## Trust Boundary and Evolution
 
-The website and the transitional reader in the web client render repo-local wiki Markdown directly because the wiki is trusted reviewed repository content, not user input. Safety belongs to repository validation: reject raw HTML blocks, dangerous URL schemes, inline DOM event handlers, and malformed YAML frontmatter. YAML block scalars and quoted punctuation remain valid; ambiguous plain scalars such as an unquoted `description: Topic: details` do not.
+The website and the transitional reader in the web client render repo-local wiki Markdown directly because the wiki is trusted reviewed repository content. The standalone website is the publication renderer, while the existing client reader remains in use until a replacement is verified. Safety belongs to repository validation: reject raw HTML blocks, dangerous URL schemes, inline DOM event handlers, and malformed YAML frontmatter. YAML block scalars and quoted punctuation remain valid; ambiguous plain scalars such as an unquoted `description: Topic: details` do not.
 
 When evolving the wiki, update the owner page first, replace duplicated explanations elsewhere with owner links, keep provenance in metadata, and validate the trust contract plus link shape.
 

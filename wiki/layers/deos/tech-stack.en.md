@@ -11,6 +11,7 @@ available_locales:
 sources:
   - resource: ../../../docs/deos/core.architecture.en.md
   - resource: ../../../template/Cargo.toml
+  - resource: ../../../docs/deos/framework-distribution.en.md
   - resource: ../../../template/runtime/src/lib.rs
   - resource: ../../../web-client/package.json
   - resource: ../../../web-client/docs/architecture.en.md
@@ -37,7 +38,7 @@ The DEOS framework is built on top of modern blockchain and web technologies. Th
 
 ### Polkadot SDK
 
-DEOS is built as a Parachain runtime using the Polkadot SDK. It follows the modern `Polkadot SDK 2606` baseline, rather than outdated Substrate patterns.
+DEOS is built as a Parachain runtime using the Polkadot SDK. The workspace selects `polkadot-stable2612` through the exact SDK `2612.0.0` umbrella.
 
 - **Language**: Rust
 - **Macro System**: `frame::v2` for strongly typed pallet definitions
@@ -46,7 +47,7 @@ DEOS is built as a Parachain runtime using the Polkadot SDK. It follows the mode
 
 ### Omni Node Architecture
 
-DEOS uses the Omni Node deployment architecture. Instead of maintaining a custom boilerplate node repository, the runtime is executed via a standardized Omni Node binary provided by the Polkadot ecosystem.
+DEOS uses the Omni Node deployment architecture. The repository does not maintain a custom node crate. A separately qualified Omni Node and operator setup would be needed to run a network; the current source distribution excludes network launch.
 
 ### XCM (Cross-Consensus Messaging)
 

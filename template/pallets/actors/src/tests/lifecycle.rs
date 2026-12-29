@@ -3840,7 +3840,8 @@ fn close_cleanup_admission_uses_measured_pure_close_weight() {
     assert!(measured.ref_time() > 0);
     assert!(measured.proof_size() > 0);
     assert_eq!(Actors::close_cleanup_weight_upper(), measured);
-    assert_eq!(Actors::close_dispatch_weight_upper(), measured);
+    let policy = <TestWeightInfo as crate::WeightInfo>::close_actor_policy_bearing();
+    assert_eq!(Actors::close_dispatch_weight_upper(), measured.max(policy));
   });
 }
 

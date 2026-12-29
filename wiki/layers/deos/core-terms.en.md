@@ -111,7 +111,7 @@ The optional bounded DNF gate on one Step. Absence is the sole unconditional for
 
 ### Predicate
 
-One timed atomic truth test inside a Precondition. `Opening` truth freezes for the cycle; `Current` truth is read before its Step.
+One atomic test inside a Precondition. Every admitted predicate is evaluated immediately before its Step against current state, including prior committed Steps.
 
 ### `SecurityEpoch`
 

@@ -14,6 +14,7 @@ sources:
   - resource: ../../../docs/deos/README.md
   - resource: ../../../template/pallets/actors/docs/embedding.md
   - resource: ../../../docs/deos/framework-instance.contract.en.md
+  - resource: ../../../docs/deos/framework-distribution.en.md
   - resource: ../../../template/README.md
   - resource: ../../../web-client/README.md
   - resource: ../../../docs/deos/tmctol.specification.en.md
@@ -103,7 +104,7 @@ A DEOS fork should not launch by only changing names. Before a downstream team t
 | Client/product surface | Default endpoints, wallet presets, copy, dApps, risk wording |
 | Validation baseline | Simulator, runtime tests, client validation, wiki trust, operator smoke checks |
 
-If a row is undecided, the fork is still a prototype. If a row is decided but not validated, the fork is not launch-ready.
+If a row is undecided, the fork is still a prototype. If a row is decided but not validated, the fork is not launch-ready. Downstream production networks must wait for DEOS 1.0 or later. The current source release excludes network launch and upgrade submission.
 
 ## Fork Checklist
 

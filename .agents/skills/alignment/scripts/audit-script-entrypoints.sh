@@ -10,8 +10,8 @@ Usage: audit-script-entrypoints.sh [OPTIONS]
 Checks repository shell/Node entrypoints for syntax validity, --help availability,
 independent human-callable atomic-script contracts, executable inventory
 coverage, shared shell-step status propagation, GitHub-to-root automation
-placement, skill ownership/DAG boundaries, and compact metadata shape. It also
-enforces that project-specific audit leaves live with `alignment`, not in root scripts.
+placement, skill ownership/DAG boundaries, and compact metadata shape. Root
+audit commands must be public Framework inputs. Private audits belong to alignment.
 
 Options:
   -h, --help        Show this help message
@@ -144,16 +144,6 @@ audit_atomic_script_independence() {
     done
 }
 
-audit_audit_leaf_ownership() {
-    local root_audit_scripts
-    root_audit_scripts="$(find "$ROOT_SCRIPT_DIR" -maxdepth 1 -type f -name 'audit-*.sh' | sort || true)"
-    if [[ -n "$root_audit_scripts" ]]; then
-        log_error "Project-specific audit leaves must live in .agents/skills/alignment/scripts, not root scripts/"
-        echo "$root_audit_scripts"
-        AUDIT_FAILURES=$((AUDIT_FAILURES + 1))
-    fi
-}
-
 audit_shell_step_status_propagation() {
     local output
     local status
@@ -189,11 +179,25 @@ audit_shared_script_placement() {
 
 audit_root_script_inventory() {
     local readme="$ROOT_SCRIPT_DIR/README.md"
-    local script basename
+    local required script basename entry
+    if ! required="$(node "$ROOT_SCRIPT_DIR/framework-contents.mjs" --script-inputs)"; then
+        log_error "Cannot read the Framework script inventory"
+        AUDIT_FAILURES=$((AUDIT_FAILURES + 1))
+        return
+    fi
     while IFS= read -r script; do
         basename="$(basename "$script")"
-        if ! grep -Fq "[$basename](./$basename)" "$readme"; then
-            log_error "Root script is missing from scripts/README.md ownership map: $basename"
+        if grep -Fxq "scripts/$basename" <<< "$required"; then
+            entry="[$basename](./$basename)"
+        elif [[ "$basename" == audit-* ]]; then
+            log_error "Private audit belongs under alignment: $basename"
+            AUDIT_FAILURES=$((AUDIT_FAILURES + 1))
+            continue
+        else
+            entry="\`$basename\` (full checkout)"
+        fi
+        if ! grep -Fq "$entry" "$readme"; then
+            log_error "Missing or misclassified scripts/README.md entry: $entry"
             AUDIT_FAILURES=$((AUDIT_FAILURES + 1))
         fi
     done < <(find "$ROOT_SCRIPT_DIR" -maxdepth 1 -type f -name '*.sh' | sort)
@@ -273,7 +277,6 @@ audit_entrypoints() {
     audit_node_entrypoints
     audit_required_local_script_entrypoints
     audit_atomic_script_independence
-    audit_audit_leaf_ownership
     audit_shell_step_status_propagation
     audit_shared_script_placement
     audit_root_script_inventory

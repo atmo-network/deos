@@ -20,6 +20,47 @@ use polkadot_sdk::{
 };
 use std::{io::Write, path::Path};
 
+// These native fixtures leave the preset Parent reserve untouched. Compare raw keys
+// outside the recorded executor so the guard cannot supply nodes to its storage proof.
+fn check_parent_binding(
+  preset: &PresetId,
+  input: &Storage,
+  expected: &Storage,
+) -> Result<u32, String> {
+  use polkadot_sdk::{pallet_assets, sp_runtime::traits::Convert, staging_xcm::latest::Location};
+  let genesis = super::preset_storage(preset);
+  let parent = Location::parent();
+  let id = <Runtime as pallet_asset_registry::Config>::AssetIdGenerator::convert(parent.clone());
+  for (field, key) in [
+    (
+      "forward mapping",
+      pallet_asset_registry::ForeignAssetMapping::<Runtime>::hashed_key_for(parent),
+    ),
+    (
+      "reverse mapping",
+      pallet_asset_registry::ForeignAssetLocationByAssetId::<Runtime>::hashed_key_for(id),
+    ),
+    ("class", pallet_assets::Asset::<Runtime>::hashed_key_for(id)),
+    (
+      "metadata",
+      pallet_assets::Metadata::<Runtime>::hashed_key_for(id),
+    ),
+  ] {
+    let value = genesis
+      .top
+      .get(&key)
+      .ok_or_else(|| format!("{preset}: missing preset Parent {field}"))?;
+    for (phase, state) in [("input", input), ("expected state", expected)] {
+      if state.top.get(&key) != Some(value) {
+        return Err(format!(
+          "{preset}: PVF {phase} differs from preset Parent {field}"
+        ));
+      }
+    }
+  }
+  Ok(id)
+}
+
 pub(super) fn export(
   output: &Path,
   preset: &PresetId,
@@ -36,6 +77,7 @@ pub(super) fn export(
     sr25519::{AuthorityPair, AuthoritySignature},
   };
   type Executor = polkadot_sdk::cumulus_pallet_aura_ext::BlockExecutor<Runtime, Executive>;
+  let parent_class = check_parent_binding(preset, &storage, &expected)?;
   let code = storage.top[polkadot_sdk::sp_core::storage::well_known_keys::CODE].clone();
   let mut oracle = TestExternalities::new_with_code_and_state(
     &code,
@@ -153,7 +195,7 @@ pub(super) fn export(
       .map_err(|error| format!("cannot export PVF fixture: {error}"))?;
   }
   println!(
-    "pvf_fixture preset={preset} aura_seal_verified=true complete_native_state_matched=true native_seal_reused={native_seal_reused} block_data_bytes={} max_pov_bytes={} relay_proof_authentication=false",
+    "pvf_fixture preset={preset} aura_seal_verified=true complete_native_state_matched=true native_seal_reused={native_seal_reused} block_data_bytes={} max_pov_bytes={} relay_proof_authentication=false preset_parent_class={parent_class:#010x}",
     params.block_data.0.len(),
     pvd.max_pov_size
   );

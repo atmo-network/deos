@@ -38,13 +38,13 @@ DEOS/TMCTOL claims should not mix math, simulation, implementation, governance, 
 | --- | --- | --- |
 | L0 | Formula-defined | TMC price follows the curve equation |
 | L1 | Simulator-supported | Threshold holds in vectors |
-| L2 | Runtime-enforced | Tests pin the transition |
+| L2 | Runtime behavior | Code enforces a transition; tests cover specified cases |
 | L3 | Governance-dependent | True inside bounded policy |
 | L4 | Market assumption | Depends on users/liquidity/demand |
 
 ## Reading Rule
 
-A stronger-looking phrase is not a stronger claim. If a statement depends on market behavior, call it L4 even if the underlying formula is L0.
+These categories are not a ranking of proof strength. A test establishes only the path and conditions it exercises, not every runtime execution or production qualification. A stronger-looking phrase is not a stronger claim. If a statement depends on market behavior, call it L4 even if the underlying formula is L0.
 
 Example: floor mechanics can be formula-defined and simulator-supported, but user demand, arbitrage timing, or liquidity-provider behavior may still be L4 assumptions.
 

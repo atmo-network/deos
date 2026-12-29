@@ -20,7 +20,7 @@ Canonical admission permits `Local(id)` only outside the `TYPE_FOREIGN` namespac
 
 `pallet-asset-conversion` remains the underlying pool, liquidity, quote, reserve, and swap engine. Asset Conversion `Pools<Runtime>` is authoritative pool existence. DEOS does not infer existence from a quote, `PoolEmpty`, an Oracle feed, or an LP binding.
 
-The selected SDK graph resolves upstream `pallet-asset-conversion 33.0.0` from crates.io, with no local override. It includes the full-balance reserve correction from [Polkadot SDK PR #12408](https://github.com/paritytech/polkadot-sdk/pull/12408), merge `408895c27a5aff4bac99e956df5426983566f8cb`. The unused 31.0.0 vendor copy is removed; Cargo resolves exactly one implementation. Runtime upgrade/caller acceptance remains owned by the [SDK dependency line](./actors.integration.en.md#sdk-dependency-line), not implied by this retirement.
+The SDK 2612 workspace resolves a single crates.io `pallet-asset-conversion 35.0.0` without a local override. It retains the full-balance reserve correction from [Polkadot SDK PR #12408](https://github.com/paritytech/polkadot-sdk/pull/12408), merge `408895c27a5aff4bac99e956df5426983566f8cb`. See [current SDK composition](./actors.integration.en.md#current-sdk-2612-composition) for caller and qualification boundaries.
 
 The retired backport changed only reserve reads to full `Assets::balance` and routed liquidity withdrawal plus exact-input/exact-output quote reserves through `get_reserves`. Its corrected `src/lib.rs` matched the upstream post-merge file. The original archive and source identities below preserve its provenance without retaining another buildable implementation.
 
@@ -30,9 +30,9 @@ The retired backport changed only reserve reads to full `Assets::balance` and ro
 | Original `src/lib.rs` | `060af0ccea54c6d970a67b6f65af94c952d995f22885ed27861f9095ec54a010` |
 | Corrected upstream/vendor `src/lib.rs` | `cc2cd2d15e190d03b19b564c529ee06f0fe6987979c2c08fd532ca40d734c2f0` |
 
-Quote, liquidity withdrawal, and execution reserve calculations use full physical pool balances. Selected33 `get_reserves` reads both balances, rejects empty, then checks each side with balance, minimum and `reducible_balance(Preserve, Polite)`. A side with balance above minimum but zero reducible balance yields `PoolUnavailable`; partial restrictions do not subtract reserve truth. Successful reserve work therefore has four balance, two minimum and two reducible calls, not cached32's two balance reads. Full reserve truth still does not promise every unit can be withdrawn.
+Quote, liquidity withdrawal and execution use full physical reserves. `get_reserves` reads both balances, rejects empty sides and calls `ensure_pool_can_send` on each side. A balance above minimum with zero `reducible_balance(Preserve, Polite)` yields `PoolUnavailable`. Partial restrictions leave the reserve amount intact. A successful read therefore makes four balance, two minimum and two reducible calls.
 
-These checks occur in reserve reads and quotes as well as swap/withdrawal callers. `Pools<Runtime>` remains authoritative registration; successful or failed reserve lookup is not a topology existence test. Historical31 source hashes above do not identify selected33's expanded behavior.
+Both quote directions additionally cap output at the amount the pool can transfer with `Preserve, Polite`. Fee-inclusive quotes resolve `PoolFees` with a fallback to `LPFee` and apply the constant-product formula. Fee-excluded quotes use the proportional reserve ratio. A zero LP fee still leaves price impact on the executable path. `Pools<Runtime>` owns registration independently of reserve availability.
 
 ## Canonical Pool Identity
 
@@ -91,7 +91,7 @@ The Actor-facing `TmctolLiquidityOps::add_liquidity` wrapper instead attempts Ro
 
 ## Fee Domains
 
-The runtime configures independent parameters:
+The reference runtime separates three fee domains.
 
 | Domain | Parameter | Launch value | Recipient/effect |
 | --- | --- | ---: | --- |
@@ -99,7 +99,7 @@ The runtime configures independent parameters:
 | Liquidity withdrawal | `LiquidityWithdrawalFee` | `0%` | Independent withdrawal math |
 | DEOS Router | `RouterFee` | `0.5%` | Burn Actor fee flow |
 
-Changing one domain must not alter another domain's quote or withdrawal contract.
+`LPFee` and `MaxSwapFee` both use `XykLpFee`. `AdminOrigin = EnsureNever<()>` denies `create_pool_with_fee` and `set_pool_fee` even to Root. Runtime tests exercise both writers, check independent fee parameters and compare actual swaps against the zero-fee constant-product result and pool balance changes.
 
 ## Failure Semantics
 

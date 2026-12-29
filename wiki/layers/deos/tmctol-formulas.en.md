@@ -12,6 +12,8 @@ sources:
   - resource: ../../../docs/deos/tmctol.specification.en.md
   - resource: ../../../docs/deos/builder-economy.contract.en.md
   - resource: ../../../simulators/tmctol/README.md
+  - resource: ../../../template/primitives/src/ecosystem.rs
+  - resource: ../../../template/pallets/tmc/src/lib.rs
 status: stable
 audience: developer
 tags:
@@ -54,12 +56,11 @@ For recipient share `u`, recipient output is approximately `u·ΔS`. The margina
 
 ## Distribution Ratio
 
-When a mint occurs, the minted token output is distributed according to the configured split:
+In the reference runtime, `M` is total issuance from one mint in base units. TMC rounds the recipient’s share down from approximately one third and assigns the full remainder to the protocol.
 
-- approximately `33.3%` to the user;
-- approximately `66.6%` to the protocol sink used by the TOL topology.
+`U = floor(M × 333333333 / 1000000000)`, `T = M − U`.
 
-The collateral payment is transferred separately to its resolved protocol destination; this ratio does not split the foreign collateral.
+For example, of 121 units issued, the recipient gets 40 and the protocol gets 81. The shares always sum to the amount minted. Collateral follows a separate allocation rule.
 
 ## DEOS Reference: Second-Order `$BLDR` Allocation
 
@@ -69,7 +70,7 @@ $$\begin{aligned} A &= T - \left\lfloor \tfrac{T}{2} \right\rfloor \\ D &= \left
 
 All `$NTVE` collateral is assigned to the anchor-liquidity lane. The first-order reference also assigns half of its two-thirds protocol issuance to Bucket A, so both orders direct approximately `M/3` issuance to immutable anchor liquidity. Their collateral rules differ: first-order Bucket A receives `C/2`, while BLDR Anchor receives all collateral `C`.
 
-Parent Bucket B recycling is route-dependent. If market acquisition returns `Q` existing `$BLDR`:
+The Builder Economy contract models a target Bucket B bridge that divides acquired `$BLDR` equally between burn and treasury. The current Treasury B plan spends only Native and burns all acquired `$BLDR`; the following route-dependent equations describe the target, not that installed plan. If market acquisition returns `Q` existing `$BLDR`:
 
 $$\begin{aligned} \mathrm{burn} &= \left\lfloor \tfrac{Q}{2} \right\rfloor \\ \mathrm{recycled\_treasury} &= Q - \mathrm{burn} \\ \mathrm{net\_issuance\_change} &= -\mathrm{burn} \end{aligned}$$
 

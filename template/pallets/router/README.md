@@ -48,4 +48,4 @@ The current kernel does not yet include:
 - Governance policy over treasury deployment or bucket strategy
 - Generalized intent settlement outside the bounded TMCTOL route families
 
-See the [DEOS Router specification](./docs/specification.en.md) for intended semantics, the [package architecture](./docs/architecture.en.md) for shipped implementation truth, and the [embedding contract](./docs/embedding.md) for independent host obligations. The [fixture crate](./embedding-runtime/Cargo.toml) exercises that contract through [independent host checks](./docs/embedding.md#evidence).
+See the [DEOS Router specification](./docs/specification.en.md) for intended semantics, the [package architecture](./docs/architecture.en.md) for shipped implementation truth, and the [embedding contract](./docs/embedding.md) for independent host obligations. The [independent host checks](./docs/embedding.md#evidence) exercise that contract in a separate fixture crate.

@@ -14,6 +14,7 @@ sources:
   - resource: ../../../../BACKLOG.md
   - resource: ../../../../CHANGELOG.md
   - resource: ../../../../docs/deos/manifesto.en.md
+  - resource: ../../../../docs/deos/framework-distribution.en.md
   - resource: ../../../../template/pallets/governance/docs/specification.en.md
   - resource: ../../../../docs/deos/tmctol.specification.en.md
 status: stable
@@ -72,6 +73,7 @@ DEOS needs a runtime-first environment where economic rules, assets, automation,
 
 ## What is not shipped
 
+- A qualified network launch or upgrade submission in the current source release. Downstream production networks must wait for DEOS 1.0 or later.
 - A finished consumer ecosystem product.
 - Permissionless collator onboarding as the current launch default.
 - Full portfolio UX beyond currently available chain/read-model surfaces.

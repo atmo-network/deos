@@ -220,6 +220,23 @@ fn submit_test_proposal(
   )
 }
 
+#[track_caller]
+fn submit_proposal_with_ordinary_votes() {
+  assert_ok!(submit_test_proposal(7, 100, DEFAULT_PROPOSER));
+  assert_ok!(Governance::cast_vote(
+    RuntimeOrigin::signed(10),
+    7,
+    100,
+    ProposalVoteKind::Aye,
+  ));
+  assert_ok!(Governance::cast_vote(
+    RuntimeOrigin::signed(11),
+    7,
+    100,
+    ProposalVoteKind::Nay,
+  ));
+}
+
 fn submit_signed_intent_proposal(
   domain: u32,
   item_id: u32,
@@ -1535,19 +1552,7 @@ fn proposal_query_helpers_report_weighted_tally_and_resolution_state() {
     set_vote_weight(10, 5);
     set_vote_weight(11, 1);
     set_vote_weight(12, 1);
-    assert_ok!(submit_test_proposal(7, 100, DEFAULT_PROPOSER));
-    assert_ok!(Governance::cast_vote(
-      RuntimeOrigin::signed(10),
-      7,
-      100,
-      ProposalVoteKind::Aye,
-    ));
-    assert_ok!(Governance::cast_vote(
-      RuntimeOrigin::signed(11),
-      7,
-      100,
-      ProposalVoteKind::Nay,
-    ));
+    submit_proposal_with_ordinary_votes();
     assert_ok!(Governance::cast_vote(
       RuntimeOrigin::signed(12),
       7,
@@ -4764,19 +4769,7 @@ fn vote_weight_provider_changes_winner_selection() {
     set_vote_weight(10, 5);
     set_vote_weight(11, 1);
     set_vote_weight(12, 1);
-    assert_ok!(submit_test_proposal(7, 100, DEFAULT_PROPOSER));
-    assert_ok!(Governance::cast_vote(
-      RuntimeOrigin::signed(10),
-      7,
-      100,
-      ProposalVoteKind::Aye,
-    ));
-    assert_ok!(Governance::cast_vote(
-      RuntimeOrigin::signed(11),
-      7,
-      100,
-      ProposalVoteKind::Nay,
-    ));
+    submit_proposal_with_ordinary_votes();
     assert_ok!(Governance::cast_vote(
       RuntimeOrigin::signed(12),
       7,
@@ -5785,19 +5778,7 @@ fn resolved_vote_counts_cumulative_total_and_winning_participation() {
   new_test_ext().execute_with(|| {
     set_vote_weight(10, 2);
     set_vote_weight(11, 1);
-    assert_ok!(submit_test_proposal(7, 100, DEFAULT_PROPOSER));
-    assert_ok!(Governance::cast_vote(
-      RuntimeOrigin::signed(10),
-      7,
-      100,
-      ProposalVoteKind::Aye,
-    ));
-    assert_ok!(Governance::cast_vote(
-      RuntimeOrigin::signed(11),
-      7,
-      100,
-      ProposalVoteKind::Nay,
-    ));
+    submit_proposal_with_ordinary_votes();
     System::set_block_number(3);
     assert_ok!(Governance::resolve_proposal_from_votes(
       RuntimeOrigin::root(),
@@ -5929,19 +5910,7 @@ fn veto_votes_are_tracked_separately_in_tally() {
     set_veto_vote_weight(12, 45);
     set_veto_vote_weight(13, 30);
     set_veto_total_issuance(100);
-    assert_ok!(submit_test_proposal(7, 100, DEFAULT_PROPOSER));
-    assert_ok!(Governance::cast_vote(
-      RuntimeOrigin::signed(10),
-      7,
-      100,
-      ProposalVoteKind::Aye,
-    ));
-    assert_ok!(Governance::cast_vote(
-      RuntimeOrigin::signed(11),
-      7,
-      100,
-      ProposalVoteKind::Nay,
-    ));
+    submit_proposal_with_ordinary_votes();
     assert_ok!(Governance::cast_vote(
       RuntimeOrigin::signed(12),
       7,
@@ -6026,34 +5995,27 @@ fn failed_immediate_veto_finalization_rolls_back_ballot_lock_and_participation()
   });
 }
 
+#[track_caller]
+fn finalize_with_veto_weight(weight: u64) {
+  set_vote_weight(10, 5);
+  set_vote_weight(11, 2);
+  set_veto_vote_weight(12, weight);
+  set_veto_total_issuance(1000);
+  submit_proposal_with_ordinary_votes();
+  assert_ok!(Governance::cast_vote(
+    RuntimeOrigin::signed(12),
+    7,
+    100,
+    ProposalVoteKind::Veto,
+  ));
+  System::set_block_number(3);
+  service_governance_through(3);
+}
+
 #[test]
 fn sub_percent_veto_does_not_activate_final_veto_gate() {
   new_test_ext().execute_with(|| {
-    set_vote_weight(10, 5);
-    set_vote_weight(11, 2);
-    set_veto_vote_weight(12, 9);
-    set_veto_total_issuance(1000);
-    assert_ok!(submit_test_proposal(7, 100, DEFAULT_PROPOSER));
-    assert_ok!(Governance::cast_vote(
-      RuntimeOrigin::signed(10),
-      7,
-      100,
-      ProposalVoteKind::Aye,
-    ));
-    assert_ok!(Governance::cast_vote(
-      RuntimeOrigin::signed(11),
-      7,
-      100,
-      ProposalVoteKind::Nay,
-    ));
-    assert_ok!(Governance::cast_vote(
-      RuntimeOrigin::signed(12),
-      7,
-      100,
-      ProposalVoteKind::Veto,
-    ));
-    System::set_block_number(3);
-    service_governance_through(3);
+    finalize_with_veto_weight(9);
     assert_eq!(
       Governance::finalized_proposal_outcome(7, 100),
       Some(approved_outcome(
@@ -6072,31 +6034,7 @@ fn sub_percent_veto_does_not_activate_final_veto_gate() {
 #[test]
 fn one_percent_veto_can_activate_final_veto_gate() {
   new_test_ext().execute_with(|| {
-    set_vote_weight(10, 5);
-    set_vote_weight(11, 2);
-    set_veto_vote_weight(12, 10);
-    set_veto_total_issuance(1000);
-    assert_ok!(submit_test_proposal(7, 100, DEFAULT_PROPOSER));
-    assert_ok!(Governance::cast_vote(
-      RuntimeOrigin::signed(10),
-      7,
-      100,
-      ProposalVoteKind::Aye,
-    ));
-    assert_ok!(Governance::cast_vote(
-      RuntimeOrigin::signed(11),
-      7,
-      100,
-      ProposalVoteKind::Nay,
-    ));
-    assert_ok!(Governance::cast_vote(
-      RuntimeOrigin::signed(12),
-      7,
-      100,
-      ProposalVoteKind::Veto,
-    ));
-    System::set_block_number(3);
-    service_governance_through(3);
+    finalize_with_veto_weight(10);
     assert_eq!(
       Governance::finalized_proposal_outcome(7, 100),
       Some(veto_cancelled_outcome(3, 10u128.into()))
@@ -6111,19 +6049,7 @@ fn protection_votes_after_protection_window_close_are_rejected() {
     set_vote_weight(11, 2);
     set_veto_vote_weight(12, 50);
     set_veto_total_issuance(100);
-    assert_ok!(submit_test_proposal(7, 100, DEFAULT_PROPOSER));
-    assert_ok!(Governance::cast_vote(
-      RuntimeOrigin::signed(10),
-      7,
-      100,
-      ProposalVoteKind::Aye,
-    ));
-    assert_ok!(Governance::cast_vote(
-      RuntimeOrigin::signed(11),
-      7,
-      100,
-      ProposalVoteKind::Nay,
-    ));
+    submit_proposal_with_ordinary_votes();
     System::set_block_number(3);
     assert_noop!(
       Governance::cast_vote(RuntimeOrigin::signed(12), 7, 100, ProposalVoteKind::Veto),
@@ -6156,19 +6082,7 @@ fn veto_track_blocks_at_maturity_without_immediate_threshold() {
     set_vote_weight(11, 2);
     set_veto_vote_weight(12, 50);
     set_veto_total_issuance(100);
-    assert_ok!(submit_test_proposal(7, 100, DEFAULT_PROPOSER));
-    assert_ok!(Governance::cast_vote(
-      RuntimeOrigin::signed(10),
-      7,
-      100,
-      ProposalVoteKind::Aye,
-    ));
-    assert_ok!(Governance::cast_vote(
-      RuntimeOrigin::signed(11),
-      7,
-      100,
-      ProposalVoteKind::Nay,
-    ));
+    submit_proposal_with_ordinary_votes();
     assert_ok!(Governance::cast_vote(
       RuntimeOrigin::signed(12),
       7,
@@ -6212,19 +6126,7 @@ fn veto_track_tie_blocks_proposal_at_maturity() {
     set_veto_vote_weight(12, 20);
     set_veto_vote_weight(13, 20);
     set_veto_total_issuance(100);
-    assert_ok!(submit_test_proposal(7, 100, DEFAULT_PROPOSER));
-    assert_ok!(Governance::cast_vote(
-      RuntimeOrigin::signed(10),
-      7,
-      100,
-      ProposalVoteKind::Aye,
-    ));
-    assert_ok!(Governance::cast_vote(
-      RuntimeOrigin::signed(11),
-      7,
-      100,
-      ProposalVoteKind::Nay,
-    ));
+    submit_proposal_with_ordinary_votes();
     assert_ok!(Governance::cast_vote(
       RuntimeOrigin::signed(12),
       7,
@@ -6254,19 +6156,7 @@ fn pass_outweighing_veto_allows_main_track_resolution() {
     set_veto_vote_weight(12, 20);
     set_veto_vote_weight(13, 30);
     set_veto_total_issuance(100);
-    assert_ok!(submit_test_proposal(7, 100, DEFAULT_PROPOSER));
-    assert_ok!(Governance::cast_vote(
-      RuntimeOrigin::signed(10),
-      7,
-      100,
-      ProposalVoteKind::Aye,
-    ));
-    assert_ok!(Governance::cast_vote(
-      RuntimeOrigin::signed(11),
-      7,
-      100,
-      ProposalVoteKind::Nay,
-    ));
+    submit_proposal_with_ordinary_votes();
     assert_ok!(Governance::cast_vote(
       RuntimeOrigin::signed(12),
       7,

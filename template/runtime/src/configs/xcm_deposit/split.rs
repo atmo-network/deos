@@ -38,10 +38,8 @@ pub(super) struct Split {
 
 impl Split {
   pub(super) fn prepare(blocked: bool, exhausted: bool) -> Result<Self, BenchmarkError> {
+    let (class, _) = preset_parent()?;
     crate::System::set_block_number(1);
-    let class = AssetRegistry::location_to_asset(Location::parent())
-      .ok_or(BenchmarkError::Stop("missing preset Parent mapping"))?;
-    assert_eq!(Assets::total_issuance(class), 0);
     assert_eq!(
       parent_split::split(RELAY_SPLIT_PAYLOAD),
       Some((OFFER, PRINCIPAL, AccountId::new([9; 32])))

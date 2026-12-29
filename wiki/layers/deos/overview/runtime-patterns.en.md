@@ -38,7 +38,7 @@ The repository docs explicitly treat several SDK-era patterns as hard requiremen
 
 The current workspace and runtime assembly make the platform posture concrete:
 
-- The workspace tracks the Polkadot SDK `2606` crate line;
+- The workspace selects `polkadot-stable2612` through SDK `2612.0.0`;
 - Pallets use FRAME v2 typed configuration and runtime-owned adapters;
 - Omni Node replaces a repository-owned custom node crate;
 - XCM, asset identity, runtime APIs, and weights remain explicit runtime integration surfaces;

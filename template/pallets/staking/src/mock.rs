@@ -16,6 +16,7 @@ use std::{cell::RefCell, collections::BTreeMap};
 pub type AccountId = u64;
 pub type AssetId = u32;
 pub type Balance = u128;
+pub const LP_ASSET: AssetId = 0x7000_0001;
 type Block = frame_system::mocking::MockBlock<Test>;
 
 thread_local! {
@@ -184,7 +185,7 @@ polkadot_sdk::frame_support::parameter_types! {
 pub struct MockNativeStakingLpAssetValidator;
 impl pallet_staking::NativeStakingLpAssetValidator<AssetId> for MockNativeStakingLpAssetValidator {
   fn is_valid_native_staking_lp_asset(asset_id: AssetId) -> bool {
-    asset_id == 0x7000_0001
+    asset_id == LP_ASSET
   }
 }
 
@@ -194,9 +195,9 @@ impl pallet_staking::NativeStakingReadModelProvider<AssetId, Balance>
 {
   fn native_staking_liquidity_pool() -> Option<(AssetId, Balance, Balance, Balance)> {
     <Assets as polkadot_sdk::frame_support::traits::fungibles::Inspect<AccountId>>::asset_exists(
-      0x7000_0001,
+      LP_ASSET,
     )
-    .then_some((0x7000_0001, 1, 1, 1))
+    .then_some((LP_ASSET, 1, 1, 1))
   }
 
   fn native_lp_value(locked_lp: Balance) -> Option<Balance> {
@@ -222,11 +223,9 @@ impl pallet_staking::NativeSecurityRewardCompound<AccountId, AssetId, Balance>
     }
     let lp_out = COMPOUND_LP_OUT.with(|amount| *amount.borrow());
     <Assets as polkadot_sdk::frame_support::traits::fungibles::Mutate<AccountId>>::mint_into(
-      0x7000_0001,
-      account,
-      lp_out,
+      LP_ASSET, account, lp_out,
     )?;
-    Ok((0x7000_0001, lp_out))
+    Ok((LP_ASSET, lp_out))
   }
 }
 
@@ -238,7 +237,6 @@ impl pallet_staking::BenchmarkHelper<AccountId, AssetId, Balance> for MockBenchm
     account: &AccountId,
     amount: Balance,
   ) -> Result<AssetId, polkadot_sdk::sp_runtime::DispatchError> {
-    const LP_ASSET: AssetId = 0x7000_0001;
     if !<Assets as polkadot_sdk::frame_support::traits::fungibles::Inspect<AccountId>>::asset_exists(
       LP_ASSET,
     ) {

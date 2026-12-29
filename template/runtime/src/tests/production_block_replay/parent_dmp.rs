@@ -358,29 +358,7 @@ fn check_custody_block(
   preset: &str,
   case: &str,
 ) {
-  assert_complete_block_replays_natively(authored, wasm);
-  if wasm.is_empty() {
-    return;
-  }
-  let replay = super::super::wasm_replay::replay_block(
-    authored.pre_state.clone(),
-    wasm,
-    &authored.block.encode(),
-    &authored.inherent_data,
-  )
-  .expect("Parent DMP block imports and replays from proof with the selected guest");
-  assert_runtime_version_equivalent(&replay.runtime_version);
-  let number = authored.block.header.number();
-  assert_eq!(replay.pre_state_root, *parent.state_root());
-  assert_eq!(replay.block_hash, authored.block.header.hash());
-  assert_eq!(replay.post_state_root, *authored.block.header.state_root());
-  println!(
-    "parent_dmp preset={preset} number={number} parent={:?} root={:?} execution_proof={} verification_compact_proof={} case={case}",
-    replay.pre_state_root,
-    replay.post_state_root,
-    replay.execution_proof.storage_proof_scale_bytes,
-    replay.verification_proof.compact_proof_scale_bytes
-  );
+  check_preset_block(authored, wasm, parent, preset, "parent_dmp", case);
 }
 
 // Synthetic Parent indications exercise the destination, not a funded relay sender.
@@ -567,6 +545,14 @@ fn parent_late_reserve_keeps_the_complete_item_until_both_credits_fit() {
   }
 }
 
+fn replacement_metadata() -> primitives::assets::CurrencyMetadata {
+  primitives::assets::CurrencyMetadata {
+    name: b"Replacement".to_vec(),
+    symbol: b"NEW".to_vec(),
+    decimals: 12,
+  }
+}
+
 fn holder_calls(
   id: u32,
   demo: u32,
@@ -580,11 +566,7 @@ fn holder_calls(
     sp_runtime::DispatchError,
   };
   let relay = Location::parent();
-  let metadata = primitives::assets::CurrencyMetadata {
-    name: b"Replacement".to_vec(),
-    symbol: b"NEW".to_vec(),
-    decimals: 12,
-  };
+  let metadata = replacement_metadata();
   let bad_origin = Err(DispatchError::BadOrigin);
   let denied = Err(Error::<Runtime>::NoPermission.into());
   [
@@ -668,6 +650,86 @@ fn signed_parent_holder_cannot_remap_rebind_or_destroy() {
   check_signed_parent_holder(&[]);
 }
 
+// Isolate direct native Root calls from the signed holder and from the migration override.
+fn check_root_registry_collisions(
+  storage: Storage,
+  id: u32,
+  demo: u32,
+  moved: &Location,
+  queued: Option<&[u8]>,
+) {
+  use pallet_asset_registry::Error;
+  use polkadot_sdk::{pallet_assets, sp_io::storage as io_storage, sp_runtime::DispatchError};
+
+  externalities_with_bound_code(storage).execute_with(|| {
+    let relay = Location::parent();
+    let unused_id = id ^ 1;
+    assert!(pallet_assets::Asset::<Runtime>::get(unused_id).is_none());
+    assert_eq!(AssetRegistry::asset_to_location(unused_id), None);
+    let check = || {
+      assert_eq!(AssetRegistry::location_to_asset(relay.clone()), Some(id));
+      assert_eq!(AssetRegistry::asset_to_location(id), Some(relay.clone()));
+      assert_eq!(AssetRegistry::location_to_asset(moved.clone()), None);
+      assert_demo_collateral();
+      if let Some(payload) = queued {
+        assert_pending(0, &[payload]);
+        assert_parent_backing(id, 0);
+      } else {
+        assert_pending(0, &[]);
+        assert_parent_backing(id, 100);
+      }
+    };
+    check();
+    let root = io_storage::root(crate::VERSION.state_version());
+    let events = System::events();
+    let refused = |outcome, error: DispatchError| {
+      assert_eq!(outcome, Err(error));
+      assert_eq!(io_storage::root(crate::VERSION.state_version()), root);
+      assert_eq!(System::events(), events);
+      check();
+    };
+    let origin = RuntimeOrigin::root;
+    let register = |location, asset_id| {
+      AssetRegistry::register_foreign_asset_with_id(
+        origin(),
+        location,
+        asset_id,
+        replacement_metadata(),
+        1,
+        true,
+      )
+    };
+    let occupied = Error::<Runtime>::AssetAlreadyRegistered.into();
+    refused(
+      AssetRegistry::register_foreign_asset(
+        origin(),
+        relay.clone(),
+        replacement_metadata(),
+        1,
+        true,
+      ),
+      occupied,
+    );
+    refused(register(relay.clone(), unused_id), occupied);
+    refused(
+      AssetRegistry::link_existing_asset(origin(), relay.clone(), demo),
+      occupied,
+    );
+    refused(
+      register(moved.clone(), id),
+      Error::<Runtime>::AssetIdCollision.into(),
+    );
+    refused(
+      AssetRegistry::link_existing_asset(origin(), moved.clone(), id),
+      occupied,
+    );
+    refused(
+      AssetRegistry::migrate_location_key(origin(), relay.clone(), moved.clone()),
+      DispatchError::BadOrigin,
+    );
+  });
+}
+
 fn check_signed_parent_holder(wasm: &[u8]) {
   use polkadot_sdk::{
     pallet_assets, pallet_transaction_payment::Event as PaymentEvent, sp_keyring::Sr25519Keyring,
@@ -701,6 +763,9 @@ fn check_signed_parent_holder(wasm: &[u8]) {
     let mut chain = ParentChain::new(&preset, storage, wasm);
     for incoming in [Some(payload.as_slice()), None] {
       chain.advance(&signer, "funding", incoming, |_, _| {});
+      if wasm.is_empty() {
+        check_root_registry_collisions(chain.storage.clone(), id, demo, &moved, incoming);
+      }
     }
     let ParentChain {
       storage,

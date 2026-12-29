@@ -127,7 +127,7 @@ The report identifies explicit model capacity, no benchmarks or optional supplem
 
 ## PVF-First Service Fixture
 
-The model-only `pvf_first_service_scenarios_are_natively_reachable` selector combines a real System prefix with a positive User target in two cases on two presets: shared-resource refusal and complete zero-Step Cycle. Its first standalone-native selection passes all four cases with unchanged assertions. Default exposes no selector; zero selection is unavailable, not PASS. Run only the native debug route from the repository root:
+The model-only `pvf_first_service_scenarios_are_natively_reachable` selector combines a real System prefix and a User target on both presets. It checks shared-resource refusal and a complete zero-Step Cycle, including the final state and ordered extrinsics roots. The default profile lacks this selector and the filtered command fails there. Run the native debug profile from the repository root.
 
 ```bash
 env -u DEOS_PVF_FIRST_WASM -u DEOS_PVF_FIRST_OUTPUT \
@@ -138,7 +138,7 @@ env -u DEOS_PVF_FIRST_WASM -u DEOS_PVF_FIRST_OUTPUT \
   --test-filter tests::production_block_replay::pvf_first::pvf_first_service_scenarios_are_natively_reachable
 ```
 
-Each `pvf_first_native` line is now a structured JSON case report: explicit model capacity, no benchmarks/supplements, no export/physical observation and unqualified production capacity/artifacts. This result does not reissue historical worker or artifact evidence.
+Each `pvf_first_native` line reports one case in JSON. All four use model capacity without benchmarks or authority supplements. They provide no artifact, physical observation or production capacity qualification.
 
 Do not supply `DEOS_PVF_FIRST_WASM` or `DEOS_PVF_FIRST_OUTPUT` to a model run: either explicit request refuses before input/output IO, nonempty-CODE genesis independently refuses, and the shared exporter refuses model authority. The historical four-candidate export and accepted worker corpus retain their original code/profile identities; no current production/export recipe or campaign replay is authorized. The [integration owner](../docs/deos/actors.integration.en.md#pvf-first-service-observation-profile) separates current native applicability from retained method, artifact and worker evidence; none supplies physical I/K prices.
 
@@ -288,7 +288,7 @@ For current-pallet direct-target portability, use an installed `wasm32v1-none` R
 
 ## Workspace Layout
 
-The runtime workspace excludes the independent [PVF validation tool](https://github.com/atmo-network/deos/blob/15930c7a36e95173afa3dcbaba3335db0371f51c/template/tools/pvf-validation/README.md). That tool owns its own manifest/lock and exact-tag host SDK selection; it does not change the runtime's registry SDK or become a runtime dependency.
+The runtime workspace excludes the independent [PVF validation tool](tools/README.md). That tool owns its own manifest/lock and exact-tag host SDK selection; it does not change the runtime's registry SDK or become a runtime dependency.
 
 ### `runtime/`
 
@@ -418,7 +418,7 @@ Clock preparation preserves genesis and known hash values while filling missing 
 
 `actor_finalization_close` checks a fixed terminal Close on both presets through actual SDK builder finalization, fresh Core import, recording/replay providers and post-Close executor/decode errors. Default SDK execution uses compiled Rust. Build with `SKIP_WASM_BUILD=1 cargo build --locked --release --target-dir target/benchmarks -p deos-runtime --example actor_finalization_close` and run under `timeout 120s`. For an existing benchmark Wasm, add `--features runtime-benchmarks` to the host build and run `timeout 180s target/benchmarks/release/examples/actor_finalization_close --sdk-wasm PATH`; the mode forbids native fallback and checks the full embedded/Core/reference runtime versions. For default Wasm, `--pvf-fixture PATH NEW_DIR` preserves parent code and exports proof-bound Aura-sealed candidates and native expected validation results; PVF host/worker validation is a separate caller. Native preparation and the independent expected block/state precede SDK execution. `--help` describes the scope; the [client transaction context](../docs/deos/actors.integration.en.md#client-runtime-api-transaction-context) owns provenance and error distinctions. These modes do not certify maximum-state cost, public history or a live node.
 
-The separate off-chain [PVF validation tool](https://github.com/atmo-network/deos/blob/15930c7a36e95173afa3dcbaba3335db0371f51c/template/tools/pvf-validation/README.md) — repository-only, not part of the source payload — consumes those exported candidates through actual version-checked SDK workers. `scripts/pvf-assurance.sh --fixtures DIR --para-id ID` owns checksum verification, build and typed acceptance/refusal; it requires native SDK prerequisites and secure mode by default. This package is not a runtime dependency or custom node; relay-authenticated receipt/history and complete host/resource acceptance remain separate.
+The separate off-chain [PVF validation tool](tools/README.md) — repository-only, not part of the source payload — consumes those exported candidates through actual version-checked SDK workers. `scripts/pvf-assurance.sh --fixtures DIR --para-id ID` owns checksum verification, build and typed acceptance/refusal; it requires native SDK prerequisites and secure mode by default. This package is not a runtime dependency or custom node; relay-authenticated receipt/history and complete host/resource acceptance remain separate.
 
 `sdk_client_transactions` checks API re-entry and failed-call overlay rollback after explicit commit, rollback and nesting. It exposes `--help`; `SKIP_WASM_BUILD=1 cargo test --locked -p deos-runtime --example sdk_client_transactions` runs its nonempty regression. Its early version/extension lookup and block-identity guards also verify skipped requested dispatch, diagnostic host rollback and retry; both component tests run through that command. The caller does not execute the runtime, record proof or certify concrete Node extensions; the wide BlockBuilder fixture owns its separate native caller witness.
 

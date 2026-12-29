@@ -12,6 +12,7 @@ available_locales:
 sources:
   - resource: ../../../docs/deos/core.architecture.en.md
   - resource: ../../../template/Cargo.toml
+  - resource: ../../../docs/deos/framework-distribution.en.md
   - resource: ../../../template/runtime/src/lib.rs
   - resource: ../../../web-client/package.json
   - resource: ../../../web-client/docs/architecture.en.md
@@ -38,7 +39,7 @@ DEOS построен на современных технологиях для 
 
 ### Polkadot SDK
 
-DEOS реализован как среда исполнения парачейна на базе Polkadot SDK. Проект следует современной линии `Polkadot SDK 2606`, а не устаревшим подходам Substrate.
+DEOS реализован как среда исполнения парачейна на базе Polkadot SDK. Рабочее пространство выбирает `polkadot-stable2612` с точной версией общего пакета SDK `2612.0.0`.
 
 - **Язык:** Rust.
 - **Система макросов:** `frame::v2` для строго типизированного определения паллетов.
@@ -47,7 +48,7 @@ DEOS реализован как среда исполнения парачей�
 
 ### Архитектура Omni Node
 
-DEOS использует архитектуру развёртывания Omni Node. Вместо собственного узла с большим объёмом шаблонного кода среда исполнения запускается стандартным двоичным файлом Omni Node из экосистемы Polkadot.
+DEOS использует архитектуру развёртывания Omni Node. Репозиторий не содержит собственного пакета узла. Для работы сети потребуются отдельно проверенные Omni Node и операторская среда. Текущая поставка исходников исключает запуск сети.
 
 ### XCM
 

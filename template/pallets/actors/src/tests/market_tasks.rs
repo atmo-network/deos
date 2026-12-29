@@ -59,24 +59,35 @@ fn transfer_burn_and_mint_use_independent_weight_classes() {
       asset: TestAsset::Native,
       amount: AmountResolution::Fixed(1),
     };
-    let burn = Task::Burn {
+    // Host effect pricing can differ from the raw generated class.
+    assert_eq!(
+      Actors::weight_upper_bound(&transfer),
+      Weight::from_parts(33, 44)
+    );
+    let burn: crate::TaskOf<Test> = Task::Burn {
       asset: TestAsset::Native,
       amount: AmountResolution::Fixed(1),
     };
-    let mint = Task::Mint {
+    let mint: crate::TaskOf<Test> = Task::Mint {
       asset: TestAsset::Native,
       amount: AmountResolution::Fixed(1),
     };
     assert_eq!(
-      Actors::weight_upper_bound(&transfer),
+      crate::contract::describe_task(&transfer)
+        .weight_owner
+        .weight::<TestWeightInfo>(),
       <TestWeightInfo as crate::WeightInfo>::task_transfer()
     );
     assert_eq!(
-      Actors::weight_upper_bound(&burn),
+      crate::contract::describe_task(&burn)
+        .weight_owner
+        .weight::<TestWeightInfo>(),
       <TestWeightInfo as crate::WeightInfo>::task_burn()
     );
     assert_eq!(
-      Actors::weight_upper_bound(&mint),
+      crate::contract::describe_task(&mint)
+        .weight_owner
+        .weight::<TestWeightInfo>(),
       <TestWeightInfo as crate::WeightInfo>::task_mint()
     );
   });

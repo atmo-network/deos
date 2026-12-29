@@ -13,6 +13,8 @@ sources:
   - resource: ../../../../docs/deos/core.architecture.en.md
   - resource: ../../../../template/pallets/asset-registry/docs/architecture.en.md
   - resource: ../../../../template/README.md
+  - resource: ../../../../docs/deos/framework-distribution.en.md
+  - resource: ../../../../docs/deos/xcm-custody.contract.en.md
 status: stable
 audience: newcomer
 tags:
@@ -55,13 +57,13 @@ Reference client / indexers
 
 ## XCM and Asset Identity
 
-DEOS treats foreign assets as local registered assets after governance-controlled registration. The stable identity is not “whatever the current XCM location serializes to.” The registry persists bidirectional `Location <-> AssetId` mappings so later location updates do not break balances or local economic logic.
+DEOS treats foreign assets as local registered assets after governance-controlled registration. The stable identity is not “whatever the current XCM location serializes to.” The registry persists bidirectional `Location <-> AssetId` mappings to retain local ledger identity independently of repeated derivation. The reference runtime currently refuses location remapping, including by Root. A retained ID alone does not preserve pending cross-chain messages or prove settlement entitlement.
 
 This keeps cross-chain asset identity compatible with the local bitmask-based asset model used by DEOS runtime primitives.
 
 ## Collators and Randomness
 
-The current launch line uses a trusted-collator simplification phase. Native binding targets stay restricted to trusted collators until a production-ready relay/protocol beacon is available for parachain-consumable per-block randomness.
+The reference design uses a trusted-collator simplification phase. Native binding targets stay restricted to trusted collators until a production-ready relay/protocol beacon is available for parachain-consumable per-block randomness.
 
 That means local pseudo-random fallbacks can support bounded reference behavior, but they are not a replacement for a future protocol-grade randomness source. Existing epoch-scale relay randomness does not satisfy this contract; the preferred replacement is a future per-block protocol beacon that parachains can consume with weight-accounted ingress.
 
@@ -76,7 +78,7 @@ A downstream ecosystem still has operator concerns:
 - Archive/indexer infrastructure for unbounded history;
 - Client endpoint defaults and provider reliability.
 
-These are deployment responsibilities, not hidden product assumptions inside the runtime.
+These are deployment responsibilities. The current 0.7.30 and 0.7.31 source scope excludes network launch and upgrade submission. Inbound custody, recovery, and message progress require separate qualification before live use.
 
 ## Related
 

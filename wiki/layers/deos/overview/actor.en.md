@@ -52,11 +52,11 @@ The stable contract emphasizes:
 - Static ordered Steps without Task-authored workflow memory;
 - Sparse scheduler-owned progress only while a Mutable actor is suspended;
 - Predictable failure outcomes;
-- Destruction in place without automatic refund fan-out.
+- Close deletes process state without automatically transferring or unwinding custody.
 
 Actors are runtime infrastructure, not loose scripting.
 
-A Mutable actor can assign `RetryLater` to a step whose adapter may report a Temporary failure. Actors then stores only the unresolved cursor and bounded attempt state, preserving successful earlier steps without turning the Actor Contract into mutable code. Permanent failure terminates; cancellation deletes progress without compensating committed effects. Immutable actors cannot use this policy.
+A Mutable actor can assign `RetryLater` to a step whose adapter may report a Temporary failure. Actors then stores only the unresolved cursor and bounded attempt state, preserving successful earlier steps without turning the Actor Contract into mutable code. A Permanent failure terminates the cycle under `AbortCycle` or `RetryLater`; `ContinueNextStep` records the failure and advances or completes. Cancellation deletes progress without compensating committed effects. Immutable actors cannot use `RetryLater`.
 
 ## Actor Classes and Uses
 
@@ -69,7 +69,7 @@ In the current reference line, actors support liquidity provisioning, burning/bu
 
 ## Triggers and Actor Contract Shapes
 
-Actors can run from schedules, manual triggers, or balance-ingress address events. Balance ingress is the key token-driven shape: an asset arriving on an actor account can also be the wake-up message.
+Actors can run from schedules, manual triggers, or balance-ingress address events. Matching balance ingress can signal readiness, but credit alone does not guarantee a cycle or its effects. A User Actor pays for useful readiness, then separately admits and pays for Opening and admits Action attempts. A committed attempt that invokes a Task incurs its actual Action fee; a rolled-back attempt does not. The ordinary fee for a signed call is separate.
 
 Common Actor Contract shapes include:
 

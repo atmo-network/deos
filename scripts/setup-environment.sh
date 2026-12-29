@@ -28,7 +28,7 @@ Outputs:
   Pinned toolchains and, only for client/full, locked client dependencies.
 
 Side effects:
-  Downloads toolchains and dependencies through rustup and npm; client/full replaces generated web-client/.svelte-kit state. It does not run the optional OKF upstream freshness check.
+  Downloads toolchains and dependencies without updating rustup itself; client/full replaces generated web-client/.svelte-kit state. It does not run the optional OKF upstream freshness check.
 EOF
 }
 
@@ -75,7 +75,7 @@ setup_rust() {
     profile="$(python3 -c 'import pathlib,tomllib; print(tomllib.loads(pathlib.Path("template/rust-toolchain.toml").read_text())["toolchain"].get("profile", "minimal"))' )"
     mapfile -t components < <(python3 -c 'import pathlib,tomllib; print(*tomllib.loads(pathlib.Path("template/rust-toolchain.toml").read_text())["toolchain"].get("components", []), sep="\n")')
     mapfile -t targets < <(python3 -c 'import pathlib,tomllib; print(*tomllib.loads(pathlib.Path("template/rust-toolchain.toml").read_text())["toolchain"].get("targets", []), sep="\n")')
-    command=(rustup toolchain install "$channel" --profile "$profile")
+    command=(rustup toolchain install --no-self-update "$channel" --profile "$profile")
     local value
     for value in "${components[@]}"; do
         [[ -n "$value" ]] && command+=(--component "$value")

@@ -2085,6 +2085,86 @@ fn bldr_splitter_distributes_to_liquidity_and_treasury() {
 // --- BLDR Full E2E: Router → TMC → Splitter → Liquidity Actor → LP → Anchor ---
 
 #[test]
+fn router_bldr_mint_can_close_three_expired_recipients_atomically() {
+  use pallet_deos_actors::{ActorBehaviorPolicies, CloseReason};
+  seeded_test_ext().execute_with(|| {
+    System::set_block_number(1);
+    let burn = actor_ids::BURN_ACTOR_ID;
+    let liquidity = actor_ids::BLDR_LIQUIDITY_ACTOR_ID;
+    let splitter = actor_ids::BLDR_SPLITTER_ACTORS_ID;
+    let bldr = protocol_tokens::BLDR_ASSET_ID;
+    let end = <Runtime as pallet_deos_actors::Config>::MinWindowLength::get();
+    let contract = super::common::policy_recipient_contract(end);
+    assert_ok!(Actors::activate_actor(
+      RuntimeOrigin::root(),
+      liquidity,
+      contract.clone()
+    ));
+    for actor in [burn, splitter] {
+      assert_ok!(Actors::update_contract(
+        RuntimeOrigin::root(),
+        actor,
+        contract.clone()
+      ));
+    }
+    System::set_block_number(end + 1);
+    System::reset_events();
+    let sovereign = Actors::sovereign_account_id_system;
+    let balances = || {
+      [
+        Balances::free_balance(sovereign(burn)),
+        Balances::free_balance(sovereign(liquidity)),
+        crate::Assets::balance(bldr, sovereign(splitter)),
+        crate::Assets::balance(bldr, ALICE),
+      ]
+    };
+    let before = balances();
+    let swap = || {
+      crate::DeosRouter::swap(
+        RuntimeOrigin::signed(ALICE),
+        AssetKind::Native,
+        AssetKind::Local(bldr),
+        10 * primitives::ecosystem::params::PRECISION,
+        0,
+        ALICE,
+        end + 2,
+      )
+    };
+    let root = || polkadot_sdk::sp_io::storage::root(crate::VERSION.state_version());
+    let initial = root();
+    crate::configs::tmc_config::set_fail_after_first_distribution_ingress(true);
+    let rejected = swap();
+    crate::configs::tmc_config::set_fail_after_first_distribution_ingress(false);
+    assert_eq!(
+      rejected,
+      Err(polkadot_sdk::sp_runtime::DispatchError::Other(
+        "Forced failure after first distribution ingress"
+      ))
+    );
+    assert_eq!(root(), initial);
+    for id in [burn, liquidity, splitter] {
+      assert!(ActorBehaviorPolicies::<Runtime>::contains_key(id));
+    }
+    assert_ok!(swap());
+    for id in [burn, liquidity, splitter] {
+      System::assert_has_event(crate::RuntimeEvent::Actors(Event::ActorClosed {
+        actor_id: id,
+        reason: CloseReason::WindowExpired,
+      }));
+      assert!(Actors::actor_identity(id).is_none());
+      assert!(!ActorBehaviorPolicies::<Runtime>::contains_key(id));
+      assert_eq!(Actors::sovereign_index(&sovereign(id)), None);
+    }
+    assert!(
+      balances()
+        .into_iter()
+        .zip(before)
+        .all(|(after, prior)| after > prior)
+    );
+  });
+}
+
+#[test]
 fn bldr_full_e2e_router_tmc_splitter_liquidity_anchor() {
   use polkadot_sdk::frame_support::traits::fungibles::Inspect as FungiblesInspect;
   use primitives::ecosystem::{actor_ids, protocol_tokens};

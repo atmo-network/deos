@@ -1,7 +1,7 @@
 ---
 type: concept
 title: Routing and Minting Loop
-description: The current DEOS reference line pairs DEOS Router with the Token Minting Curve to decide how trades execute and how new supply enters the system. The router compares recipient output across market liquidity and protocol liquidity, while TMC provides deterministic mint-side pricing.
+description: For an exact-input swap, DEOS Router can compare an XYK exchange with new issuance through TMC. Each route affects supply and liquidity differently.
 locale: en
 canonical_page_id: routing-and-minting-loop
 translation_status: source
@@ -33,53 +33,24 @@ related:
 
 ## Summary
 
-In the current DEOS reference line, DEOS Router and the Token Minting Curve form one coordinated execution loop. The router decides which mechanism should handle a trade, and TMC supplies the deterministic mint path when protocol liquidity is the better route.
+A trade can move existing tokens out of a pool or create new tokens along a minting curve. DEOS Router selects the route. The Token Minting Curve (TMC) determines how many tokens a supported collateral payment can create.
 
-This pairing matters because TMCTOL is not just a curve and not just an AMM. It is a system where market liquidity, protocol liquidity, fee burning, and liquidity provisioning all interact.
+## When Minting Competes with a Pool
 
-## DEOS Router Role
+For an exact-input swap, DEOS Router deducts any applicable fee and compares what the recipient would receive through each viable route. A direct pool or a pair of pools linked by the native asset can compete with direct minting when the curve supports the input as collateral.
 
-DEOS Router is described as a protocol-first decision engine rather than a generic DEX aggregator. Its job is to compare available routes and choose the one that delivers the most output to the swap recipient under the runtime's bounded logic.
+For an exact-output swap, only the XYK paths compete. DEOS Router looks for the least input needed and checks the caller’s spending limit including the fee. The [route selection rules](../overview/router.en.md) also specify tie-breaking and settlement checks.
 
-The current architecture evaluates a small candidate set, including:
+## Where the Value Goes
 
-- Direct XYK routes
-- Direct mint routes
-- Native-anchored multi-hop routes
+- **XYK swap.** The pools exchange existing assets. DEOS Router publishes an observation from the reserves before each leg executes.
+- **Direct mint.** TMC calculates total issuance from the integral of its price curve. Only the recipient’s share counts toward the swap result. The remaining allocation goes to the configured protocol account. The curve offers no redemption of the issued tokens.
 
-It publishes and validates each actual XYK leg in execution order, re-prepares stale quote projections from current state, and verifies exact-input output plus exact-output spend/output through measured deltas. This is shipped bounded protection, not a blanket guarantee that market manipulation disappears.
+## What Happens After the Swap
 
-## TMC Role
+The reference TMCTOL economy can direct protocol assets into liquidity provisioning. Router fees can reach the Burn Actor. Each effect depends on a funded Actor running its configured actions successfully. The fee transfer itself leaves total supply unchanged. A successful burn reduces it.
 
-The Token Minting Curve is the mint-only issuance engine. It prices new supply along a deterministic linear ceiling and uses integral-based math to calculate exactly how much supply should be minted for a given payment.
-
-On the current launch line, curve parameters are configured at creation time and treated as immutable launch physics.
-
-## How They Work Together
-
-The router can treat TMC as one candidate execution mechanism alongside XYK pools. That lets the protocol compare:
-
-- `Market liquidity` from pools
-- `Protocol liquidity` from mint-side issuance
-
-When the protocol path is better by delivered recipient output, the router sends execution through TMC. When the market path is better, it uses XYK routing.
-
-## Why the Loop Matters for TMCTOL
-
-This design gives TMCTOL a cleaner economic loop:
-
-- The router handles route selection and fee collection
-- TMC handles deterministic issuance
-- Mint-side protocol allocation can be pushed into liquidity provisioning
-- Router fees can be routed toward burning and supply compression
-
-That is why the docs describe the router as an economic coordination actor rather than just a swap helper.
-
-## Canonical On-Chain Surface
-
-The router exposes bounded exact-input and exact-output quote views at an explicit state hash and the TMC pallet exposes bounded curve state. These are part of the live on-chain contract for route preview and minting truth.
-
-Long-range route analytics or chart history remain separate materialized concerns rather than canonical runtime state.
+At a given block hash, bounded quotes and curve state show the available routes and current minting terms. Historical price charts and route comparisons require materialized data.
 
 ## Related
 

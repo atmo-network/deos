@@ -2,6 +2,8 @@
 
 The crates.io archive has SHA-256 `650196039f8d9023a162b9521c013fcc6282fe97e6b8ac549e82e7f3c2c7eff3`. Its published `src/` matches `cumulus/pallets/xcmp-queue/src` at `polkadot-stable2612`. This release allows the exact outbound maximum and updates the related benchmark and controls. The inbound shortfalls below remain. The standalone manifest and lock restore the upstream test dependencies and shared bigint patch. Generated weights remain upstream. The production correction lives in [lib.rs](src/lib.rs), with [tests](src/tests.rs) and [diagnostics](src/benchmarking.rs).
 
+**Modified by DEOS.** Relative to that archive, DEOS changed the three Rust files linked above, `Cargo.toml` and `Cargo.lock`. The only difference in `.cargo_vcs_info.json` is a final newline. DEOS added this change record. The Framework ships the [Apache-2.0 license text](../pallet-assets/LICENSE-APACHE) with Assets; a separate export of this directory alone would omit it.
+
 ## Correction
 
 The published Simple decoder charged its base with `try_consume` but settled the byte-scaled extra with `consume` after decoding. The enqueue path also used `consume` after batch selection, even when the default empty footprint still cost more than the remaining allowance. Both sites now use `try_consume`. Failure yields `TakeXcmError::OutOfWeight` or `has_out_of_weight_msgs`, respectively. This keeps reported consumption within the allowance; it does not prepay decoding or footprint discovery.

@@ -490,7 +490,7 @@ verify_bundle() {
         verify_deos_omni_node
         "$BIN_DIR/polkadot-omni-node-deos" --version
     else
-        log_info "No qualified Omni selected; 05-spawn-zombienet.sh requires a separate source-built artifact"
+        log_info "No qualified Omni selected. Network launch through script 05 requires a separate source-built artifact."
     fi
     log_success "Pinned Polkadot SDK executable bundle verified"
 }

@@ -163,7 +163,7 @@ pub const ACTORS_ADDRESS_EVENT_PRODUCER_INVENTORY: &[AddressEventProducer] = &[
     preflight_owner: "TransactionExtension::prepare",
     consequence_owner: "TransactionExtension::post_dispatch_details",
     rollback_owner: "Block author/import state transaction",
-    weight_owner: "transaction_extension_ingress_base/_notify",
+    weight_owner: "transaction_extension_ingress_base/_notify + close_dispatch_weight_upper",
   },
   AddressEventProducer {
     id: "AddressEventIngressExtension::transfer_all",
@@ -173,7 +173,7 @@ pub const ACTORS_ADDRESS_EVENT_PRODUCER_INVENTORY: &[AddressEventProducer] = &[
     preflight_owner: "TransactionExtension::prepare",
     consequence_owner: "TransactionExtension::post_dispatch_details",
     rollback_owner: "Block author/import state transaction",
-    weight_owner: "transaction_extension_ingress_base/_notify",
+    weight_owner: "transaction_extension_ingress_base/_notify + close_dispatch_weight_upper",
   },
   AddressEventProducer {
     id: "AddressEventIngressExtension::privileged_or_delegated",
@@ -183,7 +183,7 @@ pub const ACTORS_ADDRESS_EVENT_PRODUCER_INVENTORY: &[AddressEventProducer] = &[
     preflight_owner: "TransactionExtension::prepare_dynamic_producer",
     consequence_owner: "TransactionExtension::post_dispatch_details",
     rollback_owner: "Block author/import state transaction",
-    weight_owner: "transaction_extension_ingress_base/_notify",
+    weight_owner: "transaction_extension_ingress_base/_notify + close_dispatch_weight_upper",
   },
   AddressEventProducer {
     id: "TmctolAssetOps::transfer",
@@ -294,20 +294,15 @@ impl AddressEventIngressExtension {
   fn notify_weight() -> Weight {
     let base = Self::base_weight();
     let notify = <<Runtime as pallet_deos_actors::Config>::WeightInfo as pallet_deos_actors::WeightInfo>::transaction_extension_ingress_notify();
-    Weight::from_parts(
-      base.ref_time().max(notify.ref_time()),
-      base.proof_size().max(notify.proof_size()),
-    )
+    // Each tracked call can deliver to one recipient whose policy is unknown at admission.
+    base
+      .max(notify)
+      .saturating_add(crate::Actors::close_dispatch_weight_upper())
   }
 
-  pub(crate) fn post_dispatch_refund(result_is_err: bool, submitted: bool) -> Weight {
-    if result_is_err {
-      Self::notify_weight()
-    } else if submitted {
-      Weight::zero()
-    } else {
-      Self::notify_weight().saturating_sub(Self::base_weight())
-    }
+  pub(crate) fn unsubmitted_refund() -> Weight {
+    // Even a failed dispatch has already run ingress preparation.
+    Self::notify_weight().saturating_sub(Self::base_weight())
   }
 
   fn is_fixed_signed_transfer(call: &RuntimeCall) -> bool {
@@ -586,32 +581,30 @@ impl TransactionExtension<RuntimeCall> for AddressEventIngressExtension {
     let Some(pre) = pre else {
       return Ok(Weight::zero());
     };
-    if result.is_err() {
-      return Ok(Self::post_dispatch_refund(true, false));
-    }
-    let submitted = match pre {
-      AddressEventIngressPre::Direct(Some(candidate)) => {
-        let amount = Self::prepared_amount(&candidate);
-        if amount == 0 {
-          false
-        } else {
-          crate::Actors::notify_ingress(&AddressEvent {
-            destination: candidate.recipient.clone(),
-            source: candidate.source.clone(),
-            asset: candidate.asset,
-            amount,
-            provenance: candidate
-              .source
-              .as_ref()
-              .map(|_| pallet_deos_actors::FundingProvenance::Signed),
-          })
-          .map_err(|_| InvalidTransaction::Custom(40))?;
-          true
-        }
-      }
-      AddressEventIngressPre::Direct(None) => false,
+    let AddressEventIngressPre::Direct(candidate) = pre;
+    let Some(candidate) = candidate.filter(|_| result.is_ok()) else {
+      return Ok(Self::unsubmitted_refund());
     };
-    Ok(Self::post_dispatch_refund(false, submitted))
+    let amount = Self::prepared_amount(&candidate);
+    if amount == 0 {
+      return Ok(Self::unsubmitted_refund());
+    }
+    let close = crate::Actors::notify_ingress_with_close(&AddressEvent {
+      destination: candidate.recipient.clone(),
+      source: candidate.source.clone(),
+      asset: candidate.asset,
+      amount,
+      provenance: candidate
+        .source
+        .as_ref()
+        .map(|_| pallet_deos_actors::FundingProvenance::Signed),
+    })
+    .map_err(|_| InvalidTransaction::Custom(40))?;
+    Ok(if close.is_some() {
+      Weight::zero()
+    } else {
+      crate::Actors::close_dispatch_weight_upper()
+    })
   }
 
   impl_tx_ext_default!(RuntimeCall; validate);

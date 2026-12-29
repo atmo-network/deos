@@ -146,6 +146,45 @@ pub fn close_when_action_and_normal_cycle() -> pallet_deos_actors::CloseWhenOf<R
   }
 }
 
+/// A policy-bearing recipient just past expiry, before any service or notification.
+pub fn expired_policy_recipient() -> (pallet_deos_actors::ActorId, AccountId) {
+  let end = <Runtime as pallet_deos_actors::Config>::MinWindowLength::get();
+  let recipient = policy_recipient(end);
+  System::set_block_number(end + 1);
+  recipient
+}
+
+pub fn policy_recipient(end: u32) -> (pallet_deos_actors::ActorId, AccountId) {
+  use crate::Actors;
+  use pallet_deos_actors::Mutability;
+  System::set_block_number(1);
+  let actor = Actors::next_actor_id();
+  assert_ok!(Actors::create_system_actor(
+    RuntimeOrigin::root(),
+    ALICE,
+    Mutability::Mutable,
+    Some(policy_recipient_contract(end))
+  ));
+  (actor, Actors::sovereign_account_id_system(actor))
+}
+
+pub fn policy_recipient_contract(end: u32) -> pallet_deos_actors::ActorContractOf<Runtime> {
+  use pallet_deos_actors::{
+    ActorContract, FundingSourcePolicy, OnUnfunded, ScheduleWindow, Trigger,
+  };
+  ActorContract {
+    trigger: Trigger::manual(),
+    cooldown_blocks: 0,
+    window: Some(ScheduleWindow { start: 1, end }),
+    steps: Default::default(),
+    on_unfunded: OnUnfunded::Close,
+    close_when: Some(close_when_action_and_normal_cycle()),
+    parked_balance_activation: None,
+    funding: FundingSourcePolicy::RuntimePolicy,
+    auto_close_at_cycle_nonce: None,
+  }
+}
+
 pub fn update_actor_contract_partial(
   origin: RuntimeOrigin,
   actor_id: pallet_deos_actors::ActorId,
@@ -465,7 +504,7 @@ pub(super) mod benchmark_wasm;
 
 /// A nested Wasm StateMachine does not clear the outer Ext's cached reads.
 #[cfg(feature = "runtime-benchmarks")]
-pub(super) fn assert_benchmark_parent(
+pub(crate) fn assert_benchmark_parent(
   host: &sc_client_db::BenchmarkingState<polkadot_sdk::sp_runtime::traits::BlakeTwo256>,
   parent: &polkadot_sdk::sp_core::storage::Storage,
   label: &str,

@@ -39,7 +39,8 @@ Options:
                      Readable Cargo.toml, relative to caller; check/tests/clippy/docs
                      with --package (also supports independent tool workspaces)
   --target TRIPLE    Built-in Rust target triple; check + package only
-  --test-filter NAME Scope --only tests to one Cargo test-name filter
+  --test-filter NAME Scope --only tests to one name filter. At least one test must pass
+                     across all selected test binaries.
   --test-target NAME Select one integration test; requires --only tests --package
   --example NAME     Test one example; requires --only tests --package; excludes --test-target
   --ignored          Run one exact ignored test; requires --only tests --package
@@ -284,6 +285,9 @@ check_prerequisites() {
     require_directory "$TEMPLATE_DIR" "Template directory"
     hydrate_local_tool_paths
     require_commands cargo rustup timeout grep
+    if [[ -n "$TEST_FILTER" && "$IGNORED_TEST" == 0 ]]; then
+        require_commands awk
+    fi
     log_info "Working from: $TEMPLATE_DIR"
     cd "$TEMPLATE_DIR"
 
@@ -362,6 +366,18 @@ if [[ \$(printf '%s\\n' \"\$listing\" | grep -Fxc -- '$TEST_FILTER: test' || tru
     exit 1
 fi
 $command -- --ignored --exact --nocapture"
+        elif [[ -n "$TEST_FILTER" ]]; then
+            # One filter can match a library but no integration tests, or the reverse.
+            # Stream every harness and preserve a Cargo failure even after a passing one.
+            command+=" | awk '/^test result: ok[.] [1-9][0-9]* passed;/ { passed = 1 }
+{ print; fflush() }
+END { if (!passed) exit 1 }'
+status=(\"\${PIPESTATUS[@]}\")
+(( status[0] == 0 )) || exit \"\${status[0]}\"
+if (( status[1] != 0 )); then
+    echo 'No passing test for filter $TEST_FILTER' >&2
+    exit 1
+fi"
         fi
         run_shell_step "Tests" \
             "${DEOS_TEST_TIMEOUT_MINUTES:-15}" \
@@ -527,7 +543,12 @@ self_test() (
         parse_args "$@"
         run_primary_checks
         run_additional_checks
-        [[ "$captured_command" == "$expected" ]] || {
+        local actual_command="$captured_command"
+        if [[ -n "$TEST_FILTER" && "$IGNORED_TEST" == 0 ]]; then
+            [[ "$actual_command" == *' | awk '* ]] || exit 1
+            actual_command="${actual_command%% | awk *}"
+        fi
+        [[ "$actual_command" == "$expected" ]] || {
             log_error "Unexpected test command: $captured_command"
             exit 1
         }
@@ -659,11 +680,38 @@ if [[ "${*: -1}" == --list ]]; then
     esac
 else
     printf '%s\n' "$@" >"$DEOS_CI_STUB_EXECUTION"
+    if [[ "$1" == test ]]; then
+        case "${DEOS_CI_STUB_SELECTION:-}" in
+            empty) printf 'test result: ok. 0 passed; 0 failed; 0 ignored\n' ;;
+            skipped) printf 'test result: ok. 0 passed; 0 failed; 1 ignored\n' ;;
+            mixed|later-failure)
+                printf 'test result: ok. 0 passed; 0 failed; 0 ignored\ntest result: ok. 2 passed; 0 failed; 0 ignored\ntest result: ok. 0 passed; 0 failed; 0 ignored\n'
+                [[ "$DEOS_CI_STUB_SELECTION" != later-failure ]] || exit 42 ;;
+            failed) exit 41 ;;
+            *) printf 'test result: ok. 1 passed; 0 failed; 0 ignored\n' ;;
+        esac
+    fi
 fi
 STUB
     chmod +x "$fixture/cargo"
     local command selection
     local -a feature_args=() actual=() expected=() discovery=()
+    # A filter may span several harnesses. Preserve Cargo failures even after a passing one.
+    reset_test_args
+    parse_args --only tests --test-filter matched
+    run_primary_checks
+    local status output
+    for selection in empty skipped failed later-failure mixed; do
+        status=0
+        output="$(PATH="$fixture:$PATH" DEOS_CI_STUB_SELECTION="$selection" \
+            DEOS_CI_STUB_EXECUTION="$fixture/filtered" bash -c "$captured_command" 2>&1)" || status=$?
+        case "$selection" in
+            empty|skipped) [[ "$status" == 1 && "$output" == *'No passing test for filter'* ]] || exit 1 ;;
+            failed) [[ "$status" == 41 ]] || exit 1 ;;
+            later-failure) [[ "$status" == 42 ]] || exit 1 ;;
+            mixed) [[ "$status" == 0 && "$(grep -c '^test result:' <<<"$output")" == 3 ]] || exit 1 ;;
+        esac
+    done
     for features in '' 'runtime-benchmarks,deos-runtime/try-runtime'; do
         reset_test_args
         feature_args=(--default-features)

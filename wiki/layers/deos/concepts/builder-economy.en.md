@@ -95,7 +95,7 @@ buyer pays $NTVE
   -> about 1/3 to BLDR Treasury
 ```
 
-TMC sends two thirds of minted `$BLDR` to the BLDR Splitter. The splitter divides that protocol allocation equally between the BLDR Liquidity Actor and BLDR Treasury. All incoming `$NTVE` collateral is directed to the liquidity lane, and every resulting LP token enters BLDR Anchor; unmatched buffer remains liquidity-lane custody rather than counted LP reserves.
+TMC sends about two thirds of minted `$BLDR` to the BLDR Splitter. BLDR Treasury receives half of that allocation, rounded down. The BLDR Liquidity Actor receives the remainder. All incoming `$NTVE` collateral is directed to the liquidity lane, and every resulting LP token enters BLDR Anchor; unmatched buffer remains liquidity-lane custody rather than counted LP reserves.
 
 The parent first-order Bucket Builder (`B`) lane supplies a second capital path. Bucket B gradually releases LP to Treasury B, which receives both `$NTVE` and foreign reserves and routes both into `$BLDR`. Half of recipient output burns and half enters BLDR Treasury. An XYK route buys existing `$BLDR` and contracts issuance by the burned half; a TMC route creates full issuance, separately funds anchor and direct-treasury lanes, and burns only half of its recipient allocation, so it may remain net expansionary.
 

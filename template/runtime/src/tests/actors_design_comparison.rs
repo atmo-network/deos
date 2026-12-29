@@ -5,7 +5,6 @@ use crate::{Actors, Balances, BlockNumber, Runtime, RuntimeEvent, RuntimeOrigin,
 use pallet_deos_actors::{
   ActorType, BlockResourceBudget, BlockResourceError, BlockResourcePhase, Event,
   FundingSourcePolicy, Mutability, StepControlWeightContext, StepControlWeightProvider, Trigger,
-  WeightInfo,
 };
 use polkadot_sdk::frame_support::{
   assert_ok,
@@ -103,10 +102,8 @@ fn isolated_budget_scope_restores_production_and_rejects_wrong_block() {
 #[test]
 fn isolated_liquidity_borrowing_and_control_refusal_preserve_order() {
   fixtures::assert_paired_base_refusal(
-    // The isolated reference block isolates the proof-size effect and control frontiers; the
-    // ref-time effect frontier is not isolable at this fixture, so it stays evidenced by the
-    // deviation-guard case instead of being claimed here.
     &[
+      fixtures::BaseRefusalFrontier::EffectRefTime,
       fixtures::BaseRefusalFrontier::EffectProofSize,
       fixtures::BaseRefusalFrontier::ControlProofSize,
     ],
@@ -160,7 +157,6 @@ fn isolated_business_failure_is_charged_and_does_not_block_successor() {
 #[test]
 fn isolated_transfer_preparation_preserves_envelope_phases_and_recovery() {
   type Control = crate::configs::actor_config::RuntimeStepControlWeight;
-  type Weights = crate::weights::pallet_deos_actors::SubstrateWeight<Runtime>;
   common::synthetic_actor_test_ext().execute_with(|| {
     assert_eq!(Actors::actor_identity_count(), 0);
     assert_eq!(Actors::active_actor_count(), 0);
@@ -189,7 +185,7 @@ fn isolated_transfer_preparation_preserves_envelope_phases_and_recovery() {
       predicate_evaluation_units: 0,
     };
     let control_maximum = Control::maximum_control_weight(context, &steps[0]).unwrap();
-    let effect = Weights::task_transfer();
+    let effect = crate::configs::actor_config::TmctolTaskEffectWeight::transfer();
     assert!(Balances::free_balance(common::BOB) >= amount);
     assert!(!pallet_deos_actors::SovereignIndex::<Runtime>::contains_key(common::BOB));
     let ids = (0..128)

@@ -142,7 +142,14 @@ test_client_free_tools() (
     cp "$TEMPLATE_DIR/rust-toolchain.toml" "$root/template/"
     cp "$PROJECT_ROOT/.node-version" "$root/"
     printf '#!/bin/sh\nexit 91\n' >"$root/bin/npm"
-    printf '#!/bin/sh\nexit 0\n' >"$root/bin/rustup"
+    cat >"$root/bin/rustup" <<'STUB'
+#!/bin/sh
+case "$*" in
+    'toolchain install --no-self-update '*) exit 0 ;;
+    'show active-toolchain') exit 0 ;;
+    *) exit 92 ;;
+esac
+STUB
     printf '#!/bin/sh\nprintf "v%%s\\n" "$(cat "$DEOS_PROJECT_ROOT/.node-version")"\n' >"$root/bin/node"
     printf '#!/bin/sh\nprintf "%%s\\n" "$@" >"$DEOS_PROJECT_ROOT/argv"\n' >"$root/bin/cargo"
     chmod +x "$root/bin/"*

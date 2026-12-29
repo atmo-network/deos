@@ -25,7 +25,7 @@ related:
 
 ## Summary
 
-The `/scripts` directory provides operator and developer automation for the DEOS reference stack. It contains atomic bash scripts, high-level orchestrators, and admin utilities to simplify the lifecycle of building, testing, deploying, probing, and maintaining the DEOS parachain.
+The `/scripts` directory provides operator and developer automation for the DEOS reference stack. It contains atomic Bash scripts, orchestrators, and admin utilities for building, testing, inspection, and operator workflows. Current network launch and upgrade submission remain disabled.
 
 ## Script Classifications
 
@@ -38,7 +38,7 @@ Numbered scripts perform specific leaf operations and do not orchestrate each ot
 - `01-download-binaries.sh`: Download and checksum-verify the pinned Polkadot, Omni Node, and worker bundle
 - `02-install-tools.sh`: Install the required Cargo-based operator tools
 - `03-build-runtime.sh`: Compile the WASM artifact
-- `04-generate-chain-spec.sh`: Generate a verified ChainSpec directly from the complete runtime-owned preset
+- `04-generate-chain-spec.sh`: Generate a structurally checked ChainSpec from a runtime-owned preset only when the builder passes its receipt, digest, and security gates; this does not prove node import
 - `05-spawn-zombienet.sh`: Refuse network startup, including prepared and diagnostic routes
 - `06-network-smoke.sh`: Observe bounded finalized relay and parachain progress
 - `07-network-e2e.sh`: Prove one signed finalized transfer against live event and storage truth
@@ -51,7 +51,7 @@ Named workflow scripts compose atomic steps into larger developer flows:
 
 - `bootstrap-local-network.sh`: Stop before preparation; skipping setup does not enable launch. See [Start Here](getting-started/start-here.en.md).
 - `validate-local.sh`: Run one independent `framework`, `client`, or `wiki` profile. A framework pass checks source and independent consumers, not operator inputs or production artifacts.
-- `actors-assurance.sh`: Run heavy stress and capacity proofs for the Actors scheduler
+- `actors-assurance.sh`: Run selected Actors assurance checks within their stated evidence scope
 - `network-assurance-local.sh`: Use `--self-test` to check refusal and retained routing without starting nodes. Live modes are disabled.
 - `benchmarks.sh`: Run runtime benchmark compilation and weight-generation flows
 

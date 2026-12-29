@@ -62,7 +62,7 @@ Bucket A holds the resulting LP; it does not itself add liquidity or execute a f
 
 Buckets B, C, and D preserve separate policy lanes, but the current genesis configuration keeps each identity dormant and outside scheduler enrollment. Their paired Treasury B/C/D identities also start dormant; Bucket D remains the explicitly dormant reserve.
 
-The architecture provides a production-admissible two-actor unwind family. The Bucket transfers a configured LP percentage; the corresponding Treasury removes all preservable balance of that configured system LP asset in its own cycle, so both underlying assets are born directly in Treasury custody. Treasury does not filter the LP sender: pairing names the reference lane rather than an ingress permission. This capability does not imply genesis activation:
+The reference architecture provides a two-actor unwind family. The Bucket transfers a configured LP percentage; the corresponding Treasury removes all preservable balance of that configured system LP asset in its own cycle, so both underlying assets are born directly in Treasury custody. Treasury does not filter the LP sender: pairing names the reference lane rather than an ingress permission. This capability does not imply genesis activation:
 
 ```text
 explicit policy and readiness decision
@@ -86,7 +86,7 @@ about 1/3 $BLDR -> spendable BLDR Treasury
 all $NTVE collateral -> anchor-liquidity lane
 ```
 
-The parent Bucket B bridge may gradually release LP into Treasury B. Both released reserve assets route into `$BLDR`; half of recipient output burns and half enters BLDR Treasury. Market routes buy existing supply, while a TMC route also creates its ordinary anchor and direct-treasury allocations. The Builder Economy contract defines these route-dependent effects analytically; the current simulator does not model the Builder bridge.
+The Builder Economy contract describes a target in which Bucket B gradually releases LP into Treasury B and both reserve assets route into `$BLDR`, with half of recipient output burned and half sent to BLDR Treasury. Market routes buy existing supply, while a TMC route also creates its ordinary anchor and direct-treasury allocations. The current Treasury B plan instead spends only Native and burns all acquired `$BLDR`; the simulator does not model the Builder bridge.
 
 ## Why Paired Treasuries Matter
 
@@ -98,7 +98,7 @@ Bucket C -> Treasury C lane
 Bucket D -> Treasury D lane
 ```
 
-A downstream fork may alter policy, but it should preserve bucket provenance as part of the economic contract rather than accounting decoration. The reference split avoids a same-actor RemoveLiquidity plus dual-transfer plan that exceeds the 50% ProofSize reserve. If a fork activates or changes treasury lanes or actor plans, it must validate TMCTOL math and Actors execution behavior separately.
+A downstream fork may alter policy, but it should preserve bucket provenance as part of the economic contract rather than accounting decoration. The reference split places transfer and liquidity removal in separate admitted cycles. If a fork activates or changes treasury lanes or actor plans, it must validate TMCTOL math and Actors execution behavior separately.
 
 ## Related
 

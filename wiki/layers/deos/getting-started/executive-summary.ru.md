@@ -15,6 +15,7 @@ sources:
   - resource: ../../../../BACKLOG.md
   - resource: ../../../../CHANGELOG.md
   - resource: ../../../../docs/deos/manifesto.en.md
+  - resource: ../../../../docs/deos/framework-distribution.en.md
   - resource: ../../../../template/pallets/governance/docs/specification.en.md
   - resource: ../../../../docs/deos/tmctol.specification.en.md
 status: stable
@@ -73,6 +74,7 @@ DEOS нужна среда, в которой экономические пра�
 
 ## Чего пока нет
 
+- Допущенного запуска сети или отправки обновления в текущей поставке исходников. Производственные сети на базе DEOS должны дождаться DEOS 1.0 или более поздней версии.
 - Законченного продукта для конечных пользователей;
 - Открытого подключения коллаторов как текущего варианта запуска по умолчанию;
 - Полного интерфейса портфеля сверх доступных сейчас данных из блокчейна и проекций для чтения;

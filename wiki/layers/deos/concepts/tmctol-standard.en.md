@@ -10,6 +10,7 @@ available_locales:
   - ru
 sources:
   - resource: ../../../../docs/deos/tmctol.specification.en.md
+  - resource: ../../../../docs/deos/builder-economy.contract.en.md
   - resource: ../../../../README.md
 status: stable
 audience: newcomer
@@ -46,9 +47,9 @@ That one-way design matters because TMCTOL does not want the curve to behave lik
 
 ### Treasury-Owned Liquidity
 
-A fixed share of mint output is routed into protocol-controlled XYK liquidity. This is the TOL side of the design.
+In the first-order Native/foreign reference, a fixed share of mint output is directed to protocol-owned liquidity lanes. Completed liquidity operations create XYK positions; routing the allocation alone does not establish that the liquidity is already in a pool.
 
-In plain language, that means the protocol keeps building its own liquidity base instead of depending only on outside LPs. That is what gives the model its floor-support story.
+In plain language, that means the protocol can build its own liquidity base instead of depending only on outside LPs. That is what gives the model its floor-support story.
 
 ### Fee Burning
 
@@ -56,27 +57,24 @@ The router captures a fee on swaps and routes it toward the Burn Actor. Supply f
 
 ## Mint Distribution Rule
 
-The current standard uses a two-way mint split:
-
-- `33.3%` to the user side
-- `66.6%` to TOL
+In the reference configuration the recipient gets about one third of the new tokens. The protocol receives the entire remainder, including any rounding difference. The [distribution formula](../tmctol-formulas.en.md) gives exact amounts in base units.
 
 This matters because the floor-support properties depend on liquidity accumulation keeping pace with supply growth.
 
 ## Bucket Model
 
-The TOL share is split into four buckets:
+In the first-order Native/foreign reference, the protocol allocation feeds four buckets:
 
 - `Bucket A / Anchor` for immutable floor-support custody
 - `Bucket B / Builder` for ecosystem construction and buyback-oriented flows
 - `Bucket C / Capital` for capital reserve and treasury operations
 - `Bucket D / Dormant` for sleeping demand, distribution, or marketing reserve
 
-The bucket model lets governance steer deployment without treating all protocol liquidity as interchangeable.
+The bucket model lets governance steer deployment without treating all protocol liquidity as interchangeable. The second-order `$BLDR` reference instead divides its protocol allocation between the BLDR Anchor liquidity lane and BLDR Treasury.
 
 ## What the Guarantee Depends On
 
-TMCTOL does not claim unconditional safety. Its protections depend on governance preserving the system rules that make the model work, especially:
+The first-order reference does not claim unconditional safety. Its protections depend on governance preserving the system rules that make the model work, especially:
 
 - Keeping TOL liquidity in the pools
 - Preserving the allocation ratios

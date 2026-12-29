@@ -276,7 +276,7 @@ LP registration canonicalizes pair order through canonical physical-ledger admis
 | --- | --- | --- | --- |
 | `0` | `swap(from, to, amount_in, min_amount_out, recipient, deadline)` | Signed | Benchmarked |
 | `1` | `update_router_fee(new_fee)` | AdminOrigin (Root) | Benchmarked |
-| `2` | `swap_exact_output(from, to, amount_out, max_amount_in, recipient, deadline)` | Signed | Component-wise Router swap maximum |
+| `2` | `swap_exact_output(from, to, amount_out, max_amount_in, recipient, deadline)` | Signed | `WeightInfo::swap_exact_output()` |
 | `3` | `create_pool(asset_a, asset_b)` | Signed, permissionless | `144,923,000 / 34,255`, 13 reads, 10 writes |
 
 ## Events
@@ -428,9 +428,9 @@ Located in `runtime/src/tests/deos_router_integration_tests.rs`:
 
 ### Benchmarks
 
-Router calls use generated V2 runtime weights. The public swap envelope takes the component-wise maximum across exact-input and exact-output route classes. Each XYK route seeds a nearby valid safety reference, then measures changed Oracle publication with combined broad and Crossing ingress on every committed directional pool feed. Canonical `create_pool` measures the complete host pool, LP reverse identity, and two-feed Oracle topology at 50 steps × 20 repeats.
+Router calls use generated V2 runtime weights. `WeightInfo::swap()` defaults to the component-wise maximum of all five classes. `swap_exact_output()` delegates to it unless the host supplies a separate bound for its two XYK classes. Neither dispatch selects a cheaper class from a live quote. Each XYK route seeds a nearby valid safety reference, then measures changed Oracle publication with combined broad and Crossing ingress on every committed directional pool feed. Canonical `create_pool` measures the complete host pool, LP reverse identity, and two-feed Oracle topology at 50 steps × 20 repeats.
 
-Production `50 × 20` generation measures every semantic route class independently:
+Earlier `50 × 20` measurements illustrate the five classes; these are not the public dispatch declarations of an embedding runtime:
 
 | Class | RefTime / ProofSize | Reads / Writes |
 | --- | --- | --- |
@@ -440,7 +440,7 @@ Production `50 × 20` generation measures every semantic route class independent
 | Exact-output direct XYK | `332,170,000 / 12,200` | `29 / 18` |
 | Exact-output Native-anchored XYK | `506,427,000 / 19,253` | `43 / 27` |
 
-The public exact-input extrinsic takes the component-wise maximum across its three measured classes, preserving the direct-mint proof bound and Native-anchored RefTime bound. Direct mint's additional read obtains an independent safety reference rather than self-certifying from its execution quote. `update_router_fee` measures `8,591,000 / 1,489`, one read, and one write.
+A host-specific exact-input envelope must cover all three input classes including fee and distribution hooks. Direct mint's additional read obtains an independent safety reference rather than self-certifying from its execution quote. `update_router_fee` measures `8,591,000 / 1,489`, one read, and one write.
 
 ## Conclusion
 

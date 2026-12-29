@@ -10,6 +10,7 @@ available_locales:
   - ru
 sources:
   - resource: ../../../../template/pallets/tmc/docs/architecture.en.md
+  - resource: ../../../../template/pallets/router/docs/specification.en.md
   - resource: ../../../../docs/deos/tmctol.specification.en.md
 status: stable
 audience: newcomer
@@ -54,14 +55,7 @@ That rule matters because changing those parameters later would mean rewriting l
 
 ## Relationship to the Rest of TMCTOL
 
-TMC is only one part of the system. In the current reference line:
-
-- TMC handles deterministic issuance
-- DEOS Router decides when the mint path is the better route
-- Mint-side protocol allocation feeds later liquidity-provisioning flows
-- Treasury-owned liquidity and burn flows interact with the resulting supply dynamics
-
-This is why TMC is important, but not sufficient by itself to explain TMCTOL.
+For an exact-input swap, DEOS Router compares the recipient’s share of the mint with the amount available through XYK pools. Exact-output swaps use XYK pools only. The protocol share can fund liquidity once the responsible Actors execute successfully. A burn requires separate execution by the Burn Actor.
 
 ## Canonical On-Chain Surface
 

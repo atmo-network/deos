@@ -409,6 +409,40 @@ fn native_fixture_requests_refuse_before_io() {
   not(feature = "benchmark-authority-scaffolding")
 ))]
 #[test]
+fn pvf_export_rejects_a_coherent_block_with_a_stale_parent_binding() {
+  use polkadot_sdk::{sp_runtime::traits::Convert, staging_xcm::latest::Location};
+
+  let id =
+    <Runtime as pallet_asset_registry::Config>::AssetIdGenerator::convert(Location::parent());
+  let key = pallet_asset_registry::ForeignAssetLocationByAssetId::<Runtime>::hashed_key_for(id);
+  let presets = <Runtime as GenesisBuilder<Block>>::preset_names();
+  assert!(!presets.is_empty());
+  for preset in presets {
+    let mut initial = preset_storage(&preset);
+    assert!(initial.top.remove(&key).is_some());
+    // Author the block after the mutation so the native roots agree on the wrong input.
+    let (storage, expected, parent, block, data) = prepare_genesis(initial, &[]);
+    // A regular file as output ensures that reaching I/O yields a distinct error.
+    let result = pvf_fixture::export(
+      std::path::Path::new(env!("CARGO_MANIFEST_PATH")),
+      &preset,
+      (storage, expected, &parent, block, data),
+    );
+    assert_eq!(
+      result,
+      Err(format!(
+        "{preset}: PVF input differs from preset Parent reverse mapping"
+      ))
+    );
+  }
+}
+
+#[cfg(all(
+  test,
+  not(feature = "runtime-benchmarks"),
+  not(feature = "benchmark-authority-scaffolding")
+))]
+#[test]
 fn parenthash_full_db_reference_from_presets() {
   use polkadot_sdk::{
     frame_support::storage::storage_prefix,

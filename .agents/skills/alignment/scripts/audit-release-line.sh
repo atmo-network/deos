@@ -9,9 +9,9 @@ usage() {
     cat <<'EOF'
 Usage: audit-release-line.sh [OPTIONS]
 
-Checks release-line consistency across bounded CHANGELOG.md records, package
-metadata, the current framework boundary, and package-owned documentation. The audit prevents release fragmentation while preserving
-standalone normative specification authority and stable package navigation.
+Checks release-line consistency across bounded CHANGELOG.md records, the
+template and isolated PVF Host workspaces, client metadata, the current
+framework boundary and package-owned documentation.
 
 Options:
   --validated-release-commit REF
@@ -124,12 +124,10 @@ extract_heading_version() {
 }
 
 extract_cargo_field() {
-    local file="$1"
-    local field="$2"
-    awk -v field="$field" '
-        $0 == "[package]" { in_package = 1; next }
-        /^\[/ && in_package { exit }
-        in_package && $1 == field && $2 == "=" {
+    local file="$1" section="$2" field="$3"
+    awk -v section="$section" -v field="$field" '
+        /^\[/ { active = ($0 == section); next }
+        active && $1 == field && $2 == "=" {
             value = $3
             gsub(/"/, "", value)
             print value
@@ -138,94 +136,40 @@ extract_cargo_field() {
     ' "$file"
 }
 
-extract_workspace_package_field() {
-    local field="$1"
-    awk -v field="$field" '
-        $0 == "[workspace.package]" { in_workspace_package = 1; next }
-        /^\[/ && in_workspace_package { exit }
-        in_workspace_package && $1 == field && $2 == "=" {
-            value = $3
-            gsub(/"/, "", value)
-            print value
-            exit
-        }
-    ' "$TEMPLATE_DIR/Cargo.toml"
-}
-
-extract_cargo_version() {
-    local file="$1"
-    if rg -Fqx 'version.workspace = true' "$file"; then
-        extract_workspace_package_field "version"
-        return
-    fi
-    extract_cargo_field "$file" "version"
-}
-
-extract_cargo_name() {
-    local file="$1"
-    extract_cargo_field "$file" "name"
-}
-
 extract_lock_package_versions() {
-    local package="$1"
+    local lock="$1" package="$2"
     awk -v package="$package" '
-        $0 == "[[package]]" { in_package = 1; name = ""; next }
-        in_package && /^name = / {
-            name = $3
-            gsub(/"/, "", name)
-            next
-        }
-        in_package && /^version = / && name == package {
+        $0 == "[[package]]" { name = ""; next }
+        /^name = / { name = $3; gsub(/"/, "", name) }
+        /^version = / && name == package {
             version = $3
             gsub(/"/, "", version)
             print version
         }
-    ' "$TEMPLATE_DIR/Cargo.lock"
-}
-
-extract_lock_package_version() {
-    extract_lock_package_versions "$1" | head -n 1
+    ' "$lock"
 }
 
 check_template_package_version() {
-    local latest_version="$1"
-    local cargo_path="$2"
+    local prepared_version="$1" cargo_path="$2" workspace="${3:-$TEMPLATE_DIR}"
     local cargo_file="$TEMPLATE_DIR/$cargo_path"
-    if [[ ! -f "$cargo_file" ]]; then
-        log_error "Template package Cargo.toml not found: $cargo_path"
-        exit 1
-    fi
-    local cargo_name
-    local cargo_version
-    local lock_version
-    cargo_name="$(extract_cargo_name "$cargo_file")"
-    cargo_version="$(extract_cargo_version "$cargo_file")"
+    local cargo_name cargo_version lock_version
+    cargo_name="$(extract_cargo_field "$cargo_file" '[package]' name)"
     if [[ -z "$cargo_name" ]]; then
         log_error "Template package name missing from Cargo.toml: $cargo_path"
         exit 1
     fi
-    if ! rg -Fqx 'version.workspace = true' "$cargo_file"; then
-        log_error "Template package version must inherit the workspace release authority"
-        echo "Package: $cargo_path"
+    if [[ "$(extract_cargo_field "$cargo_file" '[package]' version.workspace)" != true ]]; then
+        log_error "Template package version must inherit the workspace release authority: $cargo_path"
         exit 1
     fi
-    lock_version="$(extract_lock_package_version "$cargo_name")"
-    if [[ -z "$lock_version" ]]; then
-        log_error "Template package missing from Cargo.lock: $cargo_name"
+    cargo_version="$(extract_cargo_field "$workspace/Cargo.toml" '[workspace.package]' version)"
+    if [[ "$cargo_version" != "$prepared_version" ]]; then
+        log_error "$cargo_path workspace version '$cargo_version' differs from prepared release '$prepared_version'"
         exit 1
     fi
-    if [[ "$cargo_version" != "$latest_version" ]]; then
-        log_error "Template package version does not match latest changelog release"
-        echo "Package: $cargo_path"
-        echo "CHANGELOG: $latest_version"
-        echo "Cargo.toml: $cargo_version"
-        exit 1
-    fi
+    lock_version="$(extract_lock_package_versions "$workspace/Cargo.lock" "$cargo_name")"
     if [[ "$lock_version" != "$cargo_version" ]]; then
-        log_error "Template package Cargo.lock version does not match Cargo.toml"
-        echo "Package: $cargo_name"
-        echo "Cargo.toml: $cargo_version"
-        echo "Cargo.lock: $lock_version"
+        log_error "$workspace/Cargo.lock must contain exactly one $cargo_name at $cargo_version, found '$lock_version'"
         exit 1
     fi
 }
@@ -262,6 +206,8 @@ check_template_workspace_versions() {
         [[ -z "$cargo_path" ]] && continue
         check_template_package_version "$latest_version" "$cargo_path"
     done <<< "$cargo_paths"
+    # The PVF Host shares the release version but resolves its own workspace and lock.
+    check_template_package_version "$latest_version" tools/pvf-validation/Cargo.toml "$TEMPLATE_DIR/tools/pvf-validation"
 }
 
 version_key() {
@@ -391,7 +337,7 @@ run_audit() {
     check_release_ref_uniqueness
 
     local workspace_version
-    workspace_version="$(extract_workspace_package_field version)"
+    workspace_version="$(extract_cargo_field "$TEMPLATE_DIR/Cargo.toml" '[workspace.package]' version)"
     if [[ -z "$workspace_version" ]]; then
         log_error "Template workspace release authority is missing"
         exit 1

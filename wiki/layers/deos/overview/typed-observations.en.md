@@ -44,7 +44,7 @@ Each admitted feed exposes bounded current state:
 - explicit freshness and availability;
 - bounded producer and feed indexes.
 
-Equal aggregate output refreshes `updated_at` without increasing the revision or invoking the change hook. Semantic changes require a new feed identity rather than mutation of an existing feed.
+Equal aggregate output refreshes `updated_at` without increasing the revision or invoking the observation-change hook. The feed-state hook still runs. Semantic changes require a new feed identity rather than mutation of an existing feed.
 
 ## Directional Pool Observations
 
@@ -54,7 +54,7 @@ A direction is never inferred from its reverse. The feed records pre-execution r
 
 ## Actors Read Boundary
 
-Publication carries no Actors hook in the reference runtime: it creates no subscription, pending signal, or deferred work, and its cost does not grow with the number of Actors. Actors read the current value only when a fresh-only observation predicate is evaluated at an Attempt. A strategy that should react to price pairs a `Cadenced` or `AddressEvent` Trigger with such a predicate; its reaction latency is therefore the chosen cadence or event, not the publication itself.
+Publication carries no Actors hook in the reference runtime. It creates no subscription, pending signal, or deferred work, and its cost does not grow with the number of Actors. Actors read current observations when a fresh-only Step predicate or the System swap reference guard is evaluated at execution time. A strategy that should react to price pairs a `Cadenced` or `AddressEvent` Trigger with such a predicate. Its reaction latency depends on the chosen cadence or event. Publication itself does not activate Actors.
 
 ## Read-Model Boundary
 

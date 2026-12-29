@@ -12,6 +12,14 @@ use polkadot_sdk::{
 };
 use serde_json::{Value, json};
 
+pub(super) const SEALED_EXTRINSIC_UPPERS: [usize; 3] = [16_926, 11, 4];
+
+const EMPTY_HEADER: usize = 3 * 32 + 5 + 1;
+const AURA_ITEM: usize = 1 + 4 + 1 + 8;
+const RPSR_ITEM: usize = 1 + 4 + 1 + 32 + 5;
+// FRAME initializes an empty header plus a separately framed digest, then appends log items.
+const COUNTER_OVERHEAD: usize = EMPTY_HEADER + (1 + AURA_ITEM) + RPSR_ITEM;
+
 pub fn input() -> Value {
   let mut input = constructor_input(false);
   input["sealedParent"] = constructor_input(true);
@@ -33,12 +41,7 @@ fn constructor_input(sealed: bool) -> Value {
   );
   assert_eq!(StateVersion::default(), StateVersion::V1);
   assert!(u64::from(u32::MAX) * deos_runtime::SLOT_DURATION < 1u64 << 48);
-  let header_upper = 3 * 32
-    + 5
-    + 1
-    + (1 + 4 + 1 + 8)
-    + (1 + 4 + 1 + 32 + 5)
-    + if sealed { 1 + 4 + 2 + 64 } else { 0 };
+  let header_upper = EMPTY_HEADER + AURA_ITEM + RPSR_ITEM + if sealed { 1 + 4 + 2 + 64 } else { 0 };
   let value_upper = header_upper + 2;
   // A radix trie for seven values has at most thirteen ordinary nodes and seven
   // external values. References are at most a compact-framed 32-byte hash.
@@ -53,7 +56,15 @@ fn constructor_input(sealed: bool) -> Value {
     + parachain_call_upper;
   let timestamp_extrinsic_upper = 1 + 1 + 2 + 7;
   let prepass_extrinsic_upper = 1 + 1 + 2;
-  let total_upper = parachain_extrinsic_upper + timestamp_extrinsic_upper + prepass_extrinsic_upper;
+  let extrinsic_uppers = [
+    parachain_extrinsic_upper,
+    timestamp_extrinsic_upper,
+    prepass_extrinsic_upper,
+  ];
+  if sealed {
+    assert_eq!(extrinsic_uppers, SEALED_EXTRINSIC_UPPERS);
+  }
+  let total_upper = extrinsic_uppers.into_iter().sum::<usize>();
   assert!(parachain_call_upper + 1 < 1 << 16);
   assert_eq!(
     (header_upper, node_upper, proof_upper, total_upper),
@@ -164,7 +175,10 @@ fn constructor_input(sealed: bool) -> Value {
     "keyCount": keys.len(), "maximumKeyBytes": keys.iter().map(Vec::len).max().unwrap(), // deos-bypass: bounded-iter -- seven fixed constructor keys
     "headerUpperBytes": header_upper, "maximumValueBytes": value_upper,
     "relayProofNodeUpper": proof_nodes_upper, "relayNodePayloadUpperBytes": node_upper,
-    "relayProofEncodedUpperBytes": proof_upper, "extrinsicUpperBytes": [parachain_extrinsic_upper, timestamp_extrinsic_upper, prepass_extrinsic_upper],
+    "relayProofEncodedUpperBytes": proof_upper, "extrinsicUpperBytes": extrinsic_uppers,
+    "blockSizePremise": "Current block initializes with one Aura pre-runtime item and emits only the RPSR item before the signed prefix",
+    "blockSizeOverheadUpperBytes": COUNTER_OVERHEAD,
+    "blockSizeUpperBytes": total_upper + COUNTER_OVERHEAD,
     "totalEncodedUpperBytes": total_upper, "witnesses": witnesses,
     "premises": ["Unchanged selected constructor/default seven-key relay builder, para ID and 6000ms native slot", if sealed { "Parent digest has one eight-byte Aura pre-runtime, one RPSR root/u32 digest and one 64-byte Aura seal; codec signatures are not authenticated" } else { "Parent digest is empty or has one eight-byte Aura pre-runtime and one RPSR root/u32 digest" }, "Empty messages/descendants, absent peer and fixed default relay authority/configuration", "Timestamp input is monotone and at least existing Now; all numbers are u32", "This creates and encodes inherents only; it neither applies a block nor certifies public chronology or physical Weight"]})
 }

@@ -24,6 +24,25 @@ fn empty_security_snapshot(
   }
 }
 
+/// The common participant starts with 100 LP and backs operator 99 with 40 of them.
+#[track_caller]
+fn prepare_native_lp_lock() {
+  assert_ok!(Assets::force_create(
+    RuntimeOrigin::root(),
+    LP_ASSET,
+    1,
+    true,
+    1
+  ));
+  assert_ok!(<Assets as Mutate<AccountId>>::mint_into(LP_ASSET, &1, 100));
+  assert_ok!(Staking::lock_native_lp_for_collator(
+    RuntimeOrigin::signed(1),
+    LP_ASSET,
+    40,
+    99,
+  ));
+}
+
 fn advance_to_block(target: u64) {
   while System::block_number() < target {
     let current = System::block_number();
@@ -137,7 +156,6 @@ fn try_state_rejects_native_security_reward_retention_above_the_hard_bound() {
 #[cfg(feature = "try-runtime")]
 #[test]
 fn try_state_rejects_native_nomination_index_drift() {
-  const LP_ASSET: AssetId = 0x7000_0001;
   new_test_ext().execute_with(|| {
     assert_ok!(Assets::force_create(
       RuntimeOrigin::root(),
@@ -162,7 +180,6 @@ fn try_state_rejects_native_nomination_index_drift() {
 #[cfg(feature = "try-runtime")]
 #[test]
 fn try_state_rejects_native_nomination_aggregate_drift() {
-  const LP_ASSET: AssetId = 0x7000_0001;
   new_test_ext().execute_with(|| {
     assert_ok!(Staking::register_staking_asset(RuntimeOrigin::root(), 1));
     assert_ok!(Assets::force_create(
@@ -195,7 +212,6 @@ fn try_state_rejects_native_nomination_aggregate_drift() {
 #[cfg(feature = "try-runtime")]
 #[test]
 fn try_state_reconciles_pending_unlocks_with_physical_lp_custody() {
-  const LP_ASSET: AssetId = 0x7000_0001;
   new_test_ext().execute_with(|| {
     assert_ok!(Staking::register_staking_asset(RuntimeOrigin::root(), 1));
     assert_ok!(Assets::force_create(
@@ -385,7 +401,6 @@ fn native_security_view_owns_mode_readiness_epoch_plan_and_obligation_truth() {
 
 #[test]
 fn native_security_epoch_snapshot_is_atomic_and_filters_ineligible_operators() {
-  const LP_ASSET: AssetId = 0x7000_0001;
   new_test_ext().execute_with(|| {
     assert_ok!(Staking::register_staking_asset(RuntimeOrigin::root(), 1));
     assert_ok!(Assets::force_create(
@@ -465,23 +480,9 @@ fn native_security_epoch_snapshot_is_atomic_and_filters_ineligible_operators() {
 
 #[test]
 fn governance_and_pool_changes_after_planning_affect_only_later_epoch() {
-  const LP_ASSET: AssetId = 0x7000_0001;
   new_test_ext().execute_with(|| {
     assert_ok!(Staking::register_staking_asset(RuntimeOrigin::root(), 1));
-    assert_ok!(Assets::force_create(
-      RuntimeOrigin::root(),
-      LP_ASSET,
-      1,
-      true,
-      1,
-    ));
-    assert_ok!(<Assets as Mutate<AccountId>>::mint_into(LP_ASSET, &1, 100));
-    assert_ok!(Staking::lock_native_lp_for_collator(
-      RuntimeOrigin::signed(1),
-      LP_ASSET,
-      40,
-      99,
-    ));
+    prepare_native_lp_lock();
     set_governance_coefficient(1, FixedU128::from_rational(1u128, 2u128));
     assert_ok!(Staking::open_native_security_epoch(0, &[99]));
     assert_ok!(Staking::activate_native_security_epoch(0));
@@ -520,23 +521,9 @@ fn governance_and_pool_changes_after_planning_affect_only_later_epoch() {
 
 #[test]
 fn eligible_operator_changes_after_planning_affect_only_later_epoch() {
-  const LP_ASSET: AssetId = 0x7000_0001;
   new_test_ext().execute_with(|| {
     assert_ok!(Staking::register_staking_asset(RuntimeOrigin::root(), 1));
-    assert_ok!(Assets::force_create(
-      RuntimeOrigin::root(),
-      LP_ASSET,
-      1,
-      true,
-      1,
-    ));
-    assert_ok!(<Assets as Mutate<AccountId>>::mint_into(LP_ASSET, &1, 100));
-    assert_ok!(Staking::lock_native_lp_for_collator(
-      RuntimeOrigin::signed(1),
-      LP_ASSET,
-      40,
-      99,
-    ));
+    prepare_native_lp_lock();
     assert_ok!(Staking::lock_native_lp_for_collator(
       RuntimeOrigin::signed(1),
       LP_ASSET,
@@ -639,7 +626,6 @@ fn finalized_security_reward_claims_survive_trusted_mode_and_conserve_liability(
 #[test]
 fn compound_security_reward_claims_lock_output_atomically() {
   new_test_ext().execute_with(|| {
-    const LP_ASSET: AssetId = 0x7000_0001;
     assert_ok!(Assets::force_create(
       RuntimeOrigin::root(),
       LP_ASSET,
@@ -700,7 +686,6 @@ fn compound_security_reward_claims_lock_output_atomically() {
 #[test]
 fn compound_security_reward_claims_roll_back_every_effect() {
   new_test_ext().execute_with(|| {
-    const LP_ASSET: AssetId = 0x7000_0001;
     assert_ok!(Assets::force_create(
       RuntimeOrigin::root(),
       LP_ASSET,
@@ -1346,7 +1331,7 @@ fn planning_future_epoch_does_not_change_active_epoch_or_current_funding() {
     assert_ok!(Staking::register_staking_asset(RuntimeOrigin::root(), 1));
     assert_ok!(Assets::force_create(
       RuntimeOrigin::root(),
-      0x7000_0001,
+      LP_ASSET,
       1,
       true,
       1,
@@ -1398,7 +1383,7 @@ fn planned_epoch_cannot_be_funded_before_session_activation() {
     assert_ok!(Staking::register_staking_asset(RuntimeOrigin::root(), 1));
     assert_ok!(Assets::force_create(
       RuntimeOrigin::root(),
-      0x7000_0001,
+      LP_ASSET,
       1,
       true,
       1,
@@ -1426,7 +1411,7 @@ fn opening_next_security_epoch_finalizes_prior_reward_pot() {
     assert_ok!(Staking::register_staking_asset(RuntimeOrigin::root(), 1));
     assert_ok!(Assets::force_create(
       RuntimeOrigin::root(),
-      0x7000_0001,
+      LP_ASSET,
       1,
       true,
       1,
@@ -1474,7 +1459,6 @@ fn failed_native_security_epoch_open_preserves_prior_snapshot() {
 
 #[test]
 fn invalid_operator_snapshot_open_preserves_prior_snapshot() {
-  const LP_ASSET: AssetId = 0x7000_0001;
   new_test_ext().execute_with(|| {
     assert_ok!(Staking::register_staking_asset(RuntimeOrigin::root(), 1));
     assert_ok!(Assets::force_create(
@@ -1502,7 +1486,6 @@ fn invalid_operator_snapshot_open_preserves_prior_snapshot() {
 
 #[test]
 fn lock_native_lp_for_collator_moves_lp_into_lock_account() {
-  const LP_ASSET: AssetId = 0x7000_0001;
   new_test_ext().execute_with(|| {
     assert_ok!(Staking::register_staking_asset(RuntimeOrigin::root(), 1));
     assert_ok!(Assets::force_create(
@@ -1559,7 +1542,6 @@ fn lock_native_lp_rejects_invalid_lp_asset() {
 
 #[test]
 fn widened_mul_div_reward_weight_and_unlock_deadline_fail_closed_at_boundaries() {
-  const LP_ASSET: AssetId = 0x7000_0001;
   new_test_ext().execute_with(|| {
     assert_eq!(
       Staking::mul_div_floor(u128::MAX, u128::MAX, u128::MAX),
@@ -1577,20 +1559,7 @@ fn widened_mul_div_reward_weight_and_unlock_deadline_fail_closed_at_boundaries()
     );
 
     assert_ok!(Staking::register_staking_asset(RuntimeOrigin::root(), 1));
-    assert_ok!(Assets::force_create(
-      RuntimeOrigin::root(),
-      LP_ASSET,
-      1,
-      true,
-      1,
-    ));
-    assert_ok!(<Assets as Mutate<AccountId>>::mint_into(LP_ASSET, &1, 100));
-    assert_ok!(Staking::lock_native_lp_for_collator(
-      RuntimeOrigin::signed(1),
-      LP_ASSET,
-      40,
-      99,
-    ));
+    prepare_native_lp_lock();
     System::set_block_number(u64::MAX);
     assert_noop!(
       Staking::request_unlock_native_lp(RuntimeOrigin::signed(1), 99, 15),
@@ -1608,23 +1577,9 @@ fn widened_mul_div_reward_weight_and_unlock_deadline_fail_closed_at_boundaries()
 
 #[test]
 fn unlock_after_planning_preserves_planned_rights_and_changes_only_later_epoch() {
-  const LP_ASSET: AssetId = 0x7000_0001;
   new_test_ext().execute_with(|| {
     assert_ok!(Staking::register_staking_asset(RuntimeOrigin::root(), 1));
-    assert_ok!(Assets::force_create(
-      RuntimeOrigin::root(),
-      LP_ASSET,
-      1,
-      true,
-      1,
-    ));
-    assert_ok!(<Assets as Mutate<AccountId>>::mint_into(LP_ASSET, &1, 100));
-    assert_ok!(Staking::lock_native_lp_for_collator(
-      RuntimeOrigin::signed(1),
-      LP_ASSET,
-      40,
-      99,
-    ));
+    prepare_native_lp_lock();
     assert_ok!(Staking::open_native_security_epoch(0, &[99]));
     assert_ok!(Staking::activate_native_security_epoch(0));
     assert_ok!(Staking::open_native_security_epoch(1, &[99]));
@@ -1665,23 +1620,9 @@ fn unlock_after_planning_preserves_planned_rights_and_changes_only_later_epoch()
 
 #[test]
 fn native_lp_unlock_lifecycle_releases_after_delay() {
-  const LP_ASSET: AssetId = 0x7000_0001;
   new_test_ext().execute_with(|| {
     assert_ok!(Staking::register_staking_asset(RuntimeOrigin::root(), 1));
-    assert_ok!(Assets::force_create(
-      RuntimeOrigin::root(),
-      LP_ASSET,
-      1,
-      true,
-      1,
-    ));
-    assert_ok!(<Assets as Mutate<AccountId>>::mint_into(LP_ASSET, &1, 100));
-    assert_ok!(Staking::lock_native_lp_for_collator(
-      RuntimeOrigin::signed(1),
-      LP_ASSET,
-      40,
-      99,
-    ));
+    prepare_native_lp_lock();
     assert_ok!(Staking::request_unlock_native_lp(
       RuntimeOrigin::signed(1),
       99,
@@ -1718,22 +1659,8 @@ fn native_lp_unlock_lifecycle_releases_after_delay() {
 
 #[test]
 fn repeated_unlock_requests_accumulate_custody_and_extend_maturity() {
-  const LP_ASSET: AssetId = 0x7000_0001;
   new_test_ext().execute_with(|| {
-    assert_ok!(Assets::force_create(
-      RuntimeOrigin::root(),
-      LP_ASSET,
-      1,
-      true,
-      1,
-    ));
-    assert_ok!(<Assets as Mutate<AccountId>>::mint_into(LP_ASSET, &1, 100));
-    assert_ok!(Staking::lock_native_lp_for_collator(
-      RuntimeOrigin::signed(1),
-      LP_ASSET,
-      40,
-      99,
-    ));
+    prepare_native_lp_lock();
     assert_ok!(Staking::request_unlock_native_lp(
       RuntimeOrigin::signed(1),
       99,
@@ -1772,22 +1699,8 @@ fn repeated_unlock_requests_accumulate_custody_and_extend_maturity() {
 
 #[test]
 fn full_unlock_then_new_nomination_keeps_pending_custody_separate() {
-  const LP_ASSET: AssetId = 0x7000_0001;
   new_test_ext().execute_with(|| {
-    assert_ok!(Assets::force_create(
-      RuntimeOrigin::root(),
-      LP_ASSET,
-      1,
-      true,
-      1,
-    ));
-    assert_ok!(<Assets as Mutate<AccountId>>::mint_into(LP_ASSET, &1, 100));
-    assert_ok!(Staking::lock_native_lp_for_collator(
-      RuntimeOrigin::signed(1),
-      LP_ASSET,
-      40,
-      99,
-    ));
+    prepare_native_lp_lock();
     assert_ok!(Staking::request_unlock_native_lp(
       RuntimeOrigin::signed(1),
       99,
@@ -1869,7 +1782,6 @@ fn trusted_mode_contracts_open_and_planned_state_without_losing_liability() {
 
 #[test]
 fn lp_backed_to_trusted_transition_preserves_every_retained_obligation() {
-  const LP_ASSET: AssetId = 0x7000_0001;
   new_test_ext().execute_with(|| {
     assert_ok!(Assets::force_create(
       RuntimeOrigin::root(),
@@ -2002,23 +1914,9 @@ fn lp_backed_to_trusted_transition_preserves_every_retained_obligation() {
 
 #[test]
 fn trusted_mode_stops_new_nomination_but_preserves_unlock_and_withdrawal() {
-  const LP_ASSET: AssetId = 0x7000_0001;
   new_test_ext().execute_with(|| {
     assert_ok!(Staking::register_staking_asset(RuntimeOrigin::root(), 1));
-    assert_ok!(Assets::force_create(
-      RuntimeOrigin::root(),
-      LP_ASSET,
-      1,
-      true,
-      1,
-    ));
-    assert_ok!(<Assets as Mutate<AccountId>>::mint_into(LP_ASSET, &1, 100));
-    assert_ok!(Staking::lock_native_lp_for_collator(
-      RuntimeOrigin::signed(1),
-      LP_ASSET,
-      40,
-      99,
-    ));
+    prepare_native_lp_lock();
     set_native_security_mode(crate::NativeSecurityMode::TrustedSet);
     assert_noop!(
       Staking::lock_native_lp_for_collator(RuntimeOrigin::signed(1), LP_ASSET, 10, 99),
@@ -2049,22 +1947,8 @@ fn trusted_mode_stops_new_nomination_but_preserves_unlock_and_withdrawal() {
 
 #[test]
 fn native_lp_unlock_respects_account_governance_lock_horizon() {
-  const LP_ASSET: AssetId = 0x7000_0001;
   new_test_ext().execute_with(|| {
-    assert_ok!(Assets::force_create(
-      RuntimeOrigin::root(),
-      LP_ASSET,
-      1,
-      true,
-      1,
-    ));
-    assert_ok!(<Assets as Mutate<AccountId>>::mint_into(LP_ASSET, &1, 100));
-    assert_ok!(Staking::lock_native_lp_for_collator(
-      RuntimeOrigin::signed(1),
-      LP_ASSET,
-      40,
-      99,
-    ));
+    prepare_native_lp_lock();
     crate::mock::set_native_governance_lock(1, 4);
     assert_noop!(
       Staking::request_unlock_native_lp(RuntimeOrigin::signed(1), 99, 15),
@@ -2083,7 +1967,6 @@ fn native_lp_unlock_respects_account_governance_lock_horizon() {
 
 #[test]
 fn native_governance_lp_lock_unlock_lifecycle_updates_vote_power_aggregates() {
-  const LP_ASSET: AssetId = 0x7000_0001;
   new_test_ext().execute_with(|| {
     assert_ok!(Assets::force_create(
       RuntimeOrigin::root(),
@@ -2136,7 +2019,6 @@ fn native_governance_lp_lock_unlock_lifecycle_updates_vote_power_aggregates() {
 
 #[test]
 fn native_governance_lp_unlock_respects_account_governance_lock_horizon() {
-  const LP_ASSET: AssetId = 0x7000_0001;
   new_test_ext().execute_with(|| {
     assert_ok!(Assets::force_create(
       RuntimeOrigin::root(),
@@ -2235,23 +2117,9 @@ fn native_governance_asset_unlock_respects_account_governance_lock_horizon() {
 
 #[test]
 fn redelegation_after_planning_preserves_frozen_epoch_and_changes_later_epoch() {
-  const LP_ASSET: AssetId = 0x7000_0001;
   new_test_ext().execute_with(|| {
     assert_ok!(Staking::register_staking_asset(RuntimeOrigin::root(), 1));
-    assert_ok!(Assets::force_create(
-      RuntimeOrigin::root(),
-      LP_ASSET,
-      1,
-      true,
-      1,
-    ));
-    assert_ok!(<Assets as Mutate<AccountId>>::mint_into(LP_ASSET, &1, 100));
-    assert_ok!(Staking::lock_native_lp_for_collator(
-      RuntimeOrigin::signed(1),
-      LP_ASSET,
-      40,
-      99,
-    ));
+    prepare_native_lp_lock();
     assert_ok!(Staking::open_native_security_epoch(0, &[99]));
     assert_ok!(Staking::activate_native_security_epoch(0));
     assert_ok!(Staking::open_native_security_epoch(1, &[99]));
@@ -2293,22 +2161,8 @@ fn redelegation_after_planning_preserves_frozen_epoch_and_changes_later_epoch() 
 
 #[test]
 fn native_lp_redelegate_moves_backing_between_operators() {
-  const LP_ASSET: AssetId = 0x7000_0001;
   new_test_ext().execute_with(|| {
-    assert_ok!(Assets::force_create(
-      RuntimeOrigin::root(),
-      LP_ASSET,
-      1,
-      true,
-      1,
-    ));
-    assert_ok!(<Assets as Mutate<AccountId>>::mint_into(LP_ASSET, &1, 100));
-    assert_ok!(Staking::lock_native_lp_for_collator(
-      RuntimeOrigin::signed(1),
-      LP_ASSET,
-      40,
-      99,
-    ));
+    prepare_native_lp_lock();
     assert_ok!(Staking::redelegate_native_lp(
       RuntimeOrigin::signed(1),
       99,
@@ -2349,7 +2203,6 @@ fn native_lp_redelegate_moves_backing_between_operators() {
 
 #[test]
 fn native_nomination_indexes_enforce_bounds_before_transfer() {
-  const LP_ASSET: AssetId = 0x7000_0001;
   new_test_ext().execute_with(|| {
     assert_ok!(Assets::force_create(
       RuntimeOrigin::root(),

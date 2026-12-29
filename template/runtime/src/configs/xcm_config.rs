@@ -1179,6 +1179,17 @@ mod tests {
   }
 
   #[cfg(not(feature = "runtime-benchmarks"))]
+  fn xcm_events() -> Vec<pallet_xcm::Event<Runtime>> {
+    crate::System::events()
+      .into_iter()
+      .filter_map(|record| match record.event {
+        RuntimeEvent::PolkadotXcm(event) => Some(event),
+        _ => None,
+      })
+      .collect()
+  }
+
+  #[cfg(not(feature = "runtime-benchmarks"))]
   fn process_parent(mut message: Xcm<RuntimeCall>, nonce: u8, complete: bool) -> Weight {
     use polkadot_sdk::{
       cumulus_primitives_core::AggregateMessageOrigin,
@@ -2144,6 +2155,124 @@ mod tests {
       assert_eq!(supply(), 100);
       assert_eq!(Balances::total_issuance(), issuance);
     });
+  }
+
+  #[cfg(not(feature = "runtime-benchmarks"))]
+  #[test]
+  fn parent_partial_mixed_claim_retraps_then_settles_to_actor() -> Result<(), &'static str> {
+    use crate::{
+      Actors,
+      tests::{actors_integration_tests::mixed_xcm_recipient, common::ALICE},
+    };
+    use pallet_deos_actors::{ActorType, ServiceHeader, ServiceNodes};
+    use polkadot_sdk::frame_support::{
+      assert_ok,
+      storage::{TransactionOutcome, with_transaction_unchecked},
+    };
+
+    crate::tests::common::seeded_test_ext().execute_with(|| {
+      let parent = Location::parent();
+      let id = register_relay_asset();
+      let (actor, recipient, _) = mixed_xcm_recipient(Some(id), ActorType::System);
+      let beneficiary = Location::new(0, [AccountId32 { network: None, id: recipient.clone().into() }]);
+      let sovereign = LocationToAccountId::convert_location(&parent).ok_or("missing Parent sovereign")?;
+      let q = crate::EXISTENTIAL_DEPOSIT;
+      assert_ok!(Balances::transfer_keep_alive(RuntimeOrigin::signed(ALICE), sovereign.into(), 3 * q));
+      let initial = Balances::free_balance(&recipient);
+      let issuance = Balances::total_issuance();
+      let native: Asset = (Here, q).into();
+      let foreign: Asset = (parent.clone(), 100u128).into();
+      let both: xcm::latest::Assets = vec![native.clone(), foreign.clone()].into();
+      let versioned = xcm::VersionedAssets::from(both.clone());
+      let hash = polkadot_sdk::sp_core::H256::from(polkadot_sdk::sp_io::hashing::blake2_256(
+        &(parent.clone(), versioned.clone()).encode(),
+      ));
+      let unpaid = || UnpaidExecution {
+        weight_limit: Limited(crate::configs::MessageQueueServiceWeight::get()),
+        check_origin: Some(parent.clone()),
+      };
+      let claim = || ClaimAsset { assets: both.clone(), ticket: Location::here() };
+      let deposit = || DepositAsset { assets: AllCounted(2).into(), beneficiary: beneficiary.clone() };
+      let check_books = |remaining: u128, delivered: u128| {
+        assert_native_backing(remaining * q);
+        assert_parent_backing(id, remaining * 100);
+        assert_eq!(Balances::free_balance(&recipient), initial + delivered * q);
+        assert_eq!(Assets::balance(id, &recipient), delivered * 100);
+        assert_eq!(Balances::total_issuance(), issuance);
+        assert_eq!(crate::pallet_assets::Asset::<Runtime>::get(id).map(|class| class.supply), Some(200));
+        assert_eq!(AssetRegistry::location_to_asset(parent.clone()), Some(id));
+        assert_eq!(AssetRegistry::asset_to_location(id), Some(parent.clone()));
+      };
+      for nonce in [1, 2] {
+        crate::System::reset_events();
+        process_parent(Xcm(vec![unpaid(), WithdrawAsset(native.clone().into()),
+          ReserveAssetDeposited(foreign.clone().into()), Trap(0)]), nonce, false);
+        assert!(matches!(xcm_events().as_slice(), [
+          pallet_xcm::Event::ProcessXcmError { origin, error: XcmError::Trap(0), message_id },
+          pallet_xcm::Event::AssetsTrapped { hash: trapped, origin: claimer, assets: held },
+        ] if origin == &parent && *message_id == [nonce; 32] && *trapped == hash
+          && claimer == &parent && held == &versioned));
+      }
+      check_books(2, 0);
+      let header = ServiceHeader::<Runtime>::get();
+      assert!(!Actors::pending_signal(actor));
+      assert!(!ServiceNodes::<Runtime>::contains_key(actor));
+      ServiceHeader::<Runtime>::mutate(|h| h.count = u32::MAX);
+
+      // A rolled-back control independently delivers only the native leg from
+      // this partial mixed claim, then re-traps its foreign remainder.
+      crate::System::reset_events();
+      let root = polkadot_sdk::sp_io::storage::root(crate::VERSION.state_version());
+      with_transaction_unchecked(|| {
+        process_parent(Xcm(vec![unpaid(), claim(), DepositAsset {
+          assets: Definite(native.clone().into()), beneficiary: beneficiary.clone(),
+        }]), 3, true);
+        assert_eq!(Balances::free_balance(&recipient), initial + q);
+        assert_eq!(Assets::balance(id, &recipient), 0);
+        assert_native_backing(q);
+        assert_parent_backing(id, 200);
+        assert!(!Actors::pending_signal(actor));
+        TransactionOutcome::Rollback(())
+      });
+      assert_eq!(polkadot_sdk::sp_io::storage::root(crate::VERSION.state_version()), root);
+
+      crate::System::reset_events();
+      process_parent(Xcm(vec![unpaid(), claim(), deposit()]), 4, false);
+      let events = xcm_events();
+      assert!(matches!(events.as_slice(), [
+        pallet_xcm::Event::AssetsClaimed { hash: claimed, origin: claimer, assets: taken },
+        pallet_xcm::Event::ProcessXcmError { origin, error: XcmError::FailedToTransactAsset(_), message_id },
+        pallet_xcm::Event::AssetsTrapped { hash: trapped, origin: trap_origin, assets: returned },
+      ] if *claimed == hash && *trapped == hash && claimer == &parent && origin == &parent
+        && trap_origin == &parent && taken == &versioned && returned == &versioned && *message_id == [4; 32]));
+      check_books(2, 0);
+      assert!(!Actors::pending_signal(actor));
+      assert!(!ServiceNodes::<Runtime>::contains_key(actor));
+      assert_eq!(ServiceHeader::<Runtime>::get().count, u32::MAX);
+
+      ServiceHeader::<Runtime>::put(&header);
+      process_parent(Xcm(vec![unpaid(), claim(), deposit()]), 5, true);
+      check_books(1, 1);
+      assert!(Actors::pending_signal(actor));
+      let current_publication = || {
+        ServiceNodes::<Runtime>::get(actor).map(|node| (ServiceHeader::<Runtime>::get(), node).encode())
+      };
+      assert_eq!(ServiceHeader::<Runtime>::get().count, header.count + 1);
+      let publication = current_publication().ok_or("first claim did not latch the Actor")?;
+      process_parent(Xcm(vec![unpaid(), claim(), deposit()]), 6, true);
+      check_books(0, 2);
+      assert!(Actors::pending_signal(actor));
+      assert_eq!(current_publication().as_ref(), Some(&publication));
+      crate::System::reset_events();
+      process_parent(Xcm(vec![unpaid(), claim(), deposit()]), 7, false);
+      assert!(matches!(xcm_events().as_slice(), [
+        pallet_xcm::Event::ProcessXcmError { origin, error: XcmError::UnknownClaim, message_id },
+      ] if origin == &parent && *message_id == [7; 32]));
+      check_books(0, 2);
+      assert!(Actors::pending_signal(actor));
+      assert_eq!(current_publication().as_ref(), Some(&publication));
+      Ok(())
+    })
   }
 
   #[cfg(not(feature = "runtime-benchmarks"))]

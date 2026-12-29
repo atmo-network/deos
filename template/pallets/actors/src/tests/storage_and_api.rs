@@ -8213,7 +8213,7 @@ fn mandatory_service_closes_locally_exhausted_retry_and_removes_residence() {
     assert!(ServiceNodes::<Test>::contains_key(actor_id));
 
     frame_system::Pallet::<Test>::set_block_number(6);
-    let complete = complete.saturating_add(Actors::close_dispatch_weight_upper());
+    let complete = complete.saturating_add(Actors::close_cleanup_weight_upper());
     let inspection =
       selector.saturating_add(<Test as crate::Config>::WeightInfo::scheduler_actor_state_probe());
     let before_header = ServiceHeader::<Test>::get();
@@ -8402,7 +8402,7 @@ fn mandatory_service_closes_at_global_failure_limit_and_rolls_back_refusal() {
     assert_eq!(first_semantic.hot.unsuccessful_attempt_streak, 1);
 
     frame_system::Pallet::<Test>::set_block_number(6);
-    let complete = complete.saturating_add(Actors::close_dispatch_weight_upper());
+    let complete = complete.saturating_add(Actors::close_cleanup_weight_upper());
     let before_header = ServiceHeader::<Test>::get();
     let before_semantic = ActorSemanticStates::<Test>::get(actor_id).unwrap();
     let before_process = ActorProcesses::<Test>::get(actor_id).unwrap();
@@ -8718,7 +8718,7 @@ fn mandatory_service_routes_later_retry_through_preplanned_block_deadline() {
       .saturating_add(resources.control)
       .saturating_add(resources.effect)
       .saturating_add(suffix)
-      .saturating_add(Actors::close_dispatch_weight_upper());
+      .saturating_add(Actors::close_cleanup_weight_upper());
     let budget = <Test as crate::Config>::BlockResourceBudget::get();
     let mut resource_state = crate::BlockResourceState::new(2);
     assert_ok!(resource_state.begin_prepass(budget));
@@ -8742,7 +8742,7 @@ fn mandatory_service_routes_later_retry_through_preplanned_block_deadline() {
       inspection
         .saturating_add(resources.control)
         .saturating_add(suffix)
-        .saturating_add(Actors::close_dispatch_weight_upper())
+        .saturating_add(Actors::close_cleanup_weight_upper())
         .saturating_add(known_effect)
     );
     assert_eq!(resource_state.usage().actor_effect_used(), known_effect);
@@ -8770,7 +8770,7 @@ fn mandatory_service_routes_later_retry_through_preplanned_block_deadline() {
       let branch = resources
         .control
         .saturating_add(suffix)
-        .saturating_add(Actors::close_dispatch_weight_upper());
+        .saturating_add(Actors::close_cleanup_weight_upper());
       let remaining = inspection.saturating_add(branch).saturating_sub(deficit);
       let consumed_before = budget.limits().actor_control().saturating_sub(remaining);
       let mut refused_state = crate::BlockResourceState::new(2);

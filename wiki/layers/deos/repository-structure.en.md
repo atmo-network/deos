@@ -11,6 +11,7 @@ available_locales:
 sources:
   - resource: ../../../AGENTS.md
   - resource: ../../../README.md
+  - resource: ../../../docs/deos/framework-distribution.en.md
 status: stable
 audience: developer
 tags:
@@ -50,7 +51,7 @@ The reference browser-facing client built with SvelteKit. It provides an `on-cha
 
 ### `/scripts/`
 
-The automation layer containing Bash scripts for local node management, testing, and deployment. Organized into atomic operations and named orchestrators.
+The automation layer contains Bash scripts for testing, inspection, and operator workflows, organized into atomic operations and named orchestrators. Current network launch and upgrade submission remain disabled.
 
 ### `/simulators/`
 

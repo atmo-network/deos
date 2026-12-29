@@ -15,6 +15,7 @@ use polkadot_sdk::frame_support::traits::{
   fungibles::{Inspect as FungiblesInspect, Mutate as FungiblesMutate},
 };
 
+use polkadot_sdk::frame_support::weights::Weight;
 use polkadot_sdk::pallet_asset_conversion::PoolLocator;
 use polkadot_sdk::sp_core::U256;
 use polkadot_sdk::sp_runtime::{DispatchError, Perbill, TokenError, traits::AccountIdConversion};
@@ -851,6 +852,61 @@ impl pallet_deos_router::types::LpPairIntegrity for RuntimeLpPairIntegrity {
   }
 }
 
+type GeneratedRouterWeights = crate::weights::pallet_deos_router::SubstrateWeight<Runtime>;
+
+/// Admission precedes route selection. The fee can close the Burn Actor and a
+/// direct mint can independently close both distribution recipients.
+pub struct RouterWeights;
+
+impl RouterWeights {
+  pub(crate) fn fee_cleanup() -> Weight {
+    crate::Actors::close_dispatch_weight_upper()
+  }
+
+  pub(crate) fn mint_and_fee_cleanup() -> Weight {
+    Self::fee_cleanup().saturating_mul(3)
+  }
+}
+
+impl pallet_deos_router::WeightInfo for RouterWeights {
+  fn swap() -> Weight {
+    Self::direct_xyk_exact_input()
+      .max(Self::native_anchored_exact_input())
+      .max(Self::direct_mint_exact_input())
+  }
+
+  fn swap_exact_output() -> Weight {
+    Self::direct_xyk_exact_output().max(Self::native_anchored_exact_output())
+  }
+
+  fn direct_xyk_exact_input() -> Weight {
+    GeneratedRouterWeights::direct_xyk_exact_input().saturating_add(Self::fee_cleanup())
+  }
+
+  fn native_anchored_exact_input() -> Weight {
+    GeneratedRouterWeights::native_anchored_exact_input().saturating_add(Self::fee_cleanup())
+  }
+
+  fn direct_mint_exact_input() -> Weight {
+    GeneratedRouterWeights::direct_mint_exact_input().saturating_add(Self::mint_and_fee_cleanup())
+  }
+
+  fn direct_xyk_exact_output() -> Weight {
+    GeneratedRouterWeights::direct_xyk_exact_output().saturating_add(Self::fee_cleanup())
+  }
+
+  fn native_anchored_exact_output() -> Weight {
+    GeneratedRouterWeights::native_anchored_exact_output().saturating_add(Self::fee_cleanup())
+  }
+
+  fn create_pool() -> Weight {
+    GeneratedRouterWeights::create_pool()
+  }
+  fn update_router_fee() -> Weight {
+    GeneratedRouterWeights::update_router_fee()
+  }
+}
+
 impl pallet_deos_router::pallet::Config for Runtime {
   type AdminOrigin = frame_system::EnsureRoot<AccountId>;
   type AssetConversion = AssetConversionAdapter;
@@ -872,7 +928,7 @@ impl pallet_deos_router::pallet::Config for Runtime {
   type Precision = DeosRouterPrecision;
   type PriceOracle = PriceOracleImpl<Runtime>;
   type TmcPallet = TmcPalletAdapter<Runtime>;
-  type WeightInfo = crate::weights::pallet_deos_router::SubstrateWeight<Runtime>;
+  type WeightInfo = RouterWeights;
   #[cfg(feature = "runtime-benchmarks")]
   type BenchmarkHelper = RuntimeBenchmarkHelper;
 }

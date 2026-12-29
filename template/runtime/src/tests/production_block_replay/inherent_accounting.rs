@@ -1,11 +1,12 @@
 //! Registered encoded-length accounting, not physical proof or admission-cost measurement.
 
 use super::*;
-use polkadot_sdk::frame_support::dispatch::DispatchClass;
+use polkadot_sdk::{frame_support::dispatch::DispatchClass, frame_system};
 
 #[derive(Debug)]
 struct ByteReceipt {
   inherent_bytes: u64,
+  byte_weight: Weight,
   initial_size_counter: u32,
   emitted_digest_bytes: u64,
   initial_frame: Weight,
@@ -48,14 +49,24 @@ fn inherent_bytes_separate_frame_charges_from_header_and_digest_counters() {
       let initial_size_counter = System::block_size();
       let initial_frame = System::block_weight().total();
       let mut inherent_bytes = 0u64;
+      let mut byte_weight = Weight::zero();
       let mut emitted_digest_bytes = 0u64;
       let extrinsics = inherent_data_for(&parent, 2).create_extrinsics();
       assert_eq!(extrinsics.len(), 3);
       for extrinsic in extrinsics {
         let info = extrinsic.get_dispatch_info();
         let len = u32::try_from(extrinsic.encode().len()).unwrap();
+        // Bare encoding is compact(body length) + one-byte preamble + encoded call.
+        let body_len = u32::try_from(1 + extrinsic.function.encode().len()).unwrap();
+        let envelope_len = codec::Compact(body_len).encode().len();
+        assert_eq!(len as usize, envelope_len + body_len as usize);
         assert_eq!(info.class, DispatchClass::Mandatory);
         assert_eq!(info.extension_weight, Weight::zero());
+        // The SDK excludes the copied code blob only for this System call.
+        assert!(!matches!(
+          &extrinsic.function,
+          RuntimeCall::System(frame_system::Call::apply_authorized_upgrade { .. })
+        ));
         let frame_before = System::block_weight();
         let size_before = System::block_size();
         let digest_before = System::digest();
@@ -77,6 +88,14 @@ fn inherent_bytes_separate_frame_charges_from_header_and_digest_counters() {
           usize::try_from(len).unwrap(),
         ));
         let overhead = frame_overhead(info.class, len as usize);
+        // SDK 51's configured placeholder is 124,515 ps/byte, with no decode proof.
+        // Both components include the compact prefix and bare preamble.
+        let bytes = Weight::from_parts(124_515 * u64::from(len), u64::from(len));
+        let base = <Runtime as frame_system::Config>::BlockWeights::get()
+          .get(info.class)
+          .base_extrinsic;
+        assert_eq!(overhead, base.checked_add(&bytes).unwrap());
+        byte_weight = byte_weight.checked_add(&bytes).unwrap();
         let expected = frame_before
           .total()
           .checked_add(&info.total_weight())
@@ -125,6 +144,7 @@ fn inherent_bytes_separate_frame_charges_from_header_and_digest_counters() {
       assert_eq!(fixed, BlockResourceBudgetValue::get().fixed_envelope());
       let receipt = ByteReceipt {
         inherent_bytes,
+        byte_weight,
         initial_size_counter,
         emitted_digest_bytes,
         initial_frame,
@@ -137,6 +157,8 @@ fn inherent_bytes_separate_frame_charges_from_header_and_digest_counters() {
           "parentPadding": parent_padding,
           "headerPadding": header_padding,
           "chargedInherentEncodedBytes": receipt.inherent_bytes.to_string(),
+          "decodeRefTime": receipt.byte_weight.ref_time().to_string(),
+          "lengthAndDecodeProofSize": receipt.byte_weight.proof_size().to_string(),
           "initialBlockSizeCounter": receipt.initial_size_counter.to_string(),
           "emittedDigestCounterBytes": receipt.emitted_digest_bytes.to_string(),
           "registeredFrameProofSize": receipt.settled_frame.proof_size().to_string(),
@@ -153,6 +175,8 @@ fn inherent_bytes_separate_frame_charges_from_header_and_digest_counters() {
   let parent_payload = &receipts[1];
   let header_payload = &receipts[2];
   assert!(parent_payload.inherent_bytes > baseline.inherent_bytes);
+  assert!(parent_payload.byte_weight.ref_time() > baseline.byte_weight.ref_time());
+  assert!(parent_payload.byte_weight.proof_size() > baseline.byte_weight.proof_size());
   assert_eq!(
     parent_payload.initial_size_counter,
     baseline.initial_size_counter

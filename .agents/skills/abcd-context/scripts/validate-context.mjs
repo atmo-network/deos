@@ -373,7 +373,7 @@ if (planFile && fs.existsSync(changelogFile)) {
 progress("Checking documentation links...");
 const mdFiles = walk(root);
 let broken = false;
-const targets = new Set();
+const inbound = new Map();
 for (const file of mdFiles) {
   const sourceSize = fs.statSync(file).size;
   if (sourceSize > markdownLinkScanMaxBytes) {
@@ -413,7 +413,10 @@ for (const file of mdFiles) {
       broken = true;
       continue;
     }
-    if (target !== file) targets.add(path.resolve(target));
+    if (target !== file) {
+      if (!inbound.has(target)) inbound.set(target, new Set());
+      inbound.get(target).add(file);
+    }
     if (anchor && fs.statSync(target).isFile()) {
       const lineRef = anchor.match(/^L([1-9]\d*)(?:-L([1-9]\d*))?$/);
       if (lineRef) {
@@ -450,14 +453,14 @@ for (const file of mdFiles.filter(
     path.basename(f) === "README.md" &&
     path.resolve(f) !== path.resolve(readme),
 )) {
-  if (!targets.has(path.resolve(file))) {
+  if (!inbound.has(file)) {
     warn(
-      `Unreachable README entrypoint: ${rel(file)} (no inbound markdown links)`,
+      `README has no inbound Markdown link: ${rel(file)}`,
     );
     readmeOrphans++;
   }
 }
-if (!readmeOrphans) pass("README entrypoints are reachable");
+if (!readmeOrphans) pass("Subtree READMEs have inbound Markdown links");
 
 if (contextFile)
   read(contextFile).includes("Meta-Protocol Principles")
@@ -591,26 +594,24 @@ fs.existsSync(docsDir)
   : warn("Documentation directory missing");
 
 const docsIndex = path.join(docsDir, "README.md");
-if (fs.existsSync(docsDir) && fs.existsSync(docsIndex)) {
-  const idx = read(docsIndex);
-  let orphan = 0,
-    phantom = 0;
-  for (const file of walk(docsDir).filter(
-    (f) => path.basename(f) !== "README.md",
-  )) {
-    const r = path.relative(docsDir, file).replaceAll(path.sep, "/");
-    if (!idx.includes(r)) {
-      warn(`Orphaned doc: docs/${r} (not in docs/README.md)`);
+if (fs.existsSync(docsIndex)) {
+  // A nested index owns its subtree and is itself listed by its parent.
+  const indexes = new Set(mdFiles.filter((file) => path.basename(file) === "README.md"));
+  let orphan = 0;
+  for (const file of mdFiles) {
+    if (!file.startsWith(docsDir + path.sep) || file === docsIndex) continue;
+    let dir = path.dirname(file);
+    if (indexes.has(file)) dir = path.dirname(dir);
+    while (dir !== docsDir && !indexes.has(path.join(dir, "README.md"))) {
+      dir = path.dirname(dir);
+    }
+    const owner = path.join(dir, "README.md");
+    if (!inbound.get(file)?.has(owner)) {
+      warn(`Orphaned doc: ${rel(file)} (not in ${rel(owner)})`);
       orphan++;
     }
   }
-  for (const m of idx.matchAll(/\]\(\.\/([^)]+\.md)\)/g)) {
-    if (!fs.existsSync(path.join(docsDir, m[1]))) {
-      warn(`Phantom link in docs/README.md: ./${m[1]}`);
-      phantom++;
-    }
-  }
-  if (!orphan && !phantom) pass("Docs index coverage: 0 orphans, 0 phantoms");
+  if (!orphan && !broken) pass("Docs index coverage: 0 orphans, 0 phantoms");
 }
 
 console.log("\n--- VALIDATION SUMMARY ---\n");

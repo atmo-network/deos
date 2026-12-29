@@ -1,7 +1,7 @@
 ---
 type: overview
 title: DEOS Router
-description: DEOS Router selects bounded exact-input and exact-output routes, publishes pre-execution pool samples to typed standalone observations, and is the required public gateway for XYK execution.
+description: DEOS Router compares swap routes, enforces the caller’s limits and supplies pool observations to DEOS Oracle.
 locale: en
 canonical_page_id: router
 translation_status: source
@@ -34,74 +34,45 @@ related:
 
 ## Summary
 
-DEOS Router is the runtime's route-selection engine. Its job is not to be a general-purpose DEX aggregator, but to make a bounded protocol decision about how a swap should execute inside a DEOS-style economy.
-
-In practice, it compares a small set of candidate paths across market liquidity and protocol liquidity. Exact-input selection maximizes recipient output, while exact-output selection minimizes total caller input including the Router fee. No additional policy weight influences either ranking.
-
-Just as important, public XYK execution goes through the router. A direct signed Asset Conversion swap is not part of the DEOS contract, because it would bypass route selection, fee capture, and the protocol's own economic coordination logic.
-
-## What Makes It Different
-
-The router is deliberately opinionated:
-
-- It uses the native asset as the main routing anchor
-- It compares XYK pool routes with mint-side protocol routes
-- It publishes pre-execution pool samples to typed standalone Oracle feeds
-- It verifies actual exact-input output and exact-output spend/output deltas rather than trusting quote math
-
-That makes it a coordination layer, not just a convenience helper.
+DEOS Router chooses how a swap executes. The caller can fix either the amount to spend or the amount to receive. A signed user enters through DEOS Router for public XYK swaps and pool creation. The runtime call filter rejects direct calls to those operations in `pallet_asset_conversion`.
 
 ## How It Decides
 
-The current implementation evaluates a small candidate set such as direct XYK routes, direct mint routes, and native-anchored multi-hop routes.
+| Request | Eligible routes | Selection and protection |
+| --- | --- | --- |
+| Exact input | A direct XYK pool, two XYK pools via the native asset, or a supported direct TMC mint | Maximize what reaches the recipient after deducting the Router fee from the input. Require at least the caller’s minimum output. |
+| Exact output | A direct XYK pool or two XYK pools via the native asset | Choose the least input needed for the requested output. Include the Router fee when checking the caller’s maximum spend. |
 
-It ranks exact-input routes by maximum recipient output and exact-output routes by minimum total input, with deterministic family/path tie-breaking.
+The two-pool route is available only when neither endpoint is the native asset. For a fixed input the fee is common to all candidates. For a fixed output a higher recipient amount breaks an input tie. Remaining ties use the fixed order of direct XYK, direct mint and two-pool XYK, followed by canonical leg identity.
 
-The selection step, stated as the runtime performs it:
+For example, suppose an exact-input swap would give the recipient 95 units through a pool. A curve might issue 121 units in total but send only 40 to the recipient. Among those two routes the pool wins. The protocol share of new issuance belongs to a separate allocation.
 
 ```pseudocode
--- candidates are bounded; ties break by family order
-FOR EACH Candidate IN [XykDirect, TmcMint, NativeAnchored] DO
-  Quote = quoted_recipient_output(Candidate, Intent)
-
-  IF Intent.Mode = ExactIn THEN
-    KEEP Candidate WHEN Quote.Output >= Best.Output
-  ELSE
-    KEEP Candidate WHEN Quote.TotalInput <= Best.TotalInput
-  END
-
-  IF Quote.ReferenceDeviation > Tolerance THEN REJECT Candidate   -- typed refusal, not a retry
-END
-
-ASSERT Settlement.Output >= Intent.OutputFloor          -- measured delta, not the quote
-ASSERT Settlement.TotalInput <= Intent.InputCeiling
-COMMIT Best   -- price impact and fee fields stay informational
+routed_input = input - router_fee(caller, input)
+candidates = quote_exact_input_routes(current_state, routed_input)
+best = select_max_recipient_output_with_canonical_ties(candidates)
+require best.recipient_output >= minimum_output
+validate_xyk_references(best)
+execute_atomically_and_verify_received_amount(best, minimum_output)
 ```
- Price impact and fee fields on quotes stay informational. Execution prepares current route truth again, validates every actual XYK leg against its directional reference, and enforces the authored output floor or total-input ceiling against measured deltas. These checks remain local protection, not a fair-price proof or flash-loan, ordering, or sandwich immunity.
 
-Directional pool observations live in the standalone Oracle pallet. Canonical pool admission creates both typed directions with immutable producer, scale, aggregation, and provenance; the Router publishes each actual XYK leg immediately before executing it in canonical order. Direct TMC mint publishes no XYK observation. Router-local EMA and tracked-asset storage no longer exist. Generalized feeds and unbounded on-chain history remain out of scope.
+## Execution and Observations
 
-The router is not optional glue around canonical product swaps. It is the public protocol gateway for fee-bearing route comparison. The runtime call filter rejects raw Asset Conversion swaps, so signed users cannot bypass Router fee collection or route policy.
+Execution prepares a fresh route from current state. DEOS Router checks each selected XYK leg against its directional price reference when available and publishes a sample from the pool reserves immediately before that leg executes. Direct TMC minting has no XYK check or publication.
+
+The Router checks actual balance changes against the caller’s limits. If execution fails, the transaction rolls back the fees, pool or mint effects, observations and events together. Passing these checks gives no guarantee of a fair market price or protection from transaction ordering.
 
 ## Pool Identity and Creation
 
-Asset identity has two layers. `AssetKind` states semantic meaning, while `LedgerAssetKey` identifies the physical balance ledger. Every pool endpoint must use its one canonical semantic representation, and the two endpoints must resolve to different physical ledgers. This prevents apparently distinct Local and Foreign values from creating a pool over the same balances.
+`AssetKind` describes an asset’s role. `LedgerAssetKey` identifies where its balances live. Each endpoint needs its canonical representation and the two endpoints must use distinct ledgers. This rules out creating a pool with two names for the same balances.
 
-Permissionless pool creation also enters through DEOS Router. One transaction validates the canonical pair and expected LP identity, creates the underlying XYK pool, verifies and indexes the actual LP asset, and creates both directional DEOS Oracle feeds. Failure restores all Pool, LP, account, event, and Oracle changes. Raw Asset Conversion pool creation and post-dispatch topology repair are unavailable.
+Anyone can request pool creation through DEOS Router. One transaction checks the pair, creates the XYK pool, verifies and indexes its LP asset, and registers both directional feeds in DEOS Oracle. Failure rolls back the entire operation.
 
-Pool quotes, liquidity changes, and execution use full physical pool balances. Swap LP fees, liquidity-withdrawal fees, and the Router fee remain independent domains; the reference launch uses `0%`, `0%`, and `0.5%` respectively.
-
-## Why It Matters to TMCTOL
-
-TMCTOL needs a way to compare ordinary pool liquidity with protocol liquidity coming from the minting curve. DEOS Router is the subsystem that performs that comparison.
-
-That is why the router is a first-class economic actor in the architecture. It is where route choice, fee capture, and protocol-side execution meet.
+Quotes, liquidity changes and swaps use the full pool balances. In the reference configuration the LP swap fee and liquidity withdrawal fee both start at `0%`. The separate Router fee starts at `0.5%`. A fee-exempt account pays no Router fee.
 
 ## Canonical On-Chain Surface
 
-The router exposes bounded typed on-chain quote views for exact-input and exact-output previews at an explicit block hash. That gives clients a bounded route preview directly from the chain instead of forcing the browser to reconstruct router logic off-chain. Execution never treats a quote as authority: it re-prepares current state and emits one canonical outcome containing family, legs, actual amounts, Router fee, and Weight class.
-
-Long-range analytics and historical route dashboards still belong to materialized views, not to canonical runtime state.
+Bounded quote views preview a route at a selected block hash. The execution outcome reports the actual family, legs, amounts, Router fee and Weight class. Historical dashboards require materialized data.
 
 ## Related
 

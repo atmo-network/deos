@@ -31,16 +31,18 @@ The source distribution can build and validate the reference runtime without a l
 
 ## Build and inspect the runtime
 
-On Linux x86-64 with the source package's native build prerequisites installed, run from the source root:
+On Linux x86-64 with the source package's native build prerequisites installed, first validate the source from its root. Then build the development Wasm and export its metadata.
 
 ```bash
 ./scripts/setup-environment.sh framework
+DEOS_TEST_PROFILE=release DEOS_TEST_TIMEOUT_MINUTES=60 \
+  ./scripts/validate-local.sh framework
 ./scripts/03-build-runtime.sh --output "$PWD/deos-development.wasm"
 ./scripts/export-papi-metadata.sh \
   --wasm "$PWD/deos-development.wasm" --output "$PWD/deos.scale"
 ```
 
-Choose a new Wasm output file. The exporter reads the selected Wasm's Metadata API and checks exact byte equality without falling back to native metadata. This produces a development Wasm and its metadata, not a qualified network artifact. Use `./scripts/validate-local.sh framework` to check the source and independent runtime consumers.
+Choose a new Wasm output file. The exporter reads the selected Wasm's Metadata API and checks exact byte equality without falling back to native metadata. This produces a development Wasm and its metadata, not a qualified network artifact.
 
 ## Why network startup is disabled
 

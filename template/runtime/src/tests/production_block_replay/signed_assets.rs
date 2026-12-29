@@ -1,4 +1,4 @@
-//! Signed Assets controls on native presets and explicitly selected diagnostic Wasm.
+//! Signed issuer, ballot and transfer controls on native presets and explicit Wasm artifacts.
 
 use super::*;
 use polkadot_sdk::{
@@ -9,8 +9,54 @@ use polkadot_sdk::{
   sp_runtime::{ArithmeticError, TokenError},
 };
 
+fn signed_receipt<'a>(
+  records: &'a [polkadot_sdk::frame_system::EventRecord<RuntimeEvent, H256>],
+  index: usize,
+  payer: &crate::AccountId,
+  expected: &polkadot_sdk::sp_runtime::DispatchResult,
+) -> (Vec<&'a RuntimeEvent>, crate::Balance) {
+  let phase = Phase::ApplyExtrinsic(u32::try_from(index).unwrap());
+  let events = records
+    .iter()
+    .filter(|record| record.phase == phase)
+    .map(|record| &record.event)
+    .collect::<Vec<_>>();
+  let outcome = match events.last().copied() {
+    Some(RuntimeEvent::System(SystemEvent::ExtrinsicSuccess { .. })) => Some(Ok(())),
+    Some(RuntimeEvent::System(SystemEvent::ExtrinsicFailed { dispatch_error, .. })) => {
+      Some(Err(*dispatch_error))
+    }
+    _ => None,
+  };
+  assert_eq!(outcome.as_ref(), Some(expected), "signed dispatch {index}");
+  let fees = events
+    .iter()
+    .filter_map(|event| match event {
+      RuntimeEvent::TransactionPayment(PaymentEvent::TransactionFeePaid {
+        who,
+        actual_fee,
+        tip,
+      }) => {
+        assert_eq!(who, payer);
+        assert_eq!(*tip, 0);
+        Some(*actual_fee)
+      }
+      _ => None,
+    })
+    .collect::<Vec<_>>();
+  assert_eq!(fees.len(), 1, "fee event for signed call {index}");
+  assert!(fees[0] > 0);
+  (events, fees[0])
+}
+
 #[test]
 fn preset_issuer_rights_do_not_follow_demo_ownership() {
+  for preset in crate::genesis_config_presets::preset_names() {
+    check_issuer_rights(&preset, preset_genesis_storage(&[], &preset), &[]);
+  }
+}
+
+fn check_issuer_rights(preset: &str, storage: Storage, wasm: &[u8]) {
   use crate::configs::{
     assets_config::AssetRegistryAccount, governance_config::RuntimeVetoVotePowerProvider,
   };
@@ -38,53 +84,55 @@ fn preset_issuer_rights_do_not_follow_demo_ownership() {
       beneficiary: alice.clone().into(),
     })
   };
-  for preset in crate::genesis_config_presets::preset_names() {
-    let storage = preset_genesis_storage(&[], &preset);
-    let id = externalities_with_bound_code(storage.clone()).execute_with(|| {
-      super::super::asset_registry_integration_tests::assert_preset_assets(&preset)
-    });
-    let calls = [
-      set_team(id),
-      mint(id, u128::MAX - 199),
-      set_team(veto),
-      mint(veto, u128::from(u64::MAX / 7) + 2),
-      mint(demo, 1),
-    ];
-    let signed = calls
-      .iter()
-      .enumerate()
-      .map(|(i, call)| (&signer, u32::try_from(i).unwrap(), call))
-      .collect::<Vec<_>>();
-    let denied = Err(pallet_assets::Error::<Runtime>::NoPermission.into());
-    let parent = parent_header_for(storage.clone(), &[], 0);
-    let authored = author_complete_block_after_with_expected_dispatch(
-      storage,
-      &[],
-      &parent,
-      1,
-      UserDemand::ActorOnly,
-      &signer,
-      0,
-      &BTreeMap::new(),
-      &signed,
-      inherent_data_for(&parent, 1),
-      Some(&[denied, denied, denied, denied, Ok(())]),
-    );
-    assert_complete_block_replays_natively(&authored, &[]);
-    externalities_with_bound_code(authored.post_state).execute_with(|| {
-      for protected in [id, veto] {
-        let class = pallet_assets::Asset::<Runtime>::get(protected).unwrap();
-        assert_eq!(class.owner, registry);
-        assert_eq!(class.issuer, registry);
-        assert_eq!(class.supply, 0);
-        assert_eq!(Assets::maybe_balance(protected, &alice), None);
-      }
-      assert_eq!(RuntimeVetoVotePowerProvider::total_issuance(0), 0);
-      assert_eq!(Assets::balance(demo, &alice), (1u128 << 60) + 1);
-      assert_eq!(Assets::total_supply(demo), (1u128 << 60) + 1);
-      assert_eq!(System::account_nonce(&alice), 5);
-    });
-  }
+  let id = externalities_with_bound_code(storage.clone())
+    .execute_with(|| super::super::asset_registry_integration_tests::assert_preset_assets(preset));
+  let calls = [
+    set_team(id),
+    mint(id, u128::MAX - 199),
+    set_team(veto),
+    mint(veto, u128::from(u64::MAX / 7) + 2),
+    mint(demo, 1),
+  ];
+  let signed = calls
+    .iter()
+    .enumerate()
+    .map(|(i, call)| (&signer, u32::try_from(i).unwrap(), call))
+    .collect::<Vec<_>>();
+  let denied = Err(pallet_assets::Error::<Runtime>::NoPermission.into());
+  let results = [denied, denied, denied, denied, Ok(())];
+  let parent = parent_header_for(storage.clone(), wasm, 0);
+  let authored = author_complete_block_after_with_expected_dispatch(
+    storage,
+    wasm,
+    &parent,
+    1,
+    UserDemand::ActorOnly,
+    &signer,
+    0,
+    &BTreeMap::new(),
+    &signed,
+    inherent_data_for(&parent, 1),
+    Some(&results),
+  );
+  check_preset_block(&authored, wasm, &parent, preset, "signed_preset", "issuer");
+  let start = authored.block.extrinsics.len() - calls.len();
+  externalities_with_bound_code(authored.post_state).execute_with(|| {
+    let events = System::events();
+    for (offset, expected) in results.iter().enumerate() {
+      let _ = signed_receipt(&events, start + offset, &alice, expected);
+    }
+    for protected in [id, veto] {
+      let class = pallet_assets::Asset::<Runtime>::get(protected).unwrap();
+      assert_eq!(class.owner, registry);
+      assert_eq!(class.issuer, registry);
+      assert_eq!(class.supply, 0);
+      assert_eq!(Assets::maybe_balance(protected, &alice), None);
+    }
+    assert_eq!(RuntimeVetoVotePowerProvider::total_issuance(0), 0);
+    assert_eq!(Assets::balance(demo, &alice), (1u128 << 60) + 1);
+    assert_eq!(Assets::total_supply(demo), (1u128 << 60) + 1);
+    assert_eq!(System::account_nonce(&alice), 5);
+  });
 }
 
 fn assert_preset_veto_writers(veto: u32) {
@@ -128,6 +176,12 @@ fn assert_preset_veto_writers(veto: u32) {
 
 #[test]
 fn preset_veto_writers_and_zero_power_ballots() {
+  for preset in crate::genesis_config_presets::preset_names() {
+    check_veto_ballots(&preset, preset_genesis_storage(&[], &preset), &[]);
+  }
+}
+
+fn check_veto_ballots(preset: &str, mut storage: Storage, wasm: &[u8]) {
   use crate::{Governance, configs::governance_config::StrategicRuntimeUpgradePayload};
   use pallet_governance::{Call as GovCall, ProposalPayloadKind, ProposalVoteKind};
   use polkadot_sdk::{sp_keyring::Sr25519Keyring, sp_runtime::DispatchError};
@@ -151,135 +205,414 @@ fn preset_veto_writers_and_zero_power_ballots() {
       vote,
     })
   };
-  for preset in crate::genesis_config_presets::preset_names() {
-    let mut storage = preset_genesis_storage(&[], &preset);
-    let mut parent = parent_header_for(storage.clone(), &[], 0);
-    let actor_id = primitives::ecosystem::actor_ids::FEE_SINK_ACTORS_ID;
-    let contract = externalities_with_bound_code(storage.clone()).execute_with(|| {
+  let mut parent = parent_header_for(storage.clone(), wasm, 0);
+  let actor_id = primitives::ecosystem::actor_ids::FEE_SINK_ACTORS_ID;
+  let contract = externalities_with_bound_code(storage.clone()).execute_with(|| {
+    assert_preset_veto_writers(veto);
+    let mut contract = Actors::actor_contract(actor_id).unwrap();
+    contract.steps = vec![StepOf::<Runtime> {
+      precondition: None,
+      task: Task::Mint {
+        asset: AssetKind::Local(veto),
+        amount: AmountResolution::Fixed(u128::from(u64::MAX / 7) + 2),
+      },
+      on_error: StepErrorPolicy::AbortCycle,
+    }]
+    .try_into()
+    .unwrap();
+    contract
+  });
+  let denied = Err(DispatchError::BadOrigin);
+  let calls = [
+    (
+      RuntimeCall::Actors(pallet_deos_actors::Call::create_system_actor {
+        owner: alice.clone(),
+        mutability: Mutability::Mutable,
+        contract: Some(contract.clone()),
+      }),
+      denied,
+    ),
+    (
+      RuntimeCall::Actors(pallet_deos_actors::Call::update_contract { actor_id, contract }),
+      Err(pallet_deos_actors::Error::<Runtime>::NotOwner.into()),
+    ),
+    (
+      RuntimeCall::TokenMintingCurve(pallet_tmc::Call::create_curve {
+        token_asset: AssetKind::Local(veto),
+        foreign_asset: AssetKind::Foreign(0xF000_0001),
+        initial_price: 1,
+        slope: 0,
+      }),
+      denied,
+    ),
+    (
+      RuntimeCall::Staking(pallet_staking::Call::register_staking_asset { asset_id: veto }),
+      denied,
+    ),
+    (
+      RuntimeCall::Staking(pallet_staking::Call::stake {
+        asset_id: 0,
+        amount: 1_000,
+      }),
+      Ok(()),
+    ),
+    (
+      RuntimeCall::Preimage(polkadot_sdk::pallet_preimage::Call::note_preimage {
+        bytes: bytes.clone(),
+      }),
+      Ok(()),
+    ),
+    (
+      RuntimeCall::Governance(GovCall::prepare_payload_admission_witness {
+        domain,
+        payload_kind,
+        payload_hash,
+        payload: bytes.clone().try_into().unwrap(),
+      }),
+      Ok(()),
+    ),
+    (
+      RuntimeCall::Governance(GovCall::submit_signed_proposal {
+        domain,
+        item_id,
+        cadence_mode: pallet_governance::ProposalCadenceMode::Ordinary,
+        payload_kind,
+        payload_hash,
+      }),
+      Ok(()),
+    ),
+    (vote(ProposalVoteKind::Pass), Ok(())),
+    (vote(ProposalVoteKind::Veto), Ok(())),
+  ];
+  for (index, (call, expected)) in calls.iter().enumerate() {
+    let nonce = u32::try_from(index).unwrap();
+    let number = nonce + 1;
+    let authored = author_complete_block_after_with_expected_dispatch(
+      storage,
+      wasm,
+      &parent,
+      number,
+      UserDemand::ActorOnly,
+      &signer,
+      nonce,
+      &BTreeMap::new(),
+      &[(&signer, nonce, call)],
+      inherent_data_for(&parent, number),
+      Some(std::slice::from_ref(expected)),
+    );
+    check_preset_block(&authored, wasm, &parent, preset, "signed_preset", "veto");
+    let signed_index = authored.block.extrinsics.len() - 1;
+    parent = authored.block.header;
+    storage = authored.post_state;
+    externalities_with_bound_code(storage.clone()).execute_with(|| {
+      let records = System::events();
+      let (events, _) = signed_receipt(&records, signed_index, &alice, expected);
+      assert_eq!(System::account_nonce(&alice), number);
       assert_preset_veto_writers(veto);
-      let mut contract = Actors::actor_contract(actor_id).unwrap();
-      contract.steps = vec![StepOf::<Runtime> {
-        precondition: None,
-        task: Task::Mint {
-          asset: AssetKind::Local(veto),
-          amount: AmountResolution::Fixed(u128::from(u64::MAX / 7) + 2),
-        },
-        on_error: StepErrorPolicy::AbortCycle,
-      }]
-      .try_into()
-      .unwrap();
-      contract
-    });
-    let denied = Err(DispatchError::BadOrigin);
-    let calls = [
-      (
-        RuntimeCall::Actors(pallet_deos_actors::Call::create_system_actor {
-          owner: alice.clone(),
-          mutability: Mutability::Mutable,
-          contract: Some(contract.clone()),
-        }),
-        denied,
-      ),
-      (
-        RuntimeCall::Actors(pallet_deos_actors::Call::update_contract { actor_id, contract }),
-        Err(pallet_deos_actors::Error::<Runtime>::NotOwner.into()),
-      ),
-      (
-        RuntimeCall::TokenMintingCurve(pallet_tmc::Call::create_curve {
-          token_asset: AssetKind::Local(veto),
-          foreign_asset: AssetKind::Foreign(0xF000_0001),
-          initial_price: 1,
-          slope: 0,
-        }),
-        denied,
-      ),
-      (
-        RuntimeCall::Staking(pallet_staking::Call::register_staking_asset { asset_id: veto }),
-        denied,
-      ),
-      (
-        RuntimeCall::Staking(pallet_staking::Call::stake {
-          asset_id: 0,
-          amount: 1_000,
-        }),
-        Ok(()),
-      ),
-      (
-        RuntimeCall::Preimage(polkadot_sdk::pallet_preimage::Call::note_preimage {
-          bytes: bytes.clone(),
-        }),
-        Ok(()),
-      ),
-      (
-        RuntimeCall::Governance(GovCall::prepare_payload_admission_witness {
-          domain,
-          payload_kind,
-          payload_hash,
-          payload: bytes.clone().try_into().unwrap(),
-        }),
-        Ok(()),
-      ),
-      (
-        RuntimeCall::Governance(GovCall::submit_signed_proposal {
-          domain,
-          item_id,
-          cadence_mode: pallet_governance::ProposalCadenceMode::Ordinary,
-          payload_kind,
-          payload_hash,
-        }),
-        Ok(()),
-      ),
-      (vote(ProposalVoteKind::Pass), Ok(())),
-      (vote(ProposalVoteKind::Veto), Ok(())),
-    ];
-    for (index, (call, expected)) in calls.iter().enumerate() {
-      let nonce = u32::try_from(index).unwrap();
-      let number = nonce + 1;
-      let authored = author_complete_block_after_with_expected_dispatch(
-        storage,
-        &[],
-        &parent,
-        number,
-        UserDemand::ActorOnly,
-        &signer,
-        nonce,
-        &BTreeMap::new(),
-        &[(&signer, nonce, call)],
-        inherent_data_for(&parent, number),
-        Some(std::slice::from_ref(expected)),
+      assert_eq!(Governance::vote_power_custody(&alice, veto), None);
+      assert_eq!(
+        Governance::proposal_urgent_authorized_at(domain, item_id),
+        None
       );
-      assert_complete_block_replays_natively(&authored, &[]);
-      parent = authored.block.header;
-      storage = authored.post_state;
-      externalities_with_bound_code(storage.clone()).execute_with(|| {
-        assert_eq!(System::account_nonce(&alice), number);
-        assert_preset_veto_writers(veto);
-        assert_eq!(Governance::vote_power_custody(&alice, veto), None);
+      assert!(System::authorized_upgrade().is_none());
+      if let RuntimeCall::Governance(GovCall::cast_vote { vote, .. }) = call {
         assert_eq!(
-          Governance::proposal_urgent_authorized_at(domain, item_id),
-          None
+          Governance::proposal_author(domain, item_id),
+          Some(alice.clone())
         );
-        assert!(System::authorized_upgrade().is_none());
-        if let RuntimeCall::Governance(GovCall::cast_vote { vote, .. }) = call {
-          assert_eq!(
-            Governance::proposal_author(domain, item_id),
-            Some(alice.clone())
-          );
-          let votes = Governance::proposal_votes(domain, item_id).unwrap();
-          let pass = *vote == ProposalVoteKind::Pass;
-          assert_eq!(votes.passes.len(), usize::from(pass));
-          assert_eq!(votes.vetoes.len(), usize::from(!pass));
-          let ballot = if pass {
-            &votes.passes[0]
-          } else {
-            &votes.vetoes[0]
-          };
-          assert_eq!(ballot.account, alice);
-          assert_eq!((ballot.weight, ballot.raw_power), (0, 0));
+        let votes = Governance::proposal_votes(domain, item_id).unwrap();
+        let pass = *vote == ProposalVoteKind::Pass;
+        assert_eq!(votes.passes.len(), usize::from(pass));
+        assert_eq!(votes.vetoes.len(), usize::from(!pass));
+        let ballot = if pass {
+          &votes.passes[0]
+        } else {
+          &votes.vetoes[0]
+        };
+        assert_eq!(ballot.account, alice);
+        assert_eq!((ballot.weight, ballot.raw_power), (0, 0));
+        assert_eq!(ballot.exact_backing, None);
+        let recorded = events
+          .into_iter()
+          .filter(|event| {
+            matches!(
+              event,
+              RuntimeEvent::Governance(pallet_governance::Event::ProposalVoteCast { .. })
+            )
+          })
+          .collect::<Vec<_>>();
+        assert_eq!(
+          recorded,
+          [&RuntimeEvent::Governance(
+            pallet_governance::Event::ProposalVoteCast {
+              domain,
+              item_id,
+              account: alice.clone(),
+              vote: *vote,
+              replaced_vote: (!pass).then_some(ProposalVoteKind::Pass),
+              vote_epoch: number,
+              aye_count: 0,
+              nay_count: 0,
+              veto_count: u32::from(!pass),
+              pass_count: u32::from(pass),
+            }
+          )]
+        );
+      }
+    });
+  }
+}
+
+#[cfg(not(feature = "benchmark-authority-scaffolding"))]
+#[test]
+#[ignore = "requires DEOS_PRODUCTION_WASM with the pinned production digest"]
+fn preset_issuer_and_veto_ballots_wasm() {
+  assert!(
+    !cfg!(feature = "try-runtime"),
+    "use default runtime features"
+  );
+  let wasm = production_wasm();
+  check_wasm_presets(&wasm, |preset, storage| {
+    check_issuer_rights(preset, storage.clone(), &wasm);
+    check_veto_ballots(preset, storage, &wasm);
+  });
+}
+
+// A prepared System Actor exercises signed control without enabling User creation.
+// Its Root installation and initial funding precede the block under test.
+fn check_signed_policy_close(preset: &str, storage: Storage, wasm: &[u8], expired_transfer: bool) {
+  use pallet_deos_actors::{
+    ActorBehaviorMonitors, ActorBehaviorPolicies, ActorContract, FundingSourcePolicy, OnUnfunded,
+    SystemSovereignState,
+  };
+  use polkadot_sdk::sp_keyring::Sr25519Keyring;
+
+  let owner = Sr25519Keyring::Alice.pair();
+  let other = Sr25519Keyring::Bob.pair();
+  let payers = [&other, &owner].map(|key| crate::AccountId::from(key.public()));
+  let custody = 2 * crate::EXISTENTIAL_DEPOSIT;
+  let (window, number, reason, credit, case) = if expired_transfer {
+    let end = <Runtime as pallet_deos_actors::Config>::MinWindowLength::get();
+    (
+      Some(ScheduleWindow { start: 1, end }),
+      end + 1,
+      CloseReason::WindowExpired,
+      crate::EXISTENTIAL_DEPOSIT,
+      "policy_ingress",
+    )
+  } else {
+    (
+      None,
+      1,
+      CloseReason::OwnerInitiated,
+      crate::EXISTENTIAL_DEPOSIT,
+      "policy_close",
+    )
+  };
+  let (storage, actor_id, sovereign, before, counts) = externalities_with_bound_code(storage)
+    .execute_with(|| {
+      System::set_block_number(number - 1);
+      let actor_id = Actors::next_actor_id();
+      let counts = (Actors::actor_identity_count(), Actors::active_actor_count());
+      assert_ok!(Actors::create_system_actor(
+        RuntimeOrigin::root(),
+        payers[1].clone(),
+        Mutability::Mutable,
+        Some(ActorContract {
+          trigger: Trigger::manual(),
+          cooldown_blocks: 0,
+          window,
+          steps: Default::default(),
+          on_unfunded: OnUnfunded::Close,
+          close_when: Some(super::super::common::close_when_action_and_normal_cycle()),
+          parked_balance_activation: None,
+          funding: FundingSourcePolicy::RuntimePolicy,
+          auto_close_at_cycle_nonce: None,
+        })
+      ));
+      let sovereign = Actors::sovereign_account_id_system(actor_id);
+      assert_eq!(Actors::sovereign_index(&sovereign), Some(actor_id));
+      assert!(ActorBehaviorPolicies::<Runtime>::contains_key(actor_id));
+      assert!(ActorBehaviorMonitors::<Runtime>::contains_key(actor_id));
+      assert_ok!(Balances::transfer_keep_alive(
+        RuntimeOrigin::signed(payers[0].clone()),
+        sovereign.clone().into(),
+        custody
+      ));
+      assert_eq!(Balances::free_balance(&sovereign), custody);
+      let before = payers.each_ref().map(Balances::free_balance);
+      (current_top_storage(), actor_id, sovereign, before, counts)
+    });
+
+  let close = RuntimeCall::Actors(pallet_deos_actors::Call::close_actor { actor_id });
+  let transfer = RuntimeCall::Balances(polkadot_sdk::pallet_balances::Call::transfer_keep_alive {
+    dest: sovereign.clone().into(),
+    value: credit,
+  });
+  let mut calls = vec![(&other, 0, &close), (&owner, 0, &transfer)];
+  let mut results = vec![
+    Err(pallet_deos_actors::Error::<Runtime>::NotOwner.into()),
+    Ok(()),
+  ];
+  if !expired_transfer {
+    calls.push((&owner, 1, &close));
+    results.push(Ok(()));
+  }
+  type W = <Runtime as pallet_deos_actors::Config>::WeightInfo;
+  let required = W::close_actor().max(W::close_actor_policy_bearing());
+  let parent = parent_header_for(storage.clone(), wasm, number - 1);
+  let authored = author_complete_block_after_with_expected_dispatch(
+    storage,
+    wasm,
+    &parent,
+    number,
+    UserDemand::ActorOnly,
+    &owner,
+    0,
+    &BTreeMap::new(),
+    &calls,
+    inherent_data_for(&parent, number),
+    Some(&results),
+  );
+  check_preset_block(&authored, wasm, &parent, preset, "signed_preset", case);
+  let start = authored.block.extrinsics.len() - results.len();
+  let signed = &authored.block.extrinsics[start..];
+  let limits = <Runtime as polkadot_sdk::frame_system::Config>::BlockWeights::get();
+  let mut charged = Weight::zero();
+  let mut quotes = Vec::new();
+  externalities_with_bound_code(authored.pre_state.clone()).execute_with(|| {
+    for (i, xt) in signed.iter().enumerate() {
+      let info = xt.get_dispatch_info();
+      let len = xt.encoded_size();
+      let weight =
+        polkadot_sdk::frame_system::extrinsic_pre_dispatch_weight::<Runtime>(&limits, &info, len);
+      charged = charged.checked_add(&weight).unwrap();
+      let mut settled = info;
+      if i == 1 && !expired_transfer {
+        settled.extension_weight = settled.extension_weight.checked_sub(&required).unwrap();
+      }
+      quotes.push(crate::TransactionPayment::compute_fee(
+        len.try_into().unwrap(),
+        &settled,
+        0,
+      ));
+    }
+  });
+  assert_eq!(authored.metrics.user_dispatch, charged);
+  externalities_with_bound_code(authored.post_state.clone()).execute_with(|| {
+    let events = System::events();
+    let mut remaining = before;
+    for (i, result) in results.iter().enumerate() {
+      let payer = usize::from(i != 0);
+      let (records, fee) = signed_receipt(&events, start + i, &payers[payer], result);
+      remaining[payer] -= fee + if i == 1 { credit } else { 0 };
+      assert_eq!(fee, quotes[i]);
+      assert_eq!(
+        records.contains(&&RuntimeEvent::Actors(Event::ActorClosed {
+          actor_id,
+          reason
+        })),
+        i + 1 == results.len()
+      );
+    }
+    for (i, payer) in payers.iter().enumerate() {
+      assert_eq!(
+        System::account_nonce(payer),
+        if i == 0 {
+          1
+        } else {
+          (results.len() - 1) as u32
         }
-      });
+      );
+      assert_eq!(Balances::free_balance(payer), remaining[i]);
+    }
+    assert!(Actors::actor_identity(actor_id).is_none());
+    assert!(Actors::actor_contract(actor_id).is_none());
+    assert!(!ActorBehaviorPolicies::<Runtime>::contains_key(actor_id));
+    assert!(!ActorBehaviorMonitors::<Runtime>::contains_key(actor_id));
+    assert_eq!(
+      (Actors::actor_identity_count(), Actors::active_actor_count()),
+      counts
+    );
+    assert_eq!(Actors::sovereign_index(&sovereign), None);
+    assert_eq!(
+      Actors::system_sovereigns(actor_id),
+      Some(SystemSovereignState::Vacant)
+    );
+    assert_eq!(Balances::free_balance(&sovereign), custody + credit);
+  });
+  {
+    use crate::configs::address_event_ingress::AddressEventIngressExtension;
+    use polkadot_sdk::sp_runtime::traits::TransactionExtension;
+    let ingress =
+      W::transaction_extension_ingress_base().max(W::transaction_extension_ingress_notify());
+    assert_eq!(
+      AddressEventIngressExtension.weight(&transfer),
+      ingress.saturating_add(required)
+    );
+  }
+  for (xt, (_, _, call)) in signed.iter().zip(&calls) {
+    if matches!(call, RuntimeCall::Actors(_)) {
+      assert_eq!(xt.get_dispatch_info().call_weight, required);
     }
   }
+  if expired_transfer && wasm.is_empty() {
+    // A discarded block must not leave the credited balance, Close or fee settlement behind.
+    externalities_with_bound_code(authored.pre_state.clone()).execute_with(|| {
+      let initial = current_top_storage();
+      polkadot_sdk::sp_io::storage::start_transaction();
+      let mut header = authored.block.header.clone();
+      header
+        .digest_mut()
+        .logs
+        .retain(|item| matches!(item, DigestItem::PreRuntime(..)));
+      Executive::initialize_block(&header);
+      for (index, xt) in authored.block.extrinsics.iter().enumerate() {
+        let outcome = Executive::apply_extrinsic(xt.clone()).expect("valid extrinsic");
+        assert_eq!(
+          outcome,
+          if index < start {
+            Ok(())
+          } else {
+            results[index - start]
+          }
+        );
+      }
+      assert!(Actors::actor_identity(actor_id).is_none());
+      assert_eq!(Balances::free_balance(&sovereign), custody + credit);
+      polkadot_sdk::sp_io::storage::rollback_transaction();
+      assert_eq!(current_top_storage().top, initial.top);
+    });
+  }
+}
+
+#[test]
+fn signed_policy_close_preserves_custody_and_pays_declared_weight() {
+  for preset in crate::genesis_config_presets::preset_names() {
+    check_signed_policy_close(&preset, preset_genesis_storage(&[], &preset), &[], false);
+  }
+}
+
+#[test]
+fn signed_policy_close_on_expired_transfer_charges_the_ingress_owner() {
+  for preset in crate::genesis_config_presets::preset_names() {
+    check_signed_policy_close(&preset, preset_genesis_storage(&[], &preset), &[], true);
+  }
+}
+
+#[cfg(not(feature = "benchmark-authority-scaffolding"))]
+#[test]
+#[ignore = "requires DEOS_PRODUCTION_WASM with the pinned production digest"]
+fn signed_policy_close_wasm() {
+  assert!(
+    !cfg!(feature = "try-runtime"),
+    "use default runtime features"
+  );
+  let wasm = production_wasm();
+  check_wasm_presets(&wasm, |preset, storage| {
+    check_signed_policy_close(preset, storage.clone(), &wasm, false);
+    check_signed_policy_close(preset, storage, &wasm, true);
+  });
 }
 
 #[test]
@@ -501,12 +834,7 @@ fn signed_assets_diagnostic_wasm() {
       let start = authored.block.extrinsics.len() - cases.len();
       let mut total_fee = 0;
       for (i, (_, result, expected_asset)) in cases.iter().enumerate() {
-        let phase = Phase::ApplyExtrinsic(u32::try_from(start + i).unwrap());
-        let events = events
-          .iter()
-          .filter(|record| record.phase == phase)
-          .map(|record| &record.event)
-          .collect::<Vec<_>>();
+        let (events, fee) = signed_receipt(&events, start + i, &alice, result);
         let actual_assets = events
           .iter()
           .filter_map(|event| match event {
@@ -519,32 +847,7 @@ fn signed_assets_diagnostic_wasm() {
           expected_asset.iter().collect::<Vec<_>>(),
           "asset events for signed call {i}"
         );
-        match (result, events.last().unwrap()) {
-          (Ok(()), RuntimeEvent::System(SystemEvent::ExtrinsicSuccess { .. })) => (),
-          (
-            Err(expected),
-            RuntimeEvent::System(SystemEvent::ExtrinsicFailed { dispatch_error, .. }),
-          ) => assert_eq!(dispatch_error, expected),
-          _ => panic!("missing or incorrect Executive dispatch outcome for signed call {i}"),
-        }
-        let fees = events
-          .iter()
-          .filter_map(|event| match event {
-            RuntimeEvent::TransactionPayment(PaymentEvent::TransactionFeePaid {
-              who,
-              actual_fee,
-              tip,
-            }) => {
-              assert_eq!(who, &alice);
-              assert_eq!(*tip, 0);
-              Some(*actual_fee)
-            }
-            _ => None,
-          })
-          .collect::<Vec<_>>();
-        assert_eq!(fees.len(), 1, "fee event for signed call {i}");
-        assert!(fees[0] > 0);
-        total_fee += fees[0];
+        total_fee += fee;
       }
       assert_eq!(
         System::account_nonce(&alice),
@@ -553,16 +856,8 @@ fn signed_assets_diagnostic_wasm() {
       assert_eq!(Balances::free_balance(&alice), payer_before - total_fee);
       assert_eq!(Balances::free_balance(&sink), sink_before + total_fee);
     });
-    let replay = super::super::wasm_replay::replay_block(
-      authored.pre_state.clone(),
-      &wasm,
-      &authored.block.encode(),
-      &authored.inherent_data,
-    )
-    .expect("exact Wasm completes the full block and independently replays with only its proof");
+    let replay = replay_authored_block(&authored, &wasm, "signed assets");
     assert_eq!(replay.pre_state_root, *parent.state_root());
-    assert_eq!(replay.post_state_root, state_root);
-    assert_eq!(replay.block_hash, authored.block.header.hash());
     println!(
       "signed_assets preset={preset} sha256={digest} calls={} refused={} block={:?} parent={:?} final_root={state_root:?} execution_proof={} verification_compact_proof={} ancestry=prepared",
       cases.len(),

@@ -3535,7 +3535,7 @@ dependencies = [
 
 [[package]]
 name = "deos-pvf-validation"
-version = "0.7.28"
+version = "0.7.31"
 dependencies = [
  "futures",
  "parity-scale-codec",

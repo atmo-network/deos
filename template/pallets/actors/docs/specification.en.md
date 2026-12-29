@@ -254,6 +254,8 @@ A committed admitted turn's Actor-specific Service discovery, loaded-state inspe
 
 Fee ownership does not reduce physical resource admission. Step and lifecycle Weight envelopes MUST still reserve and account for every reachable close branch in both RefTime and ProofSize. Chargeable Cycle control and creation-backed destruction require explicit non-overlapping cost owners; subtracting an unrelated public-close coefficient from a complete-Step measurement does not establish that partition.
 
+A caller that can close an Actor before it knows the stored Contract MUST reserve the component-wise maximum of the plain and policy-bearing Close owners. This includes explicit Close, synchronous expiry, each reachable batch member and temporal selection. A proved policy-free path MAY use the plain owner. With an authenticated Contract the selected bound MUST cover that Contract's cleanup, including any independently required financial work.
+
 Create and semantic update are the only envelope producers. Opening reads the fixed-size envelope in `O(1)` and MUST NOT load tail chunks to quote Pipeline service (§6.2, §8.4).
 
 ### 4.5 Canonical facts and partitions
@@ -1158,6 +1160,8 @@ All products use widened checked arithmetic. A missing, stale, or zero reference
 | `XcmTransactionalPrecommit` | read-only preflight, ledger credit retaining the incoming holding, one Actors consequence, consume holding only on success; asset-transactor storage transaction returns holding on refusal |
 
 Every certified protocol defines its source and provenance, read-only preflight, atomicity owner, Actors consequence owner, failure mapping, and complete Weight. Uncertified movement, an absent or Dormant destination, and zero, self, or no-op movement are balance-only. Outside machine freeze (§10.6), terminal substitution happens before any funding or readiness consequence (§10.2). Freeze refusal precedes terminal substitution. Fee collection is never certified ingress.
+
+If a certified producer can synchronously close the recipient, its admission MUST cover both ingress and that terminal work. Successful notification without destruction may release unused cleanup capacity at the producer's settlement boundary. A rollback cannot by itself justify a work refund.
 
 **Observation publication.** Observation publication creates no Actors ingress, subscription, Pending obligation, or Trigger cause. Its cost and revision semantics belong to the observation owner; Actors read the committed current value only when an authored predicate is evaluated (§7.2).
 

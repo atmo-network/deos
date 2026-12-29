@@ -5,6 +5,8 @@ source "$(dirname "${BASH_SOURCE[0]}")/_common.sh"
 
 readonly XCM_PROCESSOR_EXTRAS=(
     mixed_deposit_success mixed_deposit_retry_refusal
+    mixed_deposit_actor_latch mixed_deposit_actor_redundant
+    mixed_deposit_actor_refusal mixed_deposit_actor_rollback
     exact_claim_success exact_claim_missing_leg
     parent_split_covered parent_split_rollback parent_split_deferred
 )
@@ -154,8 +156,8 @@ Options:
                   Veto source index and outcomes c=0..4 matching expiry 8..12)
                   and requeue_full_window_refusal
                   require exact --extra --raw-only --json-file
-                  runtime_xcm_deposit is exact/raw-only; mixed deposit, exact claim
-                  and covered Parent split processor cases (see --list)
+                  runtime_xcm_deposit requires one exact raw-only case (see --list)
+                  covering ordinary or Actor deposits, exact claims or Parent splits
                   runtime_authorship is exact/raw-only; c,d are categorical
                   (pin --low C,D --high C,D for one corner); see --list
   --extrinsic NAME

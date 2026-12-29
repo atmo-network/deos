@@ -13,6 +13,7 @@ sources:
   - resource: ../../../web-client/README.md
   - resource: ../../../web-client/docs/architecture.en.md
   - resource: ../../../template/pallets/actors/docs/architecture.en.md
+  - resource: ../../../docs/deos/framework-distribution.en.md
 status: stable
 audience: newcomer
 tags:
@@ -44,9 +45,9 @@ DEOS combines a FRAME runtime, a browser reference client, development tools, an
 
 The client is a reference interface, not the source of protocol truth. Its canonical chain views expose bounded state. Wallet transfers cover tracked assets; this is not an exhaustive asset-discovery claim.
 
-Browser session history and charts are not an archive. Indexed history, search, and analytics are materialized data, distinct from current canonical chain state.
+The reference configuration does not promise block rewards without a defined subsidy source and calculation rule. Browser session history and charts are not an archive. Indexed history, search, and analytics are materialized data, distinct from current canonical chain state.
 
-The presence of a feature or a validation command does not by itself establish production readiness, network deployment, or validation of the current source tree.
+The 0.7.30 and 0.7.31 scope is source for development and offline use. It excludes network launch and upgrade submission. Live inbound custody, recovery, and message progress require separate qualification. The presence of a feature or a validation command does not by itself establish production readiness, network deployment, or validation of the current source tree.
 
 ## Related
 

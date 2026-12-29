@@ -2703,6 +2703,22 @@ fn financial_wait_runtime_cadenced_recovery_admits_namespace_cleanup_before_acti
       let (state, _, step) = Actors::load_current_step_service_state(actor.actor_id).unwrap();
       let terminal = Actors::service_terminal_control_upper(&state, Some(&step.step));
       assert_eq!(terminal, Actors::close_control_weight_for_contract(&state.contract).unwrap());
+      // Even after the plain floor fits, rollback must cover retirement of the episode.
+      let before_cleanup = root();
+      for deficit in [Weight::from_parts(1, 0), Weight::from_parts(0, 1)] {
+        use crate::scheduler::AttemptTransactionError as AttemptError;
+        let allowance = terminal.checked_sub(&deficit).unwrap();
+        assert!(Actors::close_cleanup_weight_upper().all_lte(allowance));
+        assert!(matches!(
+          Actors::finalize_service_namespace_rollback(
+            actor,
+            AttemptError::Deadline(crate::DeadlineMutationError::NamespaceExhausted),
+            allowance,
+          ),
+          Err(AttemptError::Invariant)
+        ));
+        assert_eq!(root(), before_cleanup);
+      }
       let inspection = TestWeightInfo::service_round_begin_populated()
         + TestWeightInfo::service_round_probe_eligible()
         + TestWeightInfo::scheduler_actor_state_probe()

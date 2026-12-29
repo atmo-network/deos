@@ -2128,8 +2128,8 @@ fn behavior_runtime_missing_close_authority_preserves_opening_and_committed_pref
       let sovereign = sovereign_account(actor.actor_id);
       assert_ok!(MockAssetOps::mint(&sovereign, TestAsset::Native, 100));
       let qualified = Actors::close_control_weight_for_contract(&contract).unwrap();
-      assert!(Actors::close_dispatch_weight_upper().all_lte(qualified));
-      assert_ne!(qualified, Actors::close_dispatch_weight_upper());
+      assert_eq!(qualified, Actors::close_dispatch_weight_upper());
+      assert_ne!(qualified, Actors::close_cleanup_weight_upper());
       if committed_prefix {
         execute_prepared_step(actor, 2)
           .unwrap_or_else(|error| panic!("step refused: {:?}", error.cause));

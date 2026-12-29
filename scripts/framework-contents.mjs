@@ -17,6 +17,8 @@ const REQUIRED_INPUTS = [
   { path: 'template/vendor/pallet-assets/Cargo.lock' },
   { path: 'template/vendor/pallet-assets/src/tests.rs' },
   { path: 'template/vendor/pallet-assets/LICENSE-APACHE' },
+  { path: 'template/vendor/pallet-assets/DEOS-BACKPORT.md' },
+  { path: 'template/vendor/cumulus-pallet-xcmp-queue/DEOS-CORRECTION.md' },
   { path: 'template/vendor/str0m-openssl/LICENSE-MIT.txt' },
   { path: 'template/vendor/str0m-openssl-0.7.0/LICENSE-MIT.txt' },
   { path: 'notices/README.md' },
@@ -111,7 +113,29 @@ function verifySharedVendorComposition(patchText, paths) {
   return sharedVendorDirs;
 }
 
+// Compare only the files being shipped. Never use a checksum entry as a filesystem path.
+function verifyNoticeInventory(files, sums) {
+  const expected = files.filter(({ path }) => path.startsWith('notices/') && path.endsWith('.txt'))
+    .map(({ path, sha256 }) => {
+      assert.ok(path.endsWith(`-${sha256.slice(0, 12)}.txt`), `Notice digest mismatch: ${path}`);
+      return `${sha256}  ${path.slice('notices/'.length)}`;
+    });
+  assert.deepEqual(sums.trimEnd().split('\n').sort(), expected.sort(), 'Notice checksum inventory mismatch');
+}
+
 function selfTest() {
+  const directory = new URL('../notices/', import.meta.url);
+  const texts = readdirSync(directory).filter(name => name.endsWith('.txt')).sort().map(name => ({
+    path: `notices/${name}`,
+    sha256: createHash('sha256').update(readFileSync(new URL(encodeURIComponent(name), directory))).digest('hex'),
+  }));
+  const sums = readFileSync(new URL('SHA256SUMS', directory), 'utf8');
+  verifyNoticeInventory(texts, sums);
+  const drift = sums.replace(/^(.{12})./, '$1!');
+  assert.throws(() => verifyNoticeInventory(texts, drift), /checksum inventory mismatch/);
+  assert.throws(() => verifyNoticeInventory(texts.slice(1), sums), /checksum inventory mismatch/);
+  assert.throws(() => verifyNoticeInventory(texts, sums + sums), /checksum inventory mismatch/);
+  assert.throws(() => verifyNoticeInventory([{ ...texts[0], sha256: '0'.repeat(64) }], sums), /digest mismatch/);
   const validFiles = REQUIRED_INPUTS.map(({ path, mode }) => ({ path, mode: mode || '100644' }));
   const required = verifyRequiredInputs(validFiles);
   assert.ok(required.has('scripts/_common.sh'), 'Valid required inputs lack scripts/_common.sh');
@@ -211,7 +235,7 @@ function selfTest() {
   expectFailure('missing sdk/Cargo.toml hunk', patch.slice(0, sdkHunk), manifestPaths,
     'Missing sdk/Cargo.toml hunk in shared-vendor patch');
 
-  console.log('framework contents: required inputs, operator exclusions and shared-vendor composition passed');
+  console.log('framework contents: required inputs, notice digests, operator exclusions and shared-vendor composition passed');
 }
 
 function main() {
@@ -241,12 +265,16 @@ function main() {
   }
   walk('');
   const paths = verifyRequiredInputs(files);
+  verifyNoticeInventory(files, readFileSync(join(root, 'notices/SHA256SUMS'), 'utf8'));
   verifySharedVendorComposition(
     readFileSync(join(root, 'scripts/inputs/omni-2612-shared-vendor.patch'), 'utf8'), paths);
   console.log(JSON.stringify({ schema: 1, version, profile: 'framework-source', source: { commit, tree }, files }, null, 2));
 }
 
-if (process.argv[2] === '--self-test') {
+if (process.argv[2] === '--script-inputs') {
+  assert.equal(process.argv.length, 3, 'Usage: framework-contents.mjs --script-inputs');
+  for (const path of requiredPaths) if (path.startsWith('scripts/')) console.log(path);
+} else if (process.argv[2] === '--self-test') {
   assert.equal(process.argv.length, 3, 'Usage: framework-contents.mjs --self-test');
   selfTest();
 } else {

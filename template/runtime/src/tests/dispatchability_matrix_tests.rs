@@ -8,7 +8,7 @@ type ActorsWeights = crate::weights::pallet_deos_actors::SubstrateWeight<Runtime
 type AssetRegistryWeights = crate::weights::pallet_asset_registry::SubstrateWeight<Runtime>;
 type GovernanceWeights = crate::weights::pallet_governance::SubstrateWeight<Runtime>;
 type OracleWeights = crate::weights::pallet_oracle::SubstrateWeight<Runtime>;
-type RouterWeights = crate::weights::pallet_deos_router::SubstrateWeight<Runtime>;
+type RouterWeights = <Runtime as pallet_deos_router::Config>::WeightInfo;
 type StakingWeights = crate::weights::pallet_staking::SubstrateWeight<Runtime>;
 type TmcWeights = crate::weights::pallet_tmc::SubstrateWeight<Runtime>;
 
@@ -198,7 +198,10 @@ fn every_custom_runtime_call_family_fits_its_dispatch_envelope_at_maximum_input(
       "DEOS Router.update_router_fee",
       RouterWeights::update_router_fee(),
     ),
-    normal("DEOS Router.swap_exact_output", RouterWeights::swap()),
+    normal(
+      "DEOS Router.swap_exact_output",
+      RouterWeights::swap_exact_output(),
+    ),
     normal("DEOS Router.create_pool", RouterWeights::create_pool()),
     normal(
       "DEOS Staking.register_staking_asset",

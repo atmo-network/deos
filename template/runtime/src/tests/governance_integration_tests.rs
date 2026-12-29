@@ -2235,6 +2235,65 @@ fn l2_parameter_change_rejects_router_fee_above_runtime_bound() {
   });
 }
 
+// Prepare the two maturity-resolution proof fixtures without reading through the proof helper.
+#[cfg(not(feature = "runtime-benchmarks"))]
+fn mature_tactical_proposal_snapshot(
+  item: u32,
+  hash_byte: u8,
+) -> (Vec<u8>, Vec<u8>, Vec<u8>, Vec<u8>) {
+  use codec::Encode;
+  use pallet_governance::{
+    ActiveProposalIdsByDomain, ActiveProposals, ProposalAuthorsByItem, ProposalMaturityReservedAt,
+  };
+  System::set_block_number(1);
+  assert_ok!(Governance::submit_proposal(
+    RuntimeOrigin::root(),
+    TACTICAL_GOVERNANCE_DOMAIN,
+    item,
+    ALICE,
+    pallet_governance::ProposalCadenceMode::Ordinary,
+    pallet_governance::ProposalPayloadKind::L2SignalToL1,
+    crate::Hash::repeat_byte(hash_byte),
+  ));
+  let maturity = Governance::proposal_scheduled_maturity_epoch(TACTICAL_GOVERNANCE_DOMAIN, item)
+    .expect("submitted proposal has maturity epoch");
+  System::set_block_number(maturity.saturating_add(1));
+  (
+    ActiveProposalIdsByDomain::<Runtime>::get(TACTICAL_GOVERNANCE_DOMAIN).encode(),
+    ActiveProposals::<Runtime>::get(TACTICAL_GOVERNANCE_DOMAIN, item)
+      .expect("active proposal record")
+      .encode(),
+    ProposalAuthorsByItem::<Runtime>::get(TACTICAL_GOVERNANCE_DOMAIN, item)
+      .expect("active proposal author")
+      .encode(),
+    ProposalMaturityReservedAt::<Runtime>::get(TACTICAL_GOVERNANCE_DOMAIN, item)
+      .expect("active maturity reservation")
+      .encode(),
+  )
+}
+
+#[cfg(not(feature = "runtime-benchmarks"))]
+fn assert_tactical_finalization_clears_active_indices(item: u32) {
+  use pallet_governance::{
+    ActiveProposalIdsByDomain, ActiveProposals, FinalizedProposalIdsByDomain,
+    ProposalAuthorsByItem, ProposalMaturityReservedAt,
+  };
+  assert!(!ActiveProposalIdsByDomain::<Runtime>::get(TACTICAL_GOVERNANCE_DOMAIN).contains(&item));
+  assert!(FinalizedProposalIdsByDomain::<Runtime>::get(TACTICAL_GOVERNANCE_DOMAIN).contains(&item));
+  assert!(!ActiveProposals::<Runtime>::contains_key(
+    TACTICAL_GOVERNANCE_DOMAIN,
+    item
+  ));
+  assert!(!ProposalAuthorsByItem::<Runtime>::contains_key(
+    TACTICAL_GOVERNANCE_DOMAIN,
+    item
+  ));
+  assert!(!ProposalMaturityReservedAt::<Runtime>::contains_key(
+    TACTICAL_GOVERNANCE_DOMAIN,
+    item
+  ));
+}
+
 #[test]
 #[cfg(not(feature = "runtime-benchmarks"))]
 fn governance_reject_proposal_proves_original_active_and_absent_finalized_index() {
@@ -2289,28 +2348,11 @@ fn governance_reject_proposal_proves_original_active_and_absent_finalized_index(
     ));
   });
   ext.execute_with(|| {
-    assert!(
-      !ActiveProposalIdsByDomain::<Runtime>::get(TACTICAL_GOVERNANCE_DOMAIN).contains(&101u32)
-    );
-    assert!(
-      FinalizedProposalIdsByDomain::<Runtime>::get(TACTICAL_GOVERNANCE_DOMAIN).contains(&101u32)
-    );
+    assert_tactical_finalization_clears_active_indices(101);
     assert!(
       pallet_governance::FinalizedProposals::<Runtime>::get(TACTICAL_GOVERNANCE_DOMAIN, 101)
         .is_some()
     );
-    assert!(!ActiveProposals::<Runtime>::contains_key(
-      TACTICAL_GOVERNANCE_DOMAIN,
-      101
-    ));
-    assert!(!ProposalAuthorsByItem::<Runtime>::contains_key(
-      TACTICAL_GOVERNANCE_DOMAIN,
-      101
-    ));
-    assert!(!ProposalMaturityReservedAt::<Runtime>::contains_key(
-      TACTICAL_GOVERNANCE_DOMAIN,
-      101
-    ));
   });
   assert_eq!(parent_proof.value(&active_key), Some(old_active));
   assert_eq!(parent_proof.value(&finalized_key), None);
@@ -2320,83 +2362,32 @@ fn governance_reject_proposal_proves_original_active_and_absent_finalized_index(
   assert!(parent_proof.read(&reservation_key).is_err());
 }
 
-#[test]
 #[cfg(not(feature = "runtime-benchmarks"))]
-fn governance_resolve_from_votes_proves_original_active_and_absent_finalized_index() {
-  use codec::Encode;
+#[track_caller]
+fn assert_tactical_resolution_proof(item: u32, hash_byte: u8, resolve: impl FnOnce(u32)) {
   use pallet_governance::{
     ActiveProposalIdsByDomain, ActiveProposals, FinalizedProposalIdsByDomain,
     ProposalAuthorsByItem, ProposalMaturityReservedAt,
   };
   let mut ext = new_test_ext();
-  let (old_active, old_record, old_author, old_reservation) = ext.execute_with(|| {
-    System::set_block_number(1);
-    assert_ok!(Governance::submit_proposal(
-      RuntimeOrigin::root(),
-      TACTICAL_GOVERNANCE_DOMAIN,
-      104,
-      ALICE,
-      pallet_governance::ProposalCadenceMode::Ordinary,
-      pallet_governance::ProposalPayloadKind::L2SignalToL1,
-      crate::Hash::repeat_byte(20),
-    ));
-    let maturity = Governance::proposal_scheduled_maturity_epoch(TACTICAL_GOVERNANCE_DOMAIN, 104)
-      .expect("submitted proposal has maturity epoch");
-    System::set_block_number(maturity.saturating_add(1));
-    (
-      ActiveProposalIdsByDomain::<Runtime>::get(TACTICAL_GOVERNANCE_DOMAIN).encode(),
-      ActiveProposals::<Runtime>::get(TACTICAL_GOVERNANCE_DOMAIN, 104)
-        .expect("active proposal record")
-        .encode(),
-      ProposalAuthorsByItem::<Runtime>::get(TACTICAL_GOVERNANCE_DOMAIN, 104)
-        .expect("active proposal author")
-        .encode(),
-      ProposalMaturityReservedAt::<Runtime>::get(TACTICAL_GOVERNANCE_DOMAIN, 104)
-        .expect("active maturity reservation")
-        .encode(),
-    )
-  });
+  let (old_active, old_record, old_author, old_reservation) =
+    ext.execute_with(|| mature_tactical_proposal_snapshot(item, hash_byte));
   ext.commit_all().unwrap();
   let active_key = ActiveProposalIdsByDomain::<Runtime>::hashed_key_for(TACTICAL_GOVERNANCE_DOMAIN);
   let finalized_key =
     FinalizedProposalIdsByDomain::<Runtime>::hashed_key_for(TACTICAL_GOVERNANCE_DOMAIN);
   let active_record_key =
-    ActiveProposals::<Runtime>::hashed_key_for(TACTICAL_GOVERNANCE_DOMAIN, 104);
+    ActiveProposals::<Runtime>::hashed_key_for(TACTICAL_GOVERNANCE_DOMAIN, item);
   let author_key =
-    ProposalAuthorsByItem::<Runtime>::hashed_key_for(TACTICAL_GOVERNANCE_DOMAIN, 104);
+    ProposalAuthorsByItem::<Runtime>::hashed_key_for(TACTICAL_GOVERNANCE_DOMAIN, item);
   let reservation_key =
-    ProposalMaturityReservedAt::<Runtime>::hashed_key_for(TACTICAL_GOVERNANCE_DOMAIN, 104);
+    ProposalMaturityReservedAt::<Runtime>::hashed_key_for(TACTICAL_GOVERNANCE_DOMAIN, item);
   let finalized_proposal_key = pallet_governance::FinalizedProposals::<Runtime>::hashed_key_for(
     TACTICAL_GOVERNANCE_DOMAIN,
-    104,
+    item,
   );
-  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
-    assert_ok!(Governance::resolve_proposal_from_votes(
-      RuntimeOrigin::root(),
-      TACTICAL_GOVERNANCE_DOMAIN,
-      104,
-    ));
-  });
-  ext.execute_with(|| {
-    assert!(
-      !ActiveProposalIdsByDomain::<Runtime>::get(TACTICAL_GOVERNANCE_DOMAIN).contains(&104u32)
-    );
-    assert!(
-      FinalizedProposalIdsByDomain::<Runtime>::get(TACTICAL_GOVERNANCE_DOMAIN).contains(&104u32)
-    );
-    assert!(!ActiveProposals::<Runtime>::contains_key(
-      TACTICAL_GOVERNANCE_DOMAIN,
-      104
-    ));
-    assert!(!ProposalAuthorsByItem::<Runtime>::contains_key(
-      TACTICAL_GOVERNANCE_DOMAIN,
-      104
-    ));
-    assert!(!ProposalMaturityReservedAt::<Runtime>::contains_key(
-      TACTICAL_GOVERNANCE_DOMAIN,
-      104
-    ));
-  });
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || resolve(item));
+  ext.execute_with(|| assert_tactical_finalization_clears_active_indices(item));
   assert_eq!(parent_proof.value(&active_key), Some(old_active));
   assert_eq!(parent_proof.value(&finalized_key), None);
   assert_eq!(parent_proof.value(&finalized_proposal_key), None);
@@ -2407,87 +2398,26 @@ fn governance_resolve_from_votes_proves_original_active_and_absent_finalized_ind
 
 #[test]
 #[cfg(not(feature = "runtime-benchmarks"))]
-fn governance_force_resolve_proposal_proves_original_active_and_absent_finalized_index() {
-  use codec::Encode;
-  use pallet_governance::{
-    ActiveProposalIdsByDomain, ActiveProposals, FinalizedProposalIdsByDomain,
-    ProposalAuthorsByItem, ProposalMaturityReservedAt,
-  };
-  let mut ext = new_test_ext();
-  let (old_active, old_record, old_author, old_reservation) = ext.execute_with(|| {
-    System::set_block_number(1);
-    assert_ok!(Governance::submit_proposal(
+fn governance_resolve_from_votes_proves_original_active_and_absent_finalized_index() {
+  assert_tactical_resolution_proof(104, 20, |item| {
+    assert_ok!(Governance::resolve_proposal_from_votes(
       RuntimeOrigin::root(),
       TACTICAL_GOVERNANCE_DOMAIN,
-      103,
-      ALICE,
-      pallet_governance::ProposalCadenceMode::Ordinary,
-      pallet_governance::ProposalPayloadKind::L2SignalToL1,
-      crate::Hash::repeat_byte(19),
+      item,
     ));
-    let maturity = Governance::proposal_scheduled_maturity_epoch(TACTICAL_GOVERNANCE_DOMAIN, 103)
-      .expect("submitted proposal has maturity epoch");
-    System::set_block_number(maturity.saturating_add(1));
-    (
-      ActiveProposalIdsByDomain::<Runtime>::get(TACTICAL_GOVERNANCE_DOMAIN).encode(),
-      ActiveProposals::<Runtime>::get(TACTICAL_GOVERNANCE_DOMAIN, 103)
-        .expect("active proposal record")
-        .encode(),
-      ProposalAuthorsByItem::<Runtime>::get(TACTICAL_GOVERNANCE_DOMAIN, 103)
-        .expect("active proposal author")
-        .encode(),
-      ProposalMaturityReservedAt::<Runtime>::get(TACTICAL_GOVERNANCE_DOMAIN, 103)
-        .expect("active maturity reservation")
-        .encode(),
-    )
   });
-  ext.commit_all().unwrap();
-  let active_key = ActiveProposalIdsByDomain::<Runtime>::hashed_key_for(TACTICAL_GOVERNANCE_DOMAIN);
-  let finalized_key =
-    FinalizedProposalIdsByDomain::<Runtime>::hashed_key_for(TACTICAL_GOVERNANCE_DOMAIN);
-  let active_record_key =
-    ActiveProposals::<Runtime>::hashed_key_for(TACTICAL_GOVERNANCE_DOMAIN, 103);
-  let author_key =
-    ProposalAuthorsByItem::<Runtime>::hashed_key_for(TACTICAL_GOVERNANCE_DOMAIN, 103);
-  let reservation_key =
-    ProposalMaturityReservedAt::<Runtime>::hashed_key_for(TACTICAL_GOVERNANCE_DOMAIN, 103);
-  let finalized_proposal_key = pallet_governance::FinalizedProposals::<Runtime>::hashed_key_for(
-    TACTICAL_GOVERNANCE_DOMAIN,
-    103,
-  );
-  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
+}
+
+#[test]
+#[cfg(not(feature = "runtime-benchmarks"))]
+fn governance_force_resolve_proposal_proves_original_active_and_absent_finalized_index() {
+  assert_tactical_resolution_proof(103, 19, |item| {
     assert_ok!(Governance::force_resolve_proposal_from_votes(
       RuntimeOrigin::root(),
       TACTICAL_GOVERNANCE_DOMAIN,
-      103,
+      item,
     ));
   });
-  ext.execute_with(|| {
-    assert!(
-      !ActiveProposalIdsByDomain::<Runtime>::get(TACTICAL_GOVERNANCE_DOMAIN).contains(&103u32)
-    );
-    assert!(
-      FinalizedProposalIdsByDomain::<Runtime>::get(TACTICAL_GOVERNANCE_DOMAIN).contains(&103u32)
-    );
-    assert!(!ActiveProposals::<Runtime>::contains_key(
-      TACTICAL_GOVERNANCE_DOMAIN,
-      103
-    ));
-    assert!(!ProposalAuthorsByItem::<Runtime>::contains_key(
-      TACTICAL_GOVERNANCE_DOMAIN,
-      103
-    ));
-    assert!(!ProposalMaturityReservedAt::<Runtime>::contains_key(
-      TACTICAL_GOVERNANCE_DOMAIN,
-      103
-    ));
-  });
-  assert_eq!(parent_proof.value(&active_key), Some(old_active));
-  assert_eq!(parent_proof.value(&finalized_key), None);
-  assert_eq!(parent_proof.value(&finalized_proposal_key), None);
-  assert_eq!(parent_proof.value(&active_record_key), Some(old_record));
-  assert_eq!(parent_proof.value(&author_key), Some(old_author));
-  assert_eq!(parent_proof.value(&reservation_key), Some(old_reservation));
 }
 
 #[test]
@@ -8101,25 +8031,63 @@ fn signed_exact_pass_terminal_refusal_retains_transaction_charge_only() {
 }
 
 fn check_signed_exact_pass(full_expiry: bool) {
+  run_signed_exact_pass(full_expiry, None);
+  let presets = crate::genesis_config_presets::preset_names();
+  assert!(!presets.is_empty());
+  for preset in presets {
+    run_signed_exact_pass(full_expiry, Some(&preset));
+  }
+}
+
+fn run_signed_exact_pass(
+  full_expiry: bool,
+  preset: Option<&polkadot_sdk::sp_genesis_builder::PresetId>,
+) {
   use crate::configs::governance_config::{
     exact_supply_calls, governance_vote_power_custody_account, with_exact_unanimity,
   };
   use pallet_governance::{Event, PendingEnactments, ProposalVoteKind, U256, WeightInfo};
   use polkadot_sdk::sp_io::storage;
+  use polkadot_sdk::{sp_io::TestExternalities, sp_keyring::Sr25519Keyring};
 
+  let mut ext = match preset {
+    Some(id) => TestExternalities::new(super::production_block_replay::preset_genesis_storage(
+      &[],
+      id,
+    )),
+    None => new_test_ext(),
+  };
   with_exact_unanimity(|| {
-    new_test_ext().execute_with(|| {
-      let pair = polkadot_sdk::sp_keyring::Sr25519Keyring::Bob.pair();
+    ext.execute_with(|| {
+      let pair = Sr25519Keyring::Bob.pair();
       let signer = crate::AccountId::from(pair.public());
       let domain = PROTOCOL_GOVERNANCE_DOMAIN;
       let item_id = 203;
       let asset = primitives::ecosystem::protocol_tokens::VETO_ASSET_ID;
       let custody = governance_vote_power_custody_account();
       let sink = actor_fee_sink_account();
-      drop(Balances::deposit_creating(
-        &signer,
-        super::common::INITIAL_BALANCE,
-      ));
+      assert_eq!(Assets::total_issuance(asset), 0);
+      assert_eq!(Assets::balance(asset, &custody), 0);
+      if preset.is_some() {
+        // The helper uses [1; 32] for the first voter. Fund its preimage from an endowed key.
+        assert!(<Assets as FungiblesInspect<_>>::asset_exists(asset));
+        assert_eq!(Balances::free_balance(&ALICE), 0);
+        assert!(Balances::free_balance(&signer) > 0);
+        System::set_block_number(1);
+        let _ = Staking::on_initialize(1);
+        let issuance = Balances::total_issuance();
+        assert_ok!(Balances::transfer_keep_alive(
+          RuntimeOrigin::signed(Sr25519Keyring::Alice.to_account_id()),
+          ALICE.into(),
+          super::common::INITIAL_BALANCE,
+        ));
+        assert_eq!(Balances::total_issuance(), issuance);
+      } else {
+        drop(Balances::deposit_creating(
+          &signer,
+          super::common::INITIAL_BALANCE,
+        ));
+      }
       let code_hash = prepare_veto_holder_runtime_upgrade_proposal(item_id);
       // The final base unit normalizes to zero, so normalized unanimity cannot authorize.
       assert_ok!(<Assets as FungiblesMutate<_>>::mint_into(
@@ -8299,7 +8267,7 @@ fn check_signed_exact_pass(full_expiry: bool) {
         })
       );
       assert!(Governance::proposal_votes(domain, item_id).is_none());
-    });
+    })
   });
 }
 

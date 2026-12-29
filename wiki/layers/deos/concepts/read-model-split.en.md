@@ -11,6 +11,7 @@ available_locales:
 sources:
   - resource: ../../../../docs/deos/read-model.contract.en.md
   - resource: ../../../../docs/deos/core.architecture.en.md
+  - resource: ../../../../template/pallets/actors/docs/specification.en.md
 status: stable
 audience: newcomer
 tags:
@@ -38,13 +39,13 @@ This is an architectural rule, not just a frontend wording preference.
 
 Use this class when the data is part of the live protocol contract, needs to be consumed directly by clients, and can stay bounded in storage and servicing cost.
 
-Examples include active governance state, live balances, current pool reserves, and the current sparse Actors Continuation for a suspended actor. Its cursor, attempt, frozen suffix inputs, and cumulative outcomes remain bounded facts needed for live recovery. The read-only `ActorEligibilityApi::actor_eligibility` projection belongs to the same class: current readiness, the scheduler-owned phase, and the next eligible block at one finalized block, so clients do not reimplement cadence, cooldown, window, backoff, breaker, or latch arithmetic.
+Examples include active governance state, live balances, current pool reserves, and the current sparse Actors Continuation for a suspended actor. Its cursor, attempts and cumulative outcomes remain bounded facts needed for live recovery. An explicitly captured distribution volume can persist through retry; ordinary inputs and predicates are evaluated at the current attempt. The read-only `ActorEligibilityApi::actor_eligibility` projection belongs to the same class: current readiness, the scheduler-owned phase, and the next eligible block at one finalized block, so clients do not reimplement cadence, cooldown, window, backoff, breaker, or latch arithmetic.
 
 ### Indexed or Materialized View
 
 Use this class when the data is archival, historical, search-heavy, analytical, or otherwise unbounded.
 
-Examples include full proposal archives, long-range chart history, trading dashboards, wallet-performance analytics, and unbounded Actors attempt timelines reconstructed from `(actor_id, cycle_nonce, attempt)` events.
+Examples include full proposal archives, long-range chart history, trading dashboards, wallet-performance analytics, and long Actors timelines reconstructed from available events. Events do not necessarily expose a complete attempt counter, so reconstruction is limited by the emitted fields.
 
 ## Why the Split Exists
 

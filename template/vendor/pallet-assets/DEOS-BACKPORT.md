@@ -1,5 +1,7 @@
 # Assets transfer and issuance backport
 
+**Modified by DEOS.** Relative to the published archive below, DEOS changed `src/functions.rs`, `src/impl_fungibles.rs`, `src/lib.rs`, `src/mock.rs`, `src/tests.rs`, `Cargo.toml` and `Cargo.lock`. The only difference in `.cargo_vcs_info.json` is a final newline. DEOS added this change record and the [Apache-2.0 license text](LICENSE-APACHE).
+
 The crates.io `pallet-assets 56.0.0` archive has SHA-256 `469e3dc0064d45b539d07a1e53a495670da3b0ded81f5f298e7051c9f8ead4d3`. Its published `src/` matches `substrate/frame/assets/src` at `polkadot-stable2612` and the preceding 55.0.0 release. The upstream functions and fungibles implementations hash to `154afee642bf0eef100c9a95054974a87ac7e37a850b483714ae914e530a3577` and `2f95712e8827f54e34b23e53bf4e469ed254919009b145b17f99f41ecbecbf9f`. The workspace patch preserves the package version, call indices, storage layout, benchmark entrypoints, generated weights and Apache-2.0 notices.
 
 The standalone manifest restores test dependencies and uses the workspace's bigint patch. For the unpatched comparison, retain the local tests and death hook, omit the DEOS-only destruction callback and test, and use the published production sources. Of 119 tests, three fail. Direct zero-limit cleanup removes one row, a swept transfer at maximum issuance returns overflow, and an unauthorized zero mint succeeds. A separate maximum-issuance regression against ordinary `Balanced::resolve` also refused the issued credit. The patched suite includes both the guard and explicit credit resolution.

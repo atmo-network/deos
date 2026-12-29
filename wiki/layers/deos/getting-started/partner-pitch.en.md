@@ -13,6 +13,7 @@ sources:
   - resource: ../../../../AGENTS.md
   - resource: ../../../../docs/deos/manifesto.en.md
   - resource: ../../../../docs/deos/tmctol.specification.en.md
+  - resource: ../../../../docs/deos/framework-distribution.en.md
 status: stable
 audience: partner
 tags:
@@ -46,7 +47,7 @@ A partner fork does not start from a blank chain template. It starts from a refe
 - Runtime pallets for asset identity, routing, staking, governance, TMC, and Actors automation
 - TMCTOL as the first economic standard: mint-only curve, treasury-owned liquidity, fee burn, bucketed policy, and bounded governance
 - A reference client that separates direct on-chain truth from materialized views
-- Operator scripts and validation gates for local networks, docs, wiki, and runtime work
+- Development scripts and validation gates for docs, wiki, and runtime work
 - Architecture and specification docs that explain what is contract, implementation, or roadmap
 
 ## What you can change safely
@@ -84,7 +85,7 @@ For a short partner pass, read three pages in order:
 
 ## What DEOS does not remove
 
-DEOS does not remove market risk, product risk, community risk, launch execution risk, or governance responsibility. It makes the protocol-managed part of the economy explicit enough to inspect, test, fork, and constrain.
+The current source distribution excludes network launch and upgrade submission; downstream production networks must wait for DEOS 1.0 or later. DEOS does not remove market risk, product risk, community risk, launch execution risk, or governance responsibility. It makes the protocol-managed part of the economy explicit enough to inspect, test, fork, and constrain.
 
 ## Next pages
 

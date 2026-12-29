@@ -3113,7 +3113,7 @@ fn late_fee_rollback_retains_work_and_preserves_committed_prefixes() {
           .saturating_add(resources.control)
           .saturating_add(suffix)
           .saturating_add(if terminal {
-            Actors::close_dispatch_weight_upper()
+            Actors::close_cleanup_weight_upper()
           } else {
             Weight::zero()
           })
@@ -3230,7 +3230,7 @@ fn failed_zero_step_opening_retains_control_only_and_source_authority() {
           .saturating_add(TestWeightInfo::scheduler_inner_zero_step_complete())
           .saturating_add(suffix)
           .saturating_add(if terminal {
-            Actors::close_dispatch_weight_upper()
+            Actors::close_cleanup_weight_upper()
           } else {
             Weight::zero()
           })

@@ -58,7 +58,7 @@ SKIP_WASM_BUILD=1 RUSTFLAGS='--cfg substrate_runtime' \
 See the [framework distribution and support guide](docs/deos/framework-distribution.en.md) for the exact scope.
 
 - **Source:** Framework validation supports development; it does not renew the historical Root and Host source-bound security decisions.
-- **Execution.** The [runtime replay checks](template/README.md#named-genesis-parity) compare native and Wasm execution on prepared inputs. Earlier PVF results apply only to the [recorded Host and worker versions](docs/deos/framework-distribution.en.md#published-0730-checkpoint).
+- **Execution.** The [runtime replay checks](template/README.md#named-genesis-parity) compare native and Wasm execution. Separate local workers verified [genesis candidates](docs/deos/actors.integration.en.md#parent-identity-at-first-service) and [prepared signed Assets blocks](docs/deos/actors.integration.en.md#assets-ledger-and-signed-transfer) on both presets. Relay ancestry and production operation remain unverified.
 - **Network:** Chain-spec generation requires a separately approved builder. Supplying a prepared chain spec does not enable network startup.
 
 ## Optional browser and Wiki workspaces

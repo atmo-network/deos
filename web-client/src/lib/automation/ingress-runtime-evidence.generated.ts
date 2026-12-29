@@ -15,7 +15,7 @@ export const DEOS_INGRESS_RUNTIME_EVIDENCE = {
     transactionVersion: 1,
   },
   inventorySha256:
-    '79119a288360cd7073835fa680ea497f110b5c14b50c90aa945f3a6d0b492aa4',
+    '8b0f820c04e93b3f344a9a768acce8ed4f6ae9266fffed029818a62932e4798e',
   certifiedProducers: [
     {
       id: 'AddressEventIngressExtension::signed_transfer',
@@ -25,7 +25,8 @@ export const DEOS_INGRESS_RUNTIME_EVIDENCE = {
       preflightOwner: 'TransactionExtension::prepare',
       consequenceOwner: 'TransactionExtension::post_dispatch_details',
       rollbackOwner: 'Block author/import state transaction',
-      weightOwner: 'transaction_extension_ingress_base/_notify',
+      weightOwner:
+        'transaction_extension_ingress_base/_notify + close_dispatch_weight_upper',
     },
     {
       id: 'AddressEventIngressExtension::transfer_all',
@@ -35,7 +36,8 @@ export const DEOS_INGRESS_RUNTIME_EVIDENCE = {
       preflightOwner: 'TransactionExtension::prepare',
       consequenceOwner: 'TransactionExtension::post_dispatch_details',
       rollbackOwner: 'Block author/import state transaction',
-      weightOwner: 'transaction_extension_ingress_base/_notify',
+      weightOwner:
+        'transaction_extension_ingress_base/_notify + close_dispatch_weight_upper',
     },
     {
       id: 'AddressEventIngressExtension::privileged_or_delegated',
@@ -45,7 +47,8 @@ export const DEOS_INGRESS_RUNTIME_EVIDENCE = {
       preflightOwner: 'TransactionExtension::prepare_dynamic_producer',
       consequenceOwner: 'TransactionExtension::post_dispatch_details',
       rollbackOwner: 'Block author/import state transaction',
-      weightOwner: 'transaction_extension_ingress_base/_notify',
+      weightOwner:
+        'transaction_extension_ingress_base/_notify + close_dispatch_weight_upper',
     },
     {
       id: 'TmctolAssetOps::transfer',

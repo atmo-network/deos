@@ -33,14 +33,14 @@ In DEOS, evidence for protocol and economic changes is established across three 
 **Location**: `/simulators/tmctol`
 **Stack**: JavaScript / BigInt / PPB
 
-Before writing runtime logic, formulas and invariants are exercised in the simulator. This layer checks the mathematical model against explicit vectors and properties, including thresholds such as the Gravity Well or Elasticity Inversion.
+Before writing runtime logic, formulas and invariants are exercised in the simulator. This layer checks the mathematical model against explicit vectors and properties, including explicit economic thresholds and scenarios such as Elasticity Inversion.
 
 ## Layer 2: Implementation (Behavioral Truth)
 
 **Location**: `/template/pallets`
 **Stack**: Rust / `Perbill` / Unit Tests / `frame_benchmarking::v2`
 
-This layer verifies that the Rust runtime code matches the mathematical model and respects block-weight constraints.
+This layer tests selected Rust behavior against the model and checks bounded Weight declarations. Its fixtures do not establish complete physical costs or production capacity.
 
 - **Unit Tests**: Mock the environment (using stateful `RefCell<BTreeMap>` for realistic AMM/TMC simulation) to verify logic mechanisms.
 - **Benchmarks**: Exercise bounded source/host cases and distinguish observed time/proof from conservative production Weight. Passing a fixture is not a universal price or capacity certificate.

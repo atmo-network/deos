@@ -13,6 +13,7 @@ sources:
   - resource: ../../../../template/pallets/governance/docs/architecture.en.md
   - resource: ../../../../template/pallets/staking/docs/specification.en.md
   - resource: ../../../../docs/deos/framework-instance.contract.en.md
+  - resource: ../../../../docs/deos/actors.integration.en.md
 status: stable
 audience: newcomer
 tags:
@@ -69,9 +70,9 @@ The ordinary public cadence is currently shared:
 - `7 day` primary voting window;
 - `3 day` enactment delay.
 
-The signed path remains intentionally bounded: `Intent` across domains, tactical `$BLDR` `L2SignalToL1`, tactical `$BLDR` `L2TreasurySpend`, and protocol `L1RootAction` only for signers with nonzero primary-track staking power. `$VETO` remains protection-only and never grants proposal submission eligibility.
+The signed path is bounded to `Intent` in allowed domains, tactical `$BLDR` `L2SignalToL1` and `L2TreasurySpend`, and protocol `L1RootAction`. Protocol `L1RootAction` and `Intent` require the signer to have nonzero primary-track power. `$VETO` remains protection-only and never grants proposal submission eligibility.
 
-`$VETO` takes the place of a sudo key and a technical committee. Its holders are chosen by each instance, not by the framework. In the reference runtime, a submitted `L1RootAction` takes the urgent or immediate path only when `Pass` covers the entire `$VETO` issuance. A sole holder therefore keeps a bootstrap upgrade path. Sending any nonzero amount to a keyless account retires that path permanently, while ordinary governance and veto remain. Burning does not retire it, because burned units leave the issuance that unanimity is measured against.
+The reference constitution assigns `$VETO` the protocol protection role. The exact-unanimity contract for protocol `L1RootAction` compares `Pass` backing with the full eligible supply, but the reference runtime currently uses normalized protection power and exact unanimity is test-only. Normalization can differ from exact backing, so neither an exact unanimity guarantee nor a sole-holder bootstrap path is established by the current runtime. The named presets begin with zero `$VETO` supply and do not demonstrate funded protection.
 
 ## Tracks, Payloads, and Authority
 

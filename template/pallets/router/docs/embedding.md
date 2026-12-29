@@ -17,11 +17,11 @@ The Router does not require DEOS Actor accounts or concrete DEOS market policy. 
 - `PriceOracle` validates directional references and publishes pre-execution observations.
 - `MaxLpPairs` bounds the reverse LP index.
 - `LpPairIntegrity` optionally reconciles both pool/index directions, LP assets, physical-pair uniqueness, required observation topology, cardinality, and genesis admission; use `()` only when the host has no such cross-pallet topology.
-- `WeightInfo` covers the host's worst-case bounded execution. The packaged `SubstrateWeight` and `()` are hand-written placeholders that report zero ProofSize and no database access, while the DEOS reference runtime measures a direct XYK swap at 13998 ProofSize with 25 reads and 12 writes. Generate weights against your own runtime and bind those.
+- `WeightInfo` covers the host's worst-case bounded execution. The packaged `SubstrateWeight` and `()` are hand-written placeholders. Generate weights for your runtime. Include synchronous fee and distribution consequences even on later rollback. Override `swap_exact_output` only with a bound covering both exact-output XYK classes and their hooks; the default reuses `swap`.
 
 ## Evidence
 
-The unpublished [fixture crate](https://github.com/atmo-network/deos/tree/main/template/pallets/router/embedding-runtime) compiles the pallet with local TMC, XYK, fee-routing and Oracle adapters, without `deos-runtime` or `pallet-deos-actors`. FRAME's generic block and unchecked extrinsic types allow the same composition under `std` and guest `no_std`.
+The unpublished fixture crate (`template/pallets/router/embedding-runtime/` in Framework, outside the pallet crate; [source snapshot](https://github.com/atmo-network/deos/tree/1f2c7730e351659306509ac94e1582aad0f0f4a3/template/pallets/router/embedding-runtime)) compiles the pallet with local TMC, XYK, fee-routing and Oracle adapters, without `deos-runtime` or `pallet-deos-actors`. FRAME's generic block and unchecked extrinsic types allow the same composition under `std` and guest `no_std`.
 
 Run from the repository's `template/` workspace. The guest check also requires the `wasm32v1-none` target and a Wasm-capable C compiler and archiver.
 

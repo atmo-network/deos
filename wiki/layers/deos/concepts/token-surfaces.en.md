@@ -13,6 +13,7 @@ sources:
   - resource: ../../../../template/pallets/governance/docs/specification.en.md
   - resource: ../../../../template/pallets/staking/docs/specification.en.md
   - resource: ../../../../template/primitives/src/ecosystem.rs
+  - resource: ../../../../template/primitives/src/assets.rs
 status: stable
 audience: newcomer
 tags:
@@ -45,7 +46,7 @@ This page is a compact map. It does not replace the exact formulas, governance r
 
 ### `$VETO`
 
-`$VETO` is a protection token, not a second ordinary governance token. Its purpose is constitutional safety: it can block or protect strategic protocol/network changes instead of acting as a positive day-to-day control surface.
+`$VETO` gives its holders a protection vote on strategic protocol and network decisions. That vote can block a decision. Holding `$VETO` alone does not grant the right to submit a primary proposal. [Governance Domains](governance-domains.en.md) explains the conditions for accelerated execution.
 
 ### `$BLDR`
 
@@ -63,7 +64,7 @@ LP tokens represent positions in AMM pools. Some LP tokens can become protocol a
 
 ### `stXXX`
 
-`stXXX` names the general family of staking receipt assets. Native receipts and foreign receipts use distinct namespaces so receipt derivation remains collision-free.
+`stXXX` denotes staking receipts. Native and local receipts share the `0x5…` namespace, with index 0 assigned to the native receipt. Foreign receipts use a separate `0x6…` namespace.
 
 ## Monetary Policy Boundaries
 

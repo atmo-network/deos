@@ -2812,7 +2812,7 @@ fn serve_final_retry_with_exact_admission(id: ActorId) {
     + suffix
     + MockDeclarativeLifecycleGate::closing_intent_control().unwrap();
   // Existing terminal allowance is held through admission but not spent on destruction here.
-  let admitted = control + Actors::close_dispatch_weight_upper() + resources.effect;
+  let admitted = control + Actors::close_cleanup_weight_upper() + resources.effect;
   let root = fixture_storage_root();
   for deficit in [Weight::from_parts(1, 0), Weight::from_parts(0, 1)] {
     let mut meter = WeightMeter::with_limit(admitted.checked_sub(&deficit).unwrap());
@@ -4229,7 +4229,7 @@ fn check_closing_control(caller_reserved: bool) {
       ),
       (
         3,
-        Actors::close_dispatch_weight_upper(),
+        Actors::close_cleanup_weight_upper(),
         ServiceRoundEncounter::TerminallyClosed(CloseReason::FundingThresholdCrossed),
       ),
     ] {
@@ -4334,7 +4334,7 @@ fn admitted_cleanup_hold_failure_restores_the_head_but_retains_control_and_halts
       let intent = Actors::actor_declarative_lifecycle(id).unwrap();
       assert_eq!(intent.close_backing_reserve, 250);
       let complete = closing_inspection()
-        .checked_add(&Actors::close_dispatch_weight_upper())
+        .checked_add(&Actors::close_cleanup_weight_upper())
         .unwrap();
 
       // Prepared ledger inconsistency: the Actor record still requires the full exact release.

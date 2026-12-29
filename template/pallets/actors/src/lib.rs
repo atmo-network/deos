@@ -8622,10 +8622,9 @@ pub mod pallet {
         .max(T::WeightInfo::process_pending_parked_balance_event())
     }
 
-    /// Due review may require permanent namespace cleanup; prepaid destruction does not provide
-    /// current-block capacity. Ordinary pre-due causal service retains its separate owner.
+    /// A Parked Balance review may exhaust its namespace. Its admission excludes close_when.
     pub(crate) fn due_dependency_review_weight_upper() -> Weight {
-      Self::dependency_review_weight_upper().saturating_add(Self::close_dispatch_weight_upper())
+      Self::dependency_review_weight_upper().saturating_add(Self::close_cleanup_weight_upper())
     }
 
     /// Resource-admits one complete fixed-anchor balance review. Classification and either
@@ -9312,7 +9311,7 @@ pub mod pallet {
         .max(T::WeightInfo::service_member_retire_singleton());
       let control = inspection
         .checked_add(&resources.control)?
-        .checked_add(&Self::close_dispatch_weight_upper())?
+        .checked_add(&Self::close_cleanup_weight_upper())?
         .checked_add(&suffix)?
         .checked_add(
           &T::AdmissionCertificateAuthority::service_refusal_completion_weight()
@@ -9476,7 +9475,7 @@ pub mod pallet {
     ) -> Option<ActorStepResourceEnvelope> {
       let bytes = Self::financial_wait_episode_bytes()?;
       let certified_cleanup = record.admission.maximum_lifecycle_weight;
-      let minimum_cleanup = Self::close_dispatch_weight_upper().checked_add(
+      let minimum_cleanup = Self::close_cleanup_weight_upper().checked_add(
         &T::AdmissionCertificateAuthority::financial_wait_close_additional_weight(bytes)?,
       )?;
       if !minimum_cleanup.all_lte(certified_cleanup) {
@@ -14393,21 +14392,9 @@ pub mod pallet {
   }
 
   impl<T: Config> Pallet<T> {
+    /// Use the same host declaration as Step admission, including composed adapter work.
     pub fn weight_upper_bound(task: &TaskOf<T>) -> Weight {
-      // Runtime owns upper-bound pricing via coarse task classes to reduce calibration churn
-      match task {
-        ActorTask::Transfer { .. } => T::WeightInfo::task_transfer(),
-        ActorTask::Burn { .. } => T::WeightInfo::task_burn(),
-        ActorTask::Mint { .. } => T::WeightInfo::task_mint(),
-        ActorTask::SwapIn { .. } => T::WeightInfo::task_dex_exact_in(),
-        ActorTask::SwapOut { .. } => T::WeightInfo::task_dex_exact_out(),
-        ActorTask::AddLiquidity { .. } => T::WeightInfo::task_add_liquidity(),
-        ActorTask::RemoveLiquidity { .. } => T::WeightInfo::task_remove_liquidity(),
-        ActorTask::Stake { .. } => T::WeightInfo::task_stake(),
-        ActorTask::DonateLiquidity { .. } => T::WeightInfo::task_donate_liquidity(),
-        ActorTask::Unstake { .. } => T::WeightInfo::task_unstake(),
-        ActorTask::StopCycle => T::WeightInfo::task_stop_cycle(),
-      }
+      T::TaskEffectWeight::maximum_effect_weight(task).unwrap_or(Weight::MAX)
     }
 
     fn cancellation_dispatch_weight(control: Weight, cleanup: Weight) -> Option<Weight> {
@@ -14420,9 +14407,9 @@ pub mod pallet {
       base.checked_add(&additional)
     }
 
-    /// Conservative FRAME dispatch weight for explicit or lifecycle-touch pure cleanup.
+    /// Before loading the Contract, public calls and temporal selection can reach either Close.
     pub fn close_dispatch_weight_upper() -> Weight {
-      Self::close_cleanup_weight_upper()
+      Self::close_cleanup_weight_upper().max(T::WeightInfo::close_actor_policy_bearing())
     }
 
     /// Authenticate supplied Contract/certificate/host authority before publication. A valid hash
@@ -14453,10 +14440,6 @@ pub mod pallet {
     pub(crate) fn close_control_weight_for_contract(
       contract: &ActorContractOf<T>,
     ) -> Option<Weight> {
-      // The policy-bearing Close work is inside the measured Close owner, so this bound needs no
-      // separate optional-state supplement: `close_dispatch_weight_upper` is the component-wise
-      // maximum of the plain and maximum-policy Close owners. Only financial waiting keeps its
-      // independent supplement, because it belongs to a separate lifecycle.
       let financial = if contract.on_unfunded == OnUnfunded::AwaitFunding {
         T::AdmissionCertificateAuthority::financial_wait_close_additional_weight(
           Self::financial_wait_episode_bytes()?,
@@ -14464,19 +14447,10 @@ pub mod pallet {
       } else {
         Weight::zero()
       };
-      // A policy-bearing Contract additionally destroys optional policy and monitor state, so its
-      // bound is the component-wise maximum of the plain Close owner and the measured
-      // policy-bearing Close owner. A maximum of two measured owners is neither a sum of isolated
-      // fragments nor the plain owner alone.
       let base = if contract.close_when.is_some() {
-        let plain = Self::close_dispatch_weight_upper();
-        let policy_bearing = T::WeightInfo::close_actor_policy_bearing();
-        Weight::from_parts(
-          plain.ref_time().max(policy_bearing.ref_time()),
-          plain.proof_size().max(policy_bearing.proof_size()),
-        )
-      } else {
         Self::close_dispatch_weight_upper()
+      } else {
+        Self::close_cleanup_weight_upper()
       };
       base.checked_add(&financial)
     }
@@ -14491,7 +14465,9 @@ pub mod pallet {
         let evaluation = Zero::zero();
         let execution =
           if actor_type == ActorType::User && !matches!(step.task, super::types::Task::StopCycle) {
-            T::WeightToFee::weight_to_fee(&Self::weight_upper_bound(&step.task))
+            let effect = T::TaskEffectWeight::maximum_effect_weight(&step.task)
+              .ok_or(Error::<T>::AdmissionBoundOverflow)?;
+            T::WeightToFee::weight_to_fee(&effect)
           } else {
             Zero::zero()
           };
@@ -16908,14 +16884,14 @@ pub mod pallet {
       Ok(())
     }
 
-    pub(crate) fn with_reused_transaction(
-      operation: impl FnOnce() -> DispatchResult,
-    ) -> DispatchResult {
+    pub(crate) fn with_reused_transaction<R>(
+      operation: impl FnOnce() -> Result<R, DispatchError>,
+    ) -> Result<R, DispatchError> {
       if polkadot_sdk::frame_support::storage::transactional::is_transactional() {
         return operation();
       }
       polkadot_sdk::frame_support::storage::with_transaction(|| match operation() {
-        Ok(()) => polkadot_sdk::frame_support::storage::TransactionOutcome::Commit(Ok(())),
+        Ok(value) => polkadot_sdk::frame_support::storage::TransactionOutcome::Commit(Ok(value)),
         Err(error) => {
           polkadot_sdk::frame_support::storage::TransactionOutcome::Rollback(Err(error))
         }

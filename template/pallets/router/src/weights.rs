@@ -39,6 +39,10 @@ pub trait WeightInfo {
 				.max(anchored_output.proof_size()),
 		)
 	}
+	/// Hosts may narrow this to the two XYK classes when their exact-output hooks are covered.
+	fn swap_exact_output() -> Weight {
+		Self::swap()
+	}
 	/// Temporary conservative envelope until canonical pool creation is benchmarked on the host.
 	fn create_pool() -> Weight { Weight::from_parts(1_500_000_000, 100_000) }
 	fn direct_xyk_exact_input() -> Weight;

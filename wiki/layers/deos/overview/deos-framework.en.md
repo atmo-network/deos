@@ -80,7 +80,7 @@ DEOS uses token-driven coordination instead of request-response administration. 
 In the current line, that model appears through:
 
 - TMC for deterministic mint-side issuance
-- DEOS Router for route selection and fee burning
+- DEOS Router for route selection and routing fees toward the Burn Actor
 - Actors for deterministic execution infrastructure
 - Staking and governance for bounded social control surfaces
 - An explicit read-model split between canonical on-chain projections and materialized views

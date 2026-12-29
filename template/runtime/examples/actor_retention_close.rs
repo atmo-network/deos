@@ -15,8 +15,8 @@ use deos_runtime as pvf_runtime;
 
 use actor_retention_corpus::{INPUT_SHA256, PAGES, WATCHES, digest, fixed_pages};
 use actor_retention_fixture::{
-  PREPARED_ACTIVE_ACTORS, PREPARED_IDENTITIES, Prepared, inherents, prepare, query_proof,
-  recorded_keys, recorded_nodes, signed_lifecycle,
+  PREPARED_ACTIVE_ACTORS, PREPARED_IDENTITIES, Prepared, inherents, prepare, preset_storage,
+  query_proof, recorded_keys, recorded_nodes, signed_lifecycle,
 };
 use codec::Encode;
 #[cfg(test)]
@@ -567,7 +567,7 @@ mod tests {
     assert_eq!(ActorStepResourceEnvelope::max_encoded_len(), 36);
 
     for preset in <Runtime as GenesisBuilder<Block>>::preset_names() {
-      TestExternalities::new(actor_retention_fixture::preset_storage(&preset)).execute_with(|| {
+      TestExternalities::new(preset_storage(&preset)).execute_with(|| {
         System::set_block_number(1);
         assert_ok!(Actors::set_user_creation_enabled(deos_runtime::RuntimeOrigin::root(), true));
         let owner = actor_retention_fixture::owners()[0].clone();

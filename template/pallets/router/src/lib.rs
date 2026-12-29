@@ -649,7 +649,7 @@ pub mod pallet {
 
     /// Execute an exact-output token swap through the router under a total input cap.
     #[pallet::call_index(2)]
-    #[pallet::weight(T::WeightInfo::swap())]
+    #[pallet::weight(T::WeightInfo::swap_exact_output())]
     pub fn swap_exact_output(
       origin: OriginFor<T>,
       from: AssetKind,

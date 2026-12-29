@@ -23,7 +23,6 @@ fn sample_metadata() -> CurrencyMetadata {
   }
 }
 
-#[cfg(not(feature = "runtime-benchmarks"))]
 pub(super) fn assert_demo_collateral() {
   let demo = 0xF000_0001;
   assert_eq!(AssetRegistry::asset_to_location(demo), None);
@@ -38,7 +37,6 @@ pub(super) fn assert_demo_collateral() {
   );
 }
 
-#[cfg(not(feature = "runtime-benchmarks"))]
 pub(super) fn assert_preset_assets(preset: &str) -> u32 {
   use crate::Runtime;
   use polkadot_sdk::frame_support::traits::Get;
@@ -63,6 +61,21 @@ pub(super) fn assert_preset_assets(preset: &str) -> u32 {
   assert_eq!(metadata.decimals, 12);
   assert_demo_collateral();
   id
+}
+
+#[cfg(feature = "runtime-benchmarks")]
+pub(crate) fn for_each_parent_preset(
+  mut run: impl FnMut(&str, &polkadot_sdk::sp_core::storage::Storage),
+) {
+  let presets = crate::genesis_config_presets::preset_names();
+  assert!(!presets.is_empty());
+  for preset in presets {
+    let parent = super::production_block_replay::preset_genesis_storage(&[], &preset);
+    polkadot_sdk::sp_io::TestExternalities::new(parent.clone()).execute_with(|| {
+      assert_preset_assets(&preset);
+    });
+    run(&preset, &parent);
+  }
 }
 
 // Use the actual named presets, not new_test_ext or a hand-registered relay class.

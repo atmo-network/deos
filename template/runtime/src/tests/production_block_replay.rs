@@ -72,6 +72,11 @@ mod pvf_fixture;
 use crate as pvf_runtime;
 
 #[cfg(not(feature = "runtime-benchmarks"))]
+fn preset_storage(preset: &polkadot_sdk::sp_genesis_builder::PresetId) -> Storage {
+  preset_genesis_storage(&[], preset)
+}
+
+#[cfg(not(feature = "runtime-benchmarks"))]
 #[path = "production_block_replay/bare_accounting.rs"]
 mod bare_accounting;
 
@@ -134,6 +139,10 @@ mod transfer_baseline;
 mod native_parked_history;
 
 #[cfg(not(feature = "runtime-benchmarks"))]
+#[path = "production_block_replay/retained_seed.rs"]
+mod retained_seed;
+
+#[cfg(not(feature = "runtime-benchmarks"))]
 #[path = "production_block_replay/automatic_mq.rs"]
 mod automatic_mq;
 
@@ -185,8 +194,8 @@ const CONTROL_ATTRIBUTION_BLOCKS: u32 = 9;
 /// Exact-Wasm profiles fail closed on other bytes. This identity is not a certificate of
 /// complete Weight/resource, host or release acceptance.
 pub(super) const ACCEPTED_PRODUCTION_WASM_SHA256: [u8; 32] = [
-  0x55, 0xce, 0x92, 0x37, 0x0a, 0x8d, 0xe2, 0x7f, 0x85, 0x07, 0x66, 0x6a, 0x9f, 0xbb, 0xdd, 0x1b,
-  0x11, 0x74, 0x88, 0x82, 0xce, 0x6e, 0x82, 0x65, 0x52, 0x47, 0xa4, 0x9b, 0x72, 0xa3, 0x86, 0x54,
+  0x24, 0xf8, 0x4d, 0x70, 0x13, 0x13, 0xfb, 0x90, 0xb7, 0xd4, 0x81, 0x22, 0xf9, 0x58, 0x74, 0xcc,
+  0x00, 0x6d, 0x39, 0xa3, 0x3b, 0x93, 0x14, 0x07, 0x91, 0x67, 0x4c, 0x86, 0xb0, 0xe6, 0xb2, 0xb0,
 ];
 const REFERENCE_ACTIVE_SYSTEM_ACTORS: u32 = 3;
 const REFERENCE_SYSTEM_ACTOR_IDENTITIES: u32 = 15;
@@ -238,61 +247,17 @@ impl UserDemand {
 /// Retained TOP cuts exercise full-length permanent signed births and recorder-adjusted Drain.
 #[cfg(not(feature = "runtime-benchmarks"))]
 #[test]
-#[ignore = "requires exact retained TOP seed inputs and diagnostic Wasm"]
+#[ignore = "historical four-watch domain, exact TOP seeds and matching diagnostic Wasm"]
 fn retained_parked_permanent_birth_recorder_frame_and_drain() {
-  use codec::Decode;
   use pallet_deos_actors::{
-    ActorContract, DependencyRegistrationHeaders, DependencyRevisions,
-    DependencyScanSourceListState, DependencyScanSourceNodes, FundingSourcePolicy, OnUnfunded,
-    ParkedBalanceActivationOf, ParkedBalanceRule,
+    DependencyRegistrationHeaders, DependencyRevisions, DependencyScanSourceListState,
+    DependencyScanSourceNodes,
   };
-  use primitives::AssetKind;
-  fn bytes(value: &serde_json::Value) -> Vec<u8> {
-    let encoded = value.as_str().unwrap();
-    assert!(encoded.len().is_multiple_of(2));
-    (0..encoded.len())
-      .step_by(2)
-      .map(|at| u8::from_str_radix(&encoded[at..at + 2], 16).unwrap())
-      .collect()
-  }
-  let seeds: serde_json::Value = serde_json::from_slice(
-    &std::fs::read(std::env::var("DEOS_PARKED_SEED_INPUTS").unwrap()).unwrap(),
-  )
-  .unwrap();
-  assert_eq!(seeds.as_array().unwrap().len(), 4);
+  let seeds = retained_seed::manifest("DEOS_PARKED_SEED_INPUTS", 4);
   let alice = sr25519::Pair::from_string("//Alice", None).unwrap();
   let owner = crate::AccountId::from(alice.public());
   let mut observations = Vec::new();
-  let contract = ActorContract {
-    trigger: Trigger::manual(),
-    cooldown_blocks: 0,
-    window: None,
-    steps: vec![
-      StepOf::<Runtime> {
-        precondition: None,
-        task: Task::StopCycle,
-        on_error: StepErrorPolicy::AbortCycle,
-      };
-      12
-    ]
-    .try_into()
-    .unwrap(),
-    on_unfunded: OnUnfunded::Close,
-    close_when: None,
-    parked_balance_activation: Some(
-      ParkedBalanceActivationOf::<Runtime>::try_from_rules(
-        (1..=4)
-          .map(|asset| ParkedBalanceRule {
-            asset: AssetKind::Local(0x7000_0000 + asset),
-            authored_min_delta: 100,
-          })
-          .collect(),
-      )
-      .unwrap(),
-    ),
-    funding: FundingSourcePolicy::OwnerOnly,
-    auto_close_at_cycle_nonce: None,
-  };
+  let contract = retained_seed::contract(12).expect("historical four-watch fixture");
   let housekeeping = <Runtime as pallet_deos_actors::Config>::WeightInfo::scheduler_on_idle_base()
     .saturating_add(<Runtime as pallet_deos_actors::Config>::WeightInfo::block_resource_finalize());
   let selector =
@@ -301,32 +266,9 @@ fn retained_parked_permanent_birth_recorder_frame_and_drain() {
         <Runtime as pallet_deos_actors::Config>::WeightInfo::service_round_probe_eligible(),
       );
   let required = housekeeping.saturating_add(selector);
-  for seed in seeds.as_array().unwrap() {
-    let raw = std::fs::read(seed["path"].as_str().unwrap()).unwrap();
-    let digest = polkadot_sdk::sp_io::hashing::sha2_256(&raw)
-      .iter()
-      .map(|byte| format!("{byte:02x}"))
-      .collect::<String>();
-    assert_eq!(digest, seed["sha256"].as_str().unwrap());
-    let snapshot: serde_json::Value = serde_json::from_slice(&raw).unwrap();
-    let mut storage = Storage::default();
-    for entry in snapshot["entries"].as_array().unwrap() {
-      assert!(
-        storage
-          .top
-          .insert(bytes(&entry["key"]), bytes(&entry["value"]))
-          .is_none()
-      );
-    }
-    let encoded_header = bytes(&snapshot["header"]);
-    let mut encoded = encoded_header.as_slice();
-    let mut parent = Header::decode(&mut encoded).unwrap();
-    assert!(encoded.is_empty());
-    let code = storage.top[well_known_keys::CODE].clone();
-    assert_eq!(
-      code,
-      std::fs::read(std::env::var("DEOS_GOVERNANCE_PVF_WASM").unwrap()).unwrap()
-    );
+  for seed in &seeds {
+    let (snapshot, mut storage) = retained_seed::load(seed);
+    let (mut parent, code) = retained_seed::replay_parent(&snapshot, &storage);
     let start = *parent.number();
     for offset in 1..=6 {
       let number = start + offset;
@@ -625,9 +567,14 @@ struct PreparedW8Fixture {
   due: Vec<ActorId>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 struct W7CampaignResult {
   steps_per_block: Vec<u64>,
+  samples: CampaignSamples,
+}
+
+#[derive(Debug, Default)]
+struct CampaignSamples {
   control_ref_time: Vec<u64>,
   control_proof_size: Vec<u64>,
   effect_ref_time: Vec<u64>,
@@ -636,6 +583,99 @@ struct W7CampaignResult {
   execution_compact_proof: Vec<u64>,
   verification_storage_proof: Vec<u64>,
   verification_compact_proof: Vec<u64>,
+}
+
+impl CampaignSamples {
+  fn record_block(&mut self, metrics: &FullExecutiveBlockMetrics) {
+    self.control_ref_time.push(metrics.actor_control.ref_time());
+    self
+      .control_proof_size
+      .push(metrics.actor_control.proof_size());
+    self.effect_ref_time.push(metrics.actor_effect.ref_time());
+    self
+      .effect_proof_size
+      .push(metrics.actor_effect.proof_size());
+  }
+
+  fn record_proof(&mut self, proof: &WasmProofMetrics) {
+    self
+      .execution_storage_proof
+      .push(proof.execution_storage_proof_bytes);
+    self
+      .execution_compact_proof
+      .push(proof.execution_compact_proof_bytes);
+    self
+      .verification_storage_proof
+      .push(proof.verification_storage_proof_bytes);
+    self
+      .verification_compact_proof
+      .push(proof.verification_compact_proof_bytes);
+  }
+
+  /// Keep the flat campaign fields in wire order, including zero extrema without Wasm replay.
+  fn fields(&self, weight_ranks: &[usize], proof_ranks: &[usize]) -> String {
+    let mut fields = Vec::new();
+    let mut add = |name: &str, values: &[u64], ranks: &[usize]| {
+      let min = values.iter().copied().min().unwrap_or(0);
+      let max = values.iter().copied().max().unwrap_or(0);
+      fields.push(format!(r#""{name}Min":{min}"#));
+      for &rank in ranks {
+        let value = nearest_rank_percentile(values, rank);
+        fields.push(format!(r#""{name}P{rank}":{value}"#));
+      }
+      fields.push(format!(r#""{name}Max":{max}"#));
+    };
+    add("controlRefTime", &self.control_ref_time, weight_ranks);
+    add("controlProofSize", &self.control_proof_size, weight_ranks);
+    add("effectRefTime", &self.effect_ref_time, weight_ranks);
+    add("effectProofSize", &self.effect_proof_size, weight_ranks);
+    add(
+      "executionStorageProof",
+      &self.execution_storage_proof,
+      proof_ranks,
+    );
+    add(
+      "executionCompactProof",
+      &self.execution_compact_proof,
+      proof_ranks,
+    );
+    add(
+      "verificationStorageProof",
+      &self.verification_storage_proof,
+      proof_ranks,
+    );
+    add(
+      "verificationCompactProof",
+      &self.verification_compact_proof,
+      proof_ranks,
+    );
+    fields.join(",")
+  }
+}
+
+#[test]
+fn campaign_fields_preserve_rank_selection_and_missing_proof_extrema() {
+  let samples = CampaignSamples {
+    control_ref_time: (1..=100).rev().collect(),
+    execution_storage_proof: vec![80, 60],
+    verification_compact_proof: vec![19],
+    ..Default::default()
+  };
+  let report = |weights: &[usize], proofs: &[usize]| {
+    let fields = samples.fields(weights, proofs);
+    serde_json::from_str::<serde_json::Value>(&format!("{{{fields}}}")).unwrap()
+  };
+  let full = report(&[50, 95, 99], &[50, 95, 99]);
+  assert_eq!(full.as_object().unwrap().len(), 40);
+  assert_eq!(full["controlRefTimeP99"], 99);
+  assert_eq!(full["executionStorageProofP50"], 60);
+  assert_eq!(full["verificationCompactProofP95"], 19);
+  let brief = report(&[50], &[]);
+  assert_eq!(brief.as_object().unwrap().len(), 20);
+  assert_eq!(brief["controlRefTimeP50"], 50);
+  assert_eq!(brief["verificationStorageProofMin"], 0);
+  assert_eq!(brief["verificationStorageProofMax"], 0);
+  assert!(brief.get("executionStorageProofP50").is_none());
 }
 
 #[derive(Debug)]
@@ -3600,6 +3640,7 @@ fn parent_dmp_origin_rewrites_cannot_withdraw_fee_sink_anchor() {
 
 #[test]
 fn xcmp_status_witness_is_shared_only_within_one_recorded_parent() {
+  use codec::DecodeAll;
   use polkadot_sdk::{
     cumulus_pallet_xcmp_queue::{ChannelSignal, OutboundChannelDetails, WeightInfo as XcmpWeights},
     cumulus_primitives_core::{ParaId, XcmpMessageFormat, XcmpMessageHandler},
@@ -3610,8 +3651,24 @@ fn xcmp_status_witness_is_shared_only_within_one_recorded_parent() {
   };
   type W = <Runtime as polkadot_sdk::cumulus_pallet_xcmp_queue::Config>::WeightInfo;
   type Layout = LayoutV1<Blake2Hasher>;
+  type Status = frame_support::BoundedVec<
+    OutboundChannelDetails,
+    <Runtime as polkadot_sdk::cumulus_pallet_xcmp_queue::Config>::MaxActiveOutboundChannels,
+  >;
   let key = frame_support::storage::storage_prefix(b"XcmpQueue", b"OutboundXcmpStatus");
   assert_eq!(OutboundChannelDetails::new(1u32.into()).encode().len(), 18);
+  // The historical five-field geometry lacks the current flags and queued-byte fields.
+  let legacy = (1..=128u32)
+    .map(|id| (ParaId::from(id), 0u8, false, 0u16, 0u16))
+    .collect::<Vec<_>>()
+    .encode();
+  assert_eq!(legacy.len(), 1_282);
+  assert!(Status::decode_all(&mut legacy.as_slice()).is_err());
+  let oversized = (1..=129u32)
+    .map(|id| OutboundChannelDetails::new(id.into()))
+    .collect::<Vec<_>>()
+    .encode();
+  assert!(Status::decode_all(&mut oversized.as_slice()).is_err());
   let status_info = runtime_proof_storage_info()
     .into_iter()
     .find(|info| info.pallet_name == b"XcmpQueue" && info.storage_name == b"OutboundXcmpStatus")
@@ -3636,6 +3693,12 @@ fn xcmp_status_witness_is_shared_only_within_one_recorded_parent() {
         assert_eq!(entries.len(), 2_306);
         ext.execute_with(|| polkadot_sdk::sp_io::storage::set(&key, &entries));
         ext.commit_all().unwrap();
+        ext.execute_with(|| {
+          let stored = polkadot_sdk::sp_io::storage::get(&key).unwrap();
+          let decoded = Status::decode_all(&mut stored.as_ref()).unwrap();
+          assert_eq!(decoded.len(), 128);
+          assert_eq!(decoded.encode(), entries);
+        });
         original = Some(entries);
       }
       let parent = *ext.backend.root();
@@ -12875,37 +12938,9 @@ fn retained_initial_signed_governance_dispatch_declarations() {
 #[ignore = "requires exact retained TOP seed inputs and diagnostic Wasm"]
 fn retained_parked_seeds_match_current_control_and_hook_bases() {
   use pallet_deos_actors::GenesisSystemActors;
-  fn bytes(value: &serde_json::Value) -> Vec<u8> {
-    let encoded = value.as_str().unwrap();
-    assert!(encoded.len().is_multiple_of(2));
-    (0..encoded.len())
-      .step_by(2)
-      .map(|at| u8::from_str_radix(&encoded[at..at + 2], 16).unwrap())
-      .collect()
-  }
-  let inputs: serde_json::Value = serde_json::from_slice(
-    &std::fs::read(std::env::var("DEOS_PARKED_CONTROL_SEED_INPUTS").unwrap()).unwrap(),
-  )
-  .unwrap();
-  assert_eq!(inputs.as_array().unwrap().len(), 4);
-  for seed in inputs.as_array().unwrap() {
-    let raw = std::fs::read(seed["path"].as_str().unwrap()).unwrap();
-    let digest = polkadot_sdk::sp_io::hashing::sha2_256(&raw)
-      .iter()
-      .map(|byte| format!("{byte:02x}"))
-      .collect::<String>();
-    assert_eq!(digest, seed["sha256"].as_str().unwrap());
-    let snapshot: serde_json::Value = serde_json::from_slice(&raw).unwrap();
+  for seed in &retained_seed::manifest("DEOS_PARKED_CONTROL_SEED_INPUTS", 4) {
+    let (snapshot, storage) = retained_seed::load(seed);
     assert_eq!(snapshot["phase"], seed["phase"]);
-    let mut storage = Storage::default();
-    for entry in snapshot["entries"].as_array().unwrap() {
-      assert!(
-        storage
-          .top
-          .insert(bytes(&entry["key"]), bytes(&entry["value"]))
-          .is_none()
-      );
-    }
     let before = storage.clone();
     let mut ext = externalities_with_bound_code(storage);
     ext.execute_with(|| {
@@ -12996,93 +13031,28 @@ fn retained_parked_seeds_match_current_control_and_hook_bases() {
 /// Replay the retained first cohort through the common four-source gap without preparing state.
 #[cfg(not(feature = "runtime-benchmarks"))]
 #[test]
-#[ignore = "requires exact retained TOP seed inputs and diagnostic Wasm"]
+#[ignore = "historical four-watch domain, exact TOP seeds and matching diagnostic Wasm"]
 fn retained_parked_seed_replays_common_gap_with_full_executive() {
-  use codec::Decode;
   use pallet_deos_actors::{
-    ActorContract, AssetOps, BalanceDependencySources, DependencyRegistrationFreeIndices,
+    AssetOps, BalanceDependencySources, DependencyRegistrationFreeIndices,
     DependencyRegistrationFreePositions, DependencyRegistrationHeaders,
     DependencyRegistrationPages, DependencyRegistrationPosition, DependencyRevisions,
-    DependencyScanSourceListState, DependencyScanSourceNodes, FundingSourcePolicy, OnUnfunded,
-    ParkedBalanceActivationOf, ParkedBalanceEpisodes, ParkedBalanceRule,
+    DependencyScanSourceListState, DependencyScanSourceNodes, ParkedBalanceEpisodes,
   };
   use polkadot_sdk::frame_support::traits::Get;
   use primitives::AssetKind;
-  fn bytes(value: &serde_json::Value) -> Vec<u8> {
-    let encoded = value.as_str().unwrap();
-    assert!(encoded.len().is_multiple_of(2));
-    (0..encoded.len())
-      .step_by(2)
-      .map(|at| u8::from_str_radix(&encoded[at..at + 2], 16).unwrap())
-      .collect()
-  }
-  let inputs: serde_json::Value = serde_json::from_slice(
-    &std::fs::read(std::env::var("DEOS_PARKED_SEED_INPUTS").expect("exact seed manifest")).unwrap(),
-  )
-  .unwrap();
-  let seeds = inputs.as_array().unwrap();
-  assert_eq!(seeds.len(), 2);
+  let seeds = retained_seed::manifest("DEOS_PARKED_SEED_INPUTS", 2);
   let alice = sr25519::Pair::from_string("//Alice", None).unwrap();
   let bob = sr25519::Pair::from_string("//Bob", None).unwrap();
   let signers = [&alice, &bob];
-  let assets = [0x7000_0001, 0x7000_0002, 0x7000_0003, 0x7000_0004];
-  let contract = ActorContract {
-    trigger: Trigger::manual(),
-    cooldown_blocks: 0,
-    window: None,
-    steps: vec![StepOf::<Runtime> {
-      precondition: None,
-      task: Task::StopCycle,
-      on_error: StepErrorPolicy::AbortCycle,
-    }]
-    .try_into()
-    .unwrap(),
-    on_unfunded: OnUnfunded::Close,
-    close_when: None,
-    parked_balance_activation: Some(
-      ParkedBalanceActivationOf::<Runtime>::try_from_rules(
-        assets
-          .iter()
-          .map(|asset| ParkedBalanceRule {
-            asset: AssetKind::Local(*asset),
-            authored_min_delta: 100,
-          })
-          .collect(),
-      )
-      .unwrap(),
-    ),
-    funding: FundingSourcePolicy::OwnerOnly,
-    auto_close_at_cycle_nonce: None,
-  };
-  for seed in seeds {
+  let assets = retained_seed::ASSETS;
+  let contract = retained_seed::contract(1).expect("historical four-watch fixture");
+  for seed in &seeds {
     let preset = seed["preset"].as_str().unwrap();
-    let raw = std::fs::read(seed["path"].as_str().unwrap()).unwrap();
-    let digest = polkadot_sdk::sp_io::hashing::sha2_256(&raw)
-      .iter()
-      .map(|byte| format!("{byte:02x}"))
-      .collect::<String>();
-    assert_eq!(digest, seed["sha256"].as_str().unwrap());
-    let snapshot: serde_json::Value = serde_json::from_slice(&raw).unwrap();
+    let (snapshot, mut storage) = retained_seed::load(seed);
     assert_eq!(snapshot["phase"], "first-cohort-holes");
-    let mut storage = Storage::default();
-    for entry in snapshot["entries"].as_array().unwrap() {
-      assert!(
-        storage
-          .top
-          .insert(bytes(&entry["key"]), bytes(&entry["value"]))
-          .is_none()
-      );
-    }
-    let encoded_header = bytes(&snapshot["header"]);
-    let mut encoded = encoded_header.as_slice();
-    let mut parent = Header::decode(&mut encoded).unwrap();
-    assert!(encoded.is_empty());
+    let (mut parent, code) = retained_seed::replay_parent(&snapshot, &storage);
     assert_eq!(*parent.number(), 187_469);
-    let code = storage.top[well_known_keys::CODE].clone();
-    assert_eq!(
-      code,
-      std::fs::read(std::env::var("DEOS_GOVERNANCE_PVF_WASM").unwrap()).unwrap()
-    );
     let permanent = externalities_with_bound_code(storage.clone()).execute_with(|| {
       assert_eq!(Actors::next_actor_id(), 22);
       (
@@ -13293,76 +13263,18 @@ fn retained_parked_seed_replays_common_gap_with_full_executive() {
 /// Active User births and reactivation preserve the closed native-account key domain.
 #[cfg(not(feature = "runtime-benchmarks"))]
 #[test]
-#[ignore = "requires exact retained TOP seed inputs"]
+#[ignore = "historical four-watch domain and exact retained TOP seeds"]
 fn retained_parked_birth_preserves_system_account_domain() {
-  use pallet_deos_actors::{
-    ActorContract, FundingSourcePolicy, Mutability, OnUnfunded, ParkedBalanceActivationOf,
-    ParkedBalanceRule,
-  };
-  use primitives::AssetKind;
-  fn bytes(value: &serde_json::Value) -> Vec<u8> {
-    let encoded = value.as_str().unwrap();
-    assert!(encoded.len().is_multiple_of(2));
-    (0..encoded.len())
-      .step_by(2)
-      .map(|at| u8::from_str_radix(&encoded[at..at + 2], 16).unwrap())
-      .collect()
-  }
-  let seeds: serde_json::Value = serde_json::from_slice(
-    &std::fs::read(std::env::var("DEOS_PARKED_SEED_INPUTS").unwrap()).unwrap(),
-  )
-  .unwrap();
-  assert_eq!(seeds.as_array().unwrap().len(), 4);
+  let seeds = retained_seed::manifest("DEOS_PARKED_SEED_INPUTS", 4);
   let owner = crate::AccountId::from(
     sr25519::Pair::from_string("//Alice", None)
       .unwrap()
       .public(),
   );
-  let contract = ActorContract {
-    trigger: Trigger::manual(),
-    cooldown_blocks: 0,
-    window: None,
-    steps: vec![StepOf::<Runtime> {
-      precondition: None,
-      task: Task::StopCycle,
-      on_error: StepErrorPolicy::AbortCycle,
-    }]
-    .try_into()
-    .unwrap(),
-    on_unfunded: OnUnfunded::Close,
-    close_when: None,
-    parked_balance_activation: Some(
-      ParkedBalanceActivationOf::<Runtime>::try_from_rules(
-        (1..=4)
-          .map(|asset| ParkedBalanceRule {
-            asset: AssetKind::Local(0x7000_0000 + asset),
-            authored_min_delta: 100,
-          })
-          .collect(),
-      )
-      .unwrap(),
-    ),
-    funding: FundingSourcePolicy::OwnerOnly,
-    auto_close_at_cycle_nonce: None,
-  };
+  let contract = retained_seed::contract(1).expect("historical four-watch fixture");
   let mut observations = Vec::new();
-  for seed in seeds.as_array().unwrap() {
-    let raw = std::fs::read(seed["path"].as_str().unwrap()).unwrap();
-    let digest = polkadot_sdk::sp_io::hashing::sha2_256(&raw)
-      .iter()
-      .map(|byte| format!("{byte:02x}"))
-      .collect::<String>();
-    assert_eq!(digest, seed["sha256"].as_str().unwrap());
-    let snapshot: serde_json::Value = serde_json::from_slice(&raw).unwrap();
-    let mut storage = Storage::default();
-    for entry in snapshot["entries"].as_array().unwrap() {
-      assert!(
-        storage
-          .top
-          .insert(bytes(&entry["key"]), bytes(&entry["value"]))
-          .is_none()
-      );
-    }
+  for seed in &seeds {
+    let (_, storage) = retained_seed::load(seed);
     let mut ext = externalities_with_bound_code(storage);
     let observation = ext.execute_with(|| {
       let original = current_top_storage();
@@ -13450,57 +13362,16 @@ fn retained_parked_birth_preserves_system_account_domain() {
 /// Retained TOP cuts exercise signed proof reclaim and subsequent Drain together.
 #[cfg(not(feature = "runtime-benchmarks"))]
 #[test]
-#[ignore = "requires exact retained TOP seed inputs and diagnostic Wasm"]
+#[ignore = "historical four-watch domain, exact TOP seeds and matching diagnostic Wasm"]
 fn retained_parked_seed_recorder_frame_and_drain() {
-  use codec::Decode;
   use pallet_deos_actors::{
-    ActorContract, DependencyRegistrationHeaders, DependencyRevisions,
-    DependencyScanSourceListState, DependencyScanSourceNodes, FundingSourcePolicy, OnUnfunded,
-    ParkedBalanceActivationOf, ParkedBalanceRule,
+    DependencyRegistrationHeaders, DependencyRevisions, DependencyScanSourceListState,
+    DependencyScanSourceNodes,
   };
-  use primitives::AssetKind;
-  fn bytes(value: &serde_json::Value) -> Vec<u8> {
-    let encoded = value.as_str().unwrap();
-    assert!(encoded.len().is_multiple_of(2));
-    (0..encoded.len())
-      .step_by(2)
-      .map(|at| u8::from_str_radix(&encoded[at..at + 2], 16).unwrap())
-      .collect()
-  }
-  let seeds: serde_json::Value = serde_json::from_slice(
-    &std::fs::read(std::env::var("DEOS_PARKED_SEED_INPUTS").unwrap()).unwrap(),
-  )
-  .unwrap();
-  assert_eq!(seeds.as_array().unwrap().len(), 4);
+  let seeds = retained_seed::manifest("DEOS_PARKED_SEED_INPUTS", 4);
   let alice = sr25519::Pair::from_string("//Alice", None).unwrap();
   let bob = sr25519::Pair::from_string("//Bob", None).unwrap();
-  let contract = ActorContract {
-    trigger: Trigger::manual(),
-    cooldown_blocks: 0,
-    window: None,
-    steps: vec![StepOf::<Runtime> {
-      precondition: None,
-      task: Task::StopCycle,
-      on_error: StepErrorPolicy::AbortCycle,
-    }]
-    .try_into()
-    .unwrap(),
-    on_unfunded: OnUnfunded::Close,
-    close_when: None,
-    parked_balance_activation: Some(
-      ParkedBalanceActivationOf::<Runtime>::try_from_rules(
-        (1..=4)
-          .map(|asset| ParkedBalanceRule {
-            asset: AssetKind::Local(0x7000_0000 + asset),
-            authored_min_delta: 100,
-          })
-          .collect(),
-      )
-      .unwrap(),
-    ),
-    funding: FundingSourcePolicy::OwnerOnly,
-    auto_close_at_cycle_nonce: None,
-  };
+  let contract = retained_seed::contract(1).expect("historical four-watch fixture");
   let housekeeping = <Runtime as pallet_deos_actors::Config>::WeightInfo::scheduler_on_idle_base()
     .saturating_add(<Runtime as pallet_deos_actors::Config>::WeightInfo::block_resource_finalize());
   let selector =
@@ -13509,32 +13380,9 @@ fn retained_parked_seed_recorder_frame_and_drain() {
         <Runtime as pallet_deos_actors::Config>::WeightInfo::service_round_probe_eligible(),
       );
   let required = housekeeping.saturating_add(selector);
-  for seed in seeds.as_array().unwrap() {
-    let raw = std::fs::read(seed["path"].as_str().unwrap()).unwrap();
-    let digest = polkadot_sdk::sp_io::hashing::sha2_256(&raw)
-      .iter()
-      .map(|byte| format!("{byte:02x}"))
-      .collect::<String>();
-    assert_eq!(digest, seed["sha256"].as_str().unwrap());
-    let snapshot: serde_json::Value = serde_json::from_slice(&raw).unwrap();
-    let mut storage = Storage::default();
-    for entry in snapshot["entries"].as_array().unwrap() {
-      assert!(
-        storage
-          .top
-          .insert(bytes(&entry["key"]), bytes(&entry["value"]))
-          .is_none()
-      );
-    }
-    let encoded_header = bytes(&snapshot["header"]);
-    let mut encoded = encoded_header.as_slice();
-    let mut parent = Header::decode(&mut encoded).unwrap();
-    assert!(encoded.is_empty());
-    let code = storage.top[well_known_keys::CODE].clone();
-    assert_eq!(
-      code,
-      std::fs::read(std::env::var("DEOS_GOVERNANCE_PVF_WASM").unwrap()).unwrap()
-    );
+  for seed in &seeds {
+    let (snapshot, mut storage) = retained_seed::load(seed);
+    let (mut parent, code) = retained_seed::replay_parent(&snapshot, &storage);
     let start = *parent.number();
     for offset in 1..=6 {
       let number = start + offset;
@@ -16430,11 +16278,11 @@ fn storage_proof_owners_preserve_shared_nodes_and_unmapped_roots() {
   );
 }
 
-fn replay_complete_block_in_wasm(
+fn replay_authored_block(
   authored: &AuthoredBlock,
   wasm: &[u8],
   label: &str,
-) -> WasmProofMetrics {
+) -> super::wasm_replay::VerifiedWasmReplay {
   let evidence = super::wasm_replay::replay_block(
     authored.pre_state.clone(),
     wasm,
@@ -16449,6 +16297,40 @@ fn replay_complete_block_in_wasm(
     *authored.block.header.state_root()
   );
   assert!(evidence.execute_block_result.is_empty());
+  evidence
+}
+
+#[cfg(not(feature = "runtime-benchmarks"))]
+fn check_preset_block(
+  authored: &AuthoredBlock,
+  wasm: &[u8],
+  parent: &Header,
+  preset: &str,
+  family: &str,
+  case: &str,
+) {
+  assert_complete_block_replays_natively(authored, wasm);
+  if wasm.is_empty() {
+    return;
+  }
+  let replay = replay_authored_block(authored, wasm, case);
+  let number = authored.block.header.number();
+  assert_eq!(replay.pre_state_root, *parent.state_root());
+  println!(
+    "{family} preset={preset} number={number} parent={:?} root={:?} execution_proof={} verification_compact_proof={} case={case}",
+    replay.pre_state_root,
+    replay.post_state_root,
+    replay.execution_proof.storage_proof_scale_bytes,
+    replay.verification_proof.compact_proof_scale_bytes
+  );
+}
+
+fn replay_complete_block_in_wasm(
+  authored: &AuthoredBlock,
+  wasm: &[u8],
+  label: &str,
+) -> WasmProofMetrics {
+  let evidence = replay_authored_block(authored, wasm, label);
   for proof in [&evidence.execution_proof, &evidence.verification_proof] {
     assert_eq!(
       proof.storage_proof_scale_bytes,
@@ -16615,25 +16497,47 @@ fn assert_successful_transfer_resource_ledger(
     .fold(Weight::zero(), |sum, (_, weight)| {
       sum.saturating_add(*weight)
     });
-  let effect_per_step = W::task_transfer();
-  let effect_io_per_step = DatabaseIo::new(19, 6);
-  // Equal total Weight can hide a compensating change between RefTime and DB coefficients.
-  let generated_transfer = include_str!("../weights/pallet_deos_actors.rs")
-    .split_once("fn task_transfer() -> Weight {")
-    .expect("generated Transfer owner exists")
-    .1
-    .split_once('}')
-    .expect("generated Transfer owner ends")
-    .0;
-  for (operation, count) in [
-    ("reads", effect_io_per_step.reads),
-    ("writes", effect_io_per_step.writes),
+  let effect_per_step = crate::configs::actor_config::TmctolTaskEffectWeight::transfer();
+  let transfer_io = DatabaseIo::new(19, 6);
+  let close_io = DatabaseIo::new(32, 24);
+  let effect_io_per_step = transfer_io.saturating_add(close_io);
+  // Pin both generated owners, not just a total that could hide compensating changes.
+  for (signature, weight, time, proof, io) in [
+    (
+      "fn task_transfer() -> Weight {",
+      W::task_transfer(),
+      388_533_000,
+      6_196,
+      transfer_io,
+    ),
+    (
+      "fn close_actor_policy_bearing() -> Weight {",
+      W::close_actor_policy_bearing(),
+      931_069_000,
+      16_032,
+      close_io,
+    ),
   ] {
-    let call = format!("T::DbWeight::get().{operation}(");
-    assert_eq!(generated_transfer.matches(&call).count(), 1);
-    assert!(generated_transfer.contains(&format!("{call}{count})")));
+    let generated = include_str!("../weights/pallet_deos_actors.rs")
+      .split_once(signature)
+      .unwrap()
+      .1
+      .split_once('}')
+      .unwrap()
+      .0;
+    for (operation, count) in [("reads", io.reads), ("writes", io.writes)] {
+      let call = format!("T::DbWeight::get().{operation}(");
+      assert_eq!(generated.matches(&call).count(), 1);
+      assert!(generated.contains(&format!("{call}{count})")));
+    }
+    assert_production_weight_component(weight, time, proof, io);
   }
-  assert_production_weight_component(effect_per_step, 388_533_000, 6_196, effect_io_per_step);
+  assert_eq!(
+    effect_per_step,
+    W::task_transfer()
+      .checked_add(&W::close_actor_policy_bearing())
+      .unwrap()
+  );
   let pair = |weight: Weight| [weight.ref_time(), weight.proof_size()];
   let reference_events = |authored: &AuthoredBlock| {
     let ids = (0..ActorId::from(REFERENCE_SYSTEM_ACTOR_IDENTITIES)).collect::<Vec<_>>();
@@ -17351,10 +17255,7 @@ fn run_schedule_campaign(
 
   let mut total_cycles = 0u32;
   let mut steps = Vec::with_capacity(W1_TARGET_BLOCKS as usize);
-  let mut control_ref_time = Vec::with_capacity(W1_TARGET_BLOCKS as usize);
-  let mut control_proof_size = Vec::with_capacity(W1_TARGET_BLOCKS as usize);
-  let mut effect_ref_time = Vec::with_capacity(W1_TARGET_BLOCKS as usize);
-  let mut effect_proof_size = Vec::with_capacity(W1_TARGET_BLOCKS as usize);
+  let mut samples = CampaignSamples::default();
   let mut user_calls = Vec::with_capacity(W1_TARGET_BLOCKS as usize);
   let mut user_ref_time = Vec::with_capacity(W1_TARGET_BLOCKS as usize);
   let mut user_proof_size = Vec::with_capacity(W1_TARGET_BLOCKS as usize);
@@ -17363,10 +17264,6 @@ fn run_schedule_campaign(
   let mut control_remaining_proof_size = Vec::with_capacity(W1_TARGET_BLOCKS as usize);
   let mut control_bound_blocks = 0u32;
   let actor_control_limit = BlockResourceBudgetValue::get().limits().actor_control();
-  let mut execution_storage_proof = Vec::with_capacity(W1_TARGET_BLOCKS as usize);
-  let mut execution_compact_proof = Vec::with_capacity(W1_TARGET_BLOCKS as usize);
-  let mut verification_storage_proof = Vec::with_capacity(W1_TARGET_BLOCKS as usize);
-  let mut verification_compact_proof = Vec::with_capacity(W1_TARGET_BLOCKS as usize);
 
   let next_control_maximum = fixture.next_control_maximum;
   let service = visit_schedule_campaign(
@@ -17409,10 +17306,7 @@ fn run_schedule_campaign(
       }
       total_cycles = total_cycles.saturating_add(authored.metrics.completed_cycles);
       steps.push(u64::from(authored.metrics.actor_steps));
-      control_ref_time.push(authored.metrics.actor_control.ref_time());
-      control_proof_size.push(authored.metrics.actor_control.proof_size());
-      effect_ref_time.push(authored.metrics.actor_effect.ref_time());
-      effect_proof_size.push(authored.metrics.actor_effect.proof_size());
+      samples.record_block(&authored.metrics);
       user_calls.push(u64::from(authored.metrics.user_calls));
       user_ref_time.push(authored.metrics.user_dispatch.ref_time());
       user_proof_size.push(authored.metrics.user_dispatch.proof_size());
@@ -17425,10 +17319,7 @@ fn run_schedule_campaign(
         control_bound_blocks = control_bound_blocks.saturating_add(1);
       }
       let proof = proof.expect("legacy campaign retains exact-Wasm proof replay");
-      execution_storage_proof.push(proof.execution_storage_proof_bytes);
-      execution_compact_proof.push(proof.execution_compact_proof_bytes);
-      verification_storage_proof.push(proof.verification_storage_proof_bytes);
-      verification_compact_proof.push(proof.verification_compact_proof_bytes);
+      samples.record_proof(proof);
     },
   );
 
@@ -17461,7 +17352,7 @@ fn run_schedule_campaign(
   let maximum_steps = steps.iter().copied().max().unwrap_or(0);
   let target_met = total_cycles >= W1_TARGET_CYCLES && minimum_steps >= 100;
   println!(
-    "EXP_0066_{workload}_V5 {{\"demand\":\"{}\",\"schedule\":\"{}\",\"referenceActiveActors\":{initial_active},\"referenceSystemActorIdentities\":{initial_identities},\"addedWorkloadActors\":{added_actor_count},\"activeActors\":{active_actor_count},\"actorIdentities\":{maximum_identities},\"targetCycles\":{W1_TARGET_CYCLES},\"eligibleBlocks\":{W1_TARGET_BLOCKS},\"committedCycles\":{total_cycles},\"successfulTransferSteps\":{total_cycles},\"failedOrSkippedSteps\":0,\"distinctProgressedActors\":{},\"meanSteps\":{:.4},\"p50Steps\":{},\"p95Steps\":{},\"p99Steps\":{},\"minSteps\":{minimum_steps},\"maxSteps\":{maximum_steps},\"stepHistogram\":{{{histogram}}},\"workloadActorType\":\"System\",\"targetMet\":{target_met},\"controlBoundBlocks\":{control_bound_blocks},\"userBoundBlocks\":{user_bound_blocks},\"totalUserCalls\":{},\"meanUserCalls\":{:.4},\"p50UserCalls\":{},\"p95UserCalls\":{},\"p99UserCalls\":{},\"minUserCalls\":{},\"maxUserCalls\":{},\"userRefTimeMin\":{},\"userRefTimeP50\":{},\"userRefTimeP95\":{},\"userRefTimeP99\":{},\"userRefTimeMax\":{},\"userProofSizeMin\":{},\"userProofSizeP50\":{},\"userProofSizeP95\":{},\"userProofSizeP99\":{},\"userProofSizeMax\":{},\"nextControlMaximumRefTime\":{},\"nextControlMaximumProofSize\":{},\"controlRemainingRefTimeMin\":{},\"controlRemainingRefTimeP50\":{},\"controlRemainingRefTimeP95\":{},\"controlRemainingRefTimeP99\":{},\"controlRemainingRefTimeMax\":{},\"controlRemainingProofSizeMin\":{},\"controlRemainingProofSizeP50\":{},\"controlRemainingProofSizeP95\":{},\"controlRemainingProofSizeP99\":{},\"controlRemainingProofSizeMax\":{},\"controlRefTimeMin\":{},\"controlRefTimeP50\":{},\"controlRefTimeP95\":{},\"controlRefTimeP99\":{},\"controlRefTimeMax\":{},\"controlProofSizeMin\":{},\"controlProofSizeP50\":{},\"controlProofSizeP95\":{},\"controlProofSizeP99\":{},\"controlProofSizeMax\":{},\"effectRefTimeMin\":{},\"effectRefTimeP50\":{},\"effectRefTimeP95\":{},\"effectRefTimeP99\":{},\"effectRefTimeMax\":{},\"effectProofSizeMin\":{},\"effectProofSizeP50\":{},\"effectProofSizeP95\":{},\"effectProofSizeP99\":{},\"effectProofSizeMax\":{},\"executionStorageProofMin\":{},\"executionStorageProofP50\":{},\"executionStorageProofP95\":{},\"executionStorageProofP99\":{},\"executionStorageProofMax\":{},\"executionCompactProofMin\":{},\"executionCompactProofP50\":{},\"executionCompactProofP95\":{},\"executionCompactProofP99\":{},\"executionCompactProofMax\":{},\"verificationStorageProofMin\":{},\"verificationStorageProofP50\":{},\"verificationStorageProofP95\":{},\"verificationStorageProofP99\":{},\"verificationStorageProofMax\":{},\"verificationCompactProofMin\":{},\"verificationCompactProofP50\":{},\"verificationCompactProofP95\":{},\"verificationCompactProofP99\":{},\"verificationCompactProofMax\":{}}}",
+    "EXP_0066_{workload}_V5 {{\"demand\":\"{}\",\"schedule\":\"{}\",\"referenceActiveActors\":{initial_active},\"referenceSystemActorIdentities\":{initial_identities},\"addedWorkloadActors\":{added_actor_count},\"activeActors\":{active_actor_count},\"actorIdentities\":{maximum_identities},\"targetCycles\":{W1_TARGET_CYCLES},\"eligibleBlocks\":{W1_TARGET_BLOCKS},\"committedCycles\":{total_cycles},\"successfulTransferSteps\":{total_cycles},\"failedOrSkippedSteps\":0,\"distinctProgressedActors\":{},\"meanSteps\":{:.4},\"p50Steps\":{},\"p95Steps\":{},\"p99Steps\":{},\"minSteps\":{minimum_steps},\"maxSteps\":{maximum_steps},\"stepHistogram\":{{{histogram}}},\"workloadActorType\":\"System\",\"targetMet\":{target_met},\"controlBoundBlocks\":{control_bound_blocks},\"userBoundBlocks\":{user_bound_blocks},\"totalUserCalls\":{},\"meanUserCalls\":{:.4},\"p50UserCalls\":{},\"p95UserCalls\":{},\"p99UserCalls\":{},\"minUserCalls\":{},\"maxUserCalls\":{},\"userRefTimeMin\":{},\"userRefTimeP50\":{},\"userRefTimeP95\":{},\"userRefTimeP99\":{},\"userRefTimeMax\":{},\"userProofSizeMin\":{},\"userProofSizeP50\":{},\"userProofSizeP95\":{},\"userProofSizeP99\":{},\"userProofSizeMax\":{},\"nextControlMaximumRefTime\":{},\"nextControlMaximumProofSize\":{},\"controlRemainingRefTimeMin\":{},\"controlRemainingRefTimeP50\":{},\"controlRemainingRefTimeP95\":{},\"controlRemainingRefTimeP99\":{},\"controlRemainingRefTimeMax\":{},\"controlRemainingProofSizeMin\":{},\"controlRemainingProofSizeP50\":{},\"controlRemainingProofSizeP95\":{},\"controlRemainingProofSizeP99\":{},\"controlRemainingProofSizeMax\":{},{}}}",
     demand.label(),
     workload_schedule.label(),
     distinct_progressed,
@@ -17514,62 +17405,7 @@ fn run_schedule_campaign(
       .copied()
       .max()
       .unwrap_or(0),
-    control_ref_time.iter().copied().min().unwrap_or(0),
-    nearest_rank_percentile(&control_ref_time, 50),
-    nearest_rank_percentile(&control_ref_time, 95),
-    nearest_rank_percentile(&control_ref_time, 99),
-    control_ref_time.iter().copied().max().unwrap_or(0),
-    control_proof_size.iter().copied().min().unwrap_or(0),
-    nearest_rank_percentile(&control_proof_size, 50),
-    nearest_rank_percentile(&control_proof_size, 95),
-    nearest_rank_percentile(&control_proof_size, 99),
-    control_proof_size.iter().copied().max().unwrap_or(0),
-    effect_ref_time.iter().copied().min().unwrap_or(0),
-    nearest_rank_percentile(&effect_ref_time, 50),
-    nearest_rank_percentile(&effect_ref_time, 95),
-    nearest_rank_percentile(&effect_ref_time, 99),
-    effect_ref_time.iter().copied().max().unwrap_or(0),
-    effect_proof_size.iter().copied().min().unwrap_or(0),
-    nearest_rank_percentile(&effect_proof_size, 50),
-    nearest_rank_percentile(&effect_proof_size, 95),
-    nearest_rank_percentile(&effect_proof_size, 99),
-    effect_proof_size.iter().copied().max().unwrap_or(0),
-    execution_storage_proof.iter().copied().min().unwrap_or(0),
-    nearest_rank_percentile(&execution_storage_proof, 50),
-    nearest_rank_percentile(&execution_storage_proof, 95),
-    nearest_rank_percentile(&execution_storage_proof, 99),
-    execution_storage_proof.iter().copied().max().unwrap_or(0),
-    execution_compact_proof.iter().copied().min().unwrap_or(0),
-    nearest_rank_percentile(&execution_compact_proof, 50),
-    nearest_rank_percentile(&execution_compact_proof, 95),
-    nearest_rank_percentile(&execution_compact_proof, 99),
-    execution_compact_proof.iter().copied().max().unwrap_or(0),
-    verification_storage_proof
-      .iter()
-      .copied()
-      .min()
-      .unwrap_or(0),
-    nearest_rank_percentile(&verification_storage_proof, 50),
-    nearest_rank_percentile(&verification_storage_proof, 95),
-    nearest_rank_percentile(&verification_storage_proof, 99),
-    verification_storage_proof
-      .iter()
-      .copied()
-      .max()
-      .unwrap_or(0),
-    verification_compact_proof
-      .iter()
-      .copied()
-      .min()
-      .unwrap_or(0),
-    nearest_rank_percentile(&verification_compact_proof, 50),
-    nearest_rank_percentile(&verification_compact_proof, 95),
-    nearest_rank_percentile(&verification_compact_proof, 99),
-    verification_compact_proof
-      .iter()
-      .copied()
-      .max()
-      .unwrap_or(0),
+    samples.fields(&[50, 95, 99], &[50, 95, 99]),
   );
 }
 
@@ -17659,14 +17495,7 @@ fn run_w3_opening_predicate_mixed_length_campaign(wasm: &[u8]) {
   let mut opening_per_block = Vec::new();
   let mut middle_per_block = Vec::new();
   let mut final_per_block = Vec::new();
-  let mut control_ref_time = Vec::new();
-  let mut control_proof_size = Vec::new();
-  let mut effect_ref_time = Vec::new();
-  let mut effect_proof_size = Vec::new();
-  let mut execution_storage_proof = Vec::new();
-  let mut execution_compact_proof = Vec::new();
-  let mut verification_storage_proof = Vec::new();
-  let mut verification_compact_proof = Vec::new();
+  let mut samples = CampaignSamples::default();
 
   for block_number in 2..W3_BLOCK_LIMIT.saturating_add(2) {
     let authored = author_complete_block_after(
@@ -17748,19 +17577,13 @@ fn run_w3_opening_predicate_mixed_length_campaign(wasm: &[u8]) {
     opening_per_block.push(u64::from(authored.metrics.opening_steps));
     middle_per_block.push(u64::from(authored.metrics.middle_steps));
     final_per_block.push(u64::from(authored.metrics.final_steps));
-    control_ref_time.push(authored.metrics.actor_control.ref_time());
-    control_proof_size.push(authored.metrics.actor_control.proof_size());
-    effect_ref_time.push(authored.metrics.actor_effect.ref_time());
-    effect_proof_size.push(authored.metrics.actor_effect.proof_size());
+    samples.record_block(&authored.metrics);
     let proof = replay_complete_block_in_wasm(
       &authored,
       wasm,
       &format!("W3-opening-predicate-mixed-length-{block_number}"),
     );
-    execution_storage_proof.push(proof.execution_storage_proof_bytes);
-    execution_compact_proof.push(proof.execution_compact_proof_bytes);
-    verification_storage_proof.push(proof.verification_storage_proof_bytes);
-    verification_compact_proof.push(proof.verification_compact_proof_bytes);
+    samples.record_proof(&proof);
     parent = authored.block.header.clone();
     pre_state = authored.post_state;
     if committed_steps == expected_steps {
@@ -17821,7 +17644,7 @@ fn run_w3_opening_predicate_mixed_length_campaign(wasm: &[u8]) {
     .collect::<Vec<_>>()
     .join(",");
   println!(
-    "EXP_0066_W3_V1 {{\"schedule\":\"manual-only\",\"matrixActors\":{},\"repetitionsPerCell\":{W3_REPETITIONS_PER_CELL},\"contractLengths\":[1,2,3],\"openingPredicatesPerStep\":[0,2,4],\"measuredBlocks\":{measured_blocks},\"committedSteps\":{committed_steps},\"completedCycles\":{completed_cycles},\"distinctProgressedActors\":{},\"openingSteps\":{opening_steps},\"middleSteps\":{middle_steps},\"finalSteps\":{final_steps},\"maximumServiceGapBlocks\":{maximum_service_gap},\"meanSteps\":{:.4},\"p50Steps\":{},\"p95Steps\":{},\"p99Steps\":{},\"minSteps\":{},\"maxSteps\":{},\"stepHistogram\":{{{step_histogram}}},\"controlRefTimeMin\":{},\"controlRefTimeP50\":{},\"controlRefTimeP95\":{},\"controlRefTimeMax\":{},\"controlProofSizeMin\":{},\"controlProofSizeP50\":{},\"controlProofSizeP95\":{},\"controlProofSizeMax\":{},\"effectRefTimeMin\":{},\"effectRefTimeP50\":{},\"effectRefTimeP95\":{},\"effectRefTimeMax\":{},\"effectProofSizeMin\":{},\"effectProofSizeP50\":{},\"effectProofSizeP95\":{},\"effectProofSizeMax\":{},\"executionStorageProofMin\":{},\"executionStorageProofP50\":{},\"executionStorageProofP95\":{},\"executionStorageProofMax\":{},\"executionCompactProofMin\":{},\"executionCompactProofP50\":{},\"executionCompactProofP95\":{},\"executionCompactProofMax\":{},\"verificationStorageProofMin\":{},\"verificationStorageProofP50\":{},\"verificationStorageProofP95\":{},\"verificationStorageProofMax\":{},\"verificationCompactProofMin\":{},\"verificationCompactProofP50\":{},\"verificationCompactProofP95\":{},\"verificationCompactProofMax\":{}}}",
+    "EXP_0066_W3_V1 {{\"schedule\":\"manual-only\",\"matrixActors\":{},\"repetitionsPerCell\":{W3_REPETITIONS_PER_CELL},\"contractLengths\":[1,2,3],\"openingPredicatesPerStep\":[0,2,4],\"measuredBlocks\":{measured_blocks},\"committedSteps\":{committed_steps},\"completedCycles\":{completed_cycles},\"distinctProgressedActors\":{},\"openingSteps\":{opening_steps},\"middleSteps\":{middle_steps},\"finalSteps\":{final_steps},\"maximumServiceGapBlocks\":{maximum_service_gap},\"meanSteps\":{:.4},\"p50Steps\":{},\"p95Steps\":{},\"p99Steps\":{},\"minSteps\":{},\"maxSteps\":{},\"stepHistogram\":{{{step_histogram}}},{}}}",
     fixture.actor_ids.len(),
     progressed_actors.len(),
     f64::from(committed_steps) / measured_blocks as f64,
@@ -17830,54 +17653,7 @@ fn run_w3_opening_predicate_mixed_length_campaign(wasm: &[u8]) {
     nearest_rank_percentile(&steps_per_block, 99),
     steps_per_block.iter().copied().min().unwrap_or(0),
     steps_per_block.iter().copied().max().unwrap_or(0),
-    control_ref_time.iter().copied().min().unwrap_or(0),
-    nearest_rank_percentile(&control_ref_time, 50),
-    nearest_rank_percentile(&control_ref_time, 95),
-    control_ref_time.iter().copied().max().unwrap_or(0),
-    control_proof_size.iter().copied().min().unwrap_or(0),
-    nearest_rank_percentile(&control_proof_size, 50),
-    nearest_rank_percentile(&control_proof_size, 95),
-    control_proof_size.iter().copied().max().unwrap_or(0),
-    effect_ref_time.iter().copied().min().unwrap_or(0),
-    nearest_rank_percentile(&effect_ref_time, 50),
-    nearest_rank_percentile(&effect_ref_time, 95),
-    effect_ref_time.iter().copied().max().unwrap_or(0),
-    effect_proof_size.iter().copied().min().unwrap_or(0),
-    nearest_rank_percentile(&effect_proof_size, 50),
-    nearest_rank_percentile(&effect_proof_size, 95),
-    effect_proof_size.iter().copied().max().unwrap_or(0),
-    execution_storage_proof.iter().copied().min().unwrap_or(0),
-    nearest_rank_percentile(&execution_storage_proof, 50),
-    nearest_rank_percentile(&execution_storage_proof, 95),
-    execution_storage_proof.iter().copied().max().unwrap_or(0),
-    execution_compact_proof.iter().copied().min().unwrap_or(0),
-    nearest_rank_percentile(&execution_compact_proof, 50),
-    nearest_rank_percentile(&execution_compact_proof, 95),
-    execution_compact_proof.iter().copied().max().unwrap_or(0),
-    verification_storage_proof
-      .iter()
-      .copied()
-      .min()
-      .unwrap_or(0),
-    nearest_rank_percentile(&verification_storage_proof, 50),
-    nearest_rank_percentile(&verification_storage_proof, 95),
-    verification_storage_proof
-      .iter()
-      .copied()
-      .max()
-      .unwrap_or(0),
-    verification_compact_proof
-      .iter()
-      .copied()
-      .min()
-      .unwrap_or(0),
-    nearest_rank_percentile(&verification_compact_proof, 50),
-    nearest_rank_percentile(&verification_compact_proof, 95),
-    verification_compact_proof
-      .iter()
-      .copied()
-      .max()
-      .unwrap_or(0),
+    samples.fields(&[50, 95], &[50, 95]),
   );
 }
 
@@ -17956,15 +17732,8 @@ fn run_w4_heterogeneous_effect_campaign(wasm: &[u8], demand: UserDemand) {
   let mut user_bound_blocks = 0u32;
   let mut pending_signals = Vec::with_capacity(W1_TARGET_BLOCKS as usize);
   let mut steps = Vec::with_capacity(W1_TARGET_BLOCKS as usize);
-  let mut control_ref_time = Vec::with_capacity(W1_TARGET_BLOCKS as usize);
-  let mut control_proof_size = Vec::with_capacity(W1_TARGET_BLOCKS as usize);
-  let mut effect_ref_time = Vec::with_capacity(W1_TARGET_BLOCKS as usize);
-  let mut effect_proof_size = Vec::with_capacity(W1_TARGET_BLOCKS as usize);
+  let mut samples = CampaignSamples::default();
   let mut user_calls = Vec::with_capacity(W1_TARGET_BLOCKS as usize);
-  let mut execution_storage_proof = Vec::with_capacity(W1_TARGET_BLOCKS as usize);
-  let mut execution_compact_proof = Vec::with_capacity(W1_TARGET_BLOCKS as usize);
-  let mut verification_storage_proof = Vec::with_capacity(W1_TARGET_BLOCKS as usize);
-  let mut verification_compact_proof = Vec::with_capacity(W1_TARGET_BLOCKS as usize);
 
   for block_number in 2..W1_TARGET_BLOCKS.saturating_add(2) {
     let authored = author_complete_block_after(
@@ -18020,10 +17789,7 @@ fn run_w4_heterogeneous_effect_campaign(wasm: &[u8], demand: UserDemand) {
       progressed.insert(*actor_id);
     }
     steps.push(u64::from(authored.metrics.actor_steps));
-    control_ref_time.push(authored.metrics.actor_control.ref_time());
-    control_proof_size.push(authored.metrics.actor_control.proof_size());
-    effect_ref_time.push(authored.metrics.actor_effect.ref_time());
-    effect_proof_size.push(authored.metrics.actor_effect.proof_size());
+    samples.record_block(&authored.metrics);
     signer_nonce = signer_nonce.saturating_add(authored.metrics.user_calls);
     user_calls.push(u64::from(authored.metrics.user_calls));
     let proof = replay_complete_block_in_wasm(
@@ -18031,10 +17797,7 @@ fn run_w4_heterogeneous_effect_campaign(wasm: &[u8], demand: UserDemand) {
       wasm,
       &format!("W4-heterogeneous-{}-{block_number}", demand.label()),
     );
-    execution_storage_proof.push(proof.execution_storage_proof_bytes);
-    execution_compact_proof.push(proof.execution_compact_proof_bytes);
-    verification_storage_proof.push(proof.verification_storage_proof_bytes);
-    verification_compact_proof.push(proof.verification_compact_proof_bytes);
+    samples.record_proof(&proof);
     parent = authored.block.header.clone();
     pre_state = authored.post_state;
   }
@@ -18080,7 +17843,7 @@ fn run_w4_heterogeneous_effect_campaign(wasm: &[u8], demand: UserDemand) {
   );
   let pending_signal_zero_blocks = pending_signals.iter().filter(|count| **count == 0).count();
   println!(
-    "EXP_0066_W4_V2 {{\"demand\":\"{}\",\"schedule\":\"mixed-manual-cadenced\",\"referenceSystemActorIdentities\":{REFERENCE_SYSTEM_ACTOR_IDENTITIES},\"nominalTransferSlots\":9500,\"retainedReferenceSlots\":15,\"workloadTransferActors\":{W4_TRANSFER_ACTORS},\"swapOutActors\":{W4_SWAP_OUT_ACTORS},\"stopCycleActors\":{W4_STOP_CYCLE_ACTORS},\"eligibleBlocks\":{W1_TARGET_BLOCKS},\"committedSteps\":{committed_steps},\"completedCycles\":{total_cycles},\"transferSteps\":{transfer_steps},\"swapOutSteps\":{swap_out_steps},\"stopCycleSteps\":{stop_cycle_steps},\"distinctProgressedActors\":{},\"workloadActorType\":\"System\",\"meanSteps\":{:.4},\"p50Steps\":{},\"p95Steps\":{},\"p99Steps\":{},\"minSteps\":{minimum_steps},\"maxSteps\":{},\"pendingSignalsMin\":{},\"pendingSignalsMax\":{},\"pendingSignalZeroBlocks\":{pending_signal_zero_blocks},\"targetMet\":{target_met},\"userBoundBlocks\":{user_bound_blocks},\"totalUserCalls\":{},\"nextControlMaximumRefTime\":{},\"nextControlMaximumProofSize\":{},\"nextEffectMaximumRefTime\":{},\"nextEffectMaximumProofSize\":{},\"controlRefTimeMin\":{},\"controlRefTimeP50\":{},\"controlRefTimeP95\":{},\"controlRefTimeMax\":{},\"controlProofSizeMin\":{},\"controlProofSizeP50\":{},\"controlProofSizeP95\":{},\"controlProofSizeMax\":{},\"effectRefTimeMin\":{},\"effectRefTimeP50\":{},\"effectRefTimeP95\":{},\"effectRefTimeMax\":{},\"effectProofSizeMin\":{},\"effectProofSizeP50\":{},\"effectProofSizeP95\":{},\"effectProofSizeMax\":{},\"executionStorageProofMin\":{},\"executionStorageProofP50\":{},\"executionStorageProofP95\":{},\"executionStorageProofMax\":{},\"executionCompactProofMin\":{},\"executionCompactProofP50\":{},\"executionCompactProofP95\":{},\"executionCompactProofMax\":{},\"verificationStorageProofMin\":{},\"verificationStorageProofP50\":{},\"verificationStorageProofP95\":{},\"verificationStorageProofMax\":{},\"verificationCompactProofMin\":{},\"verificationCompactProofP50\":{},\"verificationCompactProofP95\":{},\"verificationCompactProofMax\":{}}}",
+    "EXP_0066_W4_V2 {{\"demand\":\"{}\",\"schedule\":\"mixed-manual-cadenced\",\"referenceSystemActorIdentities\":{REFERENCE_SYSTEM_ACTOR_IDENTITIES},\"nominalTransferSlots\":9500,\"retainedReferenceSlots\":15,\"workloadTransferActors\":{W4_TRANSFER_ACTORS},\"swapOutActors\":{W4_SWAP_OUT_ACTORS},\"stopCycleActors\":{W4_STOP_CYCLE_ACTORS},\"eligibleBlocks\":{W1_TARGET_BLOCKS},\"committedSteps\":{committed_steps},\"completedCycles\":{total_cycles},\"transferSteps\":{transfer_steps},\"swapOutSteps\":{swap_out_steps},\"stopCycleSteps\":{stop_cycle_steps},\"distinctProgressedActors\":{},\"workloadActorType\":\"System\",\"meanSteps\":{:.4},\"p50Steps\":{},\"p95Steps\":{},\"p99Steps\":{},\"minSteps\":{minimum_steps},\"maxSteps\":{},\"pendingSignalsMin\":{},\"pendingSignalsMax\":{},\"pendingSignalZeroBlocks\":{pending_signal_zero_blocks},\"targetMet\":{target_met},\"userBoundBlocks\":{user_bound_blocks},\"totalUserCalls\":{},\"nextControlMaximumRefTime\":{},\"nextControlMaximumProofSize\":{},\"nextEffectMaximumRefTime\":{},\"nextEffectMaximumProofSize\":{},{}}}",
     demand.label(),
     progressed.len(),
     f64::from(committed_steps) / f64::from(W1_TARGET_BLOCKS),
@@ -18095,54 +17858,7 @@ fn run_w4_heterogeneous_effect_campaign(wasm: &[u8], demand: UserDemand) {
     fixture.next_control_maximum.proof_size(),
     fixture.next_effect_maximum.ref_time(),
     fixture.next_effect_maximum.proof_size(),
-    control_ref_time.iter().copied().min().unwrap_or(0),
-    nearest_rank_percentile(&control_ref_time, 50),
-    nearest_rank_percentile(&control_ref_time, 95),
-    control_ref_time.iter().copied().max().unwrap_or(0),
-    control_proof_size.iter().copied().min().unwrap_or(0),
-    nearest_rank_percentile(&control_proof_size, 50),
-    nearest_rank_percentile(&control_proof_size, 95),
-    control_proof_size.iter().copied().max().unwrap_or(0),
-    effect_ref_time.iter().copied().min().unwrap_or(0),
-    nearest_rank_percentile(&effect_ref_time, 50),
-    nearest_rank_percentile(&effect_ref_time, 95),
-    effect_ref_time.iter().copied().max().unwrap_or(0),
-    effect_proof_size.iter().copied().min().unwrap_or(0),
-    nearest_rank_percentile(&effect_proof_size, 50),
-    nearest_rank_percentile(&effect_proof_size, 95),
-    effect_proof_size.iter().copied().max().unwrap_or(0),
-    execution_storage_proof.iter().copied().min().unwrap_or(0),
-    nearest_rank_percentile(&execution_storage_proof, 50),
-    nearest_rank_percentile(&execution_storage_proof, 95),
-    execution_storage_proof.iter().copied().max().unwrap_or(0),
-    execution_compact_proof.iter().copied().min().unwrap_or(0),
-    nearest_rank_percentile(&execution_compact_proof, 50),
-    nearest_rank_percentile(&execution_compact_proof, 95),
-    execution_compact_proof.iter().copied().max().unwrap_or(0),
-    verification_storage_proof
-      .iter()
-      .copied()
-      .min()
-      .unwrap_or(0),
-    nearest_rank_percentile(&verification_storage_proof, 50),
-    nearest_rank_percentile(&verification_storage_proof, 95),
-    verification_storage_proof
-      .iter()
-      .copied()
-      .max()
-      .unwrap_or(0),
-    verification_compact_proof
-      .iter()
-      .copied()
-      .min()
-      .unwrap_or(0),
-    nearest_rank_percentile(&verification_compact_proof, 50),
-    nearest_rank_percentile(&verification_compact_proof, 95),
-    verification_compact_proof
-      .iter()
-      .copied()
-      .max()
-      .unwrap_or(0),
+    samples.fields(&[50, 95], &[50, 95]),
   );
 }
 
@@ -18745,14 +18461,7 @@ fn run_retry_deadline_window(
   let mut return_to_attempt = Vec::new();
   let mut returned_per_block = Vec::new();
   let mut overdue_per_block = Vec::new();
-  let mut control_ref_time = Vec::new();
-  let mut control_proof_size = Vec::new();
-  let mut effect_ref_time = Vec::new();
-  let mut effect_proof_size = Vec::new();
-  let mut execution_storage_proof = Vec::new();
-  let mut execution_compact_proof = Vec::new();
-  let mut verification_storage_proof = Vec::new();
-  let mut verification_compact_proof = Vec::new();
+  let mut samples = CampaignSamples::default();
   let arrival_end = CURRENT_W7_FIRST_DUE_BLOCK + CURRENT_W7_ARRIVAL_BLOCKS - 1;
   assert!(final_block >= arrival_end);
   let mut timeline = Vec::new();
@@ -18854,10 +18563,7 @@ fn run_retry_deadline_window(
     storage_bytes.push(persistent_storage_bytes(&after_entries));
     returned_per_block.push(returned.len() as u64);
     overdue_per_block.push(overdue as u64);
-    control_ref_time.push(authored.metrics.actor_control.ref_time());
-    control_proof_size.push(authored.metrics.actor_control.proof_size());
-    effect_ref_time.push(authored.metrics.actor_effect.ref_time());
-    effect_proof_size.push(authored.metrics.actor_effect.proof_size());
+    samples.record_block(&authored.metrics);
     timeline.push(serde_json::json!({
       "block": block, "newlyDue": if block <= arrival_end { CURRENT_W7_MEMBERS_PER_KEY } else { 0 },
       "returned": returned.len(), "terminalRetries": continued.len(),
@@ -18868,10 +18574,7 @@ fn run_retry_deadline_window(
     if replay_wasm {
       let proof =
         replay_complete_block_in_wasm(&authored, wasm, &format!("current-W7-deadlines-{block}"));
-      execution_storage_proof.push(proof.execution_storage_proof_bytes);
-      execution_compact_proof.push(proof.execution_compact_proof_bytes);
-      verification_storage_proof.push(proof.verification_storage_proof_bytes);
-      verification_compact_proof.push(proof.verification_compact_proof_bytes);
+      samples.record_proof(&proof);
     }
     previous = current;
     parent = authored.block.header.clone();
@@ -18921,10 +18624,10 @@ fn run_retry_deadline_window(
     "censoredDeadlineLatenessBlocks": observed_distribution(&censored_lateness),
     "setupControlRefTime": observed_distribution(&setup_control_ref_time),
     "setupControlProofSize": observed_distribution(&setup_control_proof_size),
-    "controlRefTime": observed_distribution(&control_ref_time),
-    "controlProofSize": observed_distribution(&control_proof_size),
-    "effectRefTime": observed_distribution(&effect_ref_time),
-    "effectProofSize": observed_distribution(&effect_proof_size),
+    "controlRefTime": observed_distribution(&samples.control_ref_time),
+    "controlProofSize": observed_distribution(&samples.control_proof_size),
+    "effectRefTime": observed_distribution(&samples.effect_ref_time),
+    "effectProofSize": observed_distribution(&samples.effect_proof_size),
     "actorsPersistentStorage": {
       "initialBytes": initial_storage_bytes, "finalBytes": storage_bytes.last(),
       "minBytes": storage_bytes.iter().min(), "maxBytes": storage_bytes.iter().max(),
@@ -18934,10 +18637,10 @@ fn run_retry_deadline_window(
       "changed": observed_distribution(&changed),
     },
     "exactWasmProofs": {
-      "executionStorage": observed_distribution(&execution_storage_proof),
-      "executionCompact": observed_distribution(&execution_compact_proof),
-      "verificationStorage": observed_distribution(&verification_storage_proof),
-      "verificationCompact": observed_distribution(&verification_compact_proof),
+      "executionStorage": observed_distribution(&samples.execution_storage_proof),
+      "executionCompact": observed_distribution(&samples.execution_compact_proof),
+      "verificationStorage": observed_distribution(&samples.verification_storage_proof),
+      "verificationCompact": observed_distribution(&samples.verification_compact_proof),
     },
     "timeline": timeline,
   })
@@ -19964,14 +19667,7 @@ fn run_w5_lifecycle_retry_cleanup_campaign(wasm: &[u8], replay_wasm: bool) {
   let mut continued_steps = Vec::new();
   let mut closed_actors = Vec::new();
   let mut steps_per_block = Vec::new();
-  let mut control_ref_time = Vec::new();
-  let mut control_proof_size = Vec::new();
-  let mut effect_ref_time = Vec::new();
-  let mut effect_proof_size = Vec::new();
-  let mut execution_storage_proof = Vec::new();
-  let mut execution_compact_proof = Vec::new();
-  let mut verification_storage_proof = Vec::new();
-  let mut verification_compact_proof = Vec::new();
+  let mut samples = CampaignSamples::default();
 
   for block_number in 2..W5_BLOCK_LIMIT.saturating_add(2) {
     let authored = author_complete_block_after(
@@ -20002,20 +19698,14 @@ fn run_w5_lifecycle_retry_cleanup_campaign(wasm: &[u8], replay_wasm: bool) {
     continued_steps.extend(authored.metrics.continued_steps.iter().copied());
     closed_actors.extend(authored.metrics.closed_actors.iter().copied());
     steps_per_block.push(u64::from(authored.metrics.actor_steps));
-    control_ref_time.push(authored.metrics.actor_control.ref_time());
-    control_proof_size.push(authored.metrics.actor_control.proof_size());
-    effect_ref_time.push(authored.metrics.actor_effect.ref_time());
-    effect_proof_size.push(authored.metrics.actor_effect.proof_size());
+    samples.record_block(&authored.metrics);
     if replay_wasm {
       let proof = replay_complete_block_in_wasm(
         &authored,
         wasm,
         &format!("W5-lifecycle-retry-cleanup-{block_number}"),
       );
-      execution_storage_proof.push(proof.execution_storage_proof_bytes);
-      execution_compact_proof.push(proof.execution_compact_proof_bytes);
-      verification_storage_proof.push(proof.verification_storage_proof_bytes);
-      verification_compact_proof.push(proof.verification_compact_proof_bytes);
+      samples.record_proof(&proof);
     }
     parent = authored.block.header.clone();
     pre_state = authored.post_state;
@@ -20121,7 +19811,7 @@ fn run_w5_lifecycle_retry_cleanup_campaign(wasm: &[u8], replay_wasm: bool) {
     })
   );
   println!(
-    "EXP_0066_W5_V1 {{\"schedule\":\"manual-only\",\"workloadActors\":{},\"measuredBlocks\":{},\"stepsPerBlock\":{:?},\"transferSteps\":{transfer_steps},\"nonSuccessfulSteps\":{non_successful_steps},\"openingAttempts\":{opening_steps},\"middleAttempts\":{middle_steps},\"finalAttempts\":{final_steps},\"completedCycles\":{},\"failedCycleSummaries\":{},\"suspensions\":{},\"continuations\":{},\"productiveCleanupClosures\":1,\"admissionApoptosisClosures\":1,\"retryExhaustionClosures\":1,\"committedPrefixAmount\":{},\"controlRefTimeMin\":{},\"controlRefTimeP50\":{},\"controlRefTimeMax\":{},\"controlProofSizeMin\":{},\"controlProofSizeP50\":{},\"controlProofSizeMax\":{},\"effectRefTimeMin\":{},\"effectRefTimeP50\":{},\"effectRefTimeMax\":{},\"effectProofSizeMin\":{},\"effectProofSizeP50\":{},\"effectProofSizeMax\":{},\"executionStorageProofMin\":{},\"executionStorageProofMax\":{},\"executionCompactProofMin\":{},\"executionCompactProofMax\":{},\"verificationStorageProofMin\":{},\"verificationStorageProofMax\":{},\"verificationCompactProofMin\":{},\"verificationCompactProofMax\":{}}}",
+    "EXP_0066_W5_V1 {{\"schedule\":\"manual-only\",\"workloadActors\":{},\"measuredBlocks\":{},\"stepsPerBlock\":{:?},\"transferSteps\":{transfer_steps},\"nonSuccessfulSteps\":{non_successful_steps},\"openingAttempts\":{opening_steps},\"middleAttempts\":{middle_steps},\"finalAttempts\":{final_steps},\"completedCycles\":{},\"failedCycleSummaries\":{},\"suspensions\":{},\"continuations\":{},\"productiveCleanupClosures\":1,\"admissionApoptosisClosures\":1,\"retryExhaustionClosures\":1,\"committedPrefixAmount\":{},{}}}",
     fixture.actors.actor_ids.len(),
     steps_per_block.len(),
     steps_per_block,
@@ -20130,42 +19820,7 @@ fn run_w5_lifecycle_retry_cleanup_campaign(wasm: &[u8], replay_wasm: bool) {
     suspended_steps.len(),
     continued_steps.len(),
     crate::EXISTENTIAL_DEPOSIT,
-    control_ref_time.iter().copied().min().unwrap_or(0),
-    nearest_rank_percentile(&control_ref_time, 50),
-    control_ref_time.iter().copied().max().unwrap_or(0),
-    control_proof_size.iter().copied().min().unwrap_or(0),
-    nearest_rank_percentile(&control_proof_size, 50),
-    control_proof_size.iter().copied().max().unwrap_or(0),
-    effect_ref_time.iter().copied().min().unwrap_or(0),
-    nearest_rank_percentile(&effect_ref_time, 50),
-    effect_ref_time.iter().copied().max().unwrap_or(0),
-    effect_proof_size.iter().copied().min().unwrap_or(0),
-    nearest_rank_percentile(&effect_proof_size, 50),
-    effect_proof_size.iter().copied().max().unwrap_or(0),
-    execution_storage_proof.iter().copied().min().unwrap_or(0),
-    execution_storage_proof.iter().copied().max().unwrap_or(0),
-    execution_compact_proof.iter().copied().min().unwrap_or(0),
-    execution_compact_proof.iter().copied().max().unwrap_or(0),
-    verification_storage_proof
-      .iter()
-      .copied()
-      .min()
-      .unwrap_or(0),
-    verification_storage_proof
-      .iter()
-      .copied()
-      .max()
-      .unwrap_or(0),
-    verification_compact_proof
-      .iter()
-      .copied()
-      .min()
-      .unwrap_or(0),
-    verification_compact_proof
-      .iter()
-      .copied()
-      .max()
-      .unwrap_or(0),
+    samples.fields(&[50], &[]),
   );
 }
 
@@ -20183,14 +19838,7 @@ fn run_w6_mixed_arrival_lifecycle_campaign(wasm: &[u8], replay_wasm: bool) {
   let mut closed_events = Vec::new();
   let mut trigger_counts = [0u32; 5];
   let mut steps_per_block = Vec::new();
-  let mut control_ref_time = Vec::new();
-  let mut control_proof_size = Vec::new();
-  let mut effect_ref_time = Vec::new();
-  let mut effect_proof_size = Vec::new();
-  let mut execution_storage_proof = Vec::new();
-  let mut execution_compact_proof = Vec::new();
-  let mut verification_storage_proof = Vec::new();
-  let mut verification_compact_proof = Vec::new();
+  let mut samples = CampaignSamples::default();
 
   for block_number in 2..W6_BLOCK_LIMIT.saturating_add(2) {
     let calls = match block_number {
@@ -20264,20 +19912,14 @@ fn run_w6_mixed_arrival_lifecycle_campaign(wasm: &[u8], replay_wasm: bool) {
       trigger_counts[index] = trigger_counts[index].saturating_add(1);
     }
     steps_per_block.push(u64::from(authored.metrics.actor_steps));
-    control_ref_time.push(authored.metrics.actor_control.ref_time());
-    control_proof_size.push(authored.metrics.actor_control.proof_size());
-    effect_ref_time.push(authored.metrics.actor_effect.ref_time());
-    effect_proof_size.push(authored.metrics.actor_effect.proof_size());
+    samples.record_block(&authored.metrics);
     if replay_wasm {
       let proof = replay_complete_block_in_wasm(
         &authored,
         wasm,
         &format!("W6-mixed-arrival-lifecycle-{block_number}"),
       );
-      execution_storage_proof.push(proof.execution_storage_proof_bytes);
-      execution_compact_proof.push(proof.execution_compact_proof_bytes);
-      verification_storage_proof.push(proof.verification_storage_proof_bytes);
-      verification_compact_proof.push(proof.verification_compact_proof_bytes);
+      samples.record_proof(&proof);
     }
     parent = authored.block.header.clone();
     pre_state = authored.post_state;
@@ -20357,7 +19999,7 @@ fn run_w6_mixed_arrival_lifecycle_campaign(wasm: &[u8], replay_wasm: bool) {
     })
   );
   println!(
-    "EXP_0066_W6_V2 {{\"seed\":{W6_RANDOM_SEED},\"measuredBlocks\":{},\"workloadActors\":{},\"workloadUserActors\":11,\"workloadSystemActors\":1,\"pausedActorType\":\"System\",\"denseManualActors\":{},\"sparseBlockClockActors\":{},\"atTimeDeadlineActors\":{},\"randomizedCadencedActors\":{},\"randomizedCadencePeriodsTicks\":{:?},\"distinctProgressedActors\":{},\"totalSteps\":{},\"pausedEvents\":{},\"resumedEvents\":{},\"ownerCloseEvents\":{},\"atTimeOccurrences\":{},\"cadencedOccurrences\":{},\"controlRefTimeMin\":{},\"controlRefTimeP50\":{},\"controlRefTimeMax\":{},\"controlProofSizeMin\":{},\"controlProofSizeP50\":{},\"controlProofSizeMax\":{},\"effectRefTimeMin\":{},\"effectRefTimeP50\":{},\"effectRefTimeMax\":{},\"effectProofSizeMin\":{},\"effectProofSizeP50\":{},\"effectProofSizeMax\":{},\"executionStorageProofMin\":{},\"executionStorageProofMax\":{},\"executionCompactProofMin\":{},\"executionCompactProofMax\":{},\"verificationStorageProofMin\":{},\"verificationStorageProofMax\":{},\"verificationCompactProofMin\":{},\"verificationCompactProofMax\":{}}}",
+    "EXP_0066_W6_V2 {{\"seed\":{W6_RANDOM_SEED},\"measuredBlocks\":{},\"workloadActors\":{},\"workloadUserActors\":11,\"workloadSystemActors\":1,\"pausedActorType\":\"System\",\"denseManualActors\":{},\"sparseBlockClockActors\":{},\"atTimeDeadlineActors\":{},\"randomizedCadencedActors\":{},\"randomizedCadencePeriodsTicks\":{:?},\"distinctProgressedActors\":{},\"totalSteps\":{},\"pausedEvents\":{},\"resumedEvents\":{},\"ownerCloseEvents\":{},\"atTimeOccurrences\":{},\"cadencedOccurrences\":{},{}}}",
     steps_per_block.len(),
     fixture.actors.actor_ids.len(),
     fixture.dense_manual.len(),
@@ -20375,42 +20017,7 @@ fn run_w6_mixed_arrival_lifecycle_campaign(wasm: &[u8], replay_wasm: bool) {
       .count(),
     trigger_counts[2],
     trigger_counts[3],
-    control_ref_time.iter().copied().min().unwrap_or(0),
-    nearest_rank_percentile(&control_ref_time, 50),
-    control_ref_time.iter().copied().max().unwrap_or(0),
-    control_proof_size.iter().copied().min().unwrap_or(0),
-    nearest_rank_percentile(&control_proof_size, 50),
-    control_proof_size.iter().copied().max().unwrap_or(0),
-    effect_ref_time.iter().copied().min().unwrap_or(0),
-    nearest_rank_percentile(&effect_ref_time, 50),
-    effect_ref_time.iter().copied().max().unwrap_or(0),
-    effect_proof_size.iter().copied().min().unwrap_or(0),
-    nearest_rank_percentile(&effect_proof_size, 50),
-    effect_proof_size.iter().copied().max().unwrap_or(0),
-    execution_storage_proof.iter().copied().min().unwrap_or(0),
-    execution_storage_proof.iter().copied().max().unwrap_or(0),
-    execution_compact_proof.iter().copied().min().unwrap_or(0),
-    execution_compact_proof.iter().copied().max().unwrap_or(0),
-    verification_storage_proof
-      .iter()
-      .copied()
-      .min()
-      .unwrap_or(0),
-    verification_storage_proof
-      .iter()
-      .copied()
-      .max()
-      .unwrap_or(0),
-    verification_compact_proof
-      .iter()
-      .copied()
-      .min()
-      .unwrap_or(0),
-    verification_compact_proof
-      .iter()
-      .copied()
-      .max()
-      .unwrap_or(0),
+    samples.fields(&[50], &[]),
   );
 }
 
@@ -20434,17 +20041,7 @@ fn run_w7_due_only_active_frontier_campaign(
   let actor_control_limit = BlockResourceBudgetValue::get().limits().actor_control();
   let mut control_remaining_ref_time = Vec::new();
   let mut control_remaining_proof_size = Vec::new();
-  let mut result = W7CampaignResult {
-    steps_per_block: Vec::new(),
-    control_ref_time: Vec::new(),
-    control_proof_size: Vec::new(),
-    effect_ref_time: Vec::new(),
-    effect_proof_size: Vec::new(),
-    execution_storage_proof: Vec::new(),
-    execution_compact_proof: Vec::new(),
-    verification_storage_proof: Vec::new(),
-    verification_compact_proof: Vec::new(),
-  };
+  let mut result = W7CampaignResult::default();
 
   for block_number in 2..W7_BLOCK_LIMIT.saturating_add(2) {
     let authored = author_complete_block_after(
@@ -20496,36 +20093,14 @@ fn run_w7_due_only_active_frontier_campaign(
     result
       .steps_per_block
       .push(u64::from(authored.metrics.actor_steps));
-    result
-      .control_ref_time
-      .push(authored.metrics.actor_control.ref_time());
-    result
-      .control_proof_size
-      .push(authored.metrics.actor_control.proof_size());
-    result
-      .effect_ref_time
-      .push(authored.metrics.actor_effect.ref_time());
-    result
-      .effect_proof_size
-      .push(authored.metrics.actor_effect.proof_size());
+    result.samples.record_block(&authored.metrics);
     if replay_wasm {
       let proof = replay_complete_block_in_wasm(
         &authored,
         wasm,
         &format!("W7-due-only-active-frontier-{profile}-{block_number}"),
       );
-      result
-        .execution_storage_proof
-        .push(proof.execution_storage_proof_bytes);
-      result
-        .execution_compact_proof
-        .push(proof.execution_compact_proof_bytes);
-      result
-        .verification_storage_proof
-        .push(proof.verification_storage_proof_bytes);
-      result
-        .verification_compact_proof
-        .push(proof.verification_compact_proof_bytes);
+      result.samples.record_proof(&proof);
     }
     parent = authored.block.header.clone();
     pre_state = authored.post_state;
@@ -20569,7 +20144,7 @@ fn run_w7_due_only_active_frontier_campaign(
     .saturating_add(fixture.future.len() as u32)
     .saturating_add(fixture.unsignaled.len() as u32);
   println!(
-    "EXP_0066_W7_V1 {{\"profile\":\"{profile}\",\"actorIdentities\":{},\"referenceIdentities\":{},\"futureWorkloadActors\":{},\"unsignaledWorkloadActors\":{},\"nonDueIdentities\":{non_due_identities},\"dueActors\":{},\"measuredBlocks\":{},\"stepsPerBlock\":{:?},\"totalSteps\":{},\"distinctProgressedActors\":{},\"fifoOrderPreserved\":true,\"pendingFrontierBlocks\":{pending_frontier_blocks},\"controlBoundBlocks\":{control_bound_blocks},\"nextControlMaximumRefTime\":{},\"nextControlMaximumProofSize\":{},\"controlRemainingRefTimeMin\":{},\"controlRemainingRefTimeMax\":{},\"controlRemainingProofSizeMin\":{},\"controlRemainingProofSizeMax\":{},\"controlRefTimeMin\":{},\"controlRefTimeP50\":{},\"controlRefTimeMax\":{},\"controlProofSizeMin\":{},\"controlProofSizeP50\":{},\"controlProofSizeMax\":{},\"effectRefTimeMin\":{},\"effectRefTimeP50\":{},\"effectRefTimeMax\":{},\"effectProofSizeMin\":{},\"effectProofSizeP50\":{},\"effectProofSizeMax\":{},\"executionStorageProofMin\":{},\"executionStorageProofMax\":{},\"executionCompactProofMin\":{},\"executionCompactProofMax\":{},\"verificationStorageProofMin\":{},\"verificationStorageProofMax\":{},\"verificationCompactProofMin\":{},\"verificationCompactProofMax\":{}}}",
+    "EXP_0066_W7_V1 {{\"profile\":\"{profile}\",\"actorIdentities\":{},\"referenceIdentities\":{},\"futureWorkloadActors\":{},\"unsignaledWorkloadActors\":{},\"nonDueIdentities\":{non_due_identities},\"dueActors\":{},\"measuredBlocks\":{},\"stepsPerBlock\":{:?},\"totalSteps\":{},\"distinctProgressedActors\":{},\"fifoOrderPreserved\":true,\"pendingFrontierBlocks\":{pending_frontier_blocks},\"controlBoundBlocks\":{control_bound_blocks},\"nextControlMaximumRefTime\":{},\"nextControlMaximumProofSize\":{},\"controlRemainingRefTimeMin\":{},\"controlRemainingRefTimeMax\":{},\"controlRemainingProofSizeMin\":{},\"controlRemainingProofSizeMax\":{},{}}}",
     fixture.reference_identities as usize + fixture.actors.actor_ids.len(),
     fixture.reference_identities,
     fixture.future.len(),
@@ -20601,66 +20176,7 @@ fn run_w7_due_only_active_frontier_campaign(
       .copied()
       .max()
       .unwrap_or(0),
-    result.control_ref_time.iter().copied().min().unwrap_or(0),
-    nearest_rank_percentile(&result.control_ref_time, 50),
-    result.control_ref_time.iter().copied().max().unwrap_or(0),
-    result.control_proof_size.iter().copied().min().unwrap_or(0),
-    nearest_rank_percentile(&result.control_proof_size, 50),
-    result.control_proof_size.iter().copied().max().unwrap_or(0),
-    result.effect_ref_time.iter().copied().min().unwrap_or(0),
-    nearest_rank_percentile(&result.effect_ref_time, 50),
-    result.effect_ref_time.iter().copied().max().unwrap_or(0),
-    result.effect_proof_size.iter().copied().min().unwrap_or(0),
-    nearest_rank_percentile(&result.effect_proof_size, 50),
-    result.effect_proof_size.iter().copied().max().unwrap_or(0),
-    result
-      .execution_storage_proof
-      .iter()
-      .copied()
-      .min()
-      .unwrap_or(0),
-    result
-      .execution_storage_proof
-      .iter()
-      .copied()
-      .max()
-      .unwrap_or(0),
-    result
-      .execution_compact_proof
-      .iter()
-      .copied()
-      .min()
-      .unwrap_or(0),
-    result
-      .execution_compact_proof
-      .iter()
-      .copied()
-      .max()
-      .unwrap_or(0),
-    result
-      .verification_storage_proof
-      .iter()
-      .copied()
-      .min()
-      .unwrap_or(0),
-    result
-      .verification_storage_proof
-      .iter()
-      .copied()
-      .max()
-      .unwrap_or(0),
-    result
-      .verification_compact_proof
-      .iter()
-      .copied()
-      .min()
-      .unwrap_or(0),
-    result
-      .verification_compact_proof
-      .iter()
-      .copied()
-      .max()
-      .unwrap_or(0),
+    result.samples.fields(&[50], &[]),
   );
   result
 }
@@ -20673,16 +20189,18 @@ fn assert_w7_due_only_active_frontier_campaign(wasm: &[u8], replay_wasm: bool) {
     "9,900 non-due identities must not change due-frontier throughput"
   );
   let control_ref_time_delta_max = control
+    .samples
     .control_ref_time
     .iter()
-    .zip(&maximum.control_ref_time)
+    .zip(&maximum.samples.control_ref_time)
     .map(|(control, maximum)| control.abs_diff(*maximum))
     .max()
     .unwrap_or(0);
   let control_proof_size_delta_max = control
+    .samples
     .control_proof_size
     .iter()
-    .zip(&maximum.control_proof_size)
+    .zip(&maximum.samples.control_proof_size)
     .map(|(control, maximum)| control.abs_diff(*maximum))
     .max()
     .unwrap_or(0);
@@ -21874,7 +21392,13 @@ fn assert_control_phase_attribution_campaign(wasm: &[u8], replay_wasm: bool) {
   assert!(manual.steps[0] > 0 && manual.steps[0] < CONTROL_ATTRIBUTION_ACTORS);
   assert_eq!(manual.steps.iter().sum::<u32>(), CONTROL_ATTRIBUTION_ACTORS);
   assert_eq!(manual.steps.last(), Some(&0));
-  assert_eq!(manual.prepass_steps, manual.steps);
+  let transfer = crate::configs::actor_config::TmctolTaskEffectWeight::transfer();
+  let base = BlockResourceBudgetValue::get().limits().actor_base_turn();
+  let capacity =
+    (base.ref_time() / transfer.ref_time()).min(base.proof_size() / transfer.proof_size());
+  assert_eq!(u64::from(manual.prepass_steps[0]), capacity);
+  assert!(manual.prepass_steps[0] < manual.steps[0]);
+  assert_eq!(manual.prepass_steps[1..], manual.steps[1..]);
   assert_eq!(manual.trigger_occurrences, vec![0; 9]);
   assert_eq!(cadenced.steps, vec![0, 0, 1, 1, 1, 1, 1, 1, 1]);
   assert_eq!(cadenced.prepass_steps, cadenced.steps);
@@ -22327,13 +21851,45 @@ fn full_executive_manual_phase_control_stops_use_live_head_and_stage_budget() {
     let next_admission_control = inspection
       .saturating_add(stored.control)
       .saturating_add(suffix);
-    assert!(next_admission_control.ref_time() <= prepass_remaining.ref_time());
-    assert!(next_admission_control.proof_size() > prepass_remaining.proof_size());
-    assert!(!next_admission_control.all_lte(final_remaining));
+    let housekeeping = W::scheduler_on_idle_base() + W::block_resource_finalize();
+    assert!(next_admission_control.all_lte(prepass_remaining.checked_sub(&housekeeping).unwrap()));
+    let m = &authored.metrics;
+    let base_left = limits
+      .actor_base_turn()
+      .checked_sub(&m.prepass_actor_effect)
+      .unwrap();
+    assert!(stored.effect.ref_time() > base_left.ref_time());
+    assert!(stored.effect.proof_size() <= base_left.proof_size());
+    let drained = m.actor_steps.checked_sub(m.prepass_steps).unwrap();
+    assert!(drained > 0);
+    assert_eq!(cutoff.checked_sub(final_count), Some(drained));
+    let (first, _, _) = head.as_ref().unwrap();
     assert_eq!(
-      head, final_head,
-      "both phases retain the same refused Service member"
+      m.progressed_steps[m.prepass_steps as usize],
+      (first.actor_id, 0)
     );
+    let (last, _, resources) = final_head.as_ref().unwrap();
+    assert_ne!(first, last);
+    assert_eq!(*resources, Some(stored));
+    assert!(
+      !m.progressed_steps
+        .iter()
+        .any(|(id, _)| *id == last.actor_id)
+    );
+    assert_eq!(
+      m.actor_effect,
+      stored.effect.saturating_mul(m.actor_steps.into())
+    );
+    assert!(
+      stored.effect.all_lte(
+        limits
+          .shared_economic()
+          .checked_sub(&m.actor_effect)
+          .unwrap()
+      )
+    );
+    assert!(next_admission_control.ref_time() <= final_remaining.ref_time());
+    assert!(next_admission_control.proof_size() > final_remaining.proof_size());
     let prepass_head = format!("{head:?}");
     let final_head = format!("{final_head:?}");
     rows.push(serde_json::json!({
@@ -22355,6 +21911,8 @@ fn full_executive_manual_phase_control_stops_use_live_head_and_stage_budget() {
       "inspectionControl": pair(inspection),
       "outerSuffixMaximum": pair(suffix),
       "nextAdmissionControl": pair(next_admission_control),
+      "prepassBaseEffectRemaining": pair(base_left),
+      "prepassEffectDeficit": pair(stored.effect.saturating_sub(base_left)),
       "prepassAdmissionDeficit": pair(next_admission_control.saturating_sub(prepass_remaining)),
       "finalAdmissionDeficit": pair(next_admission_control.saturating_sub(final_remaining)),
     }));
@@ -24143,10 +23701,22 @@ fn full_executive_matched_demand_isolates_busy_drain_control() {
     assert_complete_block_replays_natively(&authored, &[]);
     assert_eq!(m.user_calls == 0, demand == UserDemand::ActorOnly);
     assert!(m.prepass_steps > 0 && m.prepass_steps < PREPARED_W1_ACTORS);
-    assert_eq!(m.actor_steps, m.prepass_steps);
-    assert_eq!(m.actor_effect, m.prepass_actor_effect);
+    let effect = crate::configs::actor_config::TmctolTaskEffectWeight::transfer();
+    let drained = m.actor_steps.checked_sub(m.prepass_steps).unwrap();
+    assert_eq!(
+      m.prepass_actor_effect,
+      effect.saturating_mul(m.prepass_steps.into())
+    );
+    assert_eq!(m.actor_effect, effect.saturating_mul(m.actor_steps.into()));
+    let fifo = fixture
+      .actor_ids
+      .iter()
+      .take(m.actor_steps as usize)
+      .map(|id| (*id, 0))
+      .collect::<Vec<_>>();
+    assert_eq!(m.progressed_steps, fifo);
     let prefix = (
-      m.progressed_steps.clone(),
+      fifo[..m.prepass_steps as usize].to_vec(),
       m.prepass_actor_control,
       m.prepass_actor_effect,
     );
@@ -24204,9 +23774,20 @@ fn full_executive_matched_demand_isolates_busy_drain_control() {
     let inspection = W::service_round_begin_populated()
       + W::service_round_probe_eligible()
       + W::scheduler_actor_state_probe();
+    let suffix = W::service_round_admit_eligible()
+      .max(W::service_member_retire_interior())
+      .max(W::service_member_retire_pair_cursor())
+      .max(W::service_member_retire_singleton());
+    let completed = inspection
+      + W::scheduler_inner_opening_user_complete_header_max()
+      + W::action_invocation_receipt()
+      + suffix;
     assert_eq!(
       drain,
-      W::scheduler_on_idle_base() + W::block_resource_finalize() + inspection
+      W::scheduler_on_idle_base()
+        + W::block_resource_finalize()
+        + inspection
+        + completed.saturating_mul(drained.into())
     );
     let mut ext = TestExternalities::new_with_code_and_state(
       &[],
@@ -24219,16 +23800,33 @@ fn full_executive_matched_demand_isolates_busy_drain_control() {
       assert!(Actors::service_nodes(head).unwrap().eligible_from <= 2);
       let step = pallet_deos_actors::ActorContractHeads::<Runtime>::get(head)
         .unwrap().first_step_resources.unwrap();
-      let suffix = W::service_round_admit_eligible()
-        .max(W::service_member_retire_interior())
-        .max(W::service_member_retire_pair_cursor())
-        .max(W::service_member_retire_singleton());
       let required = step.control + suffix;
-      assert!(required.ref_time() <= control.ref_time());
-      assert!(required.proof_size() > control.proof_size());
-      assert!((drain + required + step.effect).all_lte(frame));
-      assert!(step.effect.all_lte(shared));
-      println!("Matched {:?}: calls={} steps={} control={control:?} required={required:?} effect={:?} shared={shared:?} frame={frame:?}", demand.label(), m.user_calls, m.actor_steps, step.effect);
+      assert_eq!(step.effect, effect);
+      let used = drain + effect.saturating_mul(drained.into());
+      assert!((used + required + step.effect).all_lte(frame));
+      // Isolate the binding axis rather than accepting any refusal at the head.
+      match demand {
+        UserDemand::ActorOnly => {
+          assert!(drained > 0);
+          assert!(required.ref_time() <= control.ref_time());
+          assert!(required.proof_size() > control.proof_size());
+          assert!(step.effect.all_lte(shared));
+        }
+        UserDemand::ContinuousShared => {
+          assert_eq!(drained, 0);
+          assert!(required.all_lte(control));
+          assert!(step.effect.ref_time() <= shared.ref_time());
+          assert!(step.effect.proof_size() > shared.proof_size());
+        }
+        UserDemand::RefTimeHeavy => {
+          assert_eq!(drained, 0);
+          assert!(required.all_lte(control));
+          assert!(step.effect.ref_time() > shared.ref_time());
+          assert!(step.effect.proof_size() <= shared.proof_size());
+        }
+        UserDemand::ContinuousValid => unreachable!("not a matched demand profile"),
+      }
+      println!("Matched {:?}: calls={} prepass={} drain={drained} control={control:?} required={required:?} effect={:?} shared={shared:?} frame={frame:?}", demand.label(), m.user_calls, m.prepass_steps, step.effect);
     });
   }
 }

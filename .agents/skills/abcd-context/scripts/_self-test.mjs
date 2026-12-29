@@ -24,6 +24,7 @@ const jsonOptionOutput = run(["--json"]);
 const invalidLineRefRoot = createInvalidLineRefFixture();
 const tableRoot = createTableFixture();
 const listRoot = createListFixture();
+const indexRoot = createLinkFixture("# Document\n");
 const mathBacktickRoot = createLinkFixture(
   "# Document\n\n## Target Heading\n\nMath: `(G + A + [t>0](48 + 2t - 1))*650` stays prose.\n",
 );
@@ -99,6 +100,20 @@ try {
     "\n- First loose item.\n  Continued detail.\n\n- Second loose item.\n  - Nested item.\n\n  - Nested sibling.\n",
   );
   const looseListOutput = run([listRoot], { withoutRootEnv: true });
+  const branch = path.join(indexRoot, "docs/space");
+  fs.mkdirSync(branch);
+  fs.appendFileSync(path.join(indexRoot, "docs/README.md"), "- [Space](space/README.md)\n");
+  fs.writeFileSync(path.join(branch, "README.md"), "# Space\n\n[Guide](guide.md#start)\n");
+  fs.writeFileSync(path.join(branch, "guide.md"), "# Start\n");
+  const indexed = run([indexRoot], { withoutRootEnv: true });
+  assert(indexed.status === 0 && !indexed.stdout.includes("Orphaned doc:"), "nested README indexes its own guide");
+  fs.writeFileSync(path.join(branch, "README.md"), "# Space\n\n`[Guide](guide.md)`\n");
+  fs.appendFileSync(path.join(indexRoot, "docs/README.md"), "- [Shortcut](space/guide.md)\n");
+  const unindexed = run([indexRoot], { withoutRootEnv: true });
+  assert(
+    unindexed.stdout.includes("Orphaned doc: docs/space/guide.md (not in docs/space/README.md)"),
+    "outer shortcuts and inline code cannot replace the owning index",
+  );
 
   checkSuccess("default fixture", defaultOutput);
   checkSuccess("fixture path arg", pathOutput);
@@ -123,6 +138,7 @@ try {
   fs.rmSync(invalidLineRefRoot, { recursive: true, force: true });
   fs.rmSync(tableRoot, { recursive: true, force: true });
   fs.rmSync(listRoot, { recursive: true, force: true });
+  fs.rmSync(indexRoot, { recursive: true, force: true });
   for (const root of [
     mathBacktickRoot,
     mathDoubleBacktickRoot,
@@ -135,7 +151,7 @@ try {
   }
 }
 
-console.log("PASS: validate-context fixture + self-reference regression");
+if (!fail) console.log("PASS: validate-context fixture + self-reference regression");
 console.log(`Self-test assertions: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
 

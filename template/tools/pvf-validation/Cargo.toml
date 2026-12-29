@@ -44,7 +44,7 @@ members = ["."]
 resolver = "2"
 
 [workspace.package]
-version = "0.7.28"
+version = "0.7.31"
 license = "MIT-0"
 authors = ["DEOS Contributors"]
 homepage = "https://github.com/atmo-network/deos"

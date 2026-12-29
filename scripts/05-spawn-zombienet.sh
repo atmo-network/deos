@@ -47,7 +47,7 @@ Environment:
 Inputs:
   Existing Zombienet config and matching raw-storage chain spec in the selected network work
   directory, plus node binaries on PATH. The reference topology uses
-  polkadot-omni-node-deos selected through 01-download-binaries.sh; its receipt,
+  polkadot-omni-node-deos selected through script 01. Its receipt,
   SDK marker and SHA-256 must agree. Custom topologies own their node commands.
 
 Outputs:
@@ -150,7 +150,7 @@ verify_prerequisites() {
     fi
 
     if ! jq -e '.genesis.raw.top | type == "object"' "$CHAIN_SPEC_PATH" >/dev/null; then
-        log_error "Raw-storage chain spec required to preserve runtime-owned genesis; regenerate with 04-generate-chain-spec.sh."
+        log_error "Raw-storage ChainSpec required to preserve runtime-owned genesis. Regenerate it with script 04."
         exit 1
     fi
 

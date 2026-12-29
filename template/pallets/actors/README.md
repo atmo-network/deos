@@ -73,7 +73,7 @@ Concrete chain policy belongs in runtime configuration, including:
 
 ## External runtime embedding checklist
 
-A runtime can reuse `pallet-deos-actors` without adopting the full DEOS/TMCTOL topology by providing the bounded configuration surface only. The package-owned host-runtime contract lives in [`docs/embedding.md`](./docs/embedding.md). Executable portability evidence lives in the separate [`embedding-runtime`](https://github.com/atmo-network/deos/tree/main/template/pallets/actors/embedding-runtime) Cargo package under this pallet ownership boundary; that fixture is not a second product or a normative topology.
+A runtime can reuse `pallet-deos-actors` without adopting the full DEOS/TMCTOL topology by providing the bounded configuration surface only. The package-owned host-runtime contract lives in [`docs/embedding.md`](./docs/embedding.md). Executable portability evidence lives in the separate [`embedding-runtime`](./docs/embedding.md#executable-portability-evidence) Cargo package under this pallet ownership boundary; that fixture is not a second product or a normative topology.
 
 Minimal checklist:
 

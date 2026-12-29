@@ -39,7 +39,7 @@ The current runtime line assumes:
 - No Local Randomness Pallet
 - No Local Entropy-Provider Economy
 - No Permissionless-Collator Activation Yet
-- Trusted Invulnerable Collators On The Launch Line
+- Trusted Invulnerable Collators In The Current Runtime
 - Deterministic Actors Timers With No Entropy Dependency
 
 This is intentionally framed as an honest simplification rather than a hidden claim of strong permissionless fairness.
@@ -56,7 +56,7 @@ The trusted collator set is an explicit limitation, not evidence of permissionle
 
 ## Why This Matters for Governance and AA-Actor
 
-Randomness simplification narrows the launch contract:
+Randomness simplification narrows the current runtime contract:
 
 - Actors Has No Probability Gate In The Current Contract
 - Governance Does Not Need To Carry A Second Entropy Economy

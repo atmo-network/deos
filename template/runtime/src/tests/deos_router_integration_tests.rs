@@ -511,6 +511,86 @@ fn unrelated_non_sufficient_asset_does_not_change_quote() {
 }
 
 #[test]
+fn router_dispatch_reserves_reachable_terminal_recipients_by_intent() {
+  use pallet_deos_router::WeightInfo as _;
+  use polkadot_sdk::frame_support::dispatch::GetDispatchInfo;
+  type W = crate::weights::pallet_deos_router::SubstrateWeight<Runtime>;
+  let close = crate::Actors::close_dispatch_weight_upper();
+  let input = crate::RuntimeCall::DeosRouter(pallet_deos_router::Call::swap {
+    from: AssetKind::Native,
+    to: AssetKind::Local(primitives::ecosystem::protocol_tokens::BLDR_ASSET_ID),
+    amount_in: SWAP_AMOUNT,
+    min_amount_out: 0,
+    recipient: ALICE,
+    deadline: 1000,
+  });
+  let output = crate::RuntimeCall::DeosRouter(pallet_deos_router::Call::swap_exact_output {
+    from: AssetKind::Local(ASSET_A),
+    to: AssetKind::Native,
+    amount_out: MIN_AMOUNT_OUT,
+    max_amount_in: SWAP_AMOUNT,
+    recipient: ALICE,
+    deadline: 1000,
+  });
+  let xy = W::direct_xyk_exact_input().max(W::native_anchored_exact_input());
+  let mint = W::direct_mint_exact_input()
+    .checked_add(&close.saturating_mul(2))
+    .unwrap();
+  assert_eq!(
+    input.get_dispatch_info().call_weight,
+    xy.max(mint).checked_add(&close).unwrap()
+  );
+  let exact = W::direct_xyk_exact_output().max(W::native_anchored_exact_output());
+  assert_eq!(
+    output.get_dispatch_info().call_weight,
+    exact.checked_add(&close).unwrap()
+  );
+}
+
+#[test]
+fn router_exact_output_fee_closes_expired_burn_actor_once() {
+  use crate::Actors;
+  use pallet_deos_actors::{CloseReason, Event};
+  seeded_test_ext().execute_with(|| {
+    assert_ok!(setup_test_environment());
+    System::set_block_number(1);
+    let burn = primitives::ecosystem::actor_ids::BURN_ACTOR_ID;
+    let end = <Runtime as pallet_deos_actors::Config>::MinWindowLength::get();
+    assert_ok!(Actors::update_contract(
+      RuntimeOrigin::root(),
+      burn,
+      super::common::policy_recipient_contract(end)
+    ));
+    System::set_block_number(end + 1);
+    let from = AssetKind::Local(ASSET_A);
+    let quote = DeosRouter::quote_exact_out(ALICE, from, AssetKind::Native, SWAP_AMOUNT).unwrap();
+    assert!(quote.router_fee > 0);
+    let before = Assets::balance(ASSET_A, burn_actor_account());
+    let count = Actors::active_actor_count();
+    System::reset_events();
+    assert_ok!(DeosRouter::swap_exact_output(
+      RuntimeOrigin::signed(ALICE),
+      from,
+      AssetKind::Native,
+      SWAP_AMOUNT,
+      quote.amount_in,
+      ALICE,
+      end + 2
+    ));
+    assert_eq!(
+      Assets::balance(ASSET_A, burn_actor_account()),
+      before + quote.router_fee
+    );
+    assert_eq!(Actors::active_actor_count(), count - 1);
+    assert!(Actors::actor_identity(burn).is_none());
+    System::assert_has_event(crate::RuntimeEvent::Actors(Event::ActorClosed {
+      actor_id: burn,
+      reason: CloseReason::WindowExpired,
+    }));
+  });
+}
+
+#[test]
 fn router_exact_output_swap_enforces_fee_conservation() {
   seeded_test_ext().execute_with(|| {
     assert_ok!(setup_test_environment());

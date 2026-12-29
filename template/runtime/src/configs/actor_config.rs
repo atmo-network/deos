@@ -943,6 +943,27 @@ impl RuntimeStepControlWeight {
 
 pub struct TmctolTaskEffectWeight;
 
+impl TmctolTaskEffectWeight {
+  // The Task owner covers Router execution; only the terminal hooks are additional.
+  pub(crate) fn swap_in() -> Weight {
+    type W = crate::weights::pallet_deos_actors::SubstrateWeight<Runtime>;
+    W::task_dex_exact_in()
+      .saturating_add(super::deos_router_config::RouterWeights::mint_and_fee_cleanup())
+  }
+
+  pub(crate) fn swap_out() -> Weight {
+    type W = crate::weights::pallet_deos_actors::SubstrateWeight<Runtime>;
+    W::task_dex_exact_out().saturating_add(super::deos_router_config::RouterWeights::fee_cleanup())
+  }
+
+  /// One destination can expire inside the adapter, even before a later publication fails.
+  /// The sender's lifecycle reservation cannot cover this independent destruction.
+  pub(crate) fn transfer() -> Weight {
+    type W = crate::weights::pallet_deos_actors::SubstrateWeight<Runtime>;
+    W::task_transfer().saturating_add(crate::Actors::close_dispatch_weight_upper())
+  }
+}
+
 impl<AssetId, Balance, AccountId> TaskEffectWeightProvider<Task<AssetId, Balance, AccountId>>
   for TmctolTaskEffectWeight
 {
@@ -952,9 +973,9 @@ impl<AssetId, Balance, AccountId> TaskEffectWeightProvider<Task<AssetId, Balance
       (
         *b"DEOS_ACTOR_TASK_EFFECT_WEIGHT",
         *b"DEOS_ACTOR_EFFECT_ACTUAL_V1",
-        EffectWeights::task_transfer(),
-        EffectWeights::task_dex_exact_in(),
-        EffectWeights::task_dex_exact_out(),
+        Self::transfer(),
+        Self::swap_in(),
+        Self::swap_out(),
         EffectWeights::task_add_liquidity(),
         EffectWeights::task_remove_liquidity(),
         EffectWeights::task_donate_liquidity(),
@@ -971,9 +992,9 @@ impl<AssetId, Balance, AccountId> TaskEffectWeightProvider<Task<AssetId, Balance
   fn maximum_effect_weight(task: &Task<AssetId, Balance, AccountId>) -> Option<Weight> {
     type EffectWeights = crate::weights::pallet_deos_actors::SubstrateWeight<Runtime>;
     match task {
-      Task::Transfer { .. } => Some(EffectWeights::task_transfer()),
-      Task::SwapIn { .. } => Some(EffectWeights::task_dex_exact_in()),
-      Task::SwapOut { .. } => Some(EffectWeights::task_dex_exact_out()),
+      Task::Transfer { .. } => Some(Self::transfer()),
+      Task::SwapIn { .. } => Some(Self::swap_in()),
+      Task::SwapOut { .. } => Some(Self::swap_out()),
       Task::AddLiquidity { .. } => Some(EffectWeights::task_add_liquidity()),
       Task::RemoveLiquidity { .. } => Some(EffectWeights::task_remove_liquidity()),
       Task::Burn { .. } => Some(EffectWeights::task_burn()),
@@ -1558,20 +1579,16 @@ impl DexOps<AccountId, AssetKind, Balance> for TmctolDexOps {
       quote.amount_after_fee,
       quote.amount_out,
     )?;
-    with_user_action_fee_capacity(
-      &context,
-      <crate::weights::pallet_deos_actors::SubstrateWeight<Runtime> as ActorsWeightInfo>::task_dex_exact_in(),
-      || {
-        pallet_deos_router::Pallet::<Runtime>::execute_swap_for(
-          who, asset_in, asset_out, amount_in, min_out, who,
-        )
-        .map(|outcome| DexSwapOutcome {
-          total_amount_in: outcome.total_amount_in,
-          recipient_amount_out: outcome.recipient_amount_out,
-        })
-        .map_err(classify_router_execution_failure)
-      },
-    )
+    with_user_action_fee_capacity(&context, TmctolTaskEffectWeight::swap_in(), || {
+      pallet_deos_router::Pallet::<Runtime>::execute_swap_for(
+        who, asset_in, asset_out, amount_in, min_out, who,
+      )
+      .map(|outcome| DexSwapOutcome {
+        total_amount_in: outcome.total_amount_in,
+        recipient_amount_out: outcome.recipient_amount_out,
+      })
+      .map_err(classify_router_execution_failure)
+    })
   }
 
   fn swap_exact_out(
@@ -1620,25 +1637,21 @@ impl DexOps<AccountId, AssetKind, Balance> for TmctolDexOps {
       quote.amount_after_fee,
       quote.amount_out,
     )?;
-    with_user_action_fee_capacity(
-      &context,
-      <crate::weights::pallet_deos_actors::SubstrateWeight<Runtime> as ActorsWeightInfo>::task_dex_exact_out(),
-      || {
-        pallet_deos_router::Pallet::<Runtime>::execute_exact_out_for(
-          who,
-          asset_in,
-          asset_out,
-          amount_out,
-          execution_cap,
-          who,
-        )
-        .map(|outcome| DexSwapOutcome {
-          total_amount_in: outcome.total_amount_in,
-          recipient_amount_out: outcome.recipient_amount_out,
-        })
-        .map_err(classify_router_execution_failure)
-      },
-    )
+    with_user_action_fee_capacity(&context, TmctolTaskEffectWeight::swap_out(), || {
+      pallet_deos_router::Pallet::<Runtime>::execute_exact_out_for(
+        who,
+        asset_in,
+        asset_out,
+        amount_out,
+        execution_cap,
+        who,
+      )
+      .map(|outcome| DexSwapOutcome {
+        total_amount_in: outcome.total_amount_in,
+        recipient_amount_out: outcome.recipient_amount_out,
+      })
+      .map_err(classify_router_execution_failure)
+    })
   }
 }
 

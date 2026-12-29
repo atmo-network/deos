@@ -19,7 +19,7 @@ Use this guide with the normative [DEOS Actors Specification](./specification.en
 
 ## Executable Portability Evidence
 
-The separate, unpublished [fixture crate](https://github.com/atmo-network/deos/tree/main/template/pallets/actors/embedding-runtime) exercises the public pallet as an external consumer. It uses the canonical Service ring and Deadline carrier without importing DEOS primitives, TMCTOL topology, governance, Router, TMC, staking or runtime helpers. Its choices illustrate portability, not a required economy or production price.
+The separate, unpublished fixture crate (`template/pallets/actors/embedding-runtime/` in Framework, outside the pallet crate; [source snapshot](https://github.com/atmo-network/deos/tree/1f2c7730e351659306509ac94e1582aad0f0f4a3/template/pallets/actors/embedding-runtime)) exercises the public pallet as an external consumer. It uses the canonical Service ring and Deadline carrier without importing DEOS primitives, TMCTOL topology, governance, Router, TMC, staking or runtime helpers. Its choices illustrate portability, not a required economy or production price.
 
 | Boundary | Fixture and check |
 | --- | --- |

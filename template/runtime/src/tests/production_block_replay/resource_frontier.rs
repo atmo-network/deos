@@ -121,12 +121,10 @@ fn router_system_manual_wave_actors_first_drain() {
       .progressed_steps
       .windows(2)
       .any(|pair| pair[0].1 != pair[1].1);
-    // Fork the independent oracle before either block-14 suffix advances it.
+    // Fork the independent oracle before any block-14 suffix advances it.
     if block == 14 {
       assert_eq!(authority.len(), actors.actor_ids.len());
     }
-    let signed =
-      (block == 14).then(|| matched_router_remarks(&authored, &parent, &actors.actor_profiles));
     let mut check = |arm: &AuthoredBlock,
                      fifo: &mut VecDeque<ActorId>,
                      wave: &mut ManualWave,
@@ -183,48 +181,69 @@ fn router_system_manual_wave_actors_first_drain() {
         }
       });
     };
-    if let Some(signed) = signed {
-      let mut branch = ManualWave {
-        workload: wave.workload,
-        length,
-        cursors: wave.cursors.clone(),
-      };
-      check(&signed, &mut fifo.clone(), &mut branch, true);
+    if block == 14 {
+      // The first swap creates the payer's foreign holding, the second updates it.
+      for swaps in [0, 2] {
+        let signed = matched_router_demand(&authored, &parent, &actors.actor_profiles, swaps);
+        let mut branch = ManualWave {
+          workload: wave.workload,
+          length,
+          cursors: wave.cursors.clone(),
+        };
+        check(&signed, &mut fifo.clone(), &mut branch, true);
+      }
     }
     check(&authored, &mut fifo, &mut wave, false);
     parent = authored.block.header;
     state = authored.post_state;
   }
   assert_eq!(swaps, wave.cursors.values().sum::<u32>());
+  eprintln!("Manual Router control: blocks=12 swaps={swaps}");
 }
 
-fn matched_router_remarks(
+fn matched_router_demand(
   base: &AuthoredBlock,
   parent: &Header,
   profiles: &BTreeMap<ActorId, WorkloadActorProfile>,
+  swaps: u32,
 ) -> AuthoredBlock {
   use polkadot_sdk::sp_keyring::Sr25519Keyring;
+  use primitives::AssetKind::{Foreign, Native};
+  let signer = Sr25519Keyring::Charlie.pair();
   let payer = Sr25519Keyring::Charlie.to_account_id();
   let funding = TestExternalities::new(base.pre_state.clone()).execute_with(|| {
     assert_eq!(System::account_nonce(&payer), 0);
+    assert!(!polkadot_sdk::pallet_assets::Account::<Runtime>::contains_key(FOREIGN, &payer));
     Balances::free_balance(&payer)
   });
   assert_eq!(funding, 1u128 << 60);
+  let amount_in = super::super::super::common::SWAP_AMOUNT;
+  let call = RuntimeCall::DeosRouter(pallet_deos_router::Call::swap {
+    from: Native,
+    to: Foreign(FOREIGN),
+    amount_in,
+    min_amount_out: 1,
+    recipient: payer.clone(),
+    deadline: base.block.header.number + 1,
+  });
+  let prefix = (0..swaps)
+    .map(|nonce| (&signer, nonce, &call))
+    .collect::<Vec<_>>();
   let signed = author_complete_block_after_with_context(
     base.pre_state.clone(),
     &[],
     parent,
     base.block.header.number,
     UserDemand::ContinuousShared,
-    &Sr25519Keyring::Charlie.pair(),
+    &signer,
     0,
     profiles,
-    &[],
+    &prefix,
     base.inherent_data.clone(),
   );
   assert_complete_block_replays_natively(&signed, &[]);
   let m = &signed.metrics;
-  assert!(m.user_calls > 0 && m.swap_out_steps > 0);
+  assert!(m.user_calls > swaps && m.swap_out_steps > 0);
   assert_eq!(m.non_successful_steps, 0);
   assert_eq!(
     m.user_admission_refusal,
@@ -238,12 +257,74 @@ fn matched_router_remarks(
   assert_eq!(m.prepass_actor_control, base.metrics.prepass_actor_control);
   assert_eq!(m.prepass_actor_effect, base.metrics.prepass_actor_effect);
   assert_eq!(m.prepass_steps, base.metrics.prepass_steps);
+  // Signed competition removes the control's additional Drain progress, not the
+  // already committed FIFO prefix. FRAME proof reclaim cannot fund another effect.
+  assert!(base.metrics.swap_out_steps > m.prepass_steps);
+  assert_eq!(m.swap_out_steps, m.prepass_steps);
+  assert_eq!(
+    m.progressed_steps,
+    base.metrics.progressed_steps[..m.prepass_steps as usize]
+  );
+  let shared = crate::configs::BlockResourceBudgetValue::get()
+    .limits()
+    .shared_economic()
+    .checked_sub(&m.prepass_actor_effect)
+    .unwrap()
+    .checked_sub(&m.user_dispatch)
+    .unwrap();
+  let effect = crate::configs::actor_config::TmctolTaskEffectWeight::swap_out();
+  assert!(shared.ref_time() >= effect.ref_time() && shared.proof_size() < effect.proof_size());
   let room = base.metrics.pre_idle_remaining;
   let charged = room.checked_sub(&m.pre_idle_remaining).unwrap();
   assert_eq!(charged.ref_time(), m.user_dispatch.ref_time());
   TestExternalities::new(signed.post_state.clone()).execute_with(|| {
     assert_eq!(System::account_nonce(&payer), m.user_calls);
-    assert!(Balances::free_balance(&payer) < funding);
+    let mut fees = 0u128;
+    let mut received = 0u128;
+    let mut executed = 0;
+    for event in System::events() {
+      match event.event {
+        RuntimeEvent::TransactionPayment(
+          polkadot_sdk::pallet_transaction_payment::Event::TransactionFeePaid {
+            who,
+            actual_fee,
+            ..
+          },
+        ) => {
+          assert_eq!(who, payer);
+          fees = fees.checked_add(actual_fee).unwrap();
+        }
+        RuntimeEvent::DeosRouter(pallet_deos_router::Event::SwapExecuted {
+          who,
+          from,
+          to,
+          outcome,
+        }) if who == payer => {
+          assert_eq!((from, to), (Native, Foreign(FOREIGN)));
+          assert_eq!(outcome.family, pallet_deos_router::RouteFamily::DirectXyk);
+          assert_eq!(outcome.total_amount_in, amount_in);
+          assert_eq!(
+            outcome.router_fee,
+            crate::DeosRouter::calculate_router_fee(amount_in)
+          );
+          assert!(outcome.recipient_amount_out > 0);
+          received = received.checked_add(outcome.recipient_amount_out).unwrap();
+          executed += 1;
+        }
+        _ => {}
+      }
+    }
+    assert_eq!(executed, swaps);
+    assert!(fees > 0);
+    assert_eq!(Assets::balance(FOREIGN, &payer), received);
+    assert_eq!(
+      Balances::free_balance(&payer),
+      funding - fees - u128::from(swaps) * amount_in,
+    );
+    eprintln!(
+      "Matched Router demand: swaps={swaps} remarks={} fees={fees} received={received}",
+      m.user_calls - swaps
+    );
   });
   check_drain_headroom(m, room, charged);
   check_signed_proof_corrections(&signed, split, charged);
@@ -300,6 +381,21 @@ fn assert_router_settlement(authored: &AuthoredBlock, control: Weight, actors_fi
     .unwrap();
   assert!(floor.all_lte(settled) && settled.all_lte(control_room));
   let effects = m.actor_effect.checked_sub(&m.prepass_actor_effect).unwrap();
+  // These profiles run only successful SwapOut Steps. Count phase work independently
+  // from events, not by dividing a Weight by the current effect declaration.
+  assert_eq!(m.non_successful_steps, 0);
+  assert_eq!(m.actor_steps, m.swap_out_steps);
+  let idle_swaps = m.swap_out_steps.checked_sub(m.prepass_steps).unwrap();
+  let unit = crate::configs::actor_config::TmctolTaskEffectWeight::swap_out();
+  assert_eq!(
+    m.prepass_actor_effect,
+    unit.saturating_mul(m.prepass_steps.into())
+  );
+  assert_eq!(effects, unit.saturating_mul(idle_swaps.into()));
+  eprintln!(
+    "Router settlement: block={} calls={} prepass={} drain={idle_swaps} control={settled:?} effects={effects:?}",
+    authored.block.header.number, m.user_calls, m.prepass_steps
+  );
   let drain = settled.checked_add(&effects).unwrap();
   assert!(drain.all_lte(available));
   if actors_first {

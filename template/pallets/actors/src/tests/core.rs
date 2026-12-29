@@ -135,7 +135,7 @@ fn contract_admission_checks_fresh_control_and_effect_turns_before_payment() {
           .saturating_add(TestWeightInfo::service_round_probe_eligible())
           .saturating_add(TestWeightInfo::scheduler_actor_state_probe())
           .saturating_add(resources.control)
-          .saturating_add(Actors::close_dispatch_weight_upper())
+          .saturating_add(Actors::close_cleanup_weight_upper())
           .saturating_add(
             TestWeightInfo::service_round_admit_eligible()
               .max(TestWeightInfo::service_member_retire_interior())

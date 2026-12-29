@@ -31,7 +31,7 @@ related:
 
 ## Summary
 
-The repository-local web client is the browser-facing DEOS reference client. It is `on-chain-first`: its main live product flows should rely on bounded canonical runtime surfaces rather than quiet off-chain reconstruction.
+The repository-local web client is an optional, experimental browser-facing DEOS reference client. It is `on-chain-first`: its main live product flows should rely on bounded canonical runtime surfaces rather than quiet off-chain reconstruction.
 
 The ownership model is explicit: widgets express product actions, layout owns pane and lane mechanics, UI Kit owns reusable presentation primitives, system owns browser/session wiring, and adapters remain transport boundaries.
 
@@ -61,7 +61,7 @@ The client must label both protocol provenance and browser realization honestly.
 
 Use [Read-Model Split](../concepts/read-model-split.en.md) for the canonical data model.
 
-The web client renders generated wiki content as trusted repo-local markdown and uses compiled metadata for navigation, aliases, graph links, state, and provenance. Use [Generated Wiki](../concepts/generated-wiki.en.md) for the trust boundary and wiki-evolution rules.
+The current legacy WikiWidget renders generated wiki content as trusted repo-local markdown and uses compiled metadata for navigation, aliases, graph links, state, and provenance. The standalone wiki is independently deployable. Use [Generated Wiki](../concepts/generated-wiki.en.md) for the trust boundary and wiki-evolution rules.
 
 ## Related
 

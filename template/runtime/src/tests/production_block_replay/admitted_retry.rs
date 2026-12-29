@@ -216,7 +216,9 @@ fn retained_successor_temporary_lp_paid_retry() {
   );
   retain_block(&output, &block, &mut history);
   let lp_fee = <crate::WeightToFee as WeightToFee>::weight_to_fee(&W::task_add_liquidity());
-  let prefix_fee = <crate::WeightToFee as WeightToFee>::weight_to_fee(&W::task_transfer());
+  let prefix_fee = <crate::WeightToFee as WeightToFee>::weight_to_fee(
+    &crate::configs::actor_config::TmctolTaskEffectWeight::transfer(),
+  );
   let (q, extra) = externalities_with_bound_code(storage.clone()).execute_with(|| {
     let q = Actors::actor_cost_quote(89).unwrap();
     let desired = <Runtime as pallet_deos_actors::Config>::MinUserBalance::get()

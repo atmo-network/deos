@@ -37,7 +37,7 @@ The short rule: always ask which axis and which metric a claim uses.
 
 ## Gravity Well
 
-`Gravity Well` is the emergent stabilization zone where treasury-owned liquidity becomes large enough relative to market capitalization to dampen volatility. It is not a magic price guarantee. It means protocol-owned liquidity has become economically meaningful enough to change the behavior of the system.
+`Gravity Well` describes a studied hypothesis that protocol-owned liquidity can become large enough to influence market behavior and dampen volatility. A liquidity-to-market-cap ratio alone does not establish that this state has formed, and the hypothesis is not a price or volatility guarantee.
 
 The exact strength of this effect depends on reserves, circulating supply, curve parameters, and market/liquidity behavior.
 

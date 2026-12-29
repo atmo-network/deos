@@ -1347,7 +1347,16 @@ fn empty_frame_declaration_envelope() -> Value {
     <StakingWeights as pallet_staking::WeightInfo>::settle_due_native_security_reward(horizon);
   let session_contraction =
     <StakingWeights as pallet_staking::WeightInfo>::contract_native_security_obligations();
-  let encoded = Weight::from_parts(0, 16_941);
+  // The three Mandatory bases already belong to fixed. Charge each full encoding on both axes.
+  let encoded = super::inherent_lengths::SEALED_EXTRINSIC_UPPERS
+    .into_iter() // deos-bypass: bounded-iter -- three bare calls in the selected constructor
+    .fold(Weight::zero(), |sum, len| {
+      let decode = deos_runtime::System::decode_extrinsic_weight(len);
+      sum
+        .checked_add(&decode)
+        .and_then(|total| total.checked_add(&Weight::from_parts(0, len as u64)))
+        .unwrap()
+    });
   let components = [
     ("conservative_fixed_envelope", fixed),
     ("parachain_initialize", parachain_initialize),
@@ -1386,6 +1395,46 @@ fn empty_frame_declaration_envelope() -> Value {
     "excluded": ["physical proof/RefTime or root/signature/host cost", "signed boundary calls",
       "admitted coherent historical parent", "useful service quanta or joint horizon", "tariffs/production binding"]
   })
+}
+
+#[test]
+fn sealed_inherent_bytes_and_recorder_counter_have_distinct_owners() {
+  polkadot_sdk::sp_io::TestExternalities::new_empty().execute_with(|| {
+    let inputs = super::inherent_lengths::input();
+    let sealed = &inputs["sealedParent"];
+    assert_eq!(sealed["totalEncodedUpperBytes"], 16_941);
+    let envelope = empty_frame_declaration_envelope();
+    assert!(envelope["components"].as_array().is_some_and(|components| {
+      components.len() == 9
+        && components.contains(&json!({
+          "owner": "sealed_inherent_length_upper",
+          "weight": [16_941 * 124_515u64, 16_941],
+        }))
+    }));
+    assert_eq!(sealed["blockSizeUpperBytes"], 17_101);
+
+    use deos_runtime::System;
+    use polkadot_sdk::{
+      cumulus_primitives_core::rpsr_digest,
+      sp_consensus_aura::AURA_ENGINE_ID,
+      sp_runtime::{Digest, DigestItem},
+    };
+    let number = u32::MAX;
+    let digest = Digest {
+      logs: vec![DigestItem::PreRuntime(
+        AURA_ENGINE_ID,
+        u64::from(number).encode(),
+      )],
+    };
+    System::set_block_number(number - 1);
+    System::initialize(&number, &Default::default(), &digest);
+    assert_eq!(System::block_size(), 117);
+    System::deposit_log(rpsr_digest::relay_parent_storage_root_item(
+      Default::default(),
+      number,
+    ));
+    assert_eq!(sealed["blockSizeOverheadUpperBytes"], System::block_size());
+  });
 }
 
 pub fn quiet_hooks_input(stems: &BTreeSet<Vec<u8>>) -> Value {

@@ -155,7 +155,7 @@ The control-plane corpus models descending buy and ascending sell buckets as ind
 
 ## Progress-Preserving Continuation
 
-A Mutable actor may mark a step `RetryLater { max_attempts }` with a nonzero `u32` limit. Temporary adapter failure or unavailable funding increments the unsuccessful-attempt count at the unresolved cursor; the initial failure counts as `1`, and advancing to a later cursor resets the local count. Actors keeps one sparse run with that count, the last-attempt block, and cumulative outcomes; inputs are read again at every retry.
+A Mutable actor may mark a step `RetryLater { max_attempts }` with a limit from `2` through `MaxRetryAttempts`. Temporary adapter failure or unavailable funding increments the unsuccessful-attempt count at the unresolved cursor; the initial failure counts as `1`, and advancing to a later cursor resets the local count. Actors keeps one sparse run with that count, the last-attempt block, and cumulative outcomes; inputs are read again at every retry.
 
 Retries reuse the same logical-cycle nonce: a short backoff stays in the Service ring and a longer one waits in an exact Block deadline. They start at the unresolved step instead of replaying the committed prefix. Reaching the local limit closes the actor with `RetryAttemptsExhausted`; a simultaneous actor-wide failure cutoff does not replace that more precise reason.
 

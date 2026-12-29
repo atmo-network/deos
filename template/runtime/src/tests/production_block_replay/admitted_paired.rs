@@ -134,22 +134,33 @@ fn declaration_gate() {
     .unwrap();
   let meter_slack = base_meter.checked_sub(&combined).unwrap();
   let catalog = [
-    ("Transfer", W::task_transfer()),
+    (
+      "Transfer",
+      crate::configs::actor_config::TmctolTaskEffectWeight::transfer(),
+    ),
     ("Burn", W::task_burn()),
     ("Mint", W::task_mint()),
-    ("SwapIn", W::task_dex_exact_in()),
-    ("SwapOut", W::task_dex_exact_out()),
+    (
+      "SwapIn",
+      crate::configs::actor_config::TmctolTaskEffectWeight::swap_in(),
+    ),
+    (
+      "SwapOut",
+      crate::configs::actor_config::TmctolTaskEffectWeight::swap_out(),
+    ),
     ("AddLiquidity", effect),
     ("RemoveLiquidity", W::task_remove_liquidity()),
     ("DonateLiquidity", W::task_donate_liquidity()),
     ("Stake", W::task_stake()),
     ("Unstake", W::task_unstake()),
   ];
-  assert!(
-    catalog
-      .iter()
-      .all(|(_, weight)| weight.proof_size() <= effect.proof_size())
-  );
+  // This refusal uses actual LP Steps, not a synthetic maximum across Task families.
+  let widest = catalog
+    .iter()
+    .max_by_key(|(_, weight)| weight.proof_size())
+    .unwrap();
+  assert_eq!(widest.0, "SwapIn");
+  assert!(widest.1.proof_size() > effect.proof_size());
   let pair = |weight: Weight| [weight.ref_time(), weight.proof_size()];
   println!(
     "TERMINAL_USER_DECLARATION_PREFLIGHT {}",
@@ -157,7 +168,8 @@ fn declaration_gate() {
       "terminalTailTwo": pair(terminal(2)), "terminalTailOne": pair(terminal(1)),
       "skippedOpening": pair(skipped_opening), "skippedRunning": pair(skipped_running),
       "head": pair(head), "originalTwelveStepHead": pair(original_head),
-      "effect": pair(effect), "prefix": pair(prefix), "warm": pair(warm),
+      "effect": pair(effect), "widestProofTask": widest.0, "widestProofEffect": pair(widest.1),
+      "prefix": pair(prefix), "warm": pair(warm),
       "controlLimit": pair(limits.actor_control()), "baseEffectLimit": pair(limits.actor_base_turn()),
       "effectPrefix": pair(effect_prefix), "baseMeter": pair(base_meter),
       "combinedClaim": pair(combined), "maximumControlPrelude": pair(control_slack),

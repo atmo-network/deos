@@ -33,7 +33,7 @@ related:
 
 ## Summary
 
-DEOS models protocol behavior as a token-driven economic automaton. Instead of centering everything on admin calls, it tries to express recurring economic actions as bounded state transitions triggered by balances, timers, and typed Actor Contracts.
+DEOS models protocol behavior as a token-driven economic automaton. Instead of centering everything on admin calls, it tries to express recurring economic actions as bounded state transitions coordinated by balance ingress and timers and carried out through typed Actor Contracts.
 
 The main execution system for that model is `pallet-deos-actors`, which hosts both system actors and user actors.
 
@@ -41,9 +41,9 @@ The main execution system for that model is `pallet-deos-actors`, which hosts bo
 
 A simple way to read the architecture is:
 
-`Authorized balance ingress -> Admitted deterministic transition -> Observable balance/state result`
+`Matching ingress → readiness → admitted cycle and Action → observable balance/state result`
 
-Actors separates ordinary balance credit from execution influence. Source and asset filters decide whether ingress triggers an actor, while funding policy decides whether provenance updates funding snapshots. Timers and manual signals provide additional bounded trigger paths.
+Actors separates ordinary balance credit from execution influence. Source and asset filters decide whether ingress triggers an actor, while funding policy decides whether provenance updates funding snapshots. Timers and manual signals provide additional bounded trigger paths. For a User Actor, useful readiness is charged separately from Pipeline Opening and each invoked Action; block capacity is admitted separately from payment.
 
 ## Why This Model Exists
 
@@ -73,11 +73,11 @@ The specification keeps a few guarantees central:
 
 An actor can accept ordinary transfers without granting every sender trigger or funding authority. Configured source/asset filters and funding policy make that influence explicit rather than assuming every deposit has the same meaning.
 
-Unexpected transfers remain real sovereign-account balances, but they become burns, liquidity, or treasury inputs only when an admitted task and valid trigger consume them. This distinction prevents donation sensitivity from becoming hidden execution authority.
+Unexpected transfers remain real sovereign-account balances, but they become burns, liquidity, or treasury inputs only when a task in an admitted cycle actually consumes them. This distinction prevents donation sensitivity from becoming hidden execution authority.
 
 ## Relationship to TMCTOL
 
-In the current reference line, TMCTOL uses Actors for recurring runtime automation that existing tasks and adapters can express safely. The math lives in the standard, dedicated pallets own economic primitives, and Actor Contracts own bounded orchestration. Optional Bucket B/C/D unwind now splits LP transfer and Treasury-owned liquidity removal into separate admitted cycles; the lanes remain dormant until governance activates both plans.
+In the current reference line, TMCTOL uses Actors for recurring runtime automation that existing tasks and adapters can express safely. The math lives in the standard, dedicated pallets own economic primitives, and Actor Contracts own bounded orchestration. The optional Bucket B/C/D unwind uses separate admitted cycles for LP transfer and removal by the paired Treasury; the dormant plans require governance activation.
 
 ## Related
 

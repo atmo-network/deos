@@ -223,6 +223,8 @@ use pallet_deos_actors::{
   classify_parked_balance_plan,
 };
 use pallet_deos_router::{AssetConversionApi, FeeRoutingAdapter};
+#[cfg(not(feature = "runtime-benchmarks"))]
+use polkadot_sdk::cumulus_pallet_parachain_system::parachain_inherent;
 use polkadot_sdk::frame_support::{
   BoundedVec, assert_noop, assert_ok,
   dispatch::{DispatchClass, GetDispatchInfo},
@@ -512,8 +514,17 @@ fn task_effect_weight_provider_owns_all_task_families() {
     amount: AmountResolution::Fixed(1),
   };
   let transfer_weight = assert_settlement(&transfer);
-  assert!(transfer_weight.ref_time() > 0);
-  assert!(transfer_weight.proof_size() > 0);
+  type W = <Runtime as pallet_deos_actors::Config>::WeightInfo;
+  let recipient_close = W::close_actor().max(W::close_actor_policy_bearing());
+  assert_eq!(
+    transfer_weight,
+    W::task_transfer().checked_add(&recipient_close).unwrap()
+  );
+  assert_eq!(transfer_weight, Weight::from_parts(5_594_602_000, 22_228));
+  assert_eq!(
+    <crate::WeightToFee as polkadot_sdk::sp_weights::WeightToFee>::weight_to_fee(&transfer_weight),
+    44_756_816
+  );
 
   let remaining = alloc::vec![
     TaskOf::<Runtime>::SwapOut {
@@ -597,9 +608,9 @@ fn encoded_control_resource_boundary() {
     .and_then(|remaining| remaining.checked_sub(&Actors::close_cleanup_weight_upper()))
     .expect("reference per-Step capacity");
   let effects = vec![
-    ("transfer", W::task_transfer()),
-    ("swap-in", W::task_dex_exact_in()),
-    ("swap-out", W::task_dex_exact_out()),
+    ("transfer", TmctolTaskEffectWeight::transfer()),
+    ("swap-in", TmctolTaskEffectWeight::swap_in()),
+    ("swap-out", TmctolTaskEffectWeight::swap_out()),
     ("add-liquidity", W::task_add_liquidity()),
     ("remove-liquidity", W::task_remove_liquidity()),
     ("donate-liquidity", W::task_donate_liquidity()),
@@ -608,19 +619,19 @@ fn encoded_control_resource_boundary() {
     ("stake", W::task_stake()),
     ("unstake", W::task_unstake()),
   ];
-  for (_, effect) in &effects {
-    assert!(
-      effect.ref_time() <= u32::MAX.into(),
-      "requalify the current effect corpus above its 32-bit RefTime region"
-    );
-  }
+  let max_effect_time = effects
+    .iter()
+    .map(|(_, weight)| weight.ref_time())
+    .max()
+    .unwrap();
+  assert!(max_effect_time > u64::from(u32::MAX));
   let component_ceiling = [
     compact_width(capacity.ref_time()),
     compact_width(capacity.proof_size()),
-    compact_width(u32::MAX.into()),
+    compact_width(max_effect_time),
     compact_width(capacity.proof_size()),
   ];
-  assert_eq!(component_ceiling, [6, 4, 5, 4]);
+  assert_eq!(component_ceiling, [6, 4, 6, 4]);
   let corpus_ceiling = component_ceiling.into_iter().sum::<usize>();
   assert!(corpus_ceiling < ActorStepResourceEnvelope::max_encoded_len());
   let step = make_step(Task::Transfer {
@@ -7327,11 +7338,10 @@ fn actor_swaps_first_nonsufficient_output_preserve_paid_user_action_capacity() {
         let trigger = quote.prospective_trigger_fee.unwrap().fee;
         let pipeline = quote.prospective_pipeline_fee.unwrap().total_fee;
         let action = quote.maximum_next_action_fee.maximum_effect_fee;
-        type EffectWeights = crate::weights::pallet_deos_actors::SubstrateWeight<Runtime>;
         let effect = if exact_out {
-          EffectWeights::task_dex_exact_out()
+          TmctolTaskEffectWeight::swap_out()
         } else {
-          EffectWeights::task_dex_exact_in()
+          TmctolTaskEffectWeight::swap_in()
         };
         assert_eq!(
           action,
@@ -13612,55 +13622,128 @@ fn xcmp_queue_first_handled_message_enqueues_message_queue_and_proves_prior_abse
   assert_eq!(parent_proof.value(&head_key), None);
 }
 
+// Shared fixture pieces retain separate parents and recorder lifetimes in each test.
+#[cfg(not(feature = "runtime-benchmarks"))]
+fn open_xcmp_recorder_channel(recipient: ParaId, max_message_size: u32) {
+  use polkadot_sdk::cumulus_primitives_core::AbridgedHrmpChannel;
+  crate::ParachainSystem::open_custom_outbound_hrmp_channel_for_benchmarks_or_tests(
+    recipient,
+    AbridgedHrmpChannel {
+      max_capacity: 10,
+      max_total_size: 1_000,
+      max_message_size,
+      msg_count: 0,
+      total_size: 0,
+      mqc_head: None,
+    },
+  );
+}
+
+#[cfg(not(feature = "runtime-benchmarks"))]
+fn suspend_xcmp_recorder_channel(recipient: ParaId) {
+  use polkadot_sdk::{
+    frame_support::traits::{Footprint, QueueFootprint},
+    pallet_message_queue::OnQueueChanged,
+  };
+  assert_ok!(XcmpQueue::update_suspend_threshold(
+    RuntimeOrigin::root(),
+    10
+  ));
+  <XcmpQueue as OnQueueChanged<ParaId>>::on_queue_changed(
+    recipient,
+    QueueFootprint {
+      pages: 10,
+      ready_pages: 10,
+      storage: Footprint { count: 0, size: 0 },
+    },
+  );
+}
+
+// Derive raw trie coordinates independently of the pallet's storage accessors.
+#[cfg(not(feature = "runtime-benchmarks"))]
+fn xcmp_recorder_signal_key(recipient: ParaId) -> Vec<u8> {
+  use codec::Encode;
+  use polkadot_sdk::{frame_support::storage::storage_prefix, sp_io::hashing::blake2_128};
+  let encoded = recipient.encode();
+  let mut key = storage_prefix(b"XcmpQueue", b"SignalMessages").to_vec();
+  key.extend_from_slice(&blake2_128(&encoded));
+  key.extend_from_slice(&encoded);
+  key
+}
+
+#[cfg(not(feature = "runtime-benchmarks"))]
+fn xcmp_recorder_page_key(recipient: ParaId, index: u16) -> Vec<u8> {
+  use codec::Encode;
+  use polkadot_sdk::{
+    frame_support::storage::storage_prefix,
+    sp_io::hashing::{blake2_128, twox_64},
+  };
+  let recipient = recipient.encode();
+  let index = index.encode();
+  let mut key = storage_prefix(b"XcmpQueue", b"OutboundXcmpMessages").to_vec();
+  key.extend_from_slice(&blake2_128(&recipient));
+  key.extend_from_slice(&recipient);
+  key.extend_from_slice(&twox_64(&index));
+  key.extend_from_slice(&index);
+  key
+}
+
+#[cfg(not(feature = "runtime-benchmarks"))]
+fn prepare_xcmp_finalization_context(recipient: ParaId, max_message_size: u32) {
+  use cumulus_test_relay_sproof_builder::RelayStateSproofBuilder;
+  use polkadot_sdk::{
+    cumulus_pallet_parachain_system::{HostConfiguration, ValidationData},
+    cumulus_primitives_core::PersistedValidationData,
+  };
+  System::set_block_number(1);
+  ValidationData::<Runtime>::put(PersistedValidationData::default());
+  let mut host = RelayStateSproofBuilder::default().host_config;
+  host.hrmp_max_message_num_per_candidate = 1;
+  HostConfiguration::<Runtime>::put(host);
+  open_xcmp_recorder_channel(recipient, max_message_size);
+}
+
+#[cfg(not(feature = "runtime-benchmarks"))]
+fn prepare_xcmp_finalization_tail() {
+  use polkadot_sdk::{
+    cumulus_pallet_parachain_system::{
+      AggregatedUnincludedSegment, AnnouncedHrmpMessagesPerCandidate, PoVMessages,
+      PoVMessagesTracker, UnincludedSegment, UpwardDeliveryFeeFactor,
+    },
+    sp_core::H256,
+    sp_runtime::FixedU128,
+  };
+  AnnouncedHrmpMessagesPerCandidate::<Runtime>::put(1);
+  UpwardDeliveryFeeFactor::<Runtime>::put(FixedU128::from_u32(1));
+  PoVMessagesTracker::<Runtime>::put(PoVMessages::default());
+  AggregatedUnincludedSegment::<Runtime>::put(
+    AggregatedUnincludedSegment::<Runtime>::get().unwrap_or_default(),
+  );
+  UnincludedSegment::<Runtime>::put(Vec::<
+    polkadot_sdk::cumulus_pallet_parachain_system::Ancestor<H256>,
+  >::new());
+}
+
 #[test]
 #[cfg(not(feature = "runtime-benchmarks"))]
 fn xcmp_queue_take_signal_message_proves_original_signal_and_status_domains() {
-  use codec::Encode;
   use polkadot_sdk::{
-    cumulus_primitives_core::{AbridgedHrmpChannel, ParaId, XcmpMessageSource},
-    frame_support::{
-      storage::storage_prefix,
-      traits::{Footprint, QueueFootprint},
-    },
-    pallet_message_queue::OnQueueChanged,
+    cumulus_primitives_core::{ParaId, XcmpMessageSource},
+    frame_support::storage::storage_prefix,
     sp_core::{Blake2Hasher, H256},
-    sp_io::{hashing::blake2_128, storage},
+    sp_io::storage,
     sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
   };
   let sender = ParaId::from(7u32);
   let mut ext = seeded_test_ext();
   ext.execute_with(|| {
-    crate::ParachainSystem::open_custom_outbound_hrmp_channel_for_benchmarks_or_tests(
-      sender,
-      AbridgedHrmpChannel {
-        max_capacity: 10,
-        max_total_size: 1_000,
-        max_message_size: 1_024,
-        msg_count: 0,
-        total_size: 0,
-        mqc_head: None,
-      },
-    );
-    assert_ok!(XcmpQueue::update_suspend_threshold(
-      RuntimeOrigin::root(),
-      10
-    ));
-    <XcmpQueue as OnQueueChanged<ParaId>>::on_queue_changed(
-      sender,
-      QueueFootprint {
-        pages: 10,
-        ready_pages: 10,
-        storage: Footprint { count: 0, size: 0 },
-      },
-    );
+    open_xcmp_recorder_channel(sender, 1_024);
+    suspend_xcmp_recorder_channel(sender);
   });
   ext.commit_all().unwrap();
   let root: H256 = *ext.as_backend().root();
   let status_key = storage_prefix(b"XcmpQueue", b"OutboundXcmpStatus");
-  let para_encoded = sender.encode();
-  let mut signal_key = storage_prefix(b"XcmpQueue", b"SignalMessages").to_vec();
-  signal_key.extend_from_slice(&blake2_128(&para_encoded));
-  signal_key.extend_from_slice(&para_encoded);
+  let signal_key = xcmp_recorder_signal_key(sender);
   let (old_status, old_signal) = ext.execute_with(|| {
     (
       storage::get(&status_key).expect("status").to_vec(),
@@ -13687,20 +13770,12 @@ fn xcmp_queue_take_signal_message_proves_original_signal_and_status_domains() {
 #[test]
 #[cfg(not(feature = "runtime-benchmarks"))]
 fn xcmp_queue_take_closed_channel_drains_page_and_signal_with_blind_removal_gaps() {
-  use codec::Encode;
   use polkadot_sdk::{
     cumulus_pallet_parachain_system::RelevantMessagingState,
-    cumulus_primitives_core::{AbridgedHrmpChannel, ParaId, XcmpMessageSource},
-    frame_support::{
-      storage::storage_prefix,
-      traits::{Footprint, QueueFootprint},
-    },
-    pallet_message_queue::OnQueueChanged,
+    cumulus_primitives_core::{ParaId, XcmpMessageSource},
+    frame_support::storage::storage_prefix,
     sp_core::{Blake2Hasher, H256},
-    sp_io::{
-      hashing::{blake2_128, twox_64},
-      storage,
-    },
+    sp_io::storage,
     sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
     staging_xcm::{
       VersionedXcm,
@@ -13711,30 +13786,9 @@ fn xcmp_queue_take_closed_channel_drains_page_and_signal_with_blind_removal_gaps
   let outbound = VersionedXcm::from(Xcm::<()>(vec![SetTopic([78u8; 32])]));
   let mut ext = seeded_test_ext();
   ext.execute_with(|| {
-    crate::ParachainSystem::open_custom_outbound_hrmp_channel_for_benchmarks_or_tests(
-      recipient,
-      AbridgedHrmpChannel {
-        max_capacity: 10,
-        max_total_size: 1_000,
-        max_message_size: 1_024,
-        msg_count: 0,
-        total_size: 0,
-        mqc_head: None,
-      },
-    );
+    open_xcmp_recorder_channel(recipient, 1_024);
     let _ = <crate::XcmpQueue as SendXcm>::deliver((recipient, outbound)).unwrap();
-    assert_ok!(XcmpQueue::update_suspend_threshold(
-      RuntimeOrigin::root(),
-      10
-    ));
-    <XcmpQueue as OnQueueChanged<ParaId>>::on_queue_changed(
-      recipient,
-      QueueFootprint {
-        pages: 10,
-        ready_pages: 10,
-        storage: Footprint { count: 0, size: 0 },
-      },
-    );
+    suspend_xcmp_recorder_channel(recipient);
     RelevantMessagingState::<Runtime>::mutate(|state| {
       let state = state.as_mut().expect("relevant messaging state");
       state
@@ -13745,17 +13799,9 @@ fn xcmp_queue_take_closed_channel_drains_page_and_signal_with_blind_removal_gaps
   });
   ext.commit_all().unwrap();
   let root: H256 = *ext.as_backend().root();
-  let recipient_encoded = recipient.encode();
   let status_key = storage_prefix(b"XcmpQueue", b"OutboundXcmpStatus");
-  let page_encoded = 0u16.encode();
-  let mut page_key = storage_prefix(b"XcmpQueue", b"OutboundXcmpMessages").to_vec();
-  page_key.extend_from_slice(&blake2_128(&recipient_encoded));
-  page_key.extend_from_slice(&recipient_encoded);
-  page_key.extend_from_slice(&twox_64(&page_encoded));
-  page_key.extend_from_slice(&page_encoded);
-  let mut signal_key = storage_prefix(b"XcmpQueue", b"SignalMessages").to_vec();
-  signal_key.extend_from_slice(&blake2_128(&recipient_encoded));
-  signal_key.extend_from_slice(&recipient_encoded);
+  let page_key = xcmp_recorder_page_key(recipient, 0);
+  let signal_key = xcmp_recorder_signal_key(recipient);
   let old_status = ext.execute_with(|| storage::get(&status_key).expect("status").to_vec());
   let recorder = Recorder::<Blake2Hasher>::default();
   ext.execute_with_recorder(recorder.clone(), || {
@@ -16068,6 +16114,35 @@ fn collator_selection_bond_increase_proves_bond_and_candidate_list_domains() {
   assert_eq!(parent_proof.value(&candidates_key), Some(old_candidates));
 }
 
+#[cfg(not(feature = "runtime-benchmarks"))]
+fn inherent_at_relay_parent_two(
+  builder: cumulus_test_relay_sproof_builder::RelayStateSproofBuilder,
+) -> parachain_inherent::BasicParachainInherentData {
+  use polkadot_sdk::cumulus_primitives_core::PersistedValidationData;
+  let (relay_parent_storage_root, relay_chain_state) = builder.into_state_root_and_proof();
+  parachain_inherent::BasicParachainInherentData {
+    validation_data: PersistedValidationData {
+      relay_parent_number: 2,
+      relay_parent_storage_root,
+      max_pov_size: crate::MAXIMUM_BLOCK_WEIGHT.proof_size().try_into().unwrap(),
+      ..Default::default()
+    },
+    relay_chain_state,
+    relay_parent_descendants: Vec::new(),
+    collator_peer_id: None,
+  }
+}
+
+#[cfg(not(feature = "runtime-benchmarks"))]
+fn empty_inbound_messages() -> parachain_inherent::InboundMessagesData {
+  use parachain_inherent::{InboundDownwardMessages, InboundHrmpMessages, InboundMessagesData};
+  let mut size_limit = (crate::MAXIMUM_BLOCK_WEIGHT.proof_size() / 6) as usize;
+  InboundMessagesData::new(
+    InboundDownwardMessages::new(Vec::new()).into_abridged(&mut size_limit),
+    InboundHrmpMessages::from_map(BTreeMap::new()).into_abridged(&mut size_limit),
+  )
+}
+
 #[test]
 #[cfg(not(feature = "runtime-benchmarks"))]
 fn parachain_system_drops_included_ancestor_and_recovers_old_segment_domain() {
@@ -16076,12 +16151,7 @@ fn parachain_system_drops_included_ancestor_and_recovers_old_segment_domain() {
   use polkadot_sdk::{
     cumulus_pallet_parachain_system::{
       AggregatedUnincludedSegment, Ancestor, UnincludedSegment, UsedBandwidth,
-      parachain_inherent::{
-        BasicParachainInherentData, InboundDownwardMessages, InboundHrmpMessages,
-        InboundMessagesData,
-      },
     },
-    cumulus_primitives_core::PersistedValidationData,
     frame_support::traits::Hooks,
     sp_core::H256,
     sp_runtime::traits::Hash as _,
@@ -16103,24 +16173,8 @@ fn parachain_system_drops_included_ancestor_and_recovers_old_segment_domain() {
     builder.para_id = crate::ParachainInfo::parachain_id();
     builder.included_para_head =
       Some(polkadot_sdk::polkadot_parachain_primitives::primitives::HeadData(head_bytes.clone()));
-    let (relay_parent_storage_root, relay_chain_state) = builder.into_state_root_and_proof();
-    let basic = BasicParachainInherentData {
-      validation_data: PersistedValidationData {
-        relay_parent_number: 2,
-        relay_parent_storage_root,
-        max_pov_size: crate::MAXIMUM_BLOCK_WEIGHT.proof_size().try_into().unwrap(),
-        ..Default::default()
-      },
-      relay_chain_state,
-      relay_parent_descendants: Vec::new(),
-      collator_peer_id: None,
-    };
-    let mut size_limit = (crate::MAXIMUM_BLOCK_WEIGHT.proof_size() / 6) as usize;
-    let inbound = InboundMessagesData::new(
-      InboundDownwardMessages::new(Vec::new()).into_abridged(&mut size_limit),
-      InboundHrmpMessages::from_map(std::collections::BTreeMap::new())
-        .into_abridged(&mut size_limit),
-    );
+    let basic = inherent_at_relay_parent_two(builder);
+    let inbound = empty_inbound_messages();
     (basic, inbound)
   });
   let old_segment = ext.execute_with(|| UnincludedSegment::<Runtime>::get().encode());
@@ -16148,10 +16202,6 @@ fn parachain_system_bandwidth_subtraction_preserves_empty_aggregate() {
       AggregatedUnincludedSegment, HostConfiguration, MessagingStateSnapshot,
       PendingUpwardMessagesSize, RelevantMessagingState, UnincludedSegment,
       UpwardDeliveryFeeFactor, UpwardMessages, ValidationData,
-      parachain_inherent::{
-        BasicParachainInherentData, InboundDownwardMessages, InboundHrmpMessages,
-        InboundMessagesData,
-      },
       relay_state_snapshot::RelayDispatchQueueRemainingCapacity,
     },
     cumulus_primitives_core::PersistedValidationData,
@@ -16202,24 +16252,8 @@ fn parachain_system_bandwidth_subtraction_preserves_empty_aggregate() {
     builder.para_id = crate::ParachainInfo::parachain_id();
     builder.included_para_head =
       Some(polkadot_sdk::polkadot_parachain_primitives::primitives::HeadData(head_bytes.clone()));
-    let (relay_parent_storage_root, relay_chain_state) = builder.into_state_root_and_proof();
-    let basic = BasicParachainInherentData {
-      validation_data: PersistedValidationData {
-        relay_parent_number: 2,
-        relay_parent_storage_root,
-        max_pov_size: crate::MAXIMUM_BLOCK_WEIGHT.proof_size().try_into().unwrap(),
-        ..Default::default()
-      },
-      relay_chain_state,
-      relay_parent_descendants: Vec::new(),
-      collator_peer_id: None,
-    };
-    let mut size_limit = (crate::MAXIMUM_BLOCK_WEIGHT.proof_size() / 6) as usize;
-    let inbound = InboundMessagesData::new(
-      InboundDownwardMessages::new(Vec::new()).into_abridged(&mut size_limit),
-      InboundHrmpMessages::from_map(std::collections::BTreeMap::new())
-        .into_abridged(&mut size_limit),
-    );
+    let basic = inherent_at_relay_parent_two(builder);
+    let inbound = empty_inbound_messages();
     (basic, inbound)
   });
   ext.commit_all().unwrap();
@@ -16244,13 +16278,9 @@ fn parachain_system_bandwidth_subtraction_preserves_empty_aggregate() {
 fn parachain_system_go_ahead_applies_pending_code_and_recovers_original_pending_domain() {
   use codec::Encode;
   use cumulus_test_relay_sproof_builder::RelayStateSproofBuilder;
-  use polkadot_sdk::cumulus_pallet_parachain_system::parachain_inherent::{
-    BasicParachainInherentData, InboundDownwardMessages, InboundHrmpMessages, InboundMessagesData,
-  };
   use polkadot_sdk::{
     cumulus_pallet_parachain_system::PendingValidationCode,
-    cumulus_primitives_core::{PersistedValidationData, relay_chain::UpgradeGoAhead},
-    sp_runtime::traits::Header as _,
+    cumulus_primitives_core::relay_chain::UpgradeGoAhead, sp_runtime::traits::Header as _,
   };
   let new_code = vec![0xde, 0xad, 0xbe, 0xef];
   let mut ext = seeded_test_ext();
@@ -16271,24 +16301,8 @@ fn parachain_system_go_ahead_applies_pending_code_and_recovers_original_pending_
         .encode(),
       ),
     );
-    let (relay_parent_storage_root, relay_chain_state) = builder.into_state_root_and_proof();
-    let basic = BasicParachainInherentData {
-      validation_data: PersistedValidationData {
-        relay_parent_number: 2,
-        relay_parent_storage_root,
-        max_pov_size: crate::MAXIMUM_BLOCK_WEIGHT.proof_size().try_into().unwrap(),
-        ..Default::default()
-      },
-      relay_chain_state,
-      relay_parent_descendants: Vec::new(),
-      collator_peer_id: None,
-    };
-    let mut size_limit = (crate::MAXIMUM_BLOCK_WEIGHT.proof_size() / 6) as usize;
-    let inbound = InboundMessagesData::new(
-      InboundDownwardMessages::new(Vec::new()).into_abridged(&mut size_limit),
-      InboundHrmpMessages::from_map(std::collections::BTreeMap::new())
-        .into_abridged(&mut size_limit),
-    );
+    let basic = inherent_at_relay_parent_two(builder);
+    let inbound = empty_inbound_messages();
     PendingValidationCode::<Runtime>::put(new_code.clone());
     let old_pending = PendingValidationCode::<Runtime>::get().encode();
     (basic, inbound, old_pending)
@@ -16593,12 +16607,7 @@ fn parachain_system_first_set_validation_data_authenticates_prior_host_messaging
       HostConfiguration, HrmpWatermark, LastDmqMqcHead, LastHrmpMqcHeads, PendingApprovedPeer,
       PendingValidationCode, ProcessedDownwardMessages, RelayStateProof, RelevantMessagingState,
       UpgradeGoAhead, UpgradeRestrictionSignal, ValidationData,
-      parachain_inherent::{
-        BasicParachainInherentData, InboundDownwardMessages, InboundHrmpMessages,
-        InboundMessagesData,
-      },
     },
-    cumulus_primitives_core::PersistedValidationData,
     sp_runtime::traits::Header as _,
   };
   let mut ext = seeded_test_ext();
@@ -16622,23 +16631,8 @@ fn parachain_system_first_set_validation_data_authenticates_prior_host_messaging
         .encode(),
       ),
     );
-    let (relay_parent_storage_root, relay_chain_state) = builder.into_state_root_and_proof();
-    let basic = BasicParachainInherentData {
-      validation_data: PersistedValidationData {
-        relay_parent_number: 2,
-        relay_parent_storage_root,
-        max_pov_size: crate::MAXIMUM_BLOCK_WEIGHT.proof_size().try_into().unwrap(),
-        ..Default::default()
-      },
-      relay_chain_state,
-      relay_parent_descendants: Vec::new(),
-      collator_peer_id: None,
-    };
-    let mut size_limit = (crate::MAXIMUM_BLOCK_WEIGHT.proof_size() / 6) as usize;
-    let inbound = InboundMessagesData::new(
-      InboundDownwardMessages::new(Vec::new()).into_abridged(&mut size_limit),
-      InboundHrmpMessages::from_map(BTreeMap::new()).into_abridged(&mut size_limit),
-    );
+    let basic = inherent_at_relay_parent_two(builder);
+    let inbound = empty_inbound_messages();
     (basic, inbound)
   });
   ext.commit_all().unwrap();
@@ -16689,12 +16683,11 @@ fn parachain_system_set_validation_data_recovers_original_hrmp_head_and_cursor()
     cumulus_pallet_parachain_system::{
       LastHrmpMqcHeads, LastProcessedHrmpMessage, ReservedXcmpWeightOverride,
       parachain_inherent::{
-        BasicParachainInherentData, InboundDownwardMessages, InboundHrmpMessageId,
-        InboundHrmpMessages, InboundMessagesData,
+        InboundDownwardMessages, InboundHrmpMessageId, InboundHrmpMessages, InboundMessagesData,
       },
     },
     cumulus_primitives_core::{
-      InboundHrmpMessage, ParaId, PersistedValidationData, XcmpMessageFormat, relay_chain::HeadData,
+      InboundHrmpMessage, ParaId, XcmpMessageFormat, relay_chain::HeadData,
     },
     sp_core::H256,
     sp_runtime::traits::Header as _,
@@ -16731,18 +16724,7 @@ fn parachain_system_set_validation_data_recovers_original_hrmp_head_and_cursor()
     let channel = builder.upsert_inbound_channel(sender);
     channel.max_message_size = 65_536;
     channel.mqc_head = Some(expected_head);
-    let (relay_parent_storage_root, relay_chain_state) = builder.into_state_root_and_proof();
-    let basic = BasicParachainInherentData {
-      validation_data: PersistedValidationData {
-        relay_parent_number: 2,
-        relay_parent_storage_root,
-        max_pov_size: crate::MAXIMUM_BLOCK_WEIGHT.proof_size().try_into().unwrap(),
-        ..Default::default()
-      },
-      relay_chain_state,
-      relay_parent_descendants: Vec::new(),
-      collator_peer_id: None,
-    };
+    let basic = inherent_at_relay_parent_two(builder);
     let mut size_limit = (crate::MAXIMUM_BLOCK_WEIGHT.proof_size() / 6) as usize;
     let inbound = InboundMessagesData::new(
       InboundDownwardMessages::new(Vec::new()).into_abridged(&mut size_limit),
@@ -16797,11 +16779,10 @@ fn parachain_system_set_validation_data_recovers_original_dmq_head_and_cursor() 
     cumulus_pallet_parachain_system::{
       LastDmqMqcHead, LastProcessedDownwardMessage,
       parachain_inherent::{
-        BasicParachainInherentData, InboundDownwardMessages, InboundHrmpMessages, InboundMessageId,
-        InboundMessagesData,
+        InboundDownwardMessages, InboundHrmpMessages, InboundMessageId, InboundMessagesData,
       },
     },
-    cumulus_primitives_core::{InboundDownwardMessage, PersistedValidationData},
+    cumulus_primitives_core::InboundDownwardMessage,
     sp_core::H256,
     sp_runtime::traits::Header as _,
   };
@@ -16829,18 +16810,7 @@ fn parachain_system_set_validation_data_recovers_original_dmq_head_and_cursor() 
         .encode(),
       ),
     );
-    let (relay_parent_storage_root, relay_chain_state) = builder.into_state_root_and_proof();
-    let basic = BasicParachainInherentData {
-      validation_data: PersistedValidationData {
-        relay_parent_number: 2,
-        relay_parent_storage_root,
-        max_pov_size: crate::MAXIMUM_BLOCK_WEIGHT.proof_size().try_into().unwrap(),
-        ..Default::default()
-      },
-      relay_chain_state,
-      relay_parent_descendants: Vec::new(),
-      collator_peer_id: None,
-    };
+    let basic = inherent_at_relay_parent_two(builder);
     let mut size_limit = (crate::MAXIMUM_BLOCK_WEIGHT.proof_size() / 6) as usize;
     let inbound = InboundMessagesData::new(
       InboundDownwardMessages::new(vec![downward]).into_abridged(&mut size_limit),
@@ -16892,13 +16862,9 @@ fn parachain_system_set_validation_data_recovers_restriction_go_ahead_peer_pendi
       HostConfiguration, HrmpWatermark, LastHrmpMqcHeads, PendingApprovedPeer,
       PendingValidationCode, ProcessedDownwardMessages, RelayStateProof, RelevantMessagingState,
       UpgradeGoAhead, UpgradeRestrictionSignal,
-      parachain_inherent::{
-        BasicParachainInherentData, InboundDownwardMessages, InboundHrmpMessages,
-        InboundMessagesData,
-      },
     },
     cumulus_primitives_core::ParaId,
-    cumulus_primitives_core::{PersistedValidationData, relay_chain::UpgradeRestriction},
+    cumulus_primitives_core::relay_chain::UpgradeRestriction,
     sp_core::{Blake2Hasher, H256},
     sp_runtime::traits::Header as _,
     sp_trie::{LayoutV1, StorageProof, read_trie_value, recorder::Recorder},
@@ -16937,24 +16903,8 @@ fn parachain_system_set_validation_data_recovers_restriction_go_ahead_peer_pendi
           .encode(),
         ),
       );
-      let (relay_parent_storage_root, relay_chain_state) =
-        builder.into_state_root_and_proof();
-      let basic = BasicParachainInherentData {
-        validation_data: PersistedValidationData {
-          relay_parent_number: 2,
-          relay_parent_storage_root,
-          max_pov_size: crate::MAXIMUM_BLOCK_WEIGHT.proof_size().try_into().unwrap(),
-          ..Default::default()
-        },
-        relay_chain_state,
-        relay_parent_descendants: Vec::new(),
-        collator_peer_id: None,
-      };
-      let mut size_limit = (crate::MAXIMUM_BLOCK_WEIGHT.proof_size() / 6) as usize;
-      let inbound = InboundMessagesData::new(
-        InboundDownwardMessages::new(Vec::new()).into_abridged(&mut size_limit),
-        InboundHrmpMessages::from_map(BTreeMap::new()).into_abridged(&mut size_limit),
-      );
+      let basic = inherent_at_relay_parent_two(builder);
+      let inbound = empty_inbound_messages();
       let mut old_host = RelayStateSproofBuilder::default().host_config;
       old_host.max_head_data_size = 1;
       let old_proof = StorageProof::new(vec![vec![0xaa].into()]);
@@ -17290,23 +17240,12 @@ fn parachain_system_finalize_proves_original_upward_and_pending_messages() {
 #[cfg(not(feature = "runtime-benchmarks"))]
 fn parachain_system_finalize_drains_xcmp_message_and_proves_original_queue_and_hrmp_domains() {
   use codec::Encode;
-  use cumulus_test_relay_sproof_builder::RelayStateSproofBuilder;
   use polkadot_sdk::{
-    cumulus_pallet_parachain_system::{
-      AggregatedUnincludedSegment, AnnouncedHrmpMessagesPerCandidate, HostConfiguration,
-      HrmpOutboundMessages, PoVMessages, PoVMessagesTracker, UnincludedSegment,
-      UpwardDeliveryFeeFactor, ValidationData,
-    },
-    cumulus_primitives_core::{
-      AbridgedHrmpChannel, OutboundHrmpMessage, ParaId, PersistedValidationData,
-    },
+    cumulus_pallet_parachain_system::HrmpOutboundMessages,
+    cumulus_primitives_core::{OutboundHrmpMessage, ParaId},
     frame_support::{storage::storage_prefix, traits::Hooks},
     sp_core::{Blake2Hasher, H256},
-    sp_io::{
-      hashing::{blake2_128, twox_64},
-      storage,
-    },
-    sp_runtime::FixedU128,
+    sp_io::storage,
     sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
     staging_xcm::{
       VersionedXcm,
@@ -17321,46 +17260,17 @@ fn parachain_system_finalize_drains_xcmp_message_and_proves_original_queue_and_h
   let old_hrmp_encoded = old_hrmp.encode();
   let mut ext = seeded_test_ext();
   ext.execute_with(|| {
-    System::set_block_number(1);
-    ValidationData::<Runtime>::put(PersistedValidationData::default());
-    let mut host = RelayStateSproofBuilder::default().host_config;
-    host.hrmp_max_message_num_per_candidate = 1;
-    HostConfiguration::<Runtime>::put(host);
-    crate::ParachainSystem::open_custom_outbound_hrmp_channel_for_benchmarks_or_tests(
-      recipient,
-      AbridgedHrmpChannel {
-        max_capacity: 10,
-        max_total_size: 1_000,
-        max_message_size: 1_024,
-        msg_count: 0,
-        total_size: 0,
-        mqc_head: None,
-      },
-    );
+    prepare_xcmp_finalization_context(recipient, 1_024);
     let outbound = VersionedXcm::from(Xcm::<()>(vec![SetTopic([78u8; 32])]));
     let _ = <crate::XcmpQueue as SendXcm>::deliver((recipient, outbound)).unwrap();
-    AnnouncedHrmpMessagesPerCandidate::<Runtime>::put(1);
-    UpwardDeliveryFeeFactor::<Runtime>::put(FixedU128::from_u32(1));
-    PoVMessagesTracker::<Runtime>::put(PoVMessages::default());
-    AggregatedUnincludedSegment::<Runtime>::put(
-      AggregatedUnincludedSegment::<Runtime>::get().unwrap_or_default(),
-    );
-    UnincludedSegment::<Runtime>::put(Vec::<
-      polkadot_sdk::cumulus_pallet_parachain_system::Ancestor<H256>,
-    >::new());
+    prepare_xcmp_finalization_tail();
     HrmpOutboundMessages::<Runtime>::put(old_hrmp);
   });
   ext.commit_all().unwrap();
   let root: H256 = *ext.as_backend().root();
   let hrmp_key = HrmpOutboundMessages::<Runtime>::hashed_key();
   let status_key = storage_prefix(b"XcmpQueue", b"OutboundXcmpStatus");
-  let recipient_encoded = recipient.encode();
-  let page_encoded = 0u16.encode();
-  let mut page_key = storage_prefix(b"XcmpQueue", b"OutboundXcmpMessages").to_vec();
-  page_key.extend_from_slice(&blake2_128(&recipient_encoded));
-  page_key.extend_from_slice(&recipient_encoded);
-  page_key.extend_from_slice(&twox_64(&page_encoded));
-  page_key.extend_from_slice(&page_encoded);
+  let page_key = xcmp_recorder_page_key(recipient, 0);
   let (old_status, old_page) = ext.execute_with(|| {
     (
       storage::get(&status_key).expect("xcmp status").to_vec(),
@@ -17391,22 +17301,12 @@ fn parachain_system_finalize_drains_xcmp_message_and_proves_original_queue_and_h
 #[cfg(not(feature = "runtime-benchmarks"))]
 fn parachain_system_finalize_single_page_xcmp_drain_preserves_next_page_and_proves_original_domains()
  {
-  use codec::Encode;
-  use cumulus_test_relay_sproof_builder::RelayStateSproofBuilder;
   use polkadot_sdk::{
-    cumulus_pallet_parachain_system::{
-      AggregatedUnincludedSegment, AnnouncedHrmpMessagesPerCandidate, HostConfiguration,
-      HrmpOutboundMessages, PoVMessages, PoVMessagesTracker, UnincludedSegment,
-      UpwardDeliveryFeeFactor, ValidationData,
-    },
-    cumulus_primitives_core::{AbridgedHrmpChannel, ParaId, PersistedValidationData},
+    cumulus_pallet_parachain_system::HrmpOutboundMessages,
+    cumulus_primitives_core::ParaId,
     frame_support::{storage::storage_prefix, traits::Hooks},
     sp_core::{Blake2Hasher, H256},
-    sp_io::{
-      hashing::{blake2_128, twox_64},
-      storage,
-    },
-    sp_runtime::FixedU128,
+    sp_io::storage,
     sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
     staging_xcm::{
       VersionedXcm,
@@ -17417,49 +17317,16 @@ fn parachain_system_finalize_single_page_xcmp_drain_preserves_next_page_and_prov
   let outbound = VersionedXcm::from(Xcm::<()>(vec![SetTopic([78u8; 32])]));
   let mut ext = seeded_test_ext();
   ext.execute_with(|| {
-    System::set_block_number(1);
-    ValidationData::<Runtime>::put(PersistedValidationData::default());
-    let mut host = RelayStateSproofBuilder::default().host_config;
-    host.hrmp_max_message_num_per_candidate = 1;
-    HostConfiguration::<Runtime>::put(host);
-    crate::ParachainSystem::open_custom_outbound_hrmp_channel_for_benchmarks_or_tests(
-      recipient,
-      AbridgedHrmpChannel {
-        max_capacity: 10,
-        max_total_size: 1_000,
-        max_message_size: 64,
-        msg_count: 0,
-        total_size: 0,
-        mqc_head: None,
-      },
-    );
+    prepare_xcmp_finalization_context(recipient, 64);
     let _ = <crate::XcmpQueue as SendXcm>::deliver((recipient, outbound.clone())).unwrap();
     let _ = <crate::XcmpQueue as SendXcm>::deliver((recipient, outbound)).unwrap();
-    AnnouncedHrmpMessagesPerCandidate::<Runtime>::put(1);
-    UpwardDeliveryFeeFactor::<Runtime>::put(FixedU128::from_u32(1));
-    PoVMessagesTracker::<Runtime>::put(PoVMessages::default());
-    AggregatedUnincludedSegment::<Runtime>::put(
-      AggregatedUnincludedSegment::<Runtime>::get().unwrap_or_default(),
-    );
-    UnincludedSegment::<Runtime>::put(Vec::<
-      polkadot_sdk::cumulus_pallet_parachain_system::Ancestor<H256>,
-    >::new());
+    prepare_xcmp_finalization_tail();
   });
   ext.commit_all().unwrap();
   let root: H256 = *ext.as_backend().root();
-  let recipient_encoded = recipient.encode();
   let status_key = storage_prefix(b"XcmpQueue", b"OutboundXcmpStatus");
-  let page_key = |index: u16| {
-    let page_encoded = index.encode();
-    let mut key = storage_prefix(b"XcmpQueue", b"OutboundXcmpMessages").to_vec();
-    key.extend_from_slice(&blake2_128(&recipient_encoded));
-    key.extend_from_slice(&recipient_encoded);
-    key.extend_from_slice(&twox_64(&page_encoded));
-    key.extend_from_slice(&page_encoded);
-    key
-  };
-  let page0_key = page_key(0);
-  let page1_key = page_key(1);
+  let page0_key = xcmp_recorder_page_key(recipient, 0);
+  let page1_key = xcmp_recorder_page_key(recipient, 1);
   let (old_status, old_page0, old_page1) = ext.execute_with(|| {
     (
       storage::get(&status_key).expect("status").to_vec(),
@@ -18872,7 +18739,7 @@ fn excessive_system_reference_deviation_suspends_without_fill_and_backs_off() {
       ),
       (
         Weight::from_parts(11_147_296_000, 168_042),
-        Weight::from_parts(3_417_634_000, 19_253)
+        Weight::from_parts(15_810_841_000, 67_349)
       )
     );
     let continuation = Actors::actor_run_state(actor_id).expect("deviation suspends");
@@ -18902,7 +18769,7 @@ fn excessive_system_reference_deviation_suspends_without_fill_and_backs_off() {
       ),
       (
         Weight::from_parts(8_607_468_000, 119_838),
-        Weight::from_parts(3_417_634_000, 19_253)
+        Weight::from_parts(15_810_841_000, 67_349)
       ),
       "the second failure owns long-Deadline placement rather than another Service turn"
     );
@@ -18955,7 +18822,7 @@ fn excessive_system_reference_deviation_suspends_without_fill_and_backs_off() {
       ),
       (
         Weight::from_parts(12_388_030_000, 142_066),
-        Weight::from_parts(3_417_634_000, 19_253)
+        Weight::from_parts(15_810_841_000, 67_349)
       ),
       "returned Service owns the third failed effect separately from Deadline return"
     );
@@ -21021,6 +20888,173 @@ fn frozen_ingress_runtime_asset_ops_refuses_temporarily_while_fee_collection_sta
   });
 }
 
+#[test]
+fn scheduled_transfer_separates_recipient_expiry_from_sender_cleanup() {
+  use super::common::{close_when_action_and_normal_cycle, policy_recipient};
+  use pallet_deos_actors::{BalanceDependencySources, CloseReason, RetryClass};
+  fn run(expired: bool, refuse: bool, close_sender: bool) -> (Weight, Weight) {
+    seeded_test_ext().execute_with(|| {
+      let block = <Runtime as pallet_deos_actors::Config>::MinWindowLength::get() + 1;
+      let (target, recipient) = policy_recipient(block - u32::from(expired));
+      let asset = AssetKind::Local(901_006);
+      assert_ok!(create_test_asset(901_006, &ALICE));
+      let steps = transfer_contract_steps(recipient.clone(), asset, 100);
+      let mut contract = system_active_contract(manual_schedule(), None, steps).unwrap();
+      contract.close_when = close_sender.then(close_when_action_and_normal_cycle);
+      let sender = Actors::next_actor_id();
+      assert_ok!(Actors::create_system_actor(
+        RuntimeOrigin::root(),
+        ALICE,
+        Mutability::Mutable,
+        Some(contract)
+      ));
+      let from = actor_account(sender);
+      assert_ok!(mint_tokens(901_006, &ALICE, &from, 300));
+      fund_native_via_call(BOB, sender, 1000 * crate::EXISTENTIAL_DEPOSIT);
+      System::set_block_number(block - 1);
+      assert_ok!(Actors::manual_trigger(RuntimeOrigin::signed(ALICE), sender));
+      let effect = Actors::actor_cost_quote(sender)
+        .unwrap()
+        .maximum_next_action_fee
+        .maximum_effect_weight;
+      if refuse {
+        // Only the dependency writer after recipient finalization rejects this transfer.
+        BalanceDependencySources::<Runtime>::insert(asset, 999_006);
+      }
+      prepare_actor_service_block(block);
+      Actors::on_idle(block, Weight::MAX);
+      let state = Actors::block_resource_state().unwrap();
+      assert_eq!(state.outstanding_reservations(), 0);
+      assert!(!state.optional_actor_work_halted());
+      assert_eq!(state.usage().actor_effect_used(), effect);
+      assert_eq!(state.usage().user_dispatch_used(), Weight::zero());
+      let closed = actor_events()
+        .into_iter()
+        .filter_map(|event| match event {
+          Event::ActorClosed { actor_id, reason } => Some((actor_id, reason)),
+          _ => None,
+        })
+        .collect::<Vec<_>>();
+      let mut expected = Vec::new();
+      if expired && !refuse {
+        expected.push((target, CloseReason::WindowExpired));
+      }
+      if close_sender && !refuse {
+        expected.push((sender, CloseReason::BehaviorPolicySatisfied));
+      }
+      assert_eq!(closed, expected);
+      assert_eq!(Actors::actor_identity(target).is_none(), expired && !refuse);
+      assert_eq!(
+        Actors::actor_identity(sender).is_none(),
+        close_sender && !refuse
+      );
+      assert_eq!(
+        Assets::balance(901_006, &from),
+        if refuse { 300 } else { 200 }
+      );
+      assert_eq!(
+        Assets::balance(901_006, &recipient),
+        if refuse { 0 } else { 100 }
+      );
+      assert_eq!(
+        has_actor_event(
+          |e| matches!(e, Event::TransferExecuted { actor_id, .. } if *actor_id == sender)
+        ),
+        !refuse
+      );
+      if refuse {
+        // DispatchError::Other skips its diagnostic string on SCALE round-trip.
+        // The direct adapter test below checks the original message before encoding.
+        assert!(
+          has_actor_event(|e| matches!(e,
+            Event::StepFailed {
+              actor_id, step_index: 0, cycle_nonce: 1, retry_class: RetryClass::Permanent,
+              error: polkadot_sdk::sp_runtime::DispatchError::Other(_), ..
+            } if *actor_id == sender
+          )),
+          "{:?}",
+          actor_events()
+        );
+      }
+      (state.usage().actor_control_used(), effect)
+    })
+  }
+  let live = run(false, false, false);
+  let expired = run(true, false, false);
+  let both = run(true, false, true);
+  let refused = run(true, true, true);
+  type W = <Runtime as pallet_deos_actors::Config>::WeightInfo;
+  // The due recipient pays for a Block Deadline return, not for sender cleanup.
+  assert_eq!(
+    expired.0.checked_sub(&live.0),
+    Some(W::return_due_block_deadline_to_service_deep_index())
+  );
+  assert_eq!(live.1, expired.1);
+  assert_eq!(both.1, expired.1);
+  assert_eq!(refused.1, expired.1);
+  assert!(both.0.all_gt(expired.0));
+}
+
+#[test]
+fn asset_ops_transfer_rolls_back_expired_policy_close_on_late_publication_failure() {
+  use pallet_deos_actors::{
+    ActorBehaviorMonitors, ActorBehaviorPolicies, BalanceDependencySources, CloseReason,
+    DependencyRevisions, DependencySourceBalances, TaskFailure,
+  };
+  for asset in [AssetKind::Native, AssetKind::Local(901_006)] {
+    seeded_test_ext().execute_with(|| {
+      let amount = crate::EXISTENTIAL_DEPOSIT;
+      if let AssetKind::Local(id) = asset {
+        assert_ok!(create_test_asset(id, &ALICE));
+        assert_ok!(TmctolAssetOps::mint(&BOB, asset, 3 * amount));
+      }
+      let (actor, recipient) = super::common::expired_policy_recipient();
+      let balance = |account| TmctolAssetOps::total_balance(account, asset);
+      let before = (
+        balance(&BOB),
+        balance(&recipient),
+        Actors::active_actor_count(),
+      );
+      let transfer = || TmctolAssetOps::transfer(&BOB, &recipient, asset, amount);
+      // The dependency writer runs after ledger transfer and synchronous finalization.
+      let source = 999_006;
+      assert!(!BalanceDependencySources::<Runtime>::contains_key(asset));
+      assert!(!DependencySourceBalances::<Runtime>::contains_key(source));
+      BalanceDependencySources::<Runtime>::insert(asset, source);
+      let root = || polkadot_sdk::sp_io::storage::root(crate::VERSION.state_version());
+      let initial = root();
+      assert_eq!(
+        transfer(),
+        Err(TaskFailure::permanent(
+          polkadot_sdk::sp_runtime::DispatchError::Other("dependency source reverse mismatch")
+        ))
+      );
+      assert_eq!(root(), initial);
+      assert_eq!(Actors::sovereign_index(&recipient), Some(actor));
+      assert!(ActorBehaviorPolicies::<Runtime>::contains_key(actor));
+      assert!(ActorBehaviorMonitors::<Runtime>::contains_key(actor));
+      DependencySourceBalances::<Runtime>::insert(source, asset);
+      assert_ok!(transfer());
+      assert_eq!(
+        (balance(&BOB), balance(&recipient)),
+        (before.0 - amount, before.1 + amount)
+      );
+      assert_eq!(DependencyRevisions::<Runtime>::get(source).revision, 1);
+      assert_eq!(Actors::active_actor_count(), before.2 - 1);
+      assert!(Actors::actor_identity(actor).is_none());
+      assert_eq!(Actors::sovereign_index(&recipient), None);
+      assert!(!ActorBehaviorPolicies::<Runtime>::contains_key(actor));
+      assert!(!ActorBehaviorMonitors::<Runtime>::contains_key(actor));
+      System::assert_has_event(crate::RuntimeEvent::Actors(
+        pallet_deos_actors::Event::ActorClosed {
+          actor_id: actor,
+          reason: CloseReason::WindowExpired,
+        },
+      ));
+    });
+  }
+}
+
 #[cfg(feature = "benchmark-authority-scaffolding")]
 #[test]
 fn asset_ops_transfer_notifies_on_address_event_via_runtime_ingress_adapter() {
@@ -21098,6 +21132,35 @@ fn repeated_same_block_transfers_coalesce_to_one_actor_execution() {
       1,
       "multiple same-block funding events must coalesce into one execution"
     );
+  });
+}
+
+#[test]
+fn scheduled_self_mint_cannot_execute_after_sender_expiry() {
+  use pallet_deos_actors::CloseReason;
+  seeded_test_ext().execute_with(|| {
+    System::set_block_number(1);
+    let end = <Runtime as pallet_deos_actors::Config>::MinWindowLength::get();
+    let mut contract = super::common::policy_recipient_contract(end);
+    contract.steps = vec![make_step(Task::Mint {
+      asset: AssetKind::Native,
+      amount: AmountResolution::Fixed(crate::EXISTENTIAL_DEPOSIT),
+    })].try_into().unwrap();
+    let actor = Actors::next_actor_id();
+    assert_ok!(Actors::create_system_actor(RuntimeOrigin::root(), ALICE, Mutability::Mutable, Some(contract)));
+    let account = actor_account(actor);
+    fund_native_via_call(BOB, actor, 10 * crate::EXISTENTIAL_DEPOSIT);
+    System::set_block_number(end);
+    assert_ok!(Actors::manual_trigger(RuntimeOrigin::signed(ALICE), actor));
+    assert!(Actors::pending_signal(actor));
+    let before = native_balance(&account);
+    prepare_actor_service_block(end + 1);
+    Actors::on_idle(end + 1, Weight::MAX);
+    assert!(has_actor_event(|e| matches!(e, Event::ActorClosed {actor_id, reason: CloseReason::WindowExpired} if *actor_id == actor)));
+    assert!(!has_actor_event(|e| matches!(e, Event::MintExecuted {actor_id, ..} if *actor_id == actor)));
+    assert!(Actors::actor_identity(actor).is_none());
+    assert_eq!(native_balance(&account), before);
+    assert_eq!(Actors::block_resource_state().unwrap().usage().actor_effect_used(), Weight::zero());
   });
 }
 
@@ -22368,7 +22431,18 @@ fn exact_input_task_uses_measured_caller_aware_router_weight() {
     let actor_upper = Actors::weight_upper_bound(&task);
     let measured =
       <<Runtime as pallet_deos_actors::Config>::WeightInfo as WeightInfo>::task_dex_exact_in();
-    assert_eq!(actor_upper, measured);
+    let expected = measured
+      .checked_add(&Actors::close_dispatch_weight_upper().saturating_mul(3))
+      .unwrap();
+    assert_eq!(
+      TmctolTaskEffectWeight::maximum_effect_weight(&task),
+      Some(expected)
+    );
+    assert_eq!(actor_upper, expected);
+    assert_eq!(
+      <crate::WeightToFee as polkadot_sdk::sp_weights::WeightToFee>::weight_to_fee(&expected),
+      126_486_728
+    );
   });
 }
 
@@ -22391,11 +22465,25 @@ fn exact_output_task_uses_generated_native_router_weight() {
     let exact_out_upper = Actors::weight_upper_bound(&exact_out);
     let measured =
       <<Runtime as pallet_deos_actors::Config>::WeightInfo as WeightInfo>::task_dex_exact_out();
-    assert_eq!(exact_out_upper, measured);
+    let expected = measured
+      .checked_add(&Actors::close_dispatch_weight_upper())
+      .unwrap();
     assert_eq!(
-      Actors::weight_upper_bound(&exact_in),
-      <<Runtime as pallet_deos_actors::Config>::WeightInfo as WeightInfo>::task_dex_exact_in()
+      TmctolTaskEffectWeight::maximum_effect_weight(&exact_out),
+      Some(expected)
     );
+    assert_eq!(exact_out_upper, expected);
+    assert_eq!(
+      <crate::WeightToFee as polkadot_sdk::sp_weights::WeightToFee>::weight_to_fee(&expected),
+      60_438_824
+    );
+    for task in [exact_in, exact_out] {
+      let steps = vec![make_step(task)].try_into().unwrap();
+      let service = Actors::guaranteed_actor_service_weight().unwrap();
+      assert!(
+        Actors::contract_steps_admission_weight_upper(ActorType::User, &steps).all_lte(service)
+      );
+    }
   });
 }
 
@@ -22576,7 +22664,8 @@ fn mandatory_deadline_reservation_composes_both_clock_branch_maxima() {
     W::process_due_parked_balance_review_deep_index(),
     W::process_pending_parked_balance_event(),
   ])
-  .saturating_add(Actors::close_dispatch_weight_upper());
+  // Parked Balance activation excludes close_when; temporal selection does not.
+  .saturating_add(W::close_actor());
   let block = maximum(&[
     W::return_due_block_deadline_to_service(),
     W::return_due_block_deadline_to_service_deep_index(),
@@ -22705,18 +22794,15 @@ fn transaction_extension_ingress_uses_generated_runtime_weights() {
       base.ref_time().max(measured_notify.ref_time()),
       base.proof_size().max(measured_notify.proof_size()),
     );
-    assert_eq!(AddressEventIngressExtension.weight(&call), notify);
+    type W = <Runtime as pallet_deos_actors::Config>::WeightInfo;
+    let cleanup = W::close_actor().max(W::close_actor_policy_bearing());
+    let declared = notify.checked_add(&cleanup).expect("one terminal recipient fits");
+    assert_eq!(AddressEventIngressExtension.weight(&call), declared);
     assert!(base.all_lte(notify));
     assert!(base.proof_size() > 0);
-    let unmatched_refund = AddressEventIngressExtension::post_dispatch_refund(false, false);
-    assert_eq!(notify.saturating_sub(unmatched_refund), base);
     assert_eq!(
-      AddressEventIngressExtension::post_dispatch_refund(false, true),
-      Weight::zero()
-    );
-    assert_eq!(
-      AddressEventIngressExtension::post_dispatch_refund(true, false),
-      notify
+      declared.saturating_sub(AddressEventIngressExtension::unsubmitted_refund()),
+      base
     );
   });
 }
@@ -23348,7 +23434,12 @@ fn actor_caller_dispatch_owners_match_reference_bindings() {
   let reference_db = crate::weights::RocksDbWeight::get();
   assert_eq!(db.read, reference_db.read);
   assert_eq!(db.write, reference_db.write);
-  assert_eq!(Actors::close_dispatch_weight_upper(), W::close_actor());
+  let close = W::close_actor().max(W::close_actor_policy_bearing());
+  assert_eq!(Actors::close_cleanup_weight_upper(), W::close_actor());
+  assert_eq!(Actors::close_dispatch_weight_upper(), close);
+  let batch =
+    BoundedVec::<_, <Runtime as pallet_deos_actors::Config>::MaxSweepBatch>::try_from(vec![0, 1])
+      .unwrap();
   let contract = user_active_contract(manual_schedule(), None, ContractSteps::<Runtime>::default())
     .expect("static declaration input");
   let calls = [
@@ -23379,7 +23470,31 @@ fn actor_caller_dispatch_owners_match_reference_bindings() {
         actor_id: 0,
         contract,
       }),
-      W::update_contract().saturating_add(W::close_actor()),
+      W::update_contract().saturating_add(close),
+    ),
+    (
+      RuntimeCall::Actors(pallet_deos_actors::Call::pause_actor { actor_id: 0 }),
+      W::pause_actor().saturating_add(close),
+    ),
+    (
+      RuntimeCall::Actors(pallet_deos_actors::Call::resume_actor { actor_id: 0 }),
+      W::resume_actor().saturating_add(close),
+    ),
+    (
+      RuntimeCall::Actors(pallet_deos_actors::Call::manual_trigger { actor_id: 0 }),
+      W::manual_trigger().saturating_add(close),
+    ),
+    (
+      RuntimeCall::Actors(pallet_deos_actors::Call::cancel_run { actor_id: 0 }),
+      W::run_cancel().saturating_add(close),
+    ),
+    (
+      RuntimeCall::Actors(pallet_deos_actors::Call::permissionless_sweep { actor_id: 0 }),
+      W::permissionless_sweep().saturating_add(close),
+    ),
+    (
+      RuntimeCall::Actors(pallet_deos_actors::Call::permissionless_sweep_many { actor_ids: batch }),
+      W::permissionless_sweep_many(2).saturating_add(close.saturating_mul(2)),
     ),
   ];
   for (call, expected) in calls {
@@ -23470,7 +23585,8 @@ fn running_inner_fixture_admission_frontier_is_class_neutral() {
     let funding = <Runtime as pallet_deos_actors::Config>::MaxFundingTrackedAssets::get();
     let service = Actors::guaranteed_actor_service_weight().expect("reference service exists");
     let overhead = Actors::scheduler_admission_overhead();
-    let cleanup = Actors::close_dispatch_weight_upper();
+    // The steps-only admission fixture constructs a Contract without close_when.
+    let cleanup = <Runtime as pallet_deos_actors::Config>::WeightInfo::close_actor();
     for complete in [true, false] {
       for fragment in (if complete { 1 } else { 2 })..=chunk {
         let count = if !complete && fragment == chunk {
@@ -23562,7 +23678,7 @@ fn running_inner_fixture_admission_frontier_is_class_neutral() {
             full_geometry, selected_opening,
             "the selected full-geometry maximum must be its effectful Opening, not an unexamined tail or outer comparator"
           );
-          let max_transfer = <crate::weights::pallet_deos_actors::SubstrateWeight<Runtime> as WeightInfo>::task_transfer();
+          let max_transfer = TmctolTaskEffectWeight::transfer();
           let transfer_opening = overhead
             .saturating_add(opening_control)
             .saturating_add(max_transfer)
@@ -24979,15 +25095,13 @@ fn xcmp_opaque_status_update_proves_original_status_domain() {
   let payload = VersionedXcm::from(Xcm::<RuntimeCall>(vec![ClearOrigin])).encode();
   let mut double = XcmpMessageFormat::ConcatenatedOpaqueVersionedXcm.encode();
   payload.encode_to(&mut double);
-  for count in [0usize, 1, 128] {
+  for (count, bytes) in [(0u32, 1), (1, 19), (128, 2_306)] {
     let mut ext = seeded_test_ext();
-    let old_status = (1..=count as u32)
+    let old_status = (1..=count)
       .map(|id| OutboundChannelDetails::new(ParaId::from(id)))
       .collect::<Vec<_>>()
       .encode();
-    if count == 128 {
-      assert_eq!(old_status.len(), 2_306);
-    }
+    assert_eq!(old_status.len(), bytes);
     ext.execute_with(|| storage::set(&key, &old_status));
     ext.commit_all().unwrap();
     let parent_proof = crate::tests::common::record_parent(&mut ext, || {
@@ -28972,14 +29086,14 @@ fn cadenced_complete_path_isolates_reactive_control_delta() {
           3,
           true,
           completion_control,
-          Weight::from_parts(1_463_533_000, 6_196),
+          TmctolTaskEffectWeight::transfer(),
         ),
         (4, false, Weight::from_parts(8_749_205_000, 132_295), Weight::zero()),
         (
           5,
           true,
           completion_control,
-          Weight::from_parts(1_463_533_000, 6_196),
+          TmctolTaskEffectWeight::transfer(),
         ),
       ]
     );
@@ -29233,7 +29347,7 @@ fn zero_step_and_productive_cleanup_complete_path_matrix_is_exact() {
     productive_cleanup,
     (
       Weight::from_parts(13_401_696_000, 152_988),
-      Weight::from_parts(1_463_533_000, 6_196),
+      TmctolTaskEffectWeight::transfer(),
     )
   );
   println!(
@@ -29337,7 +29451,7 @@ fn transfer_complete_path_matrix_uses_canonical_service_envelope() {
     }
   }
   for (phase, predicates, control, effect) in &cells {
-    assert_eq!(*effect, Weight::from_parts(1_463_533_000, 6_196));
+    assert_eq!(*effect, TmctolTaskEffectWeight::transfer());
     println!(
       "ACTOR_TRANSFER_MATRIX_V1 phase={phase:?} predicates={predicates} control_ref_time={} control_proof_size={} effect_ref_time={} effect_proof_size={}",
       control.ref_time(),
@@ -29419,7 +29533,7 @@ fn running_middle_complete_path_is_exact() {
       measured,
       (
         Weight::from_parts(4_752_304_832, 56_402),
-        Weight::from_parts(1_463_533_000, 6_196),
+        TmctolTaskEffectWeight::transfer(),
       )
     );
     println!(
@@ -29519,7 +29633,7 @@ fn swapout_success_complete_path_matrix_uses_canonical_service_envelope() {
   );
   for (predicates, control, effect) in cells {
     // Echo of the generated swap-out effect owner, pinned against silent regeneration.
-    assert_eq!(effect, Weight::from_parts(3_423_784_000, 19_253));
+    assert_eq!(effect, Weight::from_parts(7_554_853_000, 35_285));
     println!(
       "ACTOR_SWAPOUT_MATRIX_V1 outcome=Success predicates={predicates} control_ref_time={} control_proof_size={} effect_ref_time={} effect_proof_size={}",
       control.ref_time(),
@@ -29842,7 +29956,7 @@ fn swapout_temporary_failure_and_retry_matrix_uses_canonical_service_envelope() 
   }
   for (outcome, predicates, control, effect) in cells {
     // Echo of the generated swap-out effect owner, pinned against silent regeneration.
-    assert_eq!(effect, Weight::from_parts(3_423_784_000, 19_253));
+    assert_eq!(effect, Weight::from_parts(7_554_853_000, 35_285));
     println!(
       "ACTOR_SWAPOUT_MATRIX_V1 outcome={outcome} predicates={predicates} control_ref_time={} control_proof_size={} effect_ref_time={} effect_proof_size={}",
       control.ref_time(),
@@ -30471,11 +30585,12 @@ pub(super) enum BaseRefusalFrontier {
 
 #[test]
 fn paired_base_refusal_uses_real_prefix_and_preserves_recovery_order() {
-  // The production allocation reaches its control frontier before its effect frontier at this
-  // population, so this case isolates the control frontier; the effect frontiers are isolated by
-  // the design-comparison fixture, which injects a sized reference block.
+  // SwapIn exhausts the base turn; recipient-free Burn isolates Control instead.
   assert_paired_base_refusal(
-    &[BaseRefusalFrontier::ControlProofSize],
+    &[
+      BaseRefusalFrontier::EffectRefTime,
+      BaseRefusalFrontier::ControlProofSize,
+    ],
     BlockResourceBudgetValue::get,
     |_| Actors::actor_prepass(RuntimeOrigin::none()).unwrap(),
   );
@@ -30528,9 +30643,10 @@ pub(super) fn assert_paired_base_refusal(
             min_lp_out: 1,
           }
         }
-        Frontier::ControlProofSize => transfer_contract_steps(BOB, AssetKind::Native, 1)[0]
-          .task
-          .clone(),
+        Frontier::ControlProofSize => Task::Burn {
+          asset: AssetKind::Native,
+          amount: AmountResolution::Fixed(1),
+        },
       };
       let effect = TmctolTaskEffectWeight::maximum_effect_weight(&task).unwrap();
       let expected_budget = budget_input();
@@ -30633,7 +30749,7 @@ pub(super) fn assert_paired_base_refusal(
         System::events()
           .into_iter()
           .filter_map(|record| match record.event {
-            RuntimeEvent::Actors(Event::TransferExecuted {
+            RuntimeEvent::Actors(Event::BurnExecuted {
               actor_id, amount, ..
             }) if ids.contains(&actor_id) => {
               assert_eq!(frontier, Frontier::ControlProofSize);

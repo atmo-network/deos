@@ -29,7 +29,7 @@ related:
 
 ## Summary
 
-Governance is the process by which a DEOS economy authorizes the decisions its economic kernel cannot mechanize: parameter changes, treasury and liquidity policy, protocol upgrades, and admission of the actors allowed to participate. It is a bounded constitutional layer rather than a second economic engine — each decision belongs to a typed [governance domain](../concepts/governance-domains.en.md), runs on a primary and a protection track with explicit power and cadence, executes only through its declared payload authority, and can be stopped by `$VETO` without granting that veto any agenda-setting power. Everything the protocol can decide by mechanism stays outside politics.
+Governance is the process by which a DEOS economy authorizes the decisions its economic kernel cannot mechanize: parameter changes, treasury and liquidity policy, protocol upgrades, and admission of the actors allowed to participate. It is a bounded constitutional layer rather than a second economic engine — each decision belongs to a typed [governance domain](../concepts/governance-domains.en.md), runs on a primary and a protection track with explicit power and cadence, executes only through its declared payload authority, and has a domain-specific protection track. In the protocol domain, `$VETO` supplies protection without granting its holders agenda-setting power. Everything the protocol can decide by mechanism stays outside politics.
 
 The whole subsystem is easiest to read through three separations:
 
