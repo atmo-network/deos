@@ -16670,6 +16670,10 @@ fn assert_prepared_w0_w1(wasm: &[u8], replay_wasm: bool) {
     &one.signer,
     &one.actor_profiles,
   );
+  assert_eq!(
+    w0_one.metrics.prepass_steps, 1,
+    "Drain cannot supply the W0 Opening"
+  );
   assert_eq!(w0_one.metrics.actor_steps, 1);
   assert_eq!(w0_one.metrics.distinct_actors, 1);
   assert_successful_transfer_outcomes(&w0_one.metrics);

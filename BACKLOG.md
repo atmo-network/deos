@@ -476,7 +476,7 @@ These phases describe what each measurement or production claim would require. T
 
 ## Optimization Execution Focus
 
-- [ ] `Actors/0.7.31 optimization`: Run the [selected allocation falsifier](.agents/skills/architecture-experiments/tracks/actors/assurance.md#sdk-2612-actors-optimization-screen) before prototyping. Compare only an admitted change on the same parent, workload, semantics and frozen limits. Retain only measured improvements, distinguishing physical work from admission and structural savings. Record a bounded negative result if none qualifies; do not activate unpriced changes.
+- [ ] `Actors/0.7.31 optimization`: Trace the [Manual Opening placement discriminator](.agents/skills/architecture-experiments/tracks/actors/assurance.md#sdk-2612-actors-optimization-screen) under P28-16. Compare only an admitted change on the same parent, workload, semantics and frozen limits. Retain only measured improvements, distinguishing physical work from admission and structural savings. Record a bounded negative result if none qualifies; do not activate unpriced changes.
 
 P28-03/12/18 and P29-04 retain the scope of the inconclusive comparison. P28-13 independently owns reachability-gated cleanup. Reopen only on new evidence with a whole-path falsifier; P28-14/15/16 (optimization only)/17/26/27 remain optional. Do not equate preserving the current design with proving its production cost.
 
