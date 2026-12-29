@@ -6206,6 +6206,16 @@ Partition execution into runs starting at the root or at a taken appendix, follo
 
 **Common ceiling: 49** restored failures for this prefix and beneficiary across the three input versions. The 49-deposit program uses 48 setters; a 50th failure requires at least 102 instructions. Under the matched blocked-path premises only, 49 × 3 gives at most 147 beneficiary calls, plus a separate final two-credit trap. Preparation does not execute the ledger, prove meter availability at service or establish physical coverage. Three provisional Closes remain the executed witness. Neither ceiling transfers to a different prefix or a global per-item Close count.
 
+#### Successful deposits from one holding
+
+The [restored-failure ceiling](#two-asset-deposit-retry-accounting) does not count successful placements. In `staging-xcm-executor 31.0.0::AssetsInHolding::general_take`, a definite fungible filter extracts up to its requested amount. FRAME's `fungibles::Imbalance::extract` subtracts that amount from the same class credit. Only exhaustion removes the remaining key. A successful `DepositAsset` commits and continues in the same fragment, with no new setter, reserve issue or retry required.
+
+**Flat source screen.** For `UnpaidExecution; ReserveAssetDeposited(Parent: q)` followed only by definite Parent deposits of one base unit, the shared 100-instruction limit permits at most 98 deposit instructions and at most `min(q, 98)` positive placements. Here `q` is the available issued amount, not the number of holding entries. A request after exhaustion cannot deliver another positive credit. For the earlier three-instruction mixed prefix, at most 97 flat deposit instructions remain. Each instruction names one beneficiary even if it selects two assets. These are shape-specific arithmetic ceilings, not prepared or executed maxima, and do not imply that as many eligible Actors exist.
+
+**Why recipient identity matters.** [Ingress](../../template/pallets/actors/src/scheduler.rs) resolves the current sovereign index on each credit. A committed expiry Close removes that binding before the next instruction. Another deposit to the same account can still pay it without closing that Actor twice. A different expired sovereign can incur independent cleanup. One input holding, equal program length and equal fixed instruction Weight do not establish equal work.
+
+The [signed-holder replay](../../template/runtime/src/tests/production_block_replay/parent_dmp.rs) takes two of 102 units and leaves 100 in custody. The [single-recipient expiry control](../../template/runtime/src/configs/xcm_config/tests/held_assets.rs) establishes one committed Close. Neither compares two successful definite deposits from the same credit. Two one-unit deposits from two units suffice to distinguish repeated from distinct recipients; exercising a long program is unnecessary for that question.
+
 #### Foreign holding capacity boundary
 
 On `staging-xcm-executor 31`, withdrawal and reserve deposit enter through the transactor inside instruction transactions. Current fungible claims withdraw from the SDK trap account. The legacy mint-based fallback has no fresh-genesis input. Teleporting is disabled. A terminal callback alone cannot account for every exit. For example, `BurnAsset` can empty holding without a transactor call or a subsequent `DropAssets`.
