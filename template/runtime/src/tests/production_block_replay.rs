@@ -23085,7 +23085,7 @@ fn check_host_inherent_construction(authored: &AuthoredBlock, expected: &[usize]
     },
   );
   assert_eq!(calls.encode(), authored.block.extrinsics[..3].encode());
-  let header = set_and_run_with_externalities(
+  set_and_run_with_externalities(
     &mut Ext::new(
       &mut overlay,
       &backend,
@@ -23099,8 +23099,30 @@ fn check_host_inherent_construction(authored: &AuthoredBlock, expected: &[usize]
       {
         Executive::apply_extrinsic(xt).unwrap().unwrap();
       }
-      Executive::finalize_block()
     },
+  );
+  // Read the same overlay through the original backend, outside proof recording.
+  // Zero effects alone cannot distinguish an empty ring from a refused eligible head.
+  set_and_run_with_externalities(
+    &mut Ext::new(
+      &mut overlay,
+      &source.backend,
+      None,
+      crate::VERSION.state_version(),
+    ),
+    || {
+      let ring = Actors::service_header();
+      assert_eq!((ring.count, ring.cursor), (0, None));
+    },
+  );
+  let header = set_and_run_with_externalities(
+    &mut Ext::new(
+      &mut overlay,
+      &backend,
+      Some(&mut extensions),
+      crate::VERSION.state_version(),
+    ),
+    Executive::finalize_block,
   );
   assert_eq!(provider.recorded_estimations(), expected);
   assert_eq!(header, authored.block.header);
@@ -23516,6 +23538,12 @@ fn check_window_mortal_demand(
     let mut total = 0;
     let mut encoded = 0;
     let mut measured = 0;
+    let mut previous = recorder.estimate_encoded_size();
+    let coverage = initial
+      .proof_size()
+      .checked_sub(u64::from(System::block_size()) + previous as u64)
+      .unwrap();
+    let mut gaps = 0u64;
     for (i, xt) in calls.into_iter().enumerate() {
       let index = provider.recorded_estimations().len();
       let before = System::block_weight().total().proof_size();
@@ -23527,6 +23555,8 @@ fn check_window_mortal_demand(
       let [start, end] = samples[index..] else {
         panic!("one signed provider pair expected")
       };
+      gaps += start.checked_sub(previous).unwrap() as u64;
+      previous = end;
       let growth = end.checked_sub(start).unwrap() as u64;
       let topup = (start as u64 + length).saturating_sub(before);
       let after = System::block_weight().total().proof_size();
@@ -23535,6 +23565,9 @@ fn check_window_mortal_demand(
         first.get_or_insert(i + 1);
       }
       total += topup;
+      // Only gaps consume prior coverage when encoded length and in-pair growth cancel.
+      assert_eq!(u64::from(System::block_size()), length + bytes);
+      assert_eq!(total, gaps.saturating_sub(coverage));
       encoded += bytes;
       measured += growth;
     }
@@ -23598,10 +23631,15 @@ fn check_window_mortal_demand(
     assert_eq!(System::block_weight().total(), maximum.checked_sub(&room).unwrap() + idle);
     println!("Mortal idle: block={number} actors_first={actors_first} unsigned={unsigned_argument:?} argument={argument:?} control={control:?} effects={effects:?} encoded={encoded} measured={measured}");
     println!(
-      "Mortal demand: block={number} first={first:?} topups={total} charged={charged:?} user={:?}",
+      "Mortal demand: block={number} coverage={coverage} gaps={gaps} first={first:?} topups={total} charged={charged:?} user={:?}",
       metrics.user_dispatch
     );
     assert!(total > 0);
+    match number {
+      4098 => assert_eq!((coverage, gaps), (70_989, 77_061)),
+      2_552_520_738 => assert_eq!((coverage, gaps), (70_983, 77_212)),
+      _ => unreachable!("only the two prepared hash windows"),
+    }
     (block, metrics, argument)
   });
   let signed = finish_recorded_block(
