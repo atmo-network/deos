@@ -4407,6 +4407,31 @@ fn w4_contract_steps(task: WorkloadTask, initial_balance: u128) -> ContractSteps
   .expect("one W4 Step fits")
 }
 
+#[track_caller]
+fn prepare_router_liquidity() {
+  assert_ok!(Balances::force_set_balance(
+    RuntimeOrigin::root(),
+    MultiAddress::Id(ALICE),
+    u128::MAX / 4,
+  ));
+  assert_ok!(super::common::create_test_asset(ASSET_A, &ALICE));
+  assert_ok!(Assets::set_team(
+    RuntimeOrigin::signed(ALICE),
+    ASSET_A,
+    ALICE.into(),
+    ALICE.into(),
+    ALICE.into(),
+  ));
+  assert_ok!(super::common::mint_tokens(
+    ASSET_A,
+    &ALICE,
+    &ALICE,
+    super::common::INITIAL_BALANCE,
+  ));
+  super::common::setup_deos_router_infrastructure()
+    .expect("canonical Router pool infrastructure initializes");
+}
+
 fn prepare_w4_fixture(wasm: &[u8]) -> PreparedActorFixture {
   let actor_count = W4_TRANSFER_ACTORS
     .saturating_add(W4_SWAP_OUT_ACTORS)
@@ -4431,27 +4456,7 @@ fn prepare_w4_fixture(wasm: &[u8]) -> PreparedActorFixture {
         "W4 fills production identity capacity without replacing reference identities"
       );
 
-      assert_ok!(Balances::force_set_balance(
-        RuntimeOrigin::root(),
-        MultiAddress::Id(ALICE),
-        u128::MAX / 4,
-      ));
-      assert_ok!(super::common::create_test_asset(ASSET_A, &ALICE));
-      assert_ok!(Assets::set_team(
-        RuntimeOrigin::signed(ALICE),
-        ASSET_A,
-        ALICE.into(),
-        ALICE.into(),
-        ALICE.into(),
-      ));
-      assert_ok!(super::common::mint_tokens(
-        ASSET_A,
-        &ALICE,
-        &ALICE,
-        super::common::INITIAL_BALANCE,
-      ));
-      super::common::setup_deos_router_infrastructure()
-        .expect("W4 canonical Router pool infrastructure initializes");
+      prepare_router_liquidity();
 
       let transfer_steps = w4_contract_steps(WorkloadTask::Transfer, initial_balance);
       let swap_steps = w4_contract_steps(WorkloadTask::RouterSwapOut, initial_balance);
@@ -4565,27 +4570,7 @@ fn prepare_w5_fixture(wasm: &[u8]) -> PreparedW5Fixture {
       true
     ));
     assert!(Actors::user_creation_enabled());
-    assert_ok!(Balances::force_set_balance(
-      RuntimeOrigin::root(),
-      MultiAddress::Id(ALICE),
-      u128::MAX / 4,
-    ));
-    assert_ok!(super::common::create_test_asset(ASSET_A, &ALICE));
-    assert_ok!(Assets::set_team(
-      RuntimeOrigin::signed(ALICE),
-      ASSET_A,
-      ALICE.into(),
-      ALICE.into(),
-      ALICE.into(),
-    ));
-    assert_ok!(super::common::mint_tokens(
-      ASSET_A,
-      &ALICE,
-      &ALICE,
-      super::common::INITIAL_BALANCE,
-    ));
-    super::common::setup_deos_router_infrastructure()
-      .expect("W5 canonical Router pool infrastructure initializes");
+    prepare_router_liquidity();
     let transfer_step = || StepOf::<Runtime> {
       precondition: None,
       task: Task::Transfer {
@@ -5246,27 +5231,7 @@ fn with_router_demand(wasm: &[u8], mut fixture: PreparedActorFixture) -> Prepare
   );
   ext.execute_with(|| {
     System::set_block_number(1);
-    assert_ok!(Balances::force_set_balance(
-      RuntimeOrigin::root(),
-      MultiAddress::Id(ALICE),
-      u128::MAX / 4,
-    ));
-    assert_ok!(super::common::create_test_asset(ASSET_A, &ALICE));
-    assert_ok!(Assets::set_team(
-      RuntimeOrigin::signed(ALICE),
-      ASSET_A,
-      ALICE.into(),
-      ALICE.into(),
-      ALICE.into(),
-    ));
-    assert_ok!(super::common::mint_tokens(
-      ASSET_A,
-      &ALICE,
-      &ALICE,
-      super::common::INITIAL_BALANCE,
-    ));
-    super::common::setup_deos_router_infrastructure()
-      .expect("W9 canonical Router pool infrastructure initializes");
+    prepare_router_liquidity();
     let signer_account = crate::AccountId::from(fixture.signer.public());
     assert_ok!(Balances::force_set_balance(
       RuntimeOrigin::root(),
