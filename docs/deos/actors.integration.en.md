@@ -6159,6 +6159,19 @@ For two exact returns, `AssetsInHolding::subsume_assets` inserts into distinct v
 
 **Separate terminal work.** A failed instruction can undo a successful first credit and restore both assets. For two remaining singletons, `pallet-xcm 33.0.0::drop_assets` calls the transactor once each at the trap location, outside the retry loop. Thus one success followed by two failed attempts on the other leg and a two-asset trap entails three beneficiary calls and two terminal calls, not five retries. Terminal admission and settlement already have separate owners. This source count is not a measured cost, a whole-message ceiling or a queue-visit bound.
 
+**Mixed expiry and rollback.** [parent_mixed_expiry_close_depends_on_second_credit](../../template/runtime/src/configs/xcm_config/tests/held_assets.rs) forks one queued Parent program at an expired policy-bearing System Actor. Both arms withdraw one native ED, issue 100 Parent units and attempt native-first delivery to the same sovereign. Only the pre-touched foreign account changes, from liquid to blocked via a supplied freezer origin. This is native prepared-state service, not a signed freezer transaction or sealed expiry history.
+
+| Foreign account | Queue disposition | Beneficiary and Actor | Processor settlement (ps / B) |
+| --- | --- | --- | ---: |
+| Liquid | Complete, no trap | Both credits, one `WindowExpired` Close | 6,233,180,000 / 24,232 |
+| Blocked | Incomplete, both credits backed for Parent | Neither credit, identity and sovereign index restored | 9,699,770,000 / 36,348 |
+
+Both processors admit at four instruction units plus `trap_bound(2)` (9,799,770,000 ps, 36,348 B). One unit short on either axis refuses before mutation with zero processor charge. The blocked increase in both processor and inclusive service Weight is exactly `trap_weight(2)` once. The item retires in both arms; empty service preserves the settled root. Enclosing rollback returns to the queued root.
+
+**Attempt evidence.** The isolated `parent_mixed_expiry_attempts` checks each key in a separate H1 replay with the same service Weight and settled root as plain execution. Both arms read the identity count twice and write it once. Both read the 8-byte sovereign index three times, delete it and read absence twice. Thus the blocked outcome includes provisional Close work despite no surviving Close event. No global order is inferred by interleaving separate traces.
+
+The beneficiary's [foreign account](../../template/vendor/pallet-assets/src/functions.rs) has two 66-byte reads in **both** arms. Liquid `credit_balance` reads once in `can_increase` and again for mutation, then writes. Blocked `can_increase` refuses before mutation on both attempts; no write follows. The SDK loop and ledger branches distinguish one successful foreign call from two failed calls, not the read total alone. Terminal deposits target a different account. No physical cost or general reduction to three calls follows.
+
 #### Foreign holding capacity boundary
 
 On `staging-xcm-executor 31`, withdrawal and reserve deposit enter through the transactor inside instruction transactions. Current fungible claims withdraw from the SDK trap account. The legacy mint-based fallback has no fresh-genesis input. Teleporting is disabled. A terminal callback alone cannot account for every exit. For example, `BurnAsset` can empty holding without a transactor call or a subsequent `DropAssets`.

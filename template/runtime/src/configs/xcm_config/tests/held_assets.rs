@@ -2144,6 +2144,195 @@ fn check_parent_policy_deposit(offsets: &[u32]) -> (sp_core::H256, (Vec<u8>, Wei
 }
 
 #[test]
+fn parent_mixed_expiry_close_depends_on_second_credit() {
+  use crate::{
+    Actors,
+    configs::assets_config::AssetRegistryAccount,
+    tests::{
+      common::{expired_policy_recipient, seeded_test_ext},
+      h1_storage_trace,
+    },
+  };
+  use frame_support::traits::{AccountTouch, Get};
+  use pallet_deos_actors::{ActorIdentityCount, CloseReason, SovereignIndex};
+  use sp_io::storage;
+
+  seeded_test_ext().execute_with(|| {
+    let class = register_relay_asset();
+    let (actor, recipient) = expired_policy_recipient();
+    let identity = Actors::actor_identity(actor).unwrap();
+    let identities = ActorIdentityCount::<Runtime>::get();
+    let parent = Location::parent();
+    let sovereign = LocationToAccountId::convert_location(&parent).unwrap();
+    let ed = crate::EXISTENTIAL_DEPOSIT;
+    assert_ok!(Balances::transfer_keep_alive(
+      RuntimeOrigin::signed(ALICE),
+      sovereign.clone().into(),
+      2 * ed
+    ));
+    assert_ok!(<Assets as AccountTouch<_, _>>::touch(
+      class, &recipient, &ALICE
+    ));
+    let native = Balances::free_balance(&recipient);
+    let source = Balances::free_balance(&sovereign);
+    let supply = Balances::total_issuance();
+    let wire = VersionedXcm::from(Xcm::<RuntimeCall>(vec![
+      unpaid(),
+      WithdrawAsset((Here, ed).into()),
+      ReserveAssetDeposited(assets(100)),
+      DepositAsset {
+        assets: AllCounted(2).into(),
+        beneficiary: local(recipient.clone()),
+      },
+    ]))
+    .encode();
+    MessageQueue::enqueue_message(
+      wire.as_slice().try_into().unwrap(),
+      AggregateMessageOrigin::Parent,
+    );
+    System::reset_events();
+    let root = || storage::root(crate::VERSION.state_version());
+    let original = root();
+    let instructions = UnitWeightCost::get().saturating_mul(4);
+    let required = instructions + queue::trap_bound(2);
+    let serve = |blocked| {
+      storage::start_transaction();
+      if blocked {
+        assert_ok!(Assets::block(
+          RuntimeOrigin::signed(AssetRegistryAccount::get()),
+          class,
+          recipient.clone().into()
+        ));
+        System::reset_events();
+      }
+      let before = root();
+      let expected = instructions
+        + if blocked {
+          trap_weight(2)
+        } else {
+          Weight::zero()
+        };
+      for short in [Weight::from_parts(1, 0), Weight::from_parts(0, 1)] {
+        assert_eq!(
+          execute(&wire, required - short),
+          (
+            Err(ProcessMessageError::Overweight(required)),
+            Weight::zero()
+          )
+        );
+        assert_eq!(root(), before);
+      }
+      storage::start_transaction();
+      assert_eq!(execute(&wire, required), (Ok(!blocked), expected));
+      storage::rollback_transaction();
+      assert_eq!(root(), before);
+
+      storage::start_transaction();
+      let spent = service_queue();
+      assert_eq!(parent_processor_weight(!blocked), expected);
+      assert_eq!(Balances::free_balance(&sovereign), source - ed);
+      assert_eq!(Balances::total_issuance(), supply);
+      assert_eq!(Assets::total_issuance(class), 100);
+      assert_eq!(
+        Balances::free_balance(&recipient),
+        native + if blocked { 0 } else { ed }
+      );
+      assert_eq!(
+        Assets::balance(class, &recipient),
+        if blocked { 0 } else { 100 }
+      );
+      assert_native_backing(if blocked { ed } else { 0 });
+      assert_parent_backing(class, if blocked { 100 } else { 0 });
+      assert_eq!(
+        Actors::actor_identity(actor),
+        blocked.then_some(identity.clone())
+      );
+      assert_eq!(
+        Actors::sovereign_index(&recipient),
+        blocked.then_some(actor)
+      );
+      assert_eq!(
+        ActorIdentityCount::<Runtime>::get(),
+        identities - u32::from(!blocked)
+      );
+      let closes = System::events()
+        .into_iter()
+        .filter(|r| {
+          matches!(r.event, RuntimeEvent::Actors(pallet_deos_actors::Event::ActorClosed {
+          actor_id, reason: CloseReason::WindowExpired
+        }) if actor_id == actor)
+        })
+        .count();
+      assert_eq!(closes, usize::from(!blocked));
+      if blocked {
+        assert!(matches!(
+          xcm_events().as_slice(),
+          [
+            pallet_xcm::Event::ProcessXcmError {
+              error: XcmError::FailedToTransactAsset(_),
+              ..
+            },
+            pallet_xcm::Event::AssetsTrapped { .. }
+          ]
+        ));
+      } else {
+        assert!(xcm_events().is_empty());
+      }
+      let settled = root();
+      service_queue();
+      assert_eq!(root(), settled);
+      storage::rollback_transaction();
+      assert_eq!(root(), before);
+      if h1_storage_trace::enabled() {
+        // Each key is observed on a separate replay of the same queue service.
+        let trace = |key: &[u8]| {
+          storage::start_transaction();
+          let (charge, ops) = h1_storage_trace::key_operations("mixed-expiry", key, service_queue);
+          assert_eq!(charge, spent);
+          assert_eq!(root(), settled);
+          storage::rollback_transaction();
+          assert_eq!(root(), before);
+          ops
+        };
+        let get = |n| ("Get".to_owned(), n, n == 0);
+        let put = |n| ("Put".to_owned(), n, n == 0);
+        assert_eq!(
+          trace(&ActorIdentityCount::<Runtime>::hashed_key()),
+          [get(4), get(4), put(4)]
+        );
+        assert_eq!(
+          trace(&SovereignIndex::<Runtime>::hashed_key_for(&recipient)),
+          [get(8), get(8), get(8), put(0), get(0), get(0)]
+        );
+        // Blocked: can_increase rejects twice. Liquid: one can_increase,
+        // followed by the account mutation's own read and write.
+        let mut expected = vec![get(66), get(66)];
+        if !blocked {
+          expected.push(put(66));
+        }
+        assert_eq!(
+          trace(&pallet_assets::Account::<Runtime>::hashed_key_for(
+            class, &recipient
+          )),
+          expected
+        );
+      }
+      storage::rollback_transaction();
+      assert_eq!(root(), original);
+      spent
+    };
+    let liquid = serve(false);
+    assert_eq!(serve(true), liquid + trap_weight(2));
+  });
+}
+
+#[test]
+#[ignore = "isolated SDK state-event observation; run without concurrent subscribers"]
+fn parent_mixed_expiry_attempts() {
+  crate::tests::h1_storage_trace::recorded(parent_mixed_expiry_close_depends_on_second_credit);
+}
+
+#[test]
 fn parent_queue_expired_policy_close_retries_from_backed_custody() {
   use crate::{
     Actors,
