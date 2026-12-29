@@ -11950,21 +11950,26 @@ fn session_purge_keys_proves_original_next_keys_and_key_owner_domains() {
   assert!(parent_proof.read(&owner_key).is_err());
 }
 
+#[cfg(not(feature = "runtime-benchmarks"))]
+fn seed_next_session_keys(account: &crate::AccountId, byte: u8) {
+  use polkadot_sdk::{
+    pallet_session::NextKeys, sp_consensus_aura::sr25519::AuthorityId as AuraId, sp_core::sr25519,
+  };
+  let keys = crate::SessionKeys {
+    aura: AuraId::from(sr25519::Public::from_raw([byte; 32])),
+  };
+  NextKeys::<Runtime>::insert(account, keys);
+}
+
 #[test]
 #[cfg(not(feature = "runtime-benchmarks"))]
 fn collator_selection_set_invulnerables_is_blind_overwrite_gap() {
   use crate::pallet_collator_selection::Invulnerables;
   use codec::Encode;
-  use polkadot_sdk::{
-    pallet_session::NextKeys, sp_consensus_aura::sr25519::AuthorityId as AuraId, sp_core::sr25519,
-  };
-  let keys = |byte: u8| crate::SessionKeys {
-    aura: AuraId::from(sr25519::Public::from_raw([byte; 32])),
-  };
   let mut ext = seeded_test_ext();
   ext.execute_with(|| {
-    NextKeys::<Runtime>::insert(&ALICE, keys(21));
-    NextKeys::<Runtime>::insert(&BOB, keys(22));
+    seed_next_session_keys(&ALICE, 21);
+    seed_next_session_keys(&BOB, 22);
     assert_ok!(crate::CollatorSelection::add_invulnerable(
       RuntimeOrigin::root(),
       ALICE
@@ -13419,16 +13424,10 @@ fn system_initialize_proves_original_number_domain() {
 fn collator_selection_candidate_registration_proves_original_list_domain() {
   use crate::pallet_collator_selection::CandidateList;
   use codec::Encode;
-  use polkadot_sdk::{
-    frame_support::traits::StorageInfoTrait, pallet_session::NextKeys,
-    sp_consensus_aura::sr25519::AuthorityId as AuraId, sp_core::sr25519,
-  };
-  let keys = |byte: u8| crate::SessionKeys {
-    aura: AuraId::from(sr25519::Public::from_raw([byte; 32])),
-  };
+  use polkadot_sdk::frame_support::traits::StorageInfoTrait;
   let mut ext = seeded_test_ext();
   ext.execute_with(|| {
-    NextKeys::<Runtime>::insert(&ALICE, keys(1));
+    seed_next_session_keys(&ALICE, 1);
     assert_ok!(crate::CollatorSelection::register_as_candidate(
       RuntimeOrigin::signed(ALICE)
     ));
@@ -13443,7 +13442,7 @@ fn collator_selection_candidate_registration_proves_original_list_domain() {
     info.pallet_name == b"CollatorSelection" && info.storage_name == b"CandidateList"
   }));
   let parent_proof = crate::tests::common::record_parent(&mut ext, || {
-    NextKeys::<Runtime>::insert(&BOB, keys(2));
+    seed_next_session_keys(&BOB, 2);
     assert_ok!(crate::CollatorSelection::register_as_candidate(
       RuntimeOrigin::signed(BOB)
     ));
@@ -15583,16 +15582,10 @@ fn staking_pool_sync_proves_original_pool_state_and_domain() {
 fn collator_selection_add_invulnerable_proves_original_list_domain() {
   use crate::pallet_collator_selection::Invulnerables;
   use codec::Encode;
-  use polkadot_sdk::{
-    pallet_session::NextKeys, sp_consensus_aura::sr25519::AuthorityId as AuraId, sp_core::sr25519,
-  };
-  let keys = |byte: u8| crate::SessionKeys {
-    aura: AuraId::from(sr25519::Public::from_raw([byte; 32])),
-  };
   let mut ext = seeded_test_ext();
   ext.execute_with(|| {
-    NextKeys::<Runtime>::insert(&ALICE, keys(21));
-    NextKeys::<Runtime>::insert(&BOB, keys(22));
+    seed_next_session_keys(&ALICE, 21);
+    seed_next_session_keys(&BOB, 22);
     assert_ok!(crate::CollatorSelection::add_invulnerable(
       RuntimeOrigin::root(),
       ALICE
@@ -15622,17 +15615,11 @@ fn collator_selection_add_invulnerable_proves_original_list_domain() {
 fn collator_selection_leave_intent_proves_original_candidate_list_domain() {
   use crate::pallet_collator_selection::CandidateList;
   use codec::Encode;
-  use polkadot_sdk::{
-    frame_support::traits::StorageInfoTrait, pallet_session::NextKeys,
-    sp_consensus_aura::sr25519::AuthorityId as AuraId, sp_core::sr25519,
-  };
-  let keys = |byte: u8| crate::SessionKeys {
-    aura: AuraId::from(sr25519::Public::from_raw([byte; 32])),
-  };
+  use polkadot_sdk::frame_support::traits::StorageInfoTrait;
   let mut ext = seeded_test_ext();
   ext.execute_with(|| {
-    NextKeys::<Runtime>::insert(&ALICE, keys(31));
-    NextKeys::<Runtime>::insert(&BOB, keys(32));
+    seed_next_session_keys(&ALICE, 31);
+    seed_next_session_keys(&BOB, 32);
     assert_ok!(crate::CollatorSelection::register_as_candidate(
       RuntimeOrigin::signed(ALICE)
     ));
@@ -15669,13 +15656,8 @@ fn collator_selection_kick_stale_candidate_proves_original_list_last_block_and_a
   use crate::pallet_collator_selection::{CandidateList, LastAuthoredBlock};
   use codec::Encode;
   use polkadot_sdk::{
-    pallet_session::NextKeys,
-    sp_consensus_aura::sr25519::AuthorityId as AuraId,
-    sp_core::{Blake2Hasher, H256, sr25519},
+    sp_core::{Blake2Hasher, H256},
     sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
-  let keys = |byte: u8| crate::SessionKeys {
-    aura: AuraId::from(sr25519::Public::from_raw([byte; 32])),
   };
   let mut ext = seeded_test_ext();
   let (old_candidates, old_last, old_bob_account) = ext.execute_with(|| {
@@ -15684,8 +15666,8 @@ fn collator_selection_kick_stale_candidate_proves_original_list_last_block_and_a
       RuntimeOrigin::root(),
       100
     ));
-    NextKeys::<Runtime>::insert(&ALICE, keys(31));
-    NextKeys::<Runtime>::insert(&BOB, keys(32));
+    seed_next_session_keys(&ALICE, 31);
+    seed_next_session_keys(&BOB, 32);
     assert_ok!(crate::CollatorSelection::add_invulnerable(
       RuntimeOrigin::root(),
       ALICE
@@ -15736,12 +15718,6 @@ fn collator_selection_take_candidate_slot_proves_original_list_accounts_and_blin
  {
   use crate::pallet_collator_selection::{CandidateList, LastAuthoredBlock};
   use codec::Encode;
-  use polkadot_sdk::{
-    pallet_session::NextKeys, sp_consensus_aura::sr25519::AuthorityId as AuraId, sp_core::sr25519,
-  };
-  let keys = |byte: u8| crate::SessionKeys {
-    aura: AuraId::from(sr25519::Public::from_raw([byte; 32])),
-  };
   let mut ext = seeded_test_ext();
   let (old_candidates, old_bob_account, old_charlie_account) = ext.execute_with(|| {
     System::set_block_number(1);
@@ -15749,9 +15725,9 @@ fn collator_selection_take_candidate_slot_proves_original_list_accounts_and_blin
       RuntimeOrigin::root(),
       50
     ));
-    NextKeys::<Runtime>::insert(&ALICE, keys(41));
-    NextKeys::<Runtime>::insert(&BOB, keys(42));
-    NextKeys::<Runtime>::insert(&CHARLIE, keys(43));
+    seed_next_session_keys(&ALICE, 41);
+    seed_next_session_keys(&BOB, 42);
+    seed_next_session_keys(&CHARLIE, 43);
     assert_ok!(crate::CollatorSelection::add_invulnerable(
       RuntimeOrigin::root(),
       ALICE
@@ -15799,12 +15775,6 @@ fn collator_selection_take_candidate_slot_proves_original_list_accounts_and_blin
 fn collator_selection_update_bond_increase_proves_original_list_and_account_domains() {
   use crate::pallet_collator_selection::CandidateList;
   use codec::Encode;
-  use polkadot_sdk::{
-    pallet_session::NextKeys, sp_consensus_aura::sr25519::AuthorityId as AuraId, sp_core::sr25519,
-  };
-  let keys = |byte: u8| crate::SessionKeys {
-    aura: AuraId::from(sr25519::Public::from_raw([byte; 32])),
-  };
   let mut ext = seeded_test_ext();
   let (old_candidates, old_bob_account) = ext.execute_with(|| {
     System::set_block_number(1);
@@ -15812,8 +15782,8 @@ fn collator_selection_update_bond_increase_proves_original_list_and_account_doma
       RuntimeOrigin::root(),
       50
     ));
-    NextKeys::<Runtime>::insert(&ALICE, keys(51));
-    NextKeys::<Runtime>::insert(&BOB, keys(52));
+    seed_next_session_keys(&ALICE, 51);
+    seed_next_session_keys(&BOB, 52);
     assert_ok!(crate::CollatorSelection::add_invulnerable(
       RuntimeOrigin::root(),
       ALICE
@@ -15851,12 +15821,6 @@ fn collator_selection_update_bond_increase_proves_original_list_and_account_doma
 fn collator_selection_update_bond_decrease_proves_original_list_and_account_domains() {
   use crate::pallet_collator_selection::CandidateList;
   use codec::Encode;
-  use polkadot_sdk::{
-    pallet_session::NextKeys, sp_consensus_aura::sr25519::AuthorityId as AuraId, sp_core::sr25519,
-  };
-  let keys = |byte: u8| crate::SessionKeys {
-    aura: AuraId::from(sr25519::Public::from_raw([byte; 32])),
-  };
   let mut ext = seeded_test_ext();
   let (old_candidates, old_charlie_account) = ext.execute_with(|| {
     System::set_block_number(1);
@@ -15868,9 +15832,9 @@ fn collator_selection_update_bond_decrease_proves_original_list_and_account_doma
       RuntimeOrigin::root(),
       1
     ));
-    NextKeys::<Runtime>::insert(&ALICE, keys(71));
-    NextKeys::<Runtime>::insert(&BOB, keys(72));
-    NextKeys::<Runtime>::insert(&CHARLIE, keys(73));
+    seed_next_session_keys(&ALICE, 71);
+    seed_next_session_keys(&BOB, 72);
+    seed_next_session_keys(&CHARLIE, 73);
     assert_ok!(crate::CollatorSelection::add_invulnerable(
       RuntimeOrigin::root(),
       ALICE
@@ -15920,12 +15884,6 @@ fn collator_selection_leave_intent_with_bond_proves_original_list_account_and_bl
  {
   use crate::pallet_collator_selection::{CandidateList, LastAuthoredBlock};
   use codec::Encode;
-  use polkadot_sdk::{
-    pallet_session::NextKeys, sp_consensus_aura::sr25519::AuthorityId as AuraId, sp_core::sr25519,
-  };
-  let keys = |byte: u8| crate::SessionKeys {
-    aura: AuraId::from(sr25519::Public::from_raw([byte; 32])),
-  };
   let mut ext = seeded_test_ext();
   let (old_candidates, old_last, old_bob_account) = ext.execute_with(|| {
     System::set_block_number(1);
@@ -15933,8 +15891,8 @@ fn collator_selection_leave_intent_with_bond_proves_original_list_account_and_bl
       RuntimeOrigin::root(),
       50
     ));
-    NextKeys::<Runtime>::insert(&ALICE, keys(61));
-    NextKeys::<Runtime>::insert(&BOB, keys(62));
+    seed_next_session_keys(&ALICE, 61);
+    seed_next_session_keys(&BOB, 62);
     assert_ok!(crate::CollatorSelection::add_invulnerable(
       RuntimeOrigin::root(),
       ALICE
@@ -15976,16 +15934,10 @@ fn collator_selection_leave_intent_with_bond_proves_original_list_account_and_bl
 fn collator_selection_remove_invulnerable_proves_original_list_domain() {
   use crate::pallet_collator_selection::Invulnerables;
   use codec::Encode;
-  use polkadot_sdk::{
-    pallet_session::NextKeys, sp_consensus_aura::sr25519::AuthorityId as AuraId, sp_core::sr25519,
-  };
-  let keys = |byte: u8| crate::SessionKeys {
-    aura: AuraId::from(sr25519::Public::from_raw([byte; 32])),
-  };
   let mut ext = seeded_test_ext();
   ext.execute_with(|| {
-    NextKeys::<Runtime>::insert(&ALICE, keys(41));
-    NextKeys::<Runtime>::insert(&BOB, keys(42));
+    seed_next_session_keys(&ALICE, 41);
+    seed_next_session_keys(&BOB, 42);
     assert_ok!(crate::CollatorSelection::add_invulnerable(
       RuntimeOrigin::root(),
       ALICE
@@ -16019,16 +15971,10 @@ fn collator_selection_remove_invulnerable_proves_original_list_domain() {
 fn collator_selection_bond_increase_proves_bond_and_candidate_list_domains() {
   use crate::pallet_collator_selection::{CandidacyBond, CandidateList};
   use codec::Encode;
-  use polkadot_sdk::{
-    frame_support::traits::StorageInfoTrait, pallet_session::NextKeys,
-    sp_consensus_aura::sr25519::AuthorityId as AuraId, sp_core::sr25519,
-  };
-  let keys = |byte: u8| crate::SessionKeys {
-    aura: AuraId::from(sr25519::Public::from_raw([byte; 32])),
-  };
+  use polkadot_sdk::frame_support::traits::StorageInfoTrait;
   let mut ext = seeded_test_ext();
   ext.execute_with(|| {
-    NextKeys::<Runtime>::insert(&ALICE, keys(51));
+    seed_next_session_keys(&ALICE, 51);
     assert_ok!(crate::CollatorSelection::set_candidacy_bond(
       RuntimeOrigin::root(),
       50u128
@@ -17390,15 +17336,9 @@ fn collator_selection_note_author_updates_last_authored_block_blindly() {
 fn collator_selection_bond_decrease_proves_original_bond_and_candidate_domains() {
   use crate::pallet_collator_selection::{CandidacyBond, CandidateList};
   use codec::Encode;
-  use polkadot_sdk::{
-    pallet_session::NextKeys, sp_consensus_aura::sr25519::AuthorityId as AuraId, sp_core::sr25519,
-  };
-  let keys = |byte: u8| crate::SessionKeys {
-    aura: AuraId::from(sr25519::Public::from_raw([byte; 32])),
-  };
   let mut ext = seeded_test_ext();
   ext.execute_with(|| {
-    NextKeys::<Runtime>::insert(&ALICE, keys(52));
+    seed_next_session_keys(&ALICE, 52);
     assert_ok!(crate::CollatorSelection::set_candidacy_bond(
       RuntimeOrigin::root(),
       50u128
