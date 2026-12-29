@@ -105,27 +105,33 @@ pub(super) fn assert_retained(message: Xcm<RuntimeCall>, minimum: Weight, check:
 }
 
 #[track_caller]
-pub(super) fn assert_processed_once(expected: bool, check: impl Fn()) {
+fn parent_processor_weight(expected: bool) -> Weight {
   use polkadot_sdk::pallet_message_queue::Event::Processed;
+  assert_eq!(
+    MessageQueue::footprint(AggregateMessageOrigin::Parent),
+    Default::default()
+  );
+  let mut outcomes = System::events().into_iter().filter_map(|r| match r.event {
+    RuntimeEvent::MessageQueue(Processed {
+      origin: AggregateMessageOrigin::Parent,
+      success,
+      weight_used,
+      ..
+    }) => Some((success, weight_used)),
+    _ => None,
+  });
+  let (success, weight) = outcomes.next().expect("Parent message processed");
+  assert_eq!(success, expected);
+  assert_eq!(outcomes.next(), None);
+  weight
+}
+
+#[track_caller]
+pub(super) fn assert_processed_once(expected: bool, check: impl Fn()) {
   System::reset_events();
   for _ in 0..2 {
     service_queue();
-    assert_eq!(
-      MessageQueue::footprint(AggregateMessageOrigin::Parent),
-      Default::default()
-    );
-    let outcomes: Vec<_> = System::events()
-      .into_iter()
-      .filter_map(|r| match r.event {
-        RuntimeEvent::MessageQueue(Processed {
-          origin: AggregateMessageOrigin::Parent,
-          success,
-          ..
-        }) => Some(success),
-        _ => None,
-      })
-      .collect();
-    assert_eq!(outcomes, [expected]);
+    parent_processor_weight(expected);
     check();
   }
 }
@@ -745,6 +751,67 @@ fn parent_partial_claim_cannot_sweep_the_outstanding_remainder() {
       assert_eq!(Assets::total_issuance(id), 200);
     });
   }
+}
+
+#[test]
+fn parent_queue_single_deposit_meter_does_not_distinguish_policy_expiry() {
+  use crate::{
+    Actors,
+    tests::common::{policy_recipient, seeded_test_ext},
+  };
+  use pallet_deos_actors::{ActorBehaviorMonitors, ActorBehaviorPolicies, CloseReason};
+
+  let deliver = |expired: bool| {
+    seeded_test_ext().execute_with(|| {
+      let class = register_relay_asset();
+      let end = <Runtime as pallet_deos_actors::Config>::MinWindowLength::get();
+      let (actor, recipient) = policy_recipient(end);
+      let count = Actors::active_actor_count();
+      System::set_block_number(end + u32::from(expired));
+      let wire = VersionedXcm::<RuntimeCall>::from(Xcm(vec![
+        unpaid(),
+        ReserveAssetDeposited(assets(100)),
+        deposit(recipient.clone()),
+      ]))
+      .encode();
+      MessageQueue::enqueue_message(
+        wire.as_slice().try_into().unwrap(),
+        AggregateMessageOrigin::Parent,
+      );
+      System::reset_events();
+      let service = service_queue();
+      let processor = parent_processor_weight(true);
+      assert_eq!(processor, UnitWeightCost::get().saturating_mul(3));
+      assert!(processor.all_lt(service));
+      assert_eq!(Assets::balance(class, &recipient), 100);
+      assert_eq!(Assets::total_issuance(class), 100);
+      assert_parent_backing(class, 0);
+      assert_eq!(Actors::active_actor_count(), count - u32::from(expired));
+      assert_eq!(Actors::actor_identity(actor).is_none(), expired);
+      assert_eq!(
+        ActorBehaviorPolicies::<Runtime>::contains_key(actor),
+        !expired
+      );
+      assert_eq!(
+        ActorBehaviorMonitors::<Runtime>::contains_key(actor),
+        !expired
+      );
+      assert_eq!(
+        Actors::sovereign_index(&recipient),
+        (!expired).then_some(actor)
+      );
+      let closed = RuntimeEvent::Actors(pallet_deos_actors::Event::ActorClosed {
+        actor_id: actor,
+        reason: CloseReason::WindowExpired,
+      });
+      assert_eq!(System::events().iter().any(|r| r.event == closed), expired);
+      println!(
+        "Parent policy deposit: expired={expired} processor={processor:?} service={service:?}"
+      );
+      (wire, service)
+    })
+  };
+  assert_eq!(deliver(false), deliver(true));
 }
 
 #[test]
