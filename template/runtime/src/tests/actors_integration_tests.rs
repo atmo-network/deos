@@ -16074,6 +16074,25 @@ fn collator_selection_bond_increase_proves_bond_and_candidate_list_domains() {
 }
 
 #[cfg(not(feature = "runtime-benchmarks"))]
+fn zero_height_included_head() -> polkadot_sdk::cumulus_primitives_core::relay_chain::HeadData {
+  use codec::Encode;
+  use polkadot_sdk::{
+    cumulus_primitives_core::relay_chain::HeadData, frame_system::pallet_prelude::HeaderFor,
+    sp_runtime::traits::Header as _,
+  };
+  HeadData(
+    HeaderFor::<Runtime>::new(
+      0,
+      Default::default(),
+      Default::default(),
+      Default::default(),
+      Default::default(),
+    )
+    .encode(),
+  )
+}
+
+#[cfg(not(feature = "runtime-benchmarks"))]
 fn inherent_at_relay_parent_two(
   builder: cumulus_test_relay_sproof_builder::RelayStateSproofBuilder,
 ) -> parachain_inherent::BasicParachainInherentData {
@@ -16239,7 +16258,7 @@ fn parachain_system_go_ahead_applies_pending_code_and_recovers_original_pending_
   use cumulus_test_relay_sproof_builder::RelayStateSproofBuilder;
   use polkadot_sdk::{
     cumulus_pallet_parachain_system::PendingValidationCode,
-    cumulus_primitives_core::relay_chain::UpgradeGoAhead, sp_runtime::traits::Header as _,
+    cumulus_primitives_core::relay_chain::UpgradeGoAhead,
   };
   let new_code = vec![0xde, 0xad, 0xbe, 0xef];
   let mut ext = seeded_test_ext();
@@ -16248,18 +16267,7 @@ fn parachain_system_go_ahead_applies_pending_code_and_recovers_original_pending_
     let mut builder = RelayStateSproofBuilder::default();
     builder.para_id = crate::ParachainInfo::parachain_id();
     builder.upgrade_go_ahead = Some(UpgradeGoAhead::GoAhead);
-    builder.included_para_head = Some(
-      polkadot_sdk::polkadot_parachain_primitives::primitives::HeadData(
-        crate::polkadot_sdk_frame::runtime::prelude::HeaderFor::<Runtime>::new(
-          0,
-          Default::default(),
-          Default::default(),
-          Default::default(),
-          Default::default(),
-        )
-        .encode(),
-      ),
-    );
+    builder.included_para_head = Some(zero_height_included_head());
     let basic = inherent_at_relay_parent_two(builder);
     let inbound = empty_inbound_messages();
     PendingValidationCode::<Runtime>::put(new_code.clone());
@@ -16559,15 +16567,11 @@ fn parachain_system_set_custom_validation_head_data_blindly_overwrites() {
 #[cfg(not(feature = "runtime-benchmarks"))]
 fn parachain_system_first_set_validation_data_authenticates_prior_host_messaging_and_proof_absence()
 {
-  use codec::Encode;
   use cumulus_test_relay_sproof_builder::RelayStateSproofBuilder;
-  use polkadot_sdk::{
-    cumulus_pallet_parachain_system::{
-      HostConfiguration, HrmpWatermark, LastDmqMqcHead, LastHrmpMqcHeads, PendingApprovedPeer,
-      PendingValidationCode, ProcessedDownwardMessages, RelayStateProof, RelevantMessagingState,
-      UpgradeGoAhead, UpgradeRestrictionSignal, ValidationData,
-    },
-    sp_runtime::traits::Header as _,
+  use polkadot_sdk::cumulus_pallet_parachain_system::{
+    HostConfiguration, HrmpWatermark, LastDmqMqcHead, LastHrmpMqcHeads, PendingApprovedPeer,
+    PendingValidationCode, ProcessedDownwardMessages, RelayStateProof, RelevantMessagingState,
+    UpgradeGoAhead, UpgradeRestrictionSignal, ValidationData,
   };
   let mut ext = seeded_test_ext();
   let (basic, inbound) = ext.execute_with(|| {
@@ -16578,18 +16582,7 @@ fn parachain_system_first_set_validation_data_authenticates_prior_host_messaging
     assert!(!HrmpWatermark::<Runtime>::exists());
     let mut builder = RelayStateSproofBuilder::default();
     builder.para_id = crate::ParachainInfo::parachain_id();
-    builder.included_para_head = Some(
-      polkadot_sdk::polkadot_parachain_primitives::primitives::HeadData(
-        crate::polkadot_sdk_frame::runtime::prelude::HeaderFor::<Runtime>::new(
-          0,
-          Default::default(),
-          Default::default(),
-          Default::default(),
-          Default::default(),
-        )
-        .encode(),
-      ),
-    );
+    builder.included_para_head = Some(zero_height_included_head());
     let basic = inherent_at_relay_parent_two(builder);
     let inbound = empty_inbound_messages();
     (basic, inbound)
@@ -16645,11 +16638,8 @@ fn parachain_system_set_validation_data_recovers_original_hrmp_head_and_cursor()
         InboundDownwardMessages, InboundHrmpMessageId, InboundHrmpMessages, InboundMessagesData,
       },
     },
-    cumulus_primitives_core::{
-      InboundHrmpMessage, ParaId, XcmpMessageFormat, relay_chain::HeadData,
-    },
+    cumulus_primitives_core::{InboundHrmpMessage, ParaId, XcmpMessageFormat},
     sp_core::H256,
-    sp_runtime::traits::Header as _,
     staging_xcm::{
       VersionedXcm,
       latest::{Instruction::ClearOrigin, Xcm},
@@ -16670,16 +16660,7 @@ fn parachain_system_set_validation_data_recovers_original_hrmp_head_and_cursor()
     let expected_head = prior_chain.clone().extend_hrmp(&message).head();
     let mut builder = RelayStateSproofBuilder::default();
     builder.para_id = crate::ParachainInfo::parachain_id();
-    builder.included_para_head = Some(HeadData(
-      crate::polkadot_sdk_frame::runtime::prelude::HeaderFor::<Runtime>::new(
-        0,
-        Default::default(),
-        Default::default(),
-        Default::default(),
-        Default::default(),
-      )
-      .encode(),
-    ));
+    builder.included_para_head = Some(zero_height_included_head());
     let channel = builder.upsert_inbound_channel(sender);
     channel.max_message_size = 65_536;
     channel.mqc_head = Some(expected_head);
@@ -16743,7 +16724,6 @@ fn parachain_system_set_validation_data_recovers_original_dmq_head_and_cursor() 
     },
     cumulus_primitives_core::InboundDownwardMessage,
     sp_core::H256,
-    sp_runtime::traits::Header as _,
   };
   let mut ext = seeded_test_ext();
   let downward = InboundDownwardMessage {
@@ -16757,18 +16737,7 @@ fn parachain_system_set_validation_data_recovers_original_dmq_head_and_cursor() 
     let mut builder = RelayStateSproofBuilder::default();
     builder.para_id = crate::ParachainInfo::parachain_id();
     builder.dmq_mqc_head = Some(expected_head);
-    builder.included_para_head = Some(
-      polkadot_sdk::polkadot_parachain_primitives::primitives::HeadData(
-        crate::polkadot_sdk_frame::runtime::prelude::HeaderFor::<Runtime>::new(
-          0,
-          Default::default(),
-          Default::default(),
-          Default::default(),
-          Default::default(),
-        )
-        .encode(),
-      ),
-    );
+    builder.included_para_head = Some(zero_height_included_head());
     let basic = inherent_at_relay_parent_two(builder);
     let mut size_limit = (crate::MAXIMUM_BLOCK_WEIGHT.proof_size() / 6) as usize;
     let inbound = InboundMessagesData::new(
@@ -16825,7 +16794,6 @@ fn parachain_system_set_validation_data_recovers_restriction_go_ahead_peer_pendi
     cumulus_primitives_core::ParaId,
     cumulus_primitives_core::relay_chain::UpgradeRestriction,
     sp_core::{Blake2Hasher, H256},
-    sp_runtime::traits::Header as _,
     sp_trie::{LayoutV1, StorageProof, read_trie_value, recorder::Recorder},
   };
   let mut ext = seeded_test_ext();
@@ -16850,18 +16818,7 @@ fn parachain_system_set_validation_data_recovers_restriction_go_ahead_peer_pendi
       builder.upgrade_go_ahead = Some(
         polkadot_sdk::cumulus_primitives_core::relay_chain::UpgradeGoAhead::Abort,
       );
-      builder.included_para_head = Some(
-        polkadot_sdk::polkadot_parachain_primitives::primitives::HeadData(
-          crate::polkadot_sdk_frame::runtime::prelude::HeaderFor::<Runtime>::new(
-            0,
-            Default::default(),
-            Default::default(),
-            Default::default(),
-            Default::default(),
-          )
-          .encode(),
-        ),
-      );
+      builder.included_para_head = Some(zero_height_included_head());
       let basic = inherent_at_relay_parent_two(builder);
       let inbound = empty_inbound_messages();
       let mut old_host = RelayStateSproofBuilder::default().host_config;
@@ -24623,16 +24580,13 @@ fn xcmp_sdk_candidate_allowance_exposes_internal_and_outer_boundaries() {
     cumulus_pallet_xcmp_queue::{WeightInfo, WeightInfoExt},
     cumulus_primitives_core::{
       AggregateMessageOrigin, PersistedValidationData, XcmpMessageFormat, XcmpMessageHandler,
-      relay_chain::HeadData,
     },
     frame_executive::OnInitializeWithWeightRegistration,
     frame_support::{
       BoundedSlice,
       traits::{EnqueueMessage, QueueFootprintQuery},
     },
-    frame_system::pallet_prelude::HeaderFor,
     pallet_message_queue::MaxMessageLenOf,
-    sp_runtime::traits::Header as _,
     staging_xcm::{
       VersionedXcm,
       latest::{Instruction::ClearOrigin, Xcm},
@@ -24760,7 +24714,7 @@ fn xcmp_sdk_candidate_allowance_exposes_internal_and_outer_boundaries() {
     let mut builder = RelayStateSproofBuilder::default();
     builder.para_id = crate::ParachainInfo::parachain_id();
     builder.dmq_mqc_head = Some(MessageQueueChain::default().extend_downward(&downward).head());
-    builder.included_para_head = Some(HeadData(HeaderFor::<Runtime>::new(0, Default::default(), Default::default(), Default::default(), Default::default()).encode()));
+    builder.included_para_head = Some(zero_height_included_head());
     let messages = [1, 2]
       .into_iter()
       .map(|sent_at| InboundHrmpMessage { sent_at, data: wire.clone() })
