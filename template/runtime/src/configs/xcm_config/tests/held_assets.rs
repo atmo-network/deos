@@ -753,6 +753,58 @@ fn parent_partial_claim_cannot_sweep_the_outstanding_remainder() {
   }
 }
 
+// This is an outer runtime storage transaction, not a host Recorder transaction.
+// Only queue service runs through the proving backend; snapshots use the plain backend.
+fn replay_parent_after_outer_rollback(
+  ext: &mut polkadot_sdk::sp_io::TestExternalities,
+  refused: bool,
+) -> (Weight, sp_trie::recorder::Recorder<sp_core::Blake2Hasher>) {
+  use polkadot_sdk::sp_state_machine::Backend;
+  use sp_io::storage;
+  use sp_trie::recorder::Recorder;
+
+  let image = |ext: &mut polkadot_sdk::sp_io::TestExternalities| {
+    let backend = ext.as_backend();
+    let top = backend
+      .pairs(Default::default())
+      .unwrap()
+      .map(Result::unwrap)
+      .collect::<std::collections::BTreeMap<_, _>>();
+    (*backend.root(), top)
+  };
+  let before = image(ext);
+  ext.execute_with(storage::start_transaction);
+  let attempt = Recorder::default();
+  let charged = ext.execute_with_recorder(attempt.clone(), service_queue);
+  let provisional = image(ext);
+  assert_ne!(provisional.0, before.0);
+  let proof = attempt.to_storage_proof();
+  let keys = attempt.recorded_keys();
+  ext.execute_with(storage::rollback_transaction);
+  assert_eq!(image(ext), before);
+  assert_eq!(attempt.to_storage_proof(), proof);
+  assert_eq!(attempt.recorded_keys(), keys);
+
+  // The restored page, not another enqueue, supplies the committed execution.
+  let replay = Recorder::default();
+  let service = ext.execute_with_recorder(replay.clone(), service_queue);
+  assert_eq!(service, charged);
+  assert_eq!(image(ext), provisional);
+  assert_eq!(replay.to_storage_proof(), proof);
+  assert_eq!(replay.recorded_keys(), keys);
+  if refused {
+    let prefix = sp_io::hashing::twox_128(b"Actors");
+    let mut original = before.1;
+    let mut restored = provisional.1;
+    for top in [&mut original, &mut restored] {
+      top.retain(|key, _| key.starts_with(&prefix));
+    }
+    assert!(!original.is_empty());
+    assert_eq!(restored, original);
+  }
+  (service, replay)
+}
+
 #[test]
 fn parent_queue_single_deposit_meter_does_not_distinguish_policy_expiry() {
   use crate::{
@@ -775,17 +827,6 @@ fn parent_queue_single_deposit_meter_does_not_distinguish_policy_expiry() {
   }
   use Case::*;
 
-  let actor_image = |ext: &mut polkadot_sdk::sp_io::TestExternalities| {
-    use polkadot_sdk::sp_state_machine::Backend;
-    let prefix = sp_io::hashing::twox_128(b"Actors");
-    ext
-      .as_backend()
-      .pairs(Default::default())
-      .unwrap()
-      .map(Result::unwrap)
-      .filter(|(key, _)| key.starts_with(&prefix))
-      .collect::<std::collections::BTreeMap<_, _>>()
-  };
   let deliver = |case: Case| {
     let expired = case != Live;
     let refused = case == OverlayRefusal;
@@ -818,13 +859,15 @@ fn parent_queue_single_deposit_meter_does_not_distinguish_policy_expiry() {
       }
       Actors::actor_identity(actor).unwrap()
     });
-    let before = refused.then(|| actor_image(&mut ext));
-    let recorder = Recorder::<Blake2Hasher>::default();
-    let service = ext.execute_with_recorder(recorder.clone(), service_queue);
-    if let Some(before) = before {
-      assert!(!before.is_empty());
-      assert_eq!(actor_image(&mut ext), before);
-    }
+    let (service, recorder) = if matches!(case, OverlaySuccess | OverlayRefusal) {
+      replay_parent_after_outer_rollback(&mut ext, refused)
+    } else {
+      let recorder = Recorder::<Blake2Hasher>::default();
+      (
+        ext.execute_with_recorder(recorder.clone(), service_queue),
+        recorder,
+      )
+    };
     let records = recorder.recorded_keys();
     assert_eq!(records.len(), 1);
     let keys = &records[&root];
@@ -842,7 +885,7 @@ fn parent_queue_single_deposit_meter_does_not_distinguish_policy_expiry() {
       OverlayRefusal => (38, 60, 6907),
     };
     assert_eq!(observed, expected, "{case:?}");
-    let processor = ext.execute_with(|| {
+    let check = || {
       let processor = parent_processor_weight(!refused);
       let trap = if refused {
         trap_weight(1)
@@ -864,7 +907,7 @@ fn parent_queue_single_deposit_meter_does_not_distinguish_policy_expiry() {
       assert_eq!(Actors::active_actor_count(), remaining);
       assert_eq!(
         Actors::actor_identity(actor),
-        (!destroyed).then_some(identity)
+        (!destroyed).then_some(identity.clone())
       );
       assert_eq!(
         ActorBehaviorPolicies::<Runtime>::contains_key(actor),
@@ -887,7 +930,12 @@ fn parent_queue_single_deposit_meter_does_not_distinguish_policy_expiry() {
         destroyed
       );
       processor
-    });
+    };
+    let processor = ext.execute_with(check);
+    if matches!(case, OverlaySuccess | OverlayRefusal) {
+      ext.execute_with(service_queue);
+      assert_eq!(ext.execute_with(check), processor);
+    }
     ((root, wire, service, processor), records, proof)
   };
   let (live, live_keys, live_proof) = deliver(Live);
