@@ -4170,6 +4170,17 @@ The native backend Recorder attached by `execute_with_recorder` is not a transac
 
 This is not the host rollback modeled by `with_host_rollback` in [block replay](../../template/runtime/src/tests/production_block_replay.rs), which explicitly brackets the Recorder as well as storage and extensions. The runtime control does not measure work discarded by host rollback or imply that a consumed failed item retries automatically.
 
+**First Block index page boundary.** `parent_queue_policy_expiry_repairs_the_first_multi_page_deadline_index` creates 32 or 33 System Actors by Root dispatch at height 1 with distinct increasing window ends. The first is the recipient. Each width independently repeats all four arms above, including custody and outer rollback. A page holds 32 keys. At 33 the second page contains just the replacement; this is the smallest two-page removal, not a swap between two surviving pages.
+
+The live deposit records neither index page. At expiry, success and late refusal authenticate the original pages and the exact reverse positions on the removal path from proof alone. At 32 the last key moves from slot 31 through 0, 1, 3 and 7 to 15. At 33 the key from slot 32 follows that path one level further to 31 and the second page disappears. The test checks every remaining slot and inverse position after success and the intact index after refusal. It infers the repair path from ascending insertion, [heap removal](../../template/pallets/actors/src/lib.rs), authenticated reads and final placement, not a write trace.
+
+| Block keys | Live keys / nodes / bytes | Expired keys / nodes / bytes | Counter-overlay refusal keys / nodes / bytes |
+| --- | --- | --- | --- |
+| 32 | 27 / 61 / 10,362 | 43 / 78 / 13,019 | 43 / 77 / 12,498 |
+| 33 | 27 / 61 / 10,362 | 45 / 81 / 13,185 | 45 / 80 / 12,664 |
+
+Shadowing the correct count again removes one recorded key without changing the successful proof. Within each root expiry adds 2,657 / 2,823 encoded node bytes over live delivery at equal charges. The roots differ across widths: the 166 B difference is not a page price or maximum.
+
 Even one asset can reach this terminal branch. The `xcm_asset_deposit` benchmark verifies readiness rather than destruction. Its installed unit (1,558,295,000 ps, 6,058 B) is below the standalone policy-bearing Close declaration (4,131,069,000 ps, 16,032 B) on both axes. This compares declarations, not measured incremental cost: the shared reads and full processor path require separate qualification. Restricting multiplicity alone would not qualify expiry.
 
 `ActorAwareAssetTransactor` follows the pinned SDK Balanced deposit/resolve accounting: an exact ledger deposit returns Debt, retained until the Actors consequence succeeds. Success offsets Debt against the incoming credit; refusal drops Debt inside the storage transaction before rollback and leaves the original holding unconsumed. The inherited surplus entrypoint uses this same path and returns zero surplus. Native User Close-policy witnesses cover sourced/source-less ordinary/surplus deposits, payment from arriving Trigger funds, late Service refusal, exact-root rollback and real native/foreign credit issuance. Those fixtures do not qualify public AwaitFunding ingress, complete physical costs or production Weight/Wasm; the changed deposit owner requires refreshed evidence.

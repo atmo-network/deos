@@ -807,6 +807,78 @@ fn replay_parent_after_outer_rollback(
 
 #[test]
 fn parent_queue_single_deposit_meter_does_not_distinguish_policy_expiry() {
+  check_parent_policy_deposit(1);
+}
+
+#[test]
+fn parent_queue_policy_expiry_repairs_the_first_multi_page_deadline_index() {
+  check_parent_policy_deposit(32);
+  check_parent_policy_deposit(33);
+}
+
+fn check_parent_deadline_repair(
+  end: u32,
+  width: u32,
+  destroyed: bool,
+  check_original: impl Fn(Vec<u8>, Vec<u8>, bool),
+) {
+  use crate::Actors;
+  use pallet_deos_actors::{
+    DeadlineIndexPages, DeadlineIndexPositions, WakeupClock::Block, WakeupKey,
+  };
+
+  // Ascending insertion makes the replacement descend the left spine.
+  let original = (1..=width)
+    .map(|i| WakeupKey::Block(end + i))
+    .collect::<Vec<_>>();
+  for (page, chunk) in original.chunks(32).enumerate() {
+    check_original(
+      DeadlineIndexPages::<Runtime>::hashed_key_for(Block, page as u64),
+      chunk.encode(),
+      true,
+    );
+  }
+  for (slot, deadline) in original.iter().enumerate() {
+    let visited = (slot + 1).is_power_of_two() || slot + 1 == original.len();
+    check_original(
+      DeadlineIndexPositions::<Runtime>::hashed_key_for(deadline),
+      (slot as u32).encode(),
+      visited,
+    );
+  }
+
+  let mut heap = original;
+  if destroyed {
+    heap.swap_remove(0);
+    for child in [1, 3, 7, 15, 31] {
+      if child < heap.len() {
+        heap.swap((child - 1) / 2, child);
+      }
+    }
+    assert_eq!(
+      Actors::deadline_index_positions(WakeupKey::Block(end + 1)),
+      None
+    );
+  }
+  assert_eq!(Actors::deadline_index_len(Block), heap.len() as u32);
+  for (page, chunk) in heap.chunks(32).enumerate() {
+    assert_eq!(
+      Actors::deadline_index_pages(Block, page as u64)
+        .unwrap()
+        .as_slice(),
+      chunk
+    );
+  }
+  assert_eq!(
+    DeadlineIndexPages::<Runtime>::contains_key(Block, 1),
+    heap.len() > 32
+  );
+  for (index, key) in heap.iter().enumerate() {
+    assert_eq!(Actors::deadline_index_positions(key), Some(index as u32));
+  }
+}
+
+fn check_parent_policy_deposit(width: u32) {
   use crate::{
     Actors,
     tests::common::{policy_recipient, seeded_test_ext},
@@ -835,6 +907,9 @@ fn parent_queue_single_deposit_meter_does_not_distinguish_policy_expiry() {
     let (class, actor, recipient, count, wire) = ext.execute_with(|| {
       let class = register_relay_asset();
       let (actor, recipient) = policy_recipient(end);
+      for offset in 1..width {
+        policy_recipient(end + offset);
+      }
       let count = Actors::active_actor_count();
       let wire = VersionedXcm::<RuntimeCall>::from(Xcm(vec![
         unpaid(),
@@ -878,13 +953,35 @@ fn parent_queue_single_deposit_meter_does_not_distinguish_policy_expiry() {
       proof.iter_nodes().map(Encode::encoded_size).sum::<usize>()
     );
     let observed = (keys.len(), proof.len(), bytes);
-    let expected = match case {
-      Live => (27, 51, 6264),
-      Expired => (38, 60, 7127),
-      OverlaySuccess => (37, 60, 7127),
-      OverlayRefusal => (38, 60, 6907),
+    let expected = match (width, case) {
+      (1, Live) => (27, 51, 6264),
+      (1, Expired) => (38, 60, 7127),
+      (1, OverlaySuccess) => (37, 60, 7127),
+      (1, OverlayRefusal) => (38, 60, 6907),
+      (32 | 33, Live) => (27, 61, 10362),
+      (32, Expired) => (43, 78, 13019),
+      (32, OverlaySuccess) => (42, 78, 13019),
+      (32, OverlayRefusal) => (43, 77, 12498),
+      (33, Expired) => (45, 81, 13185),
+      (33, OverlaySuccess) => (44, 81, 13185),
+      (33, OverlayRefusal) => (45, 80, 12664),
+      _ => unreachable!("only singleton and first page boundary"),
     };
-    assert_eq!(observed, expected, "{case:?}");
+    assert_eq!(observed, expected, "{width} {case:?}");
+    if width > 1 {
+      let db = proof.to_memory_db::<Blake2Hasher>();
+      ext.execute_with(|| {
+        check_parent_deadline_repair(end, width, expired && !refused, |key, value, visited| {
+          assert_eq!(keys.contains_key(key.as_slice()), expired && visited);
+          if expired && visited {
+            assert_eq!(
+              read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &key, None, None).unwrap(),
+              Some(value)
+            );
+          }
+        });
+      });
+    }
     let check = || {
       let processor = parent_processor_weight(!refused);
       let trap = if refused {
@@ -953,6 +1050,9 @@ fn parent_queue_single_deposit_meter_does_not_distinguish_policy_expiry() {
   assert_eq!(original, success_keys[&root]);
   assert!(!failure_keys[&root].contains_key(counter.as_slice()));
   assert_eq!(success_proof, expired_proof);
+  if width > 1 {
+    return;
+  }
 
   // Runtime rollback restores storage, not this backend recorder. Compare actual
   // node sets rather than treating the net size change as discarded work.
