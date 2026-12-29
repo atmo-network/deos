@@ -18,6 +18,7 @@ use polkadot_sdk::{
   staging_xcm::{VersionedAssets, VersionedXcm, latest::prelude::*},
 };
 
+mod overclaim;
 mod relay_wire;
 pub(crate) use relay_wire::{RELAY_SPLIT_PAYLOAD, ROOT_FEE_RETRY_PAYLOAD};
 
@@ -302,12 +303,36 @@ fn parent_deposit_repairs_max_write_geometry_during_initialization() {
   check_parent_policy_expiry(&original, &repaired);
 }
 
+fn assert_block_index(end: u32, expected: &[u32]) {
+  use pallet_deos_actors::{DeadlineIndexPages, DeadlineIndexPositions, WakeupClock, WakeupKey};
+
+  assert_eq!(
+    Actors::deadline_index_len(WakeupClock::Block),
+    expected.len() as u32
+  );
+  for (page, offsets) in expected.chunks(32).enumerate() {
+    let keys = DeadlineIndexPages::<Runtime>::get(WakeupClock::Block, page as u64).unwrap();
+    assert_eq!(keys.len(), offsets.len());
+    for (slot, &offset) in offsets.iter().enumerate() {
+      let key = WakeupKey::Block(end + 1 + offset);
+      assert_eq!(keys[slot], key);
+      assert_eq!(
+        DeadlineIndexPositions::<Runtime>::get(key),
+        Some((32 * page + slot) as u32)
+      );
+    }
+  }
+  assert!(!DeadlineIndexPages::<Runtime>::contains_key(
+    WakeupClock::Block,
+    expected.len().div_ceil(32) as u64
+  ));
+}
+
 fn check_parent_policy_expiry(original: &[u32], repaired: &[u32]) {
   use crate::tests::common::policy_recipient_contract;
   use pallet_deos_actors::{
     ActorBehaviorMonitors, ActorBehaviorPolicies, DeadlineHandles, DeadlineHeaders,
-    DeadlineIndexPages, DeadlineIndexPositions, DeadlinePages, ServiceNodes, WakeupClock,
-    WakeupKey,
+    DeadlineIndexPositions, DeadlinePages, ServiceNodes, WakeupKey,
   };
   use polkadot_sdk::{
     frame_system::Phase, pallet_assets::Event as AssetEvent, sp_keyring::Sr25519Keyring,
@@ -400,27 +425,7 @@ fn check_parent_policy_expiry(original: &[u32], repaired: &[u32]) {
         } else {
           assert!(!DeadlineHandles::<Runtime>::contains_key(actor));
         }
-        let expected = if pending { original } else { repaired };
-        assert_eq!(
-          Actors::deadline_index_len(WakeupClock::Block),
-          expected.len() as u32
-        );
-        for (page, offsets) in expected.chunks(32).enumerate() {
-          let keys = DeadlineIndexPages::<Runtime>::get(WakeupClock::Block, page as u64).unwrap();
-          assert_eq!(keys.len(), offsets.len());
-          for (slot, &offset) in offsets.iter().enumerate() {
-            let key = WakeupKey::Block(end + 1 + offset);
-            assert_eq!(keys[slot], key);
-            assert_eq!(
-              DeadlineIndexPositions::<Runtime>::get(key),
-              Some((32 * page + slot) as u32)
-            );
-          }
-        }
-        assert!(!DeadlineIndexPages::<Runtime>::contains_key(
-          WakeupClock::Block,
-          expected.len().div_ceil(32) as u64
-        ));
+        assert_block_index(end, if pending { original } else { repaired });
         let amount = if delivered { 100 } else { 0 };
         assert_eq!(Assets::total_issuance(class), amount);
         assert_eq!(Assets::balance(class, &recipient), amount);
