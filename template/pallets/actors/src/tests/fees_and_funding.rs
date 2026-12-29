@@ -34,13 +34,7 @@ fn pipeline_collection_preserves_head_exemption_and_capacity_error_order() {
   ] {
     new_test_ext().execute_with(|| {
       System::set_block_number(1);
-      let actor_id = create_user_with(
-        ALICE,
-        Mutability::Mutable,
-        manual_schedule(),
-        None,
-        transfer_contract_steps(BOB, 1),
-      );
+      let actor_id = create_manual_transfer_user(ALICE, BOB, 1);
       let actor = sovereign_account(actor_id);
       if let Some(fee) = stored_fee {
         crate::ActorContractHeads::<Test>::mutate(actor_id, |head| {
@@ -89,13 +83,7 @@ fn pipeline_collection_preserves_head_exemption_and_capacity_error_order() {
 fn pipeline_collection_reloads_head_after_each_collector_callback() {
   new_test_ext().execute_with(|| {
     System::set_block_number(1);
-    let actor_id = create_user_with(
-      ALICE,
-      Mutability::Mutable,
-      manual_schedule(),
-      None,
-      transfer_contract_steps(BOB, 1),
-    );
+    let actor_id = create_manual_transfer_user(ALICE, BOB, 1);
     let actor = sovereign_account(actor_id);
     crate::ActorContractHeads::<Test>::mutate(actor_id, |head| {
       let head = head.as_mut().unwrap();
@@ -170,13 +158,7 @@ fn actor_state_hold_prices_exact_contract_geometry_and_releases_on_close() {
     );
 
     frame_system::Pallet::<Test>::set_block_number(2);
-    let one_step = create_user_with(
-      ALICE,
-      Mutability::Mutable,
-      manual_schedule(),
-      None,
-      transfer_contract_steps(BOB, 1),
-    );
+    let one_step = create_manual_transfer_user(ALICE, BOB, 1);
     let five_steps = BoundedVec::try_from(
       (0..5)
         .map(|_| {
@@ -323,13 +305,7 @@ fn actor_state_hold_failure_and_lifecycle_deltas_are_atomic() {
 
     let owner = 78u64;
     let _ = <Balances as Currency<AccountId>>::deposit_creating(&owner, 1_000_000);
-    let actor_id = create_user_with(
-      owner,
-      Mutability::Mutable,
-      manual_schedule(),
-      None,
-      transfer_contract_steps(BOB, 1),
-    );
+    let actor_id = create_manual_transfer_user(owner, BOB, 1);
     let old_contract = Actors::actor_contract(actor_id).expect("one-Step Contract exists");
     let old_hold = Actors::actor_state_hold(actor_id).expect("one-Step hold exists");
     let free = native_balance(&owner);
@@ -532,13 +508,7 @@ fn create_user_charges_creation_fee_and_emits_event() {
     let fee_sink = TestFeeSink::get();
     let owner_before = native_balance(&ALICE);
     let sink_before = native_balance(&fee_sink);
-    let actor_id = create_user_with(
-      ALICE,
-      Mutability::Mutable,
-      manual_schedule(),
-      None,
-      transfer_contract_steps(BOB, 10),
-    );
+    let actor_id = create_manual_transfer_user(ALICE, BOB, 10);
     let inst = Actors::active_actor_view(actor_id).expect("Actors must exist");
     assert_eq!(inst.actor_class, ActorClass::User { owner_slot: 0 });
     let state_hold = actor_state_hold_total(actor_id);
@@ -960,13 +930,7 @@ fn manual_trigger_fails_closed_without_canonical_authority() {
 fn manual_trigger_charges_occurrence_before_pipeline_opening() {
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);
-    let actor_id = create_user_with(
-      ALICE,
-      Mutability::Mutable,
-      manual_schedule(),
-      None,
-      transfer_contract_steps(BOB, 1),
-    );
+    let actor_id = create_manual_transfer_user(ALICE, BOB, 1);
     let sovereign = sovereign_account(actor_id);
     let sovereign_before = native_balance(&sovereign);
     let sink_before = native_balance(&TestFeeSink::get());
@@ -1020,13 +984,7 @@ fn manual_trigger_charges_occurrence_before_pipeline_opening() {
 fn repeated_pending_manual_occurrence_is_latched_without_trigger_fee() {
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);
-    let actor_id = create_user_with(
-      ALICE,
-      Mutability::Mutable,
-      manual_schedule(),
-      None,
-      transfer_contract_steps(BOB, 1),
-    );
+    let actor_id = create_manual_transfer_user(ALICE, BOB, 1);
     fund_native(actor_id, manual_trigger_fee());
     clear_fee_collections();
 
@@ -1089,13 +1047,7 @@ fn repeated_pending_manual_occurrence_is_latched_without_trigger_fee() {
 fn completed_idle_actor_relatches_from_passive_residence_at_the_next_block() {
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);
-    let actor_id = create_user_with(
-      ALICE,
-      Mutability::Mutable,
-      manual_schedule(),
-      None,
-      transfer_contract_steps(BOB, 1),
-    );
+    let actor_id = create_manual_transfer_user(ALICE, BOB, 1);
     fund_native(actor_id, 1_000_000_000);
     clear_fee_collections();
 
@@ -1229,13 +1181,7 @@ fn busy_manual_occurrence_creates_no_future_cycle_latch_or_trigger_fee() {
 fn underfunded_manual_occurrence_creates_no_fee_readiness_or_apoptosis() {
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);
-    let actor_id = create_user_with(
-      ALICE,
-      Mutability::Mutable,
-      manual_schedule(),
-      None,
-      transfer_contract_steps(BOB, 1),
-    );
+    let actor_id = create_manual_transfer_user(ALICE, BOB, 1);
     let sovereign = sovereign_account(actor_id);
     let balance = native_balance(&sovereign);
     deplete_user_sovereign(actor_id, balance - TestMinUserBalance::get());
@@ -1258,13 +1204,7 @@ fn underfunded_manual_occurrence_creates_no_fee_readiness_or_apoptosis() {
 fn manual_trigger_collection_failure_rolls_back_readiness_and_fee_movement() {
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);
-    let actor_id = create_user_with(
-      ALICE,
-      Mutability::Mutable,
-      manual_schedule(),
-      None,
-      transfer_contract_steps(BOB, 1),
-    );
+    let actor_id = create_manual_transfer_user(ALICE, BOB, 1);
     let sovereign = sovereign_account(actor_id);
     let sovereign_before = native_balance(&sovereign);
     let sink_before = native_balance(&TestFeeSink::get());
@@ -1292,13 +1232,7 @@ fn manual_trigger_collection_failure_rolls_back_readiness_and_fee_movement() {
 fn canonical_fee_bearing_activation_is_atomic_with_publication() {
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);
-    let actor_id = create_user_with(
-      ALICE,
-      Mutability::Mutable,
-      manual_schedule(),
-      None,
-      transfer_contract_steps(BOB, 1),
-    );
+    let actor_id = create_manual_transfer_user(ALICE, BOB, 1);
     let mut state = Actors::active_actor_state(actor_id).expect("unlatched active Actor");
     let resources = fixture_step_resource_envelope(actor_id);
     let actor = Actors::load_actor_ref(actor_id).expect("generation-bound Actor reference");
@@ -1388,13 +1322,7 @@ fn canonical_fee_bearing_activation_is_atomic_with_publication() {
 fn canonical_park_occurrence_rollback_restores_dependency_authority() {
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);
-    let actor_id = create_user_with(
-      ALICE,
-      Mutability::Mutable,
-      manual_schedule(),
-      None,
-      transfer_contract_steps(BOB, 1),
-    );
+    let actor_id = create_manual_transfer_user(ALICE, BOB, 1);
     let activation =
       crate::ParkedBalanceActivationOf::<Test>::try_from_rules(vec![crate::ParkedBalanceRule {
         asset: TestAsset::Local(9),
@@ -2665,13 +2593,7 @@ fn valid_zero_actual_control_charges_pipeline_but_no_action_fee() {
 fn valid_zero_actual_effect_releases_effect_fee_after_invocation() {
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);
-    let actor_id = create_user_with(
-      ALICE,
-      Mutability::Mutable,
-      manual_schedule(),
-      None,
-      transfer_contract_steps(BOB, 10),
-    );
+    let actor_id = create_manual_transfer_user(ALICE, BOB, 10);
     fund_native(actor_id, 1_000);
     let resources = Actors::load_current_step_from_storage(actor_id, 0)
       .expect("current Step resources exist")
@@ -2722,13 +2644,7 @@ fn valid_zero_actual_effect_releases_effect_fee_after_invocation() {
 fn assert_missing_actual_weight_rolls_back_without_fee_collection(missing_control: bool) {
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);
-    let actor_id = create_user_with(
-      ALICE,
-      Mutability::Mutable,
-      manual_schedule(),
-      None,
-      transfer_contract_steps(BOB, 10),
-    );
+    let actor_id = create_manual_transfer_user(ALICE, BOB, 10);
     fund_native(actor_id, 1_000);
     assert_ok!(Actors::manual_trigger(
       RuntimeOrigin::signed(ALICE),
@@ -3251,13 +3167,7 @@ fn failed_zero_step_opening_retains_control_only_and_source_authority() {
 fn mandatory_prepass_retains_rollback_weight_and_drain_does_not_retry() {
   new_test_ext().execute_with(|| {
     System::set_block_number(1);
-    let id = create_user_with(
-      ALICE,
-      Mutability::Mutable,
-      manual_schedule(),
-      None,
-      transfer_contract_steps(BOB, 10),
-    );
+    let id = create_manual_transfer_user(ALICE, BOB, 10);
     fund_native(id, 1_000);
     assert_ok!(Actors::manual_trigger(RuntimeOrigin::signed(ALICE), id));
     let before = (
@@ -3922,13 +3832,7 @@ fn permissionless_sweep_preserves_user_below_future_pipeline_minimum() {
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);
     let prefunded = user_prefunding_requirement(&transfer_contract_steps(BOB, 1));
-    let actor_id = create_user_with(
-      ALICE,
-      Mutability::Mutable,
-      manual_schedule(),
-      None,
-      transfer_contract_steps(BOB, 1),
-    );
+    let actor_id = create_manual_transfer_user(ALICE, BOB, 1);
     deplete_user_sovereign(actor_id, prefunded);
     assert_ok!(Actors::permissionless_sweep(
       RuntimeOrigin::signed(BOB),

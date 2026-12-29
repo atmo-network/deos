@@ -522,13 +522,7 @@ fn user_creation_setter_has_privileged_authority_and_preserves_existing_actors()
       for frozen in [false, true] {
         new_test_ext().execute_with(|| {
           System::set_block_number(1);
-          let actor_id = create_user_with(
-            ALICE,
-            Mutability::Mutable,
-            manual_schedule(),
-            None,
-            transfer_contract_steps(BOB, 10),
-          );
+          let actor_id = create_manual_transfer_user(ALICE, BOB, 10);
           fund_native(actor_id, 1_000_000);
           assert_ok!(Actors::manual_trigger(
             RuntimeOrigin::signed(ALICE),

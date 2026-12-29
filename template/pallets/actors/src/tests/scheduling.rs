@@ -660,13 +660,7 @@ fn user_pipeline_insolvency_closes_before_effect_capacity_deferral() {
     ] {
       new_test_ext().execute_with(|| {
         System::set_block_number(1);
-        let actor_id = create_user_with(
-          ALICE,
-          Mutability::Mutable,
-          manual_schedule(),
-          None,
-          transfer_contract_steps(BOB, 10),
-        );
+        let actor_id = create_manual_transfer_user(ALICE, BOB, 10);
         fund_native(actor_id, 1_000_000_000_000_000);
         assert_ok!(Actors::manual_trigger(
           RuntimeOrigin::signed(ALICE),
@@ -769,13 +763,7 @@ fn canonical_weight_refusal_reads_no_actor_cold_state() {
           None,
           transfer_contract_steps(BOB, 10),
         ),
-        ActorType::User => create_user_with(
-          ALICE,
-          Mutability::Mutable,
-          manual_schedule(),
-          None,
-          transfer_contract_steps(BOB, 10),
-        ),
+        ActorType::User => create_manual_transfer_user(ALICE, BOB, 10),
       };
       fund_native(actor_id, 1_000_000_000_000_000);
       assert_ok!(Actors::manual_trigger(
@@ -5290,13 +5278,7 @@ fn paired_service_business_failure_consumes_attempt_and_allows_successor() {
         None,
         contract_steps_with_step(failed_step),
       );
-      let second = create_user_with(
-        ALICE,
-        Mutability::Mutable,
-        manual_schedule(),
-        None,
-        transfer_contract_steps(ALICE, 1),
-      );
+      let second = create_manual_transfer_user(ALICE, ALICE, 1);
       for id in [first, second] {
         fund_native(id, 10_000);
         assert_ok!(Actors::manual_trigger(RuntimeOrigin::signed(ALICE), id));
@@ -6722,13 +6704,7 @@ fn breaker_defers_pipeline_admission_apoptosis_without_partial_events() {
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);
     let prefunded = user_prefunding_requirement(&transfer_contract_steps(BOB, 1));
-    let actor_id = create_user_with(
-      ALICE,
-      Mutability::Mutable,
-      manual_schedule(),
-      None,
-      transfer_contract_steps(BOB, 1),
-    );
+    let actor_id = create_manual_transfer_user(ALICE, BOB, 1);
     deplete_user_sovereign(actor_id, prefunded);
     fund_native(actor_id, 60 + manual_trigger_fee());
     assert_ok!(Actors::manual_trigger(
@@ -10885,15 +10861,7 @@ fn mandatory_prepass_stops_after_apoptosis_before_a_fitting_transfer() {
 
   new_test_ext().execute_with(|| {
     System::set_block_number(1);
-    let create = || {
-      create_user_with(
-        ALICE,
-        Mutability::Mutable,
-        manual_schedule(),
-        None,
-        transfer_contract_steps(BOB, 10),
-      )
-    };
+    let create = || create_manual_transfer_user(ALICE, BOB, 10);
     let head = create();
     let next = create();
     fund_native(next, 1_000_000);

@@ -426,6 +426,17 @@ fn create_inert_manual_user(owner: AccountId) -> ActorId {
   )
 }
 
+#[track_caller]
+fn create_manual_transfer_user(owner: AccountId, to: AccountId, amount: Balance) -> ActorId {
+  create_user_with(
+    owner,
+    Mutability::Mutable,
+    manual_schedule(),
+    None,
+    transfer_contract_steps(to, amount),
+  )
+}
+
 fn create_user_with(
   owner: AccountId,
   mutability: Mutability,

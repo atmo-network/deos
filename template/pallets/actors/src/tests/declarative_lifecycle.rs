@@ -1796,13 +1796,7 @@ fn cycle_limit_zero_step_requires_the_complete_intent_allowance_on_both_axes() {
 fn cycle_limit_late_action_fee_refusal_restores_the_paid_latch_and_summary_source() {
   new_test_ext().execute_with(|| {
     System::set_block_number(1);
-    let id = create_user_with(
-      ALICE,
-      Mutability::Mutable,
-      manual_schedule(),
-      None,
-      transfer_contract_steps(BOB, 10),
-    );
+    let id = create_manual_transfer_user(ALICE, BOB, 10);
     fund_native(id, 10_000_000_000);
     assert_ok!(Actors::set_declarative_lifecycle(
       id,
@@ -1855,13 +1849,7 @@ fn cycle_limit_policy(n: u64) -> DeclarativeLifecyclePolicy<Balance> {
 fn cycle_limit_installed_after_a_completed_cycle_still_allows_the_next_cycle() {
   new_test_ext().execute_with(|| {
     System::set_block_number(1);
-    let id = create_user_with(
-      ALICE,
-      Mutability::Mutable,
-      manual_schedule(),
-      None,
-      transfer_contract_steps(BOB, 10),
-    );
+    let id = create_manual_transfer_user(ALICE, BOB, 10);
     fund_native(id, 10_000_000_000);
     let before = native_balance(&BOB);
     assert_ok!(Actors::manual_trigger(RuntimeOrigin::signed(ALICE), id));

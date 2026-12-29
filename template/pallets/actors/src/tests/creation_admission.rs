@@ -67,13 +67,7 @@ fn policy_admission_activation_and_replacement_preserve_the_existing_source() {
           Mutability::Mutable,
           None
         ));
-        let active = create_user_with(
-          ALICE,
-          Mutability::Mutable,
-          manual_schedule(),
-          None,
-          transfer_contract_steps(BOB, 1),
-        );
+        let active = create_manual_transfer_user(ALICE, BOB, 1);
         System::set_block_number(2);
         clear_fee_collections();
         set_missing_behavior_control_weight(missing_control);
@@ -357,13 +351,7 @@ fn disabled_user_creation_rejects_every_identity_shape_before_payment_or_slot_va
 fn disabled_user_creation_preserves_existing_service_activation_and_system_creation() {
   new_test_ext().execute_with(|| {
     System::set_block_number(1);
-    let active = create_user_with(
-      ALICE,
-      Mutability::Mutable,
-      manual_schedule(),
-      None,
-      transfer_contract_steps(BOB, 10),
-    );
+    let active = create_manual_transfer_user(ALICE, BOB, 10);
     fund_native(active, 1_000_000_000_000_000);
     let dormant = Actors::next_actor_id();
     assert_ok!(Actors::create_user_actor(
@@ -1178,13 +1166,7 @@ fn user_identity_admission_preserves_existing_rights_and_recovers_only_on_close(
     new_test_ext().execute_with(|| {
       System::set_block_number(1);
       set_user_identity_capacity(Some(2));
-      let active = create_user_with(
-        ALICE,
-        Mutability::Mutable,
-        manual_schedule(),
-        None,
-        transfer_contract_steps(BOB, 10),
-      );
+      let active = create_manual_transfer_user(ALICE, BOB, 10);
       fund_native(active, 1_000_000_000_000_000);
       let dormant = Actors::next_actor_id();
       assert_ok!(create_capacity_user(false, Some(1)));

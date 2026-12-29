@@ -1079,13 +1079,7 @@ fn owner_slot_capacity_is_enforced() {
     frame_system::Pallet::<Test>::set_block_number(1);
     let max_slots = <<Test as crate::Config>::MaxOwnerSlots as Get<u8>>::get() as u64;
     for _ in 0..max_slots {
-      let _ = create_user_with(
-        ALICE,
-        Mutability::Mutable,
-        manual_schedule(),
-        None,
-        transfer_contract_steps(BOB, 1),
-      );
+      let _ = create_manual_transfer_user(ALICE, BOB, 1);
     }
     assert_noop!(
       Actors::create_user_actor(
@@ -1196,13 +1190,7 @@ fn system_actor_count_is_not_limited_by_owner_slots() {
 fn actor_class_separates_user_slots_from_system_actors() {
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);
-    let user_id = create_user_with(
-      ALICE,
-      Mutability::Mutable,
-      manual_schedule(),
-      None,
-      transfer_contract_steps(BOB, 10),
-    );
+    let user_id = create_manual_transfer_user(ALICE, BOB, 10);
     assert_eq!(
       Actors::active_actor_view(user_id)
         .expect("user Actors exists")
@@ -1245,20 +1233,8 @@ fn actor_class_separates_user_slots_from_system_actors() {
 fn owner_slot_reused_after_close() {
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);
-    let id0 = create_user_with(
-      ALICE,
-      Mutability::Mutable,
-      manual_schedule(),
-      None,
-      transfer_contract_steps(BOB, 1),
-    );
-    let id1 = create_user_with(
-      ALICE,
-      Mutability::Mutable,
-      manual_schedule(),
-      None,
-      transfer_contract_steps(BOB, 1),
-    );
+    let id0 = create_manual_transfer_user(ALICE, BOB, 1);
+    let id1 = create_manual_transfer_user(ALICE, BOB, 1);
     let slot0 = Actors::active_actor_view(id0)
       .expect("id0 exists")
       .actor_class
@@ -1272,13 +1248,7 @@ fn owner_slot_reused_after_close() {
     assert_eq!(slot0, 0);
     assert_eq!(slot1, 1);
     assert_ok!(Actors::close_actor(RuntimeOrigin::signed(ALICE), id0));
-    let id2 = create_user_with(
-      ALICE,
-      Mutability::Mutable,
-      manual_schedule(),
-      None,
-      transfer_contract_steps(BOB, 1),
-    );
+    let id2 = create_manual_transfer_user(ALICE, BOB, 1);
     let slot2 = Actors::active_actor_view(id2)
       .expect("id2 exists")
       .actor_class
@@ -1401,13 +1371,7 @@ fn close_actor_emits_owner_initiated_reason() {
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);
     let active_before = Actors::active_actor_count();
-    let actor_id = create_user_with(
-      ALICE,
-      Mutability::Mutable,
-      manual_schedule(),
-      None,
-      transfer_contract_steps(BOB, 1),
-    );
+    let actor_id = create_manual_transfer_user(ALICE, BOB, 1);
     assert_eq!(Actors::active_actor_count(), active_before + 1);
     frame_system::Pallet::<Test>::reset_events();
     assert_ok!(Actors::close_actor(RuntimeOrigin::signed(ALICE), actor_id));
@@ -2716,13 +2680,7 @@ fn user_immutable_rejects_every_owner_mutation_and_close_path() {
 fn update_contract_rejects_mint_for_user_actor() {
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);
-    let actor_id = create_user_with(
-      ALICE,
-      Mutability::Mutable,
-      manual_schedule(),
-      None,
-      transfer_contract_steps(BOB, 1),
-    );
+    let actor_id = create_manual_transfer_user(ALICE, BOB, 1);
     let replacement = contract_steps_with_step(make_step(Task::Mint {
       asset: TestAsset::Native,
       amount: AmountResolution::Fixed(1),
@@ -2740,20 +2698,8 @@ fn permissionless_sweep_many_closes_multiple_and_reports_counts() {
     frame_system::Pallet::<Test>::set_block_number(1);
     let user_a_prefunded = user_prefunding_requirement(&transfer_contract_steps(BOB, 1));
     let user_b_prefunded = user_prefunding_requirement(&transfer_contract_steps(ALICE, 1));
-    let user_a = create_user_with(
-      ALICE,
-      Mutability::Mutable,
-      manual_schedule(),
-      None,
-      transfer_contract_steps(BOB, 1),
-    );
-    let user_b = create_user_with(
-      BOB,
-      Mutability::Mutable,
-      manual_schedule(),
-      None,
-      transfer_contract_steps(ALICE, 1),
-    );
+    let user_a = create_manual_transfer_user(ALICE, BOB, 1);
+    let user_b = create_manual_transfer_user(BOB, ALICE, 1);
     let _ = (user_a_prefunded, user_b_prefunded);
     set_actor_cycle_nonce_coherent(user_a, u64::MAX);
     set_actor_cycle_nonce_coherent(user_b, u64::MAX);
@@ -2792,20 +2738,8 @@ fn permissionless_sweep_many_rolls_back_prior_closes_on_late_failure() {
     frame_system::Pallet::<Test>::set_block_number(1);
     let user_a_prefunded = user_prefunding_requirement(&transfer_contract_steps(BOB, 1));
     let user_b_prefunded = user_prefunding_requirement(&transfer_contract_steps(ALICE, 1));
-    let user_a = create_user_with(
-      ALICE,
-      Mutability::Mutable,
-      manual_schedule(),
-      None,
-      transfer_contract_steps(BOB, 1),
-    );
-    let user_b = create_user_with(
-      BOB,
-      Mutability::Mutable,
-      manual_schedule(),
-      None,
-      transfer_contract_steps(ALICE, 1),
-    );
+    let user_a = create_manual_transfer_user(ALICE, BOB, 1);
+    let user_b = create_manual_transfer_user(BOB, ALICE, 1);
     let _ = (user_a_prefunded, user_b_prefunded);
     set_actor_cycle_nonce_coherent(user_a, u64::MAX);
     set_actor_cycle_nonce_coherent(user_b, u64::MAX);
@@ -3127,13 +3061,7 @@ fn control_authority_matrix_is_class_mutability_and_breaker_complete() {
 #[test]
 fn not_owner_on_foreign_actor() {
   new_test_ext().execute_with(|| {
-    let actor_id = create_user_with(
-      ALICE,
-      Mutability::Mutable,
-      manual_schedule(),
-      None,
-      transfer_contract_steps(BOB, 10),
-    );
+    let actor_id = create_manual_transfer_user(ALICE, BOB, 10);
     assert_noop!(
       Actors::pause_actor(RuntimeOrigin::signed(BOB), actor_id),
       Error::<Test>::NotOwner
@@ -3144,13 +3072,7 @@ fn not_owner_on_foreign_actor() {
 #[test]
 fn not_governance_on_user_actor_via_root() {
   new_test_ext().execute_with(|| {
-    let actor_id = create_user_with(
-      ALICE,
-      Mutability::Mutable,
-      manual_schedule(),
-      None,
-      transfer_contract_steps(BOB, 10),
-    );
+    let actor_id = create_manual_transfer_user(ALICE, BOB, 10);
     assert_noop!(
       Actors::pause_actor(RuntimeOrigin::root(), actor_id),
       Error::<Test>::NotGovernance

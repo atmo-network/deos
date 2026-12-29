@@ -1100,13 +1100,7 @@ fn canonical_instance_readiness_state_tracks_lifecycle_and_schedule() {
 fn canonical_idle_contract_update_republishes_generation_bound_residence() {
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);
-    let actor_id = create_user_with(
-      ALICE,
-      Mutability::Mutable,
-      manual_schedule(),
-      None,
-      transfer_contract_steps(BOB, 10),
-    );
+    let actor_id = create_manual_transfer_user(ALICE, BOB, 10);
     let record_before = match crate::ActorSemanticStates::<Test>::get(actor_id) {
       Some(crate::ActorSemanticState::Active(record)) => record,
       _ => panic!("canonical semantic record"),
@@ -1369,13 +1363,7 @@ fn frame_only_running_abort_cycle_failure_never_materializes_scalar_hot() {
 fn manual_trigger_clears_when_cycle_starts() {
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);
-    let actor_id = create_user_with(
-      ALICE,
-      Mutability::Mutable,
-      manual_schedule(),
-      None,
-      transfer_contract_steps(BOB, 10),
-    );
+    let actor_id = create_manual_transfer_user(ALICE, BOB, 10);
     fund_native(actor_id, 1_000);
     assert_ok!(Actors::manual_trigger(
       RuntimeOrigin::signed(ALICE),
@@ -5007,13 +4995,7 @@ fn cycle_nonce_max_value_is_the_last_executable_cycle() {
 fn cycle_nonce_exhaustion_closes_user_actor() {
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);
-    let actor_id = create_user_with(
-      ALICE,
-      Mutability::Mutable,
-      manual_schedule(),
-      None,
-      transfer_contract_steps(BOB, 1),
-    );
+    let actor_id = create_manual_transfer_user(ALICE, BOB, 1);
     fund_native(actor_id, 1_000);
     let bob_before = native_balance(&BOB);
     set_actor_cycle_nonce_coherent(actor_id, u64::MAX);
