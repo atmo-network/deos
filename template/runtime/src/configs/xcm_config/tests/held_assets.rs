@@ -2145,6 +2145,12 @@ fn check_parent_policy_deposit(offsets: &[u32]) -> (sp_core::H256, (Vec<u8>, Wei
 
 #[test]
 fn parent_mixed_expiry_close_depends_on_second_credit() {
+  for nested in [false, true] {
+    check_mixed_expiry(nested);
+  }
+}
+
+fn check_mixed_expiry(nested: bool) {
   use crate::{
     Actors,
     configs::assets_config::AssetRegistryAccount,
@@ -2176,16 +2182,21 @@ fn parent_mixed_expiry_close_depends_on_second_credit() {
     let native = Balances::free_balance(&recipient);
     let source = Balances::free_balance(&sovereign);
     let supply = Balances::total_issuance();
-    let wire = VersionedXcm::from(Xcm::<RuntimeCall>(vec![
+    let deposit = || DepositAsset {
+      assets: AllCounted(2).into(),
+      beneficiary: local(recipient.clone()),
+    };
+    let mut program = vec![
       unpaid(),
       WithdrawAsset((Here, ed).into()),
       ReserveAssetDeposited(assets(100)),
-      DepositAsset {
-        assets: AllCounted(2).into(),
-        beneficiary: local(recipient.clone()),
-      },
-    ]))
-    .encode();
+    ];
+    if nested {
+      program.push(SetErrorHandler(Xcm(vec![deposit()])));
+      program.push(SetAppendix(Xcm(vec![deposit()])));
+    }
+    program.push(deposit());
+    let wire = VersionedXcm::from(Xcm::<RuntimeCall>(program)).encode();
     MessageQueue::enqueue_message(
       wire.as_slice().try_into().unwrap(),
       AggregateMessageOrigin::Parent,
@@ -2193,8 +2204,9 @@ fn parent_mixed_expiry_close_depends_on_second_credit() {
     System::reset_events();
     let root = || storage::root(crate::VERSION.state_version());
     let original = root();
-    let instructions = UnitWeightCost::get().saturating_mul(4);
-    let required = instructions + queue::trap_bound(2);
+    let unit = UnitWeightCost::get();
+    let instructions = unit.saturating_mul(if nested { 8 } else { 4 });
+    let required = instructions + queue::trap_bound(if nested { 3 } else { 2 });
     let serve = |blocked| {
       storage::start_transaction();
       if blocked {
@@ -2206,12 +2218,16 @@ fn parent_mixed_expiry_close_depends_on_second_credit() {
         System::reset_events();
       }
       let before = root();
-      let expected = instructions
-        + if blocked {
-          trap_weight(2)
-        } else {
-          Weight::zero()
-        };
+      // On success only the unused handler is refunded. The appendix still
+      // executes against empty holding. On failure each fragment retries the restored pair.
+      let attempts = if nested && blocked { 3 } else { 1 };
+      let expected = if blocked {
+        instructions + trap_weight(2)
+      } else if nested {
+        instructions - unit
+      } else {
+        instructions
+      };
       for short in [Weight::from_parts(1, 0), Weight::from_parts(0, 1)] {
         assert_eq!(
           execute(&wire, required - short),
@@ -2265,16 +2281,31 @@ fn parent_mixed_expiry_close_depends_on_second_credit() {
         .count();
       assert_eq!(closes, usize::from(!blocked));
       if blocked {
-        assert!(matches!(
-          xcm_events().as_slice(),
-          [
-            pallet_xcm::Event::ProcessXcmError {
-              error: XcmError::FailedToTransactAsset(_),
-              ..
-            },
-            pallet_xcm::Event::AssetsTrapped { .. }
-          ]
-        ));
+        let events = xcm_events();
+        let (terminal, failures) = events.split_last().unwrap();
+        assert_eq!(failures.len(), attempts);
+        assert!(failures.iter().all(|event| matches!(
+          event,
+          pallet_xcm::Event::ProcessXcmError {
+            error: XcmError::FailedToTransactAsset(_),
+            ..
+          }
+        )));
+        let pallet_xcm::Event::AssetsTrapped {
+          origin,
+          assets: trapped,
+          ..
+        } = terminal
+        else {
+          panic!("expected one joint trap after all failed fragments");
+        };
+        assert_eq!(origin, &parent);
+        let both: xcm::latest::Assets = vec![
+          Asset::from((Here, ed)),
+          Asset::from((parent.clone(), 100u128)),
+        ]
+        .into();
+        assert_eq!(*trapped, xcm::VersionedAssets::from(both));
       } else {
         assert!(xcm_events().is_empty());
       }
@@ -2298,15 +2329,15 @@ fn parent_mixed_expiry_close_depends_on_second_credit() {
         let put = |n| ("Put".to_owned(), n, n == 0);
         assert_eq!(
           trace(&ActorIdentityCount::<Runtime>::hashed_key()),
-          [get(4), get(4), put(4)]
+          vec![[get(4), get(4), put(4)]; attempts].concat()
         );
         assert_eq!(
           trace(&SovereignIndex::<Runtime>::hashed_key_for(&recipient)),
-          [get(8), get(8), get(8), put(0), get(0), get(0)]
+          vec![[get(8), get(8), get(8), put(0), get(0), get(0)]; attempts].concat()
         );
-        // Blocked: can_increase rejects twice. Liquid: one can_increase,
+        // Blocked: can_increase rejects twice per fragment. Liquid: one can_increase,
         // followed by the account mutation's own read and write.
-        let mut expected = vec![get(66), get(66)];
+        let mut expected = vec![get(66); 2 * attempts];
         if !blocked {
           expected.push(put(66));
         }
@@ -2322,7 +2353,8 @@ fn parent_mixed_expiry_close_depends_on_second_credit() {
       spent
     };
     let liquid = serve(false);
-    assert_eq!(serve(true), liquid + trap_weight(2));
+    let refund = if nested { unit } else { Weight::zero() };
+    assert_eq!(serve(true), liquid + refund + trap_weight(2));
   });
 }
 
