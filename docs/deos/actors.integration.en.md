@@ -6589,6 +6589,19 @@ Per preset all four encoded `Processed` payloads across the two schedules are id
 
 **Economic boundary.** The first reserve indication tentatively issues the fee. Queue rollback undoes it if the split fails. Recovery would need capacity before acceptance and an authenticated reference binding each occurrence to the local class, amount, [authority and beneficiary](xcm-custody.contract.en.md#identity-and-settlement). The body survives retry but contains no transport position or signed payer. No such receipt is installed.
 
+#### First class binding before issuance
+
+**Acceptance versus lookup.** A transfer that cannot be returned without loss needs an enforceable class binding by [irreversible acceptance](#parent-admission-and-outstanding-custody), not just when the destination first mints. The [custody contract](xcm-custody.contract.en.md#identity-and-settlement) permits a stable invariant instead of a per-item class field. For the named presets, genesis already fixes the Parent class before intake. An unbound leg has no such proof from the registry. Transport acceptance alone neither establishes an economic commitment nor proves that the sender obtained that guarantee.
+
+| Boundary | What the reference evidence establishes | What it does not establish |
+| --- | --- | --- |
+| Absent mapping | [LocationToAssetId](../../template/runtime/src/configs/xcm_config.rs) proposes a registration ID; explicit-ID registration and linking also exist | A deterministic proposal is not an exclusive reservation for the pending location |
+| Pending, unissued | [Parent DMP](../../template/runtime/src/tests/production_block_replay/parent_dmp.rs) retains the mixed 100 Parent / 7 Parachain(2000) group through blocks 1–3 on both presets, without a committed Parent mint or trap | The bound first leg does not bind the second; the retained body names locations, not chosen local IDs |
+| First successful execution | [Queue controls](../../template/runtime/src/configs/xcm_config/tests/held_assets.rs) retry after first registration; the foreign matcher uses the live mapping. A failed mixed instruction rolls back its first mint | Later success does not authenticate a prior class choice. Provisional issuance is not a committed handoff |
+| Held or deferred | [Held balances](#equal-parent-tickets-after-remapping) need class continuity through withdrawal and re-trapping. The [deferred trial](#deferred-parent-delivery) records a class before issuance at service | Neither later step establishes identity during earlier transport or queue residence |
+
+A binding may predate the message. Otherwise the earliest local registry fact is the first successful creation or link, which may come **after** enqueue. With no proven prior binding, lossless refusal or return must still be available before relying on such a choice. The mixed native replay ends while pending; the separate registration control uses one automatic first binding. Neither compares two legal first bindings from one pending state. This is distinct from replacing an occupied binding, which the installed host refuses.
+
 #### Registry relocation and outstanding claims
 
 **Local class at settlement.** `ExactClaims` compares XCM locations and amounts. In `staging-xcm-builder 33`, `ConvertedConcreteId::matches_fungibles` consults the current mapping on both issue and withdrawal. The credit in holding uses the XCM location. `ActorAwareAssetTransactor::deposit_held` resolves it again at deposit. Neither the XCM location nor the SDK's held amount identifies the class that originally backed a pending claim.
@@ -6603,7 +6616,7 @@ The test also probes `PolkadotXcm.HeldAssetTraps` with FRAME’s `contains_prefi
 
 One `sp_io::storage::next_key` call is not a one-key work or witness bound. `sp-state-machine 0.56.0` (`src/ext.rs::next_storage_key`) merges overlay entries with backend successors and can request another successor for each matching deletion. The first surviving key can be outside the prefix. Only the test uses this probe.
 
-**No Root-effective runtime call filter.** `deos_router_integration_tests::base_call_filter_is_not_a_direct_root_restriction` confirms that `RuntimeCallFilter` rejects a signed raw call with `CallFiltered`, while a direct Root dispatch of the same filtered call reaches the pallet and returns its own error. Consequently adding `AssetRegistry::migrate_location_key` or `Assets::start_destroy` to the runtime filter would not restrict the prepared Root writer and is not an enforceable pre-acceptance restriction. The reference pallet now denies location migration internally. [Destruction protection](#registered-class-destruction-boundary) remains diagnostic only.
+**No Root-effective runtime call filter.** `deos_router_integration_tests::base_call_filter_is_not_a_direct_root_restriction` confirms that `RuntimeCallFilter` rejects a signed raw call with `CallFiltered`, while a direct Root dispatch of the same filtered call reaches the pallet and returns its own error. Consequently adding `AssetRegistry::migrate_location_key` or `Assets::start_destroy` to the runtime filter would not restrict the prepared Root writer and is not an enforceable pre-acceptance restriction. The reference pallet now denies location migration internally. [Destruction protection](#registered-class-destruction-boundary) covers the foreign namespace; only selective unlinked cleanup is diagnostic.
 
 #### Equal Parent tickets after remapping
 
