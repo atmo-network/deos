@@ -5657,24 +5657,29 @@ fn donate_liquidity_user_fee_native_b_side_preserves_protected_floor() {
   });
 }
 
+#[track_caller]
+fn create_conditional_native_transfer(predicate: Predicate<TestAsset, Balance, u32, u32>) -> u64 {
+  let step = StepOf::<Test> {
+    precondition: all_conditions(vec![predicate]),
+    task: Task::Transfer {
+      to: BOB,
+      asset: TestAsset::Native,
+      amount: AmountResolution::Fixed(10),
+    },
+    on_error: StepErrorPolicy::AbortCycle,
+  };
+  let contract_steps = contract_steps_with_step(step);
+  create_system_with(ALICE, manual_schedule(), None, contract_steps)
+}
+
 #[test]
 fn condition_balance_below_skips_when_above() {
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);
-    let step = StepOf::<Test> {
-      precondition: all_conditions(vec![Predicate::BalanceBelow {
-        asset: TestAsset::Native,
-        threshold: 50,
-      }]),
-      task: Task::Transfer {
-        to: BOB,
-        asset: TestAsset::Native,
-        amount: AmountResolution::Fixed(10),
-      },
-      on_error: StepErrorPolicy::AbortCycle,
-    };
-    let contract_steps = contract_steps_with_step(step);
-    let actor_id = create_system_with(ALICE, manual_schedule(), None, contract_steps);
+    let actor_id = create_conditional_native_transfer(Predicate::BalanceBelow {
+      asset: TestAsset::Native,
+      threshold: 50,
+    });
     fund_native(actor_id, 100);
     assert_ok!(Actors::manual_trigger(
       RuntimeOrigin::signed(ALICE),
@@ -5692,20 +5697,10 @@ fn condition_balance_below_skips_when_above() {
 fn condition_balance_below_executes_when_below() {
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);
-    let step = StepOf::<Test> {
-      precondition: all_conditions(vec![Predicate::BalanceBelow {
-        asset: TestAsset::Native,
-        threshold: 200,
-      }]),
-      task: Task::Transfer {
-        to: BOB,
-        asset: TestAsset::Native,
-        amount: AmountResolution::Fixed(10),
-      },
-      on_error: StepErrorPolicy::AbortCycle,
-    };
-    let contract_steps = contract_steps_with_step(step);
-    let actor_id = create_system_with(ALICE, manual_schedule(), None, contract_steps);
+    let actor_id = create_conditional_native_transfer(Predicate::BalanceBelow {
+      asset: TestAsset::Native,
+      threshold: 200,
+    });
     fund_native(actor_id, 100);
     let bob_before = native_balance(&BOB);
     assert_ok!(Actors::manual_trigger(
@@ -5721,20 +5716,10 @@ fn condition_balance_below_executes_when_below() {
 fn condition_balance_equals_matches_exact() {
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);
-    let step = StepOf::<Test> {
-      precondition: all_conditions(vec![Predicate::BalanceEquals {
-        asset: TestAsset::Native,
-        threshold: 100,
-      }]),
-      task: Task::Transfer {
-        to: BOB,
-        asset: TestAsset::Native,
-        amount: AmountResolution::Fixed(10),
-      },
-      on_error: StepErrorPolicy::AbortCycle,
-    };
-    let contract_steps = contract_steps_with_step(step);
-    let actor_id = create_system_with(ALICE, manual_schedule(), None, contract_steps);
+    let actor_id = create_conditional_native_transfer(Predicate::BalanceEquals {
+      asset: TestAsset::Native,
+      threshold: 100,
+    });
     fund_native(actor_id, 100);
     let bob_before = native_balance(&BOB);
     assert_ok!(Actors::manual_trigger(
@@ -5754,20 +5739,10 @@ fn condition_balance_equals_matches_exact() {
 fn condition_balance_equals_skips_when_not_equal() {
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);
-    let step = StepOf::<Test> {
-      precondition: all_conditions(vec![Predicate::BalanceEquals {
-        asset: TestAsset::Native,
-        threshold: 999,
-      }]),
-      task: Task::Transfer {
-        to: BOB,
-        asset: TestAsset::Native,
-        amount: AmountResolution::Fixed(10),
-      },
-      on_error: StepErrorPolicy::AbortCycle,
-    };
-    let contract_steps = contract_steps_with_step(step);
-    let actor_id = create_system_with(ALICE, manual_schedule(), None, contract_steps);
+    let actor_id = create_conditional_native_transfer(Predicate::BalanceEquals {
+      asset: TestAsset::Native,
+      threshold: 999,
+    });
     fund_native(actor_id, 100);
     assert_ok!(Actors::manual_trigger(
       RuntimeOrigin::signed(ALICE),
@@ -5785,20 +5760,10 @@ fn condition_balance_equals_skips_when_not_equal() {
 fn condition_balance_not_equals_executes_when_different() {
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);
-    let step = StepOf::<Test> {
-      precondition: all_conditions(vec![Predicate::BalanceNotEquals {
-        asset: TestAsset::Native,
-        threshold: 999,
-      }]),
-      task: Task::Transfer {
-        to: BOB,
-        asset: TestAsset::Native,
-        amount: AmountResolution::Fixed(10),
-      },
-      on_error: StepErrorPolicy::AbortCycle,
-    };
-    let contract_steps = contract_steps_with_step(step);
-    let actor_id = create_system_with(ALICE, manual_schedule(), None, contract_steps);
+    let actor_id = create_conditional_native_transfer(Predicate::BalanceNotEquals {
+      asset: TestAsset::Native,
+      threshold: 999,
+    });
     fund_native(actor_id, 100);
     let bob_before = native_balance(&BOB);
     assert_ok!(Actors::manual_trigger(
@@ -5814,20 +5779,10 @@ fn condition_balance_not_equals_executes_when_different() {
 fn condition_balance_not_equals_skips_when_equal() {
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);
-    let step = StepOf::<Test> {
-      precondition: all_conditions(vec![Predicate::BalanceNotEquals {
-        asset: TestAsset::Native,
-        threshold: 100,
-      }]),
-      task: Task::Transfer {
-        to: BOB,
-        asset: TestAsset::Native,
-        amount: AmountResolution::Fixed(10),
-      },
-      on_error: StepErrorPolicy::AbortCycle,
-    };
-    let contract_steps = contract_steps_with_step(step);
-    let actor_id = create_system_with(ALICE, manual_schedule(), None, contract_steps);
+    let actor_id = create_conditional_native_transfer(Predicate::BalanceNotEquals {
+      asset: TestAsset::Native,
+      threshold: 100,
+    });
     fund_native(actor_id, 100);
     assert_ok!(Actors::manual_trigger(
       RuntimeOrigin::signed(ALICE),
