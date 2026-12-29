@@ -760,11 +760,35 @@ fn parent_queue_single_deposit_meter_does_not_distinguish_policy_expiry() {
     tests::common::{policy_recipient, seeded_test_ext},
   };
   use frame_support::traits::StorageInfoTrait;
-  use pallet_deos_actors::{ActorBehaviorMonitors, ActorBehaviorPolicies, CloseReason};
+  use pallet_deos_actors::{
+    ActiveActorCount, ActorBehaviorMonitors, ActorBehaviorPolicies, CloseReason,
+  };
   use sp_core::Blake2Hasher;
   use sp_trie::{LayoutV1, read_trie_value, recorder::Recorder};
 
-  let deliver = |expired: bool| {
+  #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+  enum Case {
+    Live,
+    Expired,
+    OverlaySuccess,
+    OverlayRefusal,
+  }
+  use Case::*;
+
+  let actor_image = |ext: &mut polkadot_sdk::sp_io::TestExternalities| {
+    use polkadot_sdk::sp_state_machine::Backend;
+    let prefix = sp_io::hashing::twox_128(b"Actors");
+    ext
+      .as_backend()
+      .pairs(Default::default())
+      .unwrap()
+      .map(Result::unwrap)
+      .filter(|(key, _)| key.starts_with(&prefix))
+      .collect::<std::collections::BTreeMap<_, _>>()
+  };
+  let deliver = |case: Case| {
+    let expired = case != Live;
+    let refused = case == OverlayRefusal;
     let end = <Runtime as pallet_deos_actors::Config>::MinWindowLength::get();
     let mut ext = seeded_test_ext();
     let (class, actor, recipient, count, wire) = ext.execute_with(|| {
@@ -786,10 +810,21 @@ fn parent_queue_single_deposit_meter_does_not_distinguish_policy_expiry() {
     });
     ext.commit_all().unwrap();
     let root = *ext.backend.root();
-    // Only the height differs in the overlay. Neither setup nor diagnostics feed the proof.
-    ext.execute_with(|| System::set_block_number(end + u32::from(expired)));
+    // Keep the original root fixed. Shadow the same counter on both refusal-pair arms.
+    let identity = ext.execute_with(|| {
+      System::set_block_number(end + u32::from(expired));
+      if matches!(case, OverlaySuccess | OverlayRefusal) {
+        ActiveActorCount::<Runtime>::put(if refused { 0 } else { count });
+      }
+      Actors::actor_identity(actor).unwrap()
+    });
+    let before = refused.then(|| actor_image(&mut ext));
     let recorder = Recorder::<Blake2Hasher>::default();
     let service = ext.execute_with_recorder(recorder.clone(), service_queue);
+    if let Some(before) = before {
+      assert!(!before.is_empty());
+      assert_eq!(actor_image(&mut ext), before);
+    }
     let records = recorder.recorded_keys();
     assert_eq!(records.len(), 1);
     let keys = &records[&root];
@@ -800,49 +835,125 @@ fn parent_queue_single_deposit_meter_does_not_distinguish_policy_expiry() {
       proof.iter_nodes().map(Encode::encoded_size).sum::<usize>()
     );
     let observed = (keys.len(), proof.len(), bytes);
-    let expected = if expired {
-      (38, 60, 7127)
-    } else {
-      (27, 51, 6264)
+    let expected = match case {
+      Live => (27, 51, 6264),
+      Expired => (38, 60, 7127),
+      OverlaySuccess => (37, 60, 7127),
+      OverlayRefusal => (38, 60, 6907),
     };
-    assert_eq!(observed, expected);
+    assert_eq!(observed, expected, "{case:?}");
     let processor = ext.execute_with(|| {
-      let processor = parent_processor_weight(true);
-      assert_eq!(processor, UnitWeightCost::get().saturating_mul(3));
+      let processor = parent_processor_weight(!refused);
+      let trap = if refused {
+        trap_weight(1)
+      } else {
+        Weight::zero()
+      };
+      assert_eq!(processor, UnitWeightCost::get().saturating_mul(3) + trap);
       assert!(processor.all_lt(service));
-      assert_eq!(Assets::balance(class, &recipient), 100);
+      let held = if refused { 100 } else { 0 };
+      assert_eq!(Assets::balance(class, &recipient), 100 - held);
       assert_eq!(Assets::total_issuance(class), 100);
-      assert_parent_backing(class, 0);
-      assert_eq!(Actors::active_actor_count(), count - u32::from(expired));
-      assert_eq!(Actors::actor_identity(actor).is_none(), expired);
+      assert_parent_backing(class, held);
+      let destroyed = expired && !refused;
+      let remaining = if refused {
+        0
+      } else {
+        count - u32::from(destroyed)
+      };
+      assert_eq!(Actors::active_actor_count(), remaining);
+      assert_eq!(
+        Actors::actor_identity(actor),
+        (!destroyed).then_some(identity)
+      );
       assert_eq!(
         ActorBehaviorPolicies::<Runtime>::contains_key(actor),
-        !expired
+        !destroyed
       );
       assert_eq!(
         ActorBehaviorMonitors::<Runtime>::contains_key(actor),
-        !expired
+        !destroyed
       );
       assert_eq!(
         Actors::sovereign_index(&recipient),
-        (!expired).then_some(actor)
+        (!destroyed).then_some(actor)
       );
       let closed = RuntimeEvent::Actors(pallet_deos_actors::Event::ActorClosed {
         actor_id: actor,
         reason: CloseReason::WindowExpired,
       });
-      assert_eq!(System::events().iter().any(|r| r.event == closed), expired);
-      println!(
-        "Parent policy deposit: expired={expired} processor={processor:?} service={service:?}"
+      assert_eq!(
+        System::events().iter().any(|r| r.event == closed),
+        destroyed
       );
       processor
     });
     ((root, wire, service, processor), records, proof)
   };
-  let (live, live_keys, live_proof) = deliver(false);
-  let (expired, expired_keys, expired_proof) = deliver(true);
+  let (live, live_keys, live_proof) = deliver(Live);
+  let (expired, expired_keys, expired_proof) = deliver(Expired);
   assert_eq!(live, expired);
-  let root = live.0;
+  let (success, success_keys, success_proof) = deliver(OverlaySuccess);
+  assert_eq!(success, expired);
+  let (root, wire, service, processor) = success;
+  let (failure, failure_keys, failure_proof) = deliver(OverlayRefusal);
+  let trap = trap_weight(1);
+  assert_eq!(failure, (root, wire, service + trap, processor + trap));
+  let counter = ActiveActorCount::<Runtime>::hashed_key();
+  let mut original = expired_keys[&root].clone();
+  assert!(original.remove(counter.as_slice()).is_some());
+  assert_eq!(original, success_keys[&root]);
+  assert!(!failure_keys[&root].contains_key(counter.as_slice()));
+  assert_eq!(success_proof, expired_proof);
+
+  // Runtime rollback restores storage, not this backend recorder. Compare actual
+  // node sets rather than treating the net size change as discarded work.
+  let x = success_proof.into_nodes();
+  let y = failure_proof.into_nodes();
+  assert_eq!(x.intersection(&y).count(), 58);
+  assert_eq!(
+    x.intersection(&y).map(Encode::encoded_size).sum::<usize>(),
+    6741
+  );
+  let info = crate::AllPalletsWithSystem::storage_info();
+  let owner = |key: &[u8]| {
+    info
+      .iter()
+      .find(|item| key.starts_with(&item.prefix))
+      .unwrap()
+  };
+  let a = &success_keys[&root];
+  let b = &failure_keys[&root];
+  let mut success_only = Vec::new();
+  let mut refusal_only = Vec::new();
+  for (left, right, names) in [(a, b, &mut success_only), (b, a, &mut refusal_only)] {
+    for k in left.keys().filter(|k| !right.contains_key(*k)) {
+      let item = owner(k);
+      names.push((
+        std::str::from_utf8(&item.pallet_name).unwrap(),
+        std::str::from_utf8(&item.storage_name).unwrap(),
+      ));
+    }
+    names.sort();
+  }
+  assert_eq!(
+    success_only,
+    [
+      ("Actors", "ActorIdentityCount"),
+      ("Actors", "ActorStateHolds"),
+      ("Actors", "SystemSovereigns"),
+    ]
+  );
+  assert_eq!(
+    refusal_only,
+    [
+      ("Actors", "SovereignIndex"),
+      ("Assets", "Account"),
+      ("PolkadotXcm", "HeldAssetTraps"),
+      ("System", "Account"),
+    ]
+  );
+
   let common = &live_keys[&root];
   let all = &expired_keys[&root];
   assert!(common.iter().all(|(k, access)| all.get(k) == Some(access)));
@@ -853,13 +964,9 @@ fn parent_queue_single_deposit_meter_does_not_distinguish_policy_expiry() {
       .is_subset(&expired_proof.into_nodes())
   );
 
-  let info = crate::AllPalletsWithSystem::storage_info();
   let mut extra = Vec::new();
   for key in all.keys().filter(|k| !common.contains_key(*k)) {
-    let owner = info
-      .iter()
-      .find(|item| key.starts_with(&item.prefix))
-      .unwrap();
+    let owner = owner(key);
     assert_eq!(owner.pallet_name, b"Actors");
     let original =
       read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None).unwrap();
