@@ -7815,19 +7815,35 @@ fn canonical_service_idle_no_work_head_advances_without_an_attempt() {
   });
 }
 
+#[track_caller]
+fn create_manual_system_with_step(step: StepOf<Test>) -> u64 {
+  create_system_with(
+    ALICE,
+    manual_schedule(),
+    None,
+    BoundedVec::try_from(vec![step]).unwrap(),
+  )
+}
+
+#[track_caller]
+fn trigger_manual_and_read_active(actor_id: u64) -> crate::ActorSemanticRecordOf<Test> {
+  assert_ok!(Actors::manual_trigger(
+    RuntimeOrigin::signed(ALICE),
+    actor_id
+  ));
+  let ActorSemanticState::Active(record) = ActorSemanticStates::<Test>::get(actor_id).unwrap()
+  else {
+    panic!("created Actor is active");
+  };
+  record
+}
+
 #[test]
 fn mandatory_service_frontier_dispatches_the_selected_zero_step_kind() {
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(4);
     let actor_id = create_system_with(ALICE, manual_schedule(), None, Default::default());
-    assert_ok!(Actors::manual_trigger(
-      RuntimeOrigin::signed(ALICE),
-      actor_id
-    ));
-    let ActorSemanticState::Active(record) = ActorSemanticStates::<Test>::get(actor_id).unwrap()
-    else {
-      panic!("created Actor is active");
-    };
+    let record = trigger_manual_and_read_active(actor_id);
     let actor = actor_ref(actor_id, record.generation);
     ActorControlLocators::<Test>::remove(actor_id);
     ActorUnsignaledControlCells::<Test>::remove(actor_id);
@@ -7890,22 +7906,10 @@ fn mandatory_service_frontier_pre_admits_and_executes_one_effectful_head() {
       asset: TestAsset::Local(1),
       amount: AmountResolution::Fixed(1),
     });
-    let actor_id = create_system_with(
-      ALICE,
-      manual_schedule(),
-      None,
-      BoundedVec::try_from(vec![step]).unwrap(),
-    );
+    let actor_id = create_manual_system_with_step(step);
     let sovereign = Actors::actor_identity(actor_id).unwrap().sovereign_account;
     set_asset_balance(&sovereign, TestAsset::Local(1), 10);
-    assert_ok!(Actors::manual_trigger(
-      RuntimeOrigin::signed(ALICE),
-      actor_id
-    ));
-    let ActorSemanticState::Active(record) = ActorSemanticStates::<Test>::get(actor_id).unwrap()
-    else {
-      panic!("created Actor is active");
-    };
+    let record = trigger_manual_and_read_active(actor_id);
     let actor = actor_ref(actor_id, record.generation);
     let resources = Actors::load_current_step_service_state(actor_id)
       .unwrap()
@@ -8023,20 +8027,8 @@ fn mandatory_service_commits_abort_cycle_failure_and_passive_placement() {
       amount: AmountResolution::Fixed(1),
     });
     assert_eq!(step.on_error, StepErrorPolicy::AbortCycle);
-    let actor_id = create_system_with(
-      ALICE,
-      manual_schedule(),
-      None,
-      BoundedVec::try_from(vec![step]).unwrap(),
-    );
-    assert_ok!(Actors::manual_trigger(
-      RuntimeOrigin::signed(ALICE),
-      actor_id
-    ));
-    let ActorSemanticState::Active(record) = ActorSemanticStates::<Test>::get(actor_id).unwrap()
-    else {
-      panic!("created Actor is active");
-    };
+    let actor_id = create_manual_system_with_step(step);
+    let record = trigger_manual_and_read_active(actor_id);
     let actor = actor_ref(actor_id, record.generation);
     let resources = Actors::load_current_step_service_state(actor_id)
       .unwrap()
@@ -8110,21 +8102,9 @@ fn mandatory_service_commits_permanent_retry_failure_without_parking() {
       slippage_tolerance: Perbill::one(),
     });
     step.on_error = StepErrorPolicy::RetryLater { max_attempts: 3 };
-    let actor_id = create_system_with(
-      ALICE,
-      manual_schedule(),
-      None,
-      BoundedVec::try_from(vec![step]).unwrap(),
-    );
+    let actor_id = create_manual_system_with_step(step);
     fund_native(actor_id, 10);
-    assert_ok!(Actors::manual_trigger(
-      RuntimeOrigin::signed(ALICE),
-      actor_id
-    ));
-    let ActorSemanticState::Active(record) = ActorSemanticStates::<Test>::get(actor_id).unwrap()
-    else {
-      panic!("created Actor is active");
-    };
+    let record = trigger_manual_and_read_active(actor_id);
     let actor = actor_ref(actor_id, record.generation);
     let resources = Actors::load_current_step_service_state(actor_id)
       .unwrap()
@@ -8207,21 +8187,9 @@ fn mandatory_service_closes_locally_exhausted_retry_and_removes_residence() {
       slippage_tolerance: Perbill::one(),
     });
     step.on_error = StepErrorPolicy::RetryLater { max_attempts: 2 };
-    let actor_id = create_system_with(
-      ALICE,
-      manual_schedule(),
-      None,
-      BoundedVec::try_from(vec![step]).unwrap(),
-    );
+    let actor_id = create_manual_system_with_step(step);
     fund_native(actor_id, 100);
-    assert_ok!(Actors::manual_trigger(
-      RuntimeOrigin::signed(ALICE),
-      actor_id
-    ));
-    let ActorSemanticState::Active(record) = ActorSemanticStates::<Test>::get(actor_id).unwrap()
-    else {
-      panic!("created Actor is active");
-    };
+    let record = trigger_manual_and_read_active(actor_id);
     let actor = actor_ref(actor_id, record.generation);
     let resources = Actors::load_current_step_service_state(actor_id)
       .unwrap()
@@ -8394,21 +8362,9 @@ fn mandatory_service_closes_at_global_failure_limit_and_rolls_back_refusal() {
       slippage_tolerance: Perbill::one(),
     });
     step.on_error = StepErrorPolicy::RetryLater { max_attempts: 3 };
-    let actor_id = create_system_with(
-      ALICE,
-      manual_schedule(),
-      None,
-      BoundedVec::try_from(vec![step]).unwrap(),
-    );
+    let actor_id = create_manual_system_with_step(step);
     fund_native(actor_id, 100);
-    assert_ok!(Actors::manual_trigger(
-      RuntimeOrigin::signed(ALICE),
-      actor_id
-    ));
-    let ActorSemanticState::Active(record) = ActorSemanticStates::<Test>::get(actor_id).unwrap()
-    else {
-      panic!("created Actor is active");
-    };
+    let record = trigger_manual_and_read_active(actor_id);
     let actor = actor_ref(actor_id, record.generation);
     let resources = Actors::load_current_step_service_state(actor_id)
       .unwrap()
@@ -8583,14 +8539,7 @@ fn mandatory_service_continues_after_failed_step_without_repeating_the_prefix() 
     let sovereign = Actors::actor_identity(actor_id).unwrap().sovereign_account;
     fund_native(actor_id, 100);
     set_asset_balance(&sovereign, TestAsset::Local(2), 10);
-    assert_ok!(Actors::manual_trigger(
-      RuntimeOrigin::signed(ALICE),
-      actor_id
-    ));
-    let ActorSemanticState::Active(record) = ActorSemanticStates::<Test>::get(actor_id).unwrap()
-    else {
-      panic!("created Actor is active");
-    };
+    let record = trigger_manual_and_read_active(actor_id);
     let actor = actor_ref(actor_id, record.generation);
     let first_resources = Actors::load_current_step_service_state(actor_id)
       .unwrap()
@@ -8732,14 +8681,7 @@ fn mandatory_service_routes_later_retry_through_preplanned_block_deadline() {
       None,
       BoundedVec::try_from(vec![step]).unwrap(),
     );
-    assert_ok!(Actors::manual_trigger(
-      RuntimeOrigin::signed(ALICE),
-      actor_id
-    ));
-    let ActorSemanticState::Active(record) = ActorSemanticStates::<Test>::get(actor_id).unwrap()
-    else {
-      panic!("created Actor is active");
-    };
+    let record = trigger_manual_and_read_active(actor_id);
     let actor = actor_ref(actor_id, record.generation);
     let resources = Actors::load_current_step_service_state(actor_id)
       .unwrap()
@@ -8937,14 +8879,7 @@ fn mandatory_prepass_recovers_later_retry_and_completes_once_next_block() {
       None,
       BoundedVec::try_from(vec![step]).unwrap(),
     );
-    assert_ok!(Actors::manual_trigger(
-      RuntimeOrigin::signed(ALICE),
-      actor_id
-    ));
-    let ActorSemanticState::Active(record) = ActorSemanticStates::<Test>::get(actor_id).unwrap()
-    else {
-      panic!("created Actor is active");
-    };
+    let record = trigger_manual_and_read_active(actor_id);
     let sovereign = Actors::actor_identity(actor_id).unwrap().sovereign_account;
     ActorControlLocators::<Test>::remove(actor_id);
     frame_system::Pallet::<Test>::set_block_number(2);
