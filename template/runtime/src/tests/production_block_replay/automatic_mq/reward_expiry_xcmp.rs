@@ -153,10 +153,9 @@ fn mixed_reward_expiry_with_cold_and_ready_tail_xcmp(
   let (old_tail, second) = paid_body(amount, &bob, 2, true);
   let (cold_id, cold_body) = paid_body(amount, &bob, 3, false);
   let (warm_id, warm_body) = paid_body(amount, &bob, 4, false);
-  // Each opaque sender page in the selected 0.36 handler pays only the cold singleton
-  // bootstrap plus its first-sender batch quote: opaque splitting carries no decoder weight
-  // and no inbound page is read. WARM appends at its existing MQ page heap end (processed
-  // item headers stay in the heap); COLD opens the first page of an empty queue.
+  // Each opaque sender pays bootstrap and its first batch, without a separate decoder debit.
+  // WARM reads the existing Message Queue tail (processed headers remain in the heap);
+  // COLD opens the first page of an empty queue.
   let bootstrap = X::uncached_enqueue_xcmp_messages();
   let page_bytes: u32 = Page::get();
   let item_header = usize::try_from(

@@ -35052,11 +35052,8 @@ fn xcmp_enqueue_empty_footprint_settles_fallibly_at_boundary() {
   });
 }
 
-/// Guard for the later retryable page boundary after a successful first page in
-/// `cumulus-pallet-xcmp-queue 0.36.0`: a later page is retried as a whole, so the batch prefix
-/// it already enqueued rolls back with its suffix, while a non-retryable first page commits its
-/// affordable prefix and drops the suffix. Resubmitting the failed page recovers its messages
-/// exactly once.
+/// A shortfall rolls back the entire refused page, even the first. Completed pages and
+/// incurred Weight survive. A funded retry enqueues the refused pair exactly once.
 #[test]
 fn xcmp_later_retryable_page_rolls_back_after_first_page_and_recovers_exactly_once() {
   use polkadot_sdk::{
@@ -35100,7 +35097,7 @@ fn xcmp_later_retryable_page_rolls_back_after_first_page_and_recovers_exactly_on
       .and_then(|weight| weight.checked_add(&first_publication))
       .unwrap();
     // Two messages on a cold first page: the first message is affordable, the second is not.
-    // The non-retryable first page commits that prefix and drops the suffix.
+    // The affordable prefix must not survive the first-page refusal.
     let cold_pair_footprints = MessageQueue::get_batches_footprints(
       origin.clone(),
       [bounded, bounded].into_iter(),
@@ -35173,8 +35170,7 @@ fn xcmp_later_retryable_page_rolls_back_after_first_page_and_recovers_exactly_on
     polkadot_sdk::sp_io::storage::rollback_transaction();
     assert_eq!(root(), empty_root);
     assert_eq!(MessageQueue::footprint(origin.clone()).storage.count, 0);
-    // First-page non-retryable control: the same shortfall pays the prefix and leaves the suffix
-    // dropped, committing one queued message and reporting the page processed.
+    // The first page consumes the allowance but commits neither message.
     polkadot_sdk::sp_io::storage::start_transaction();
     let (first_refusal_processed, first_refusal_consumed) =
       <XcmpQueue as XcmpMessageHandler>::handle_xcmp_messages(
