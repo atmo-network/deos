@@ -367,6 +367,15 @@ fn equal_parent_splits_keep_mqc_positions_across_cursor_reoffer() {
 
 #[test]
 fn shared_topic_claims_retire_in_original_order_across_reoffer() {
+  check_claim_reoffer(false);
+}
+
+#[test]
+fn identical_incomplete_claims_retire_distinct_links_across_reoffer() {
+  check_claim_reoffer(true);
+}
+
+fn check_claim_reoffer(repeat_blocked: bool) {
   use crate::{
     Assets,
     tests::{
@@ -385,12 +394,16 @@ fn shared_topic_claims_retire_in_original_order_across_reoffer() {
   );
   for preset in crate::genesis_config_presets::preset_names() {
     let mut ext = TestExternalities::new(preset_genesis_storage(&[], &preset));
-    let (state, class, pair) = ext.execute_with(|| {
+    let (state, class, mut pair) = ext.execute_with(|| {
       let class = assert_preset_assets(&preset);
       let pair = parent_dmp::overclaim::prepare_claim_pair(class, &destinations, topic);
       (current_top_storage(), class, pair)
     });
-    assert_ne!(pair[0].msg, pair[1].msg);
+    if repeat_blocked {
+      pair[1] = pair[0].clone();
+    }
+    assert_eq!(pair[0] == pair[1], repeat_blocked);
+    let mut receipts = BTreeSet::new();
     let mut retired = Vec::new();
     reoffer_pair(state, &pair, |at, prior, links| {
       if at == 1 {
@@ -402,17 +415,20 @@ fn shared_topic_claims_retire_in_original_order_across_reoffer() {
       let mut order = Vec::new();
       for record in System::events() {
         let label = match record.event {
-          RuntimeEvent::MessageQueue(QueueEvent::Processed {
-            origin,
-            id,
-            success,
-            ..
-          }) => {
-            assert_eq!(origin, AggregateMessageOrigin::Parent);
+          RuntimeEvent::MessageQueue(
+            ref receipt @ QueueEvent::Processed {
+              origin: AggregateMessageOrigin::Parent,
+              id,
+              success,
+              ..
+            },
+          ) => {
             assert_eq!(id.0, topic);
-            // The outcomes distinguish these two prepared recipients, not arbitrary traffic.
-            let position = usize::from(success);
+            // Only the pre-service FIFO and retirement count select a position.
+            let position = retired.len();
             assert!(position < prior);
+            assert_eq!(success, !repeat_blocked && position == 1);
+            receipts.insert(receipt.encode());
             retired.push(links[position]);
             if success { "delivered" } else { "incomplete" }
           }
@@ -453,14 +469,33 @@ fn shared_topic_claims_retire_in_original_order_across_reoffer() {
         order.push(label);
       }
       let mut expected = Vec::new();
-      if at == 2 {
-        expected.extend(["claim", "refused", "restored", "incomplete"]);
-      }
-      if prior == 2 && before < 2 {
-        expected.extend(["claim", "credit", "delivered"]);
+      for position in before..prior {
+        if position == 0 || repeat_blocked {
+          expected.extend(["claim", "refused", "restored", "incomplete"]);
+        } else {
+          expected.extend(["claim", "credit", "delivered"]);
+        }
       }
       assert_eq!(order, expected);
       assert_eq!(retired, links[..prior]);
+      if at == 3 && repeat_blocked {
+        // Independent expected sequence from the original offer, not receipt IDs.
+        let matches_offer = |assignment: &[H256]| {
+          let mut chain = MessageQueueChain::default();
+          assignment.len() == pair.len()
+            && pair
+              .iter()
+              .zip(assignment)
+              .all(|(body, link)| chain.extend_downward(body).head() == *link)
+        };
+        let [first, second] = retired[..] else {
+          panic!("expected exactly two retirements")
+        };
+        assert!(matches_offer(&retired));
+        assert!(!matches_offer(&[first, first]));
+        assert!(!matches_offer(&[second, second]));
+        assert!(!matches_offer(&[second, first]));
+      }
       let queued = pair[prior..links.len()]
         .iter()
         .map(|m| m.msg.as_slice())
@@ -475,13 +510,13 @@ fn shared_topic_claims_retire_in_original_order_across_reoffer() {
         assert!(!polkadot_sdk::pallet_message_queue::Pages::<Runtime>::contains_key(&origin, 1));
       }
       assert_eq!(Assets::balance(class, &destinations[0]), 0);
-      assert_eq!(
-        Assets::balance(class, &destinations[1]),
-        u128::from(prior == 2)
-      );
+      let delivered = u128::from(!repeat_blocked && prior == 2);
+      assert_eq!(Assets::balance(class, &destinations[1]), delivered);
       assert_eq!(Assets::total_issuance(class), 1);
-      assert_parent_backing(class, u128::from(prior < 2));
+      assert_parent_backing(class, 1 - delivered);
     });
+    // Compare complete Processed payloads across both schedules, including charged Weight.
+    assert_eq!(receipts.len(), if repeat_blocked { 1 } else { 2 });
   }
 }
 
