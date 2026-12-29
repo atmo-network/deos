@@ -10057,6 +10057,85 @@ fn install_indexed_deadline_bucket(key: WakeupKey<u64>, actor_id: u64) -> Deadli
 }
 
 #[test]
+fn canonical_deadline_index_mixed_clock_insert_checks_reverse_before_setter_and_rolls_back() {
+  use WakeupKey::{Block, Tick};
+  use polkadot_sdk::frame_support::storage::{TransactionOutcome, with_transaction_unchecked};
+
+  new_test_ext().execute_with(|| {
+    for due in [20, 30, 40] {
+      install_indexed_deadline_bucket(Block(due), 1_000 + due);
+    }
+    install_indexed_deadline_bucket(Tick(5), 2_000);
+    let handle = DeadlineHandle {
+      actor: actor_ref(3_000, 1),
+      key: Block(10),
+      page: 0,
+      slot: 0,
+    };
+    let page = || DeadlineIndexPages::<Test>::get(WakeupClock::Block, 0).unwrap();
+    let before = storage_root();
+
+    with_transaction_unchecked(|| {
+      ActorProcesses::<Test>::insert(handle.actor.actor_id, deadline_process(handle));
+      // Fault injection: Tick sorts after Block. Appending at slot 3
+      // must first swap with slot 1, then encounter the wrong clock at slot 0.
+      DeadlineIndexPages::<Test>::mutate(WakeupClock::Block, 0, |p| {
+        p.as_mut().unwrap()[0] = Tick(5);
+      });
+      assert_eq!(
+        Actors::insert_deadline_member(handle),
+        Err(DeadlineMutationError::CorruptCarrier)
+      );
+      // The member caller's writes precede the nested index transaction.
+      assert_eq!(
+        DeadlineHandles::<Test>::get(handle.actor.actor_id),
+        Some(handle)
+      );
+      assert_eq!(DeadlineHeaders::<Test>::get(handle.key).unwrap().count, 1);
+      let bucket = DeadlinePages::<Test>::get(handle.key, 0).unwrap();
+      assert_eq!(bucket.live_entries, 1);
+      assert_eq!(bucket.entries[0], Some(handle.actor));
+      assert_eq!(page().as_slice(), &[Tick(5), Block(30), Block(40)]);
+      assert_eq!(DeadlineIndexLen::<Test>::get(WakeupClock::Block), 3);
+      assert_eq!(DeadlineIndexPositions::<Test>::get(Block(30)), Some(1));
+      assert!(!DeadlineIndexPositions::<Test>::contains_key(handle.key));
+
+      // Retry the index owner against the retained bucket: the member error
+      // above deliberately erases the distinction between these refusals.
+      let retained = storage_root();
+      for (position, expected) in [
+        (None, DeadlineIndexMutationError::StaleIndex),
+        (Some(1), DeadlineIndexMutationError::StaleIndex),
+        (Some(0), DeadlineIndexMutationError::CorruptHeap),
+      ] {
+        DeadlineIndexPositions::<Test>::set(Tick(5), position);
+        let pending = storage_root();
+        assert_eq!(Actors::insert_deadline_index(handle.key), Err(expected));
+        assert_eq!(storage_root(), pending);
+      }
+
+      assert_eq!(storage_root(), retained);
+      // Repair only the injected parent. The very same bucket now rises twice.
+      DeadlineIndexPages::<Test>::mutate(WakeupClock::Block, 0, |p| {
+        p.as_mut().unwrap()[0] = Block(20);
+      });
+      assert_eq!(Actors::insert_deadline_index(handle.key), Ok(()));
+      assert_eq!(DeadlineIndexLen::<Test>::get(WakeupClock::Block), 4);
+      assert_eq!(
+        page().as_slice(),
+        &[Block(10), Block(20), Block(40), Block(30)]
+      );
+      for (index, key) in page().iter().enumerate() {
+        assert_eq!(DeadlineIndexPositions::<Test>::get(key), Some(index as u32));
+      }
+      assert_eq!(Actors::update_deadline_index(Tick(5)), Ok(()));
+      TransactionOutcome::Rollback(())
+    });
+    assert_eq!(storage_root(), before);
+  });
+}
+
+#[test]
 fn canonical_deadline_index_covers_order_pages_stale_state_and_rollback() {
   new_test_ext().execute_with(|| {
     let mut handles = BTreeMap::new();
