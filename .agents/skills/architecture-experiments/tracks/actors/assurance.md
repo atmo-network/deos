@@ -374,6 +374,17 @@ Dense counts and split bytes use start 66; alignment bounds enumerate starts 0..
 
 **Stop for this caller.** The singleton's three Gets belong to removal, not retained-key validation. Sharing one key alone adds no neighbor. With both children the same page is read three times; self and two child checks account for the sequence by source, not a per-instruction trace. Local reuse could omit at most 2/243 logical events (0.82%, 32 returned bytes) here. No execution-time bound, general service frequency or improvement follows. Do not select from this Transfer. Reopen for separate evidence of materiality on another complete owner, not more offsets.
 
+**Retry Prepass — stop at fixture mismatch.** At `2344fcb3`, [stock Prepass](../../../../../template/pallets/actors/src/lib.rs) calls `service_prepass_deadlines` once, with one Block classification and one independent Tick opportunity. A successful Block Retry return validates a surviving bucket at the root at most once. Its selector Get is outside validation; only the zero, one or two child Gets can repeat the root page inside validation. This is not a bound on insertions by later Service Steps.
+
+| Existing source | Why it does not measure repeated retained-root validation in complete Prepass |
+| --- | --- |
+| [Paid W7 and first batch](../../../../../template/runtime/src/tests/production_block_replay.rs) | Single-Actor paid retry; first batch stops at block 2 with 16 sleepers on one future key (66), not a due return. |
+| [Saturated mandatory Prepass](../../../../../template/runtime/src/tests/actors_integration_tests.rs) | One Block sleeper due at 4; the timer is Tick and the 128 Service residents are not Block children. |
+| [Control benchmark](../../../../../template/pallets/actors/src/benchmarking.rs) | Shallow setup supplies 97 members on five member pages, 96 surviving, but all guards use the same height. Deep setup supplies later keys but removes the due key. The measured deadline phase is not the full inherent. |
+| [Historical quiet sweep](#p28-22-quiet-retry-deadline-full-sweep) | Has the shared multi-key topology and return chronology, not matched complete-inherent H1 counts. |
+
+Conditional on the quiet model's uninterrupted depletion, 30 × 31 = 930 returns have two child reads, 31 have one, 31 have none, and 32 remove the key. Thus 1,891 of the earlier 2,852 potentially omitted Gets belong to returns, the other 961 to setup joins. These are distributed across passes, not one block's savings. Do not divide by Transfer totals or infer a CPU share. No small matched denominator identified. Reopen only with an independently needed full Prepass showing a surviving due root with children, same-state logical counts and meaningful contribution; no new width or population campaign.
+
 ## Ingress responsiveness and deferred destruction
 
 **Boundary screen.** Actors package tree `04bcdb363c5663fec78afbdcf19dab5218b495ff`. Compare the [ordinary expiry owner](../../../../../template/pallets/actors/src/scheduler.rs) with the [declarative mechanism](../../../../../template/pallets/actors/src/lib.rs) for attribution only. The runtime binds `DeclarativeLifecycleGate = ()`. The latter is not an enabled alternative to ordinary ingress, nor a drop-in transition for arbitrary contracts or Running sources.
