@@ -59,6 +59,18 @@ fn advance_to_block(target: crate::BlockNumber) {
   }
 }
 
+#[cfg(not(feature = "runtime-benchmarks"))]
+#[track_caller]
+fn seed_native_governance_asset_lock() {
+  assert_ok!(create_test_asset(0, &ALICE));
+  assert_ok!(mint_tokens(0, &ALICE, &BOB, 100));
+  assert_ok!(Staking::lock_native_asset_for_governance(
+    RuntimeOrigin::signed(BOB),
+    0,
+    20,
+  ));
+}
+
 #[test]
 #[cfg(not(feature = "runtime-benchmarks"))]
 fn native_governance_asset_withdraw_proves_original_pending_unlock_domain() {
@@ -70,13 +82,7 @@ fn native_governance_asset_withdraw_proves_original_pending_unlock_domain() {
   };
   let mut ext = new_test_ext();
   let old_pending = ext.execute_with(|| {
-    assert_ok!(create_test_asset(0, &ALICE));
-    assert_ok!(mint_tokens(0, &ALICE, &BOB, 100));
-    assert_ok!(Staking::lock_native_asset_for_governance(
-      RuntimeOrigin::signed(BOB),
-      0,
-      20,
-    ));
+    seed_native_governance_asset_lock();
     assert_ok!(Staking::request_unlock_native_asset_for_governance(
       RuntimeOrigin::signed(BOB),
       0,
@@ -128,13 +134,7 @@ fn native_governance_asset_unlock_request_proves_original_lock_and_total_domains
   };
   let mut ext = new_test_ext();
   let (old_lock, old_total) = ext.execute_with(|| {
-    assert_ok!(create_test_asset(0, &ALICE));
-    assert_ok!(mint_tokens(0, &ALICE, &BOB, 100));
-    assert_ok!(Staking::lock_native_asset_for_governance(
-      RuntimeOrigin::signed(BOB),
-      0,
-      20,
-    ));
+    seed_native_governance_asset_lock();
     (
       NativeGovernanceAssetLocked::<crate::Runtime>::get(&BOB, 0).encode(),
       TotalNativeGovernanceAssetLocked::<crate::Runtime>::get(0).encode(),
@@ -188,13 +188,7 @@ fn native_governance_asset_second_unlock_request_proves_original_pending_domain(
   };
   let mut ext = new_test_ext();
   let (old_lock, old_pending, old_total) = ext.execute_with(|| {
-    assert_ok!(create_test_asset(0, &ALICE));
-    assert_ok!(mint_tokens(0, &ALICE, &BOB, 100));
-    assert_ok!(Staking::lock_native_asset_for_governance(
-      RuntimeOrigin::signed(BOB),
-      0,
-      20,
-    ));
+    seed_native_governance_asset_lock();
     assert_ok!(Staking::request_unlock_native_asset_for_governance(
       RuntimeOrigin::signed(BOB),
       0,
@@ -250,13 +244,7 @@ fn native_governance_asset_full_unlock_proves_original_lock_and_total_domains() 
   };
   let mut ext = new_test_ext();
   let (old_lock, old_total) = ext.execute_with(|| {
-    assert_ok!(create_test_asset(0, &ALICE));
-    assert_ok!(mint_tokens(0, &ALICE, &BOB, 100));
-    assert_ok!(Staking::lock_native_asset_for_governance(
-      RuntimeOrigin::signed(BOB),
-      0,
-      20,
-    ));
+    seed_native_governance_asset_lock();
     (
       NativeGovernanceAssetLocked::<crate::Runtime>::get(&BOB, 0).encode(),
       TotalNativeGovernanceAssetLocked::<crate::Runtime>::get(0).encode(),
@@ -338,13 +326,7 @@ fn native_governance_asset_lock_topup_proves_original_lock_and_total_domains() {
   use pallet_staking::{NativeGovernanceAssetLocked, TotalNativeGovernanceAssetLocked};
   let mut ext = new_test_ext();
   let (old_lock, old_total) = ext.execute_with(|| {
-    assert_ok!(create_test_asset(0, &ALICE));
-    assert_ok!(mint_tokens(0, &ALICE, &BOB, 100));
-    assert_ok!(Staking::lock_native_asset_for_governance(
-      RuntimeOrigin::signed(BOB),
-      0,
-      20,
-    ));
+    seed_native_governance_asset_lock();
     (
       NativeGovernanceAssetLocked::<crate::Runtime>::get(&BOB, 0).encode(),
       TotalNativeGovernanceAssetLocked::<crate::Runtime>::get(0).encode(),
@@ -382,6 +364,21 @@ fn native_governance_asset_lock_topup_proves_original_lock_and_total_domains() {
   assert_eq!(parent_proof.value(&total_key), Some(old_total));
 }
 
+#[cfg(not(feature = "runtime-benchmarks"))]
+#[track_caller]
+fn seed_native_governance_lp_lock() -> u32 {
+  assert_ok!(create_test_asset(0, &ALICE));
+  assert_ok!(Staking::register_staking_asset(RuntimeOrigin::root(), 0));
+  setup_native_staking_lp_nomination(BOB, ALICE, 20);
+  let pool = Staking::native_staking_liquidity_pool().expect("native staking pool");
+  assert_ok!(Staking::lock_native_lp_for_governance(
+    RuntimeOrigin::signed(BOB),
+    pool.lp_asset_id,
+    10,
+  ));
+  pool.lp_asset_id
+}
+
 #[test]
 #[cfg(not(feature = "runtime-benchmarks"))]
 fn native_governance_lp_second_unlock_request_proves_original_pending_domain() {
@@ -392,15 +389,7 @@ fn native_governance_lp_second_unlock_request_proves_original_pending_domain() {
   };
   let mut ext = new_test_ext();
   let (old_lock, old_pending, old_account, old_total) = ext.execute_with(|| {
-    assert_ok!(create_test_asset(0, &ALICE));
-    assert_ok!(Staking::register_staking_asset(RuntimeOrigin::root(), 0));
-    setup_native_staking_lp_nomination(BOB, ALICE, 20);
-    let pool = Staking::native_staking_liquidity_pool().expect("native staking pool");
-    assert_ok!(Staking::lock_native_lp_for_governance(
-      RuntimeOrigin::signed(BOB),
-      pool.lp_asset_id,
-      10,
-    ));
+    seed_native_governance_lp_lock();
     assert_ok!(Staking::request_unlock_native_lp_for_governance(
       RuntimeOrigin::signed(BOB),
       5,
@@ -460,15 +449,7 @@ fn native_governance_lp_withdraw_proves_original_pending_unlock_domain() {
   };
   let mut ext = new_test_ext();
   let (lp_asset_id, old_pending) = ext.execute_with(|| {
-    assert_ok!(create_test_asset(0, &ALICE));
-    assert_ok!(Staking::register_staking_asset(RuntimeOrigin::root(), 0));
-    setup_native_staking_lp_nomination(BOB, ALICE, 20);
-    let pool = Staking::native_staking_liquidity_pool().expect("native staking pool");
-    assert_ok!(Staking::lock_native_lp_for_governance(
-      RuntimeOrigin::signed(BOB),
-      pool.lp_asset_id,
-      10,
-    ));
+    let lp_asset_id = seed_native_governance_lp_lock();
     assert_ok!(Staking::request_unlock_native_lp_for_governance(
       RuntimeOrigin::signed(BOB),
       5,
@@ -476,7 +457,7 @@ fn native_governance_lp_withdraw_proves_original_pending_unlock_domain() {
     let pending = PendingNativeGovernanceLpUnlocks::<crate::Runtime>::get(&BOB)
       .expect("pending governance unlock");
     System::set_block_number(pending.unlock_block);
-    (pool.lp_asset_id, pending.encode())
+    (lp_asset_id, pending.encode())
   });
   ext.commit_all().unwrap();
   let root: H256 = *ext.as_backend().root();
@@ -518,15 +499,7 @@ fn native_governance_lp_unlock_request_proves_original_lock_and_total_domains() 
   };
   let mut ext = new_test_ext();
   let (old_lock, old_total, old_account) = ext.execute_with(|| {
-    assert_ok!(create_test_asset(0, &ALICE));
-    assert_ok!(Staking::register_staking_asset(RuntimeOrigin::root(), 0));
-    setup_native_staking_lp_nomination(BOB, ALICE, 20);
-    let pool = Staking::native_staking_liquidity_pool().expect("native staking pool");
-    assert_ok!(Staking::lock_native_lp_for_governance(
-      RuntimeOrigin::signed(BOB),
-      pool.lp_asset_id,
-      10,
-    ));
+    seed_native_governance_lp_lock();
     (
       NativeGovernanceLpLocks::<crate::Runtime>::get(&BOB)
         .expect("governance lock")
@@ -587,15 +560,7 @@ fn native_governance_lp_full_unlock_proves_original_lock_and_total_domains() {
   };
   let mut ext = new_test_ext();
   let (old_lock, old_total, old_account) = ext.execute_with(|| {
-    assert_ok!(create_test_asset(0, &ALICE));
-    assert_ok!(Staking::register_staking_asset(RuntimeOrigin::root(), 0));
-    setup_native_staking_lp_nomination(BOB, ALICE, 20);
-    let pool = Staking::native_staking_liquidity_pool().expect("native staking pool");
-    assert_ok!(Staking::lock_native_lp_for_governance(
-      RuntimeOrigin::signed(BOB),
-      pool.lp_asset_id,
-      10,
-    ));
+    seed_native_governance_lp_lock();
     (
       NativeGovernanceLpLocks::<crate::Runtime>::get(&BOB)
         .expect("governance lock")
@@ -691,20 +656,12 @@ fn native_governance_lp_lock_topup_proves_original_lock_and_total_domains() {
   use pallet_staking::{NativeGovernanceLpLocks, TotalNativeLpLocked};
   let mut ext = new_test_ext();
   let (lp_asset_id, old_lock, old_total) = ext.execute_with(|| {
-    assert_ok!(create_test_asset(0, &ALICE));
-    assert_ok!(Staking::register_staking_asset(RuntimeOrigin::root(), 0));
-    setup_native_staking_lp_nomination(BOB, ALICE, 20);
-    let pool = Staking::native_staking_liquidity_pool().expect("native staking pool");
-    assert_ok!(Staking::lock_native_lp_for_governance(
-      RuntimeOrigin::signed(BOB),
-      pool.lp_asset_id,
-      10,
-    ));
+    let lp_asset_id = seed_native_governance_lp_lock();
     let lock = NativeGovernanceLpLocks::<crate::Runtime>::get(&BOB)
       .expect("governance lock")
       .encode();
     let total = TotalNativeLpLocked::<crate::Runtime>::get().encode();
-    (pool.lp_asset_id, lock, total)
+    (lp_asset_id, lock, total)
   });
   ext.commit_all().unwrap();
   let lock_key = NativeGovernanceLpLocks::<crate::Runtime>::hashed_key_for(&BOB);
