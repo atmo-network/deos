@@ -1134,6 +1134,15 @@ fn canonical_idle_contract_update_republishes_generation_bound_residence() {
   });
 }
 
+fn fixed_native_swap_in(amount_in: Balance) -> RuntimeTask {
+  Task::SwapIn {
+    asset_in: TestAsset::Native,
+    asset_out: TestAsset::Local(77),
+    amount_in: AmountResolution::Fixed(amount_in),
+    slippage_tolerance: Perbill::one(),
+  }
+}
+
 #[test]
 fn authored_abort_preserves_earlier_provisional_task_commit() {
   new_test_ext().execute_with(|| {
@@ -1143,12 +1152,7 @@ fn authored_abort_preserves_earlier_provisional_task_commit() {
       native_transfer_step(BOB, 10),
       StepOf::<Test> {
         precondition: None,
-        task: Task::SwapIn {
-          asset_in: TestAsset::Native,
-          asset_out: TestAsset::Local(77),
-          amount_in: AmountResolution::Fixed(10),
-          slippage_tolerance: Perbill::one(),
-        },
+        task: fixed_native_swap_in(10),
         on_error: StepErrorPolicy::AbortCycle,
       },
     ])
@@ -1190,12 +1194,7 @@ fn frame_only_abort_cycle_removes_transaction_local_scalar_bridges() {
     setup_temporary_retry_pool();
     let plan = contract_steps_with_step(StepOf::<Test> {
       precondition: None,
-      task: Task::SwapIn {
-        asset_in: TestAsset::Native,
-        asset_out: TestAsset::Local(77),
-        amount_in: AmountResolution::Fixed(10),
-        slippage_tolerance: Perbill::one(),
-      },
+      task: fixed_native_swap_in(10),
       on_error: StepErrorPolicy::AbortCycle,
     });
     let actor_id = create_system_with(ALICE, manual_schedule(), None, plan);
@@ -1234,12 +1233,7 @@ fn frame_only_abort_cycle_closes_at_failure_threshold_without_scalar_hot() {
     setup_temporary_retry_pool();
     let plan = contract_steps_with_step(StepOf::<Test> {
       precondition: None,
-      task: Task::SwapIn {
-        asset_in: TestAsset::Native,
-        asset_out: TestAsset::Local(77),
-        amount_in: AmountResolution::Fixed(10),
-        slippage_tolerance: Perbill::one(),
-      },
+      task: fixed_native_swap_in(10),
       on_error: StepErrorPolicy::AbortCycle,
     });
     let actor_id = create_system_with(ALICE, manual_schedule(), None, plan);
@@ -1281,12 +1275,7 @@ fn frame_only_running_abort_cycle_failure_never_materializes_scalar_hot() {
       native_transfer_step(BOB, 10),
       StepOf::<Test> {
         precondition: None,
-        task: Task::SwapIn {
-          asset_in: TestAsset::Native,
-          asset_out: TestAsset::Local(77),
-          amount_in: AmountResolution::Fixed(10),
-          slippage_tolerance: Perbill::one(),
-        },
+        task: fixed_native_swap_in(10),
         on_error: StepErrorPolicy::AbortCycle,
       },
       make_step(Task::StopCycle),
@@ -1388,12 +1377,7 @@ fn completed_failed_and_suspended_attempts_update_failure_streak_once() {
     setup_temporary_retry_pool();
     let plan = contract_steps_with_step(StepOf::<Test> {
       precondition: None,
-      task: Task::SwapIn {
-        asset_in: TestAsset::Native,
-        asset_out: TestAsset::Local(77),
-        amount_in: AmountResolution::Fixed(10),
-        slippage_tolerance: Perbill::one(),
-      },
+      task: fixed_native_swap_in(10),
       on_error: StepErrorPolicy::AbortCycle,
     });
     let actor_id = create_system_with(ALICE, manual_schedule(), None, plan);
@@ -1430,12 +1414,7 @@ fn unsuccessful_attempt_streak_closes_actor_at_inclusive_threshold() {
     frame_system::Pallet::<Test>::set_block_number(1);
     let failing_step = StepOf::<Test> {
       precondition: None,
-      task: Task::SwapIn {
-        asset_in: TestAsset::Native,
-        asset_out: TestAsset::Local(77),
-        amount_in: AmountResolution::Fixed(10),
-        slippage_tolerance: Perbill::one(),
-      },
+      task: fixed_native_swap_in(10),
       on_error: StepErrorPolicy::AbortCycle,
     };
     let actor_id = create_system_with(
@@ -1513,12 +1492,7 @@ fn system_immutable_actor_closes_internally_at_failure_threshold_without_tasks()
     frame_system::Pallet::<Test>::set_block_number(1);
     let failing_step = StepOf::<Test> {
       precondition: None,
-      task: Task::SwapIn {
-        asset_in: TestAsset::Native,
-        asset_out: TestAsset::Local(77),
-        amount_in: AmountResolution::Fixed(10),
-        slippage_tolerance: Perbill::one(),
-      },
+      task: fixed_native_swap_in(10),
       on_error: StepErrorPolicy::AbortCycle,
     };
     let actor_id = Actors::next_actor_id();
@@ -1701,12 +1675,7 @@ fn retry_later_aborts_permanent_failure_without_executing_suffix() {
     frame_system::Pallet::<Test>::set_block_number(1);
     let failing_step = StepOf::<Test> {
       precondition: None,
-      task: Task::SwapIn {
-        asset_in: TestAsset::Native,
-        asset_out: TestAsset::Local(77),
-        amount_in: AmountResolution::Fixed(10),
-        slippage_tolerance: Perbill::one(),
-      },
+      task: fixed_native_swap_in(10),
       on_error: RETRY_LATER,
     };
     let succeeding_step = native_transfer_step(CHARLIE, 1);
@@ -1755,12 +1724,7 @@ fn frame_only_running_swap_retry_and_resume_never_materialize_scalar_hot() {
       native_transfer_step(BOB, 10),
       StepOf::<Test> {
         precondition: None,
-        task: Task::SwapIn {
-          asset_in: TestAsset::Native,
-          asset_out: TestAsset::Local(77),
-          amount_in: AmountResolution::Fixed(20),
-          slippage_tolerance: Perbill::one(),
-        },
+        task: fixed_native_swap_in(20),
         on_error: RETRY_LATER,
       },
       make_step(Task::StopCycle),
@@ -1819,12 +1783,7 @@ fn frame_only_opening_continue_next_step_failure_never_materializes_scalar_hot()
     let steps = BoundedVec::try_from(vec![
       StepOf::<Test> {
         precondition: None,
-        task: Task::SwapIn {
-          asset_in: TestAsset::Native,
-          asset_out: TestAsset::Local(77),
-          amount_in: AmountResolution::Fixed(20),
-          slippage_tolerance: Perbill::one(),
-        },
+        task: fixed_native_swap_in(20),
         on_error: StepErrorPolicy::ContinueNextStep,
       },
       make_step(Task::StopCycle),
@@ -1968,12 +1927,7 @@ fn frame_only_retry_attempt_exhaustion_closes_from_consumed_authority() {
     setup_temporary_retry_pool();
     let plan = contract_steps_with_step(StepOf::<Test> {
       precondition: None,
-      task: Task::SwapIn {
-        asset_in: TestAsset::Native,
-        asset_out: TestAsset::Local(77),
-        amount_in: AmountResolution::Fixed(10),
-        slippage_tolerance: Perbill::one(),
-      },
+      task: fixed_native_swap_in(10),
       on_error: StepErrorPolicy::RetryLater { max_attempts: 2 },
     });
     let actor_id = create_system_with(ALICE, manual_schedule(), None, plan);
@@ -2013,12 +1967,7 @@ fn frame_only_running_continue_next_step_failure_never_materializes_scalar_hot()
       native_transfer_step(BOB, 10),
       StepOf::<Test> {
         precondition: None,
-        task: Task::SwapIn {
-          asset_in: TestAsset::Native,
-          asset_out: TestAsset::Local(77),
-          amount_in: AmountResolution::Fixed(20),
-          slippage_tolerance: Perbill::one(),
-        },
+        task: fixed_native_swap_in(20),
         on_error: StepErrorPolicy::ContinueNextStep,
       },
       make_step(Task::StopCycle),
@@ -2074,12 +2023,7 @@ fn retry_later_resumes_same_cursor_without_replaying_committed_prefix() {
     set_asset_balance(&u64::MAX, TestAsset::Local(77), 10_000);
     let retry_step = StepOf::<Test> {
       precondition: None,
-      task: Task::SwapIn {
-        asset_in: TestAsset::Native,
-        asset_out: TestAsset::Local(77),
-        amount_in: AmountResolution::Fixed(20),
-        slippage_tolerance: Perbill::one(),
-      },
+      task: fixed_native_swap_in(20),
       on_error: RETRY_LATER,
     };
     let contract_steps = BoundedVec::try_from(vec![
@@ -2797,12 +2741,7 @@ fn close_after_productive_cycle_keeps_retry_exhaustion_as_failure_terminal() {
     setup_temporary_retry_pool();
     let retry_step = StepOf::<Test> {
       precondition: None,
-      task: Task::SwapIn {
-        asset_in: TestAsset::Native,
-        asset_out: TestAsset::Local(77),
-        amount_in: AmountResolution::Fixed(20),
-        slippage_tolerance: Perbill::one(),
-      },
+      task: fixed_native_swap_in(20),
       on_error: StepErrorPolicy::RetryLater { max_attempts: 2 },
     };
     let actor_id = Actors::next_actor_id();
@@ -2920,12 +2859,7 @@ fn continuation_can_complete_at_stop_cycle_without_replaying_prefix() {
       native_transfer_step(BOB, 10),
       StepOf::<Test> {
         precondition: None,
-        task: Task::SwapIn {
-          asset_in: TestAsset::Native,
-          asset_out: TestAsset::Local(77),
-          amount_in: AmountResolution::Fixed(20),
-          slippage_tolerance: Perbill::one(),
-        },
+        task: fixed_native_swap_in(20),
         on_error: RETRY_LATER,
       },
       make_step(Task::StopCycle),
@@ -3004,12 +2938,7 @@ fn temporary_failure_keeps_continue_next_step_semantics() {
     set_asset_balance(&u64::MAX, TestAsset::Local(77), 10_000);
     let failing_step = StepOf::<Test> {
       precondition: None,
-      task: Task::SwapIn {
-        asset_in: TestAsset::Native,
-        asset_out: TestAsset::Local(77),
-        amount_in: AmountResolution::Fixed(10),
-        slippage_tolerance: Perbill::one(),
-      },
+      task: fixed_native_swap_in(10),
       on_error: StepErrorPolicy::ContinueNextStep,
     };
     let actor_id = create_system_with(
@@ -3056,12 +2985,7 @@ fn retry_later_local_attempt_cutoff_closes_without_prefix_replay() {
     set_asset_balance(&u64::MAX, TestAsset::Local(77), 10_000);
     let retry_step = StepOf::<Test> {
       precondition: None,
-      task: Task::SwapIn {
-        asset_in: TestAsset::Native,
-        asset_out: TestAsset::Local(77),
-        amount_in: AmountResolution::Fixed(10),
-        slippage_tolerance: Perbill::one(),
-      },
+      task: fixed_native_swap_in(10),
       on_error: StepErrorPolicy::RetryLater { max_attempts: 3 },
     };
     let actor_id = create_system_with(
@@ -3133,12 +3057,7 @@ fn retry_later_resets_local_attempt_count_after_cursor_advancement() {
     let plan = BoundedVec::try_from(vec![
       StepOf::<Test> {
         precondition: None,
-        task: Task::SwapIn {
-          asset_in: TestAsset::Native,
-          asset_out: TestAsset::Local(77),
-          amount_in: AmountResolution::Fixed(10),
-          slippage_tolerance: Perbill::one(),
-        },
+        task: fixed_native_swap_in(10),
         on_error: StepErrorPolicy::RetryLater { max_attempts: 3 },
       },
       StepOf::<Test> {
@@ -3189,12 +3108,7 @@ fn global_failure_limit_can_close_before_retry_later_local_limit() {
     setup_temporary_retry_pool();
     let plan = contract_steps_with_step(StepOf::<Test> {
       precondition: None,
-      task: Task::SwapIn {
-        asset_in: TestAsset::Native,
-        asset_out: TestAsset::Local(77),
-        amount_in: AmountResolution::Fixed(10),
-        slippage_tolerance: Perbill::one(),
-      },
+      task: fixed_native_swap_in(10),
       on_error: StepErrorPolicy::RetryLater { max_attempts: 2 },
     });
     let actor_id = create_system_with(ALICE, manual_schedule(), None, plan);
@@ -3269,12 +3183,7 @@ fn retry_local_limit_precedes_simultaneous_global_failure_limit() {
     setup_temporary_retry_pool();
     let plan = contract_steps_with_step(StepOf::<Test> {
       precondition: None,
-      task: Task::SwapIn {
-        asset_in: TestAsset::Native,
-        asset_out: TestAsset::Local(77),
-        amount_in: AmountResolution::Fixed(10),
-        slippage_tolerance: Perbill::one(),
-      },
+      task: fixed_native_swap_in(10),
       on_error: StepErrorPolicy::RetryLater { max_attempts: 2 },
     });
     let actor_id = create_system_with(ALICE, manual_schedule(), None, plan);
@@ -3723,12 +3632,7 @@ fn user_retry_admits_and_charges_only_each_current_step() {
       native_transfer_step(BOB, 10),
       StepOf::<Test> {
         precondition: None,
-        task: Task::SwapIn {
-          asset_in: TestAsset::Native,
-          asset_out: TestAsset::Local(77),
-          amount_in: AmountResolution::Fixed(10),
-          slippage_tolerance: Perbill::one(),
-        },
+        task: fixed_native_swap_in(10),
         on_error: RETRY_LATER,
       },
       native_transfer_step(CHARLIE, 10),
@@ -4496,12 +4400,7 @@ fn cycle_summary_tracks_step_outcomes() {
       native_transfer_step(BOB, 10),
       StepOf::<Test> {
         precondition: None,
-        task: Task::SwapIn {
-          asset_in: TestAsset::Native,
-          asset_out: TestAsset::Local(77),
-          amount_in: AmountResolution::Fixed(10),
-          slippage_tolerance: Perbill::one(),
-        },
+        task: fixed_native_swap_in(10),
         on_error: StepErrorPolicy::ContinueNextStep,
       },
     ])
@@ -4563,12 +4462,7 @@ fn cycle_boundaries_drive_failure_reset_auto_close_and_event_order() {
     frame_system::Pallet::<Test>::set_block_number(1);
     let failing_step = |on_error| StepOf::<Test> {
       precondition: None,
-      task: Task::SwapIn {
-        asset_in: TestAsset::Native,
-        asset_out: TestAsset::Local(77),
-        amount_in: AmountResolution::Fixed(10),
-        slippage_tolerance: Perbill::one(),
-      },
+      task: fixed_native_swap_in(10),
       on_error,
     };
     let continue_id = create_system_with(
@@ -5036,12 +4930,7 @@ fn predicate_is_rechecked_from_current_state_after_retry() {
         asset: TestAsset::Native,
         threshold: 50,
       }]),
-      task: Task::SwapIn {
-        asset_in: TestAsset::Native,
-        asset_out: TestAsset::Local(77),
-        amount_in: AmountResolution::Fixed(10),
-        slippage_tolerance: Perbill::one(),
-      },
+      task: fixed_native_swap_in(10),
       on_error: RETRY_LATER,
     });
     let actor_id = create_system_with(ALICE, manual_schedule(), None, plan);
@@ -5153,12 +5042,7 @@ fn any_skip_cannot_create_continuation() {
         Predicate::BlockNumberBelow { threshold: 1 },
         Predicate::BlockNumberAbove { threshold: 10 },
       ]),
-      task: Task::SwapIn {
-        asset_in: TestAsset::Native,
-        asset_out: TestAsset::Local(77),
-        amount_in: AmountResolution::Fixed(10),
-        slippage_tolerance: Perbill::one(),
-      },
+      task: fixed_native_swap_in(10),
       on_error: RETRY_LATER,
     };
     let actor_id = create_system_with(
@@ -5189,12 +5073,7 @@ fn retry_re_evaluates_live_any_conditions_at_the_same_cursor() {
         Predicate::BlockNumberBelow { threshold: 3 },
         Predicate::BlockNumberAbove { threshold: 100 },
       ]),
-      task: Task::SwapIn {
-        asset_in: TestAsset::Native,
-        asset_out: TestAsset::Local(77),
-        amount_in: AmountResolution::Fixed(10),
-        slippage_tolerance: Perbill::one(),
-      },
+      task: fixed_native_swap_in(10),
       on_error: RETRY_LATER,
     };
     let actor_id = create_system_with(
@@ -5233,12 +5112,7 @@ fn continue_next_step_error_policy_proceeds_after_failure() {
     frame_system::Pallet::<Test>::set_block_number(1);
     let failing_step = StepOf::<Test> {
       precondition: None,
-      task: Task::SwapIn {
-        asset_in: TestAsset::Native,
-        asset_out: TestAsset::Local(77),
-        amount_in: AmountResolution::Fixed(10),
-        slippage_tolerance: Perbill::one(),
-      },
+      task: fixed_native_swap_in(10),
       on_error: StepErrorPolicy::ContinueNextStep,
     };
     let succeeding_step = native_transfer_step(CHARLIE, 10);
@@ -6234,12 +6108,7 @@ fn simulation_projects_first_retry_suspension_and_rolls_back_actor_mutation() {
     setup_temporary_retry_pool();
     let contract_steps = contract_steps_with_step(StepOf::<Test> {
       precondition: None,
-      task: Task::SwapIn {
-        asset_in: TestAsset::Native,
-        asset_out: TestAsset::Local(77),
-        amount_in: AmountResolution::Fixed(10),
-        slippage_tolerance: Perbill::one(),
-      },
+      task: fixed_native_swap_in(10),
       on_error: StepErrorPolicy::RetryLater { max_attempts: 2 },
     });
     let expected_contract = system_active_contract(manual_schedule(), None, contract_steps.clone())
