@@ -2277,6 +2277,98 @@ mod tests {
 
   #[cfg(not(feature = "runtime-benchmarks"))]
   #[test]
+  fn parent_internal_transfer_and_held_deposit_differ_on_actor_readiness() {
+    use crate::{Actors, tests::actors_integration_tests::mixed_xcm_recipient};
+    use pallet_deos_actors::{ActorType, ServiceHeader, ServiceNodes};
+    use polkadot_sdk::frame_support::storage::{TransactionOutcome, with_transaction_unchecked};
+
+    crate::tests::common::seeded_test_ext().execute_with(|| {
+      let id = register_relay_asset();
+      let (actor, recipient, _) = mixed_xcm_recipient(Some(id), ActorType::System);
+      let parent = Location::parent();
+      let source = LocationToAccountId::convert_location(&parent).unwrap();
+      let beneficiary = Location::new(
+        0,
+        [AccountId32 {
+          network: None,
+          id: recipient.clone().into(),
+        }],
+      );
+      let unpaid = || UnpaidExecution {
+        weight_limit: Unlimited,
+        check_origin: Some(parent.clone()),
+      };
+      let assets: xcm::latest::Assets = (parent.clone(), 100u128).into();
+      process_parent(
+        Xcm(vec![
+          unpaid(),
+          ReserveAssetDeposited(assets.clone()),
+          DepositAsset {
+            assets: AllCounted(1).into(),
+            beneficiary: parent.clone(),
+          },
+        ]),
+        1,
+        true,
+      );
+      assert_eq!(Assets::balance(id, &source), 100);
+      assert_eq!(Assets::balance(id, &recipient), 0);
+      assert!(!Actors::pending_signal(actor));
+      assert!(!ServiceNodes::<Runtime>::contains_key(actor));
+      let before = ServiceHeader::<Runtime>::get();
+      let root = || polkadot_sdk::sp_io::storage::root(crate::VERSION.state_version());
+      let original = root();
+      let check_credit = || {
+        assert_eq!(Assets::balance(id, &source), 0);
+        assert_eq!(Assets::balance(id, &recipient), 100);
+        let class = crate::pallet_assets::Asset::<Runtime>::get(id).unwrap();
+        assert_eq!(class.supply, 100);
+        assert_parent_backing(id, 0);
+      };
+
+      // Characterize the internal ledger path, not a second supported activation contract.
+      with_transaction_unchecked(|| {
+        process_parent(
+          Xcm(vec![
+            unpaid(),
+            TransferAsset {
+              assets: assets.clone(),
+              beneficiary: beneficiary.clone(),
+            },
+          ]),
+          2,
+          true,
+        );
+        check_credit();
+        assert!(!Actors::pending_signal(actor));
+        assert!(!ServiceNodes::<Runtime>::contains_key(actor));
+        assert_eq!(ServiceHeader::<Runtime>::get().encode(), before.encode());
+        TransactionOutcome::Rollback(())
+      });
+      assert_eq!(root(), original);
+
+      process_parent(
+        Xcm(vec![
+          unpaid(),
+          WithdrawAsset(assets),
+          DepositAsset {
+            assets: AllCounted(1).into(),
+            beneficiary,
+          },
+        ]),
+        2,
+        true,
+      );
+      check_credit();
+      assert!(Actors::pending_signal(actor));
+      assert_eq!(ServiceHeader::<Runtime>::get().count, before.count + 1);
+      let node = ServiceNodes::<Runtime>::get(actor).unwrap();
+      assert_eq!(node.eligible_from, crate::System::block_number() + 1);
+    });
+  }
+
+  #[cfg(not(feature = "runtime-benchmarks"))]
+  #[test]
   fn parent_mixed_deposit_latches_system_once() {
     check_mixed_latch(pallet_deos_actors::ActorType::System);
   }
