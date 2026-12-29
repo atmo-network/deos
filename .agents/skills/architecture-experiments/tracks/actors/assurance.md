@@ -338,7 +338,21 @@ For the [quiet sweep](#p28-22-quiet-retry-deadline-full-sweep), insert 66..97 as
 
 **Parent contrast.** For N consecutive heights from 101, G = floor((100+N)/width) − floor(101/width) + 1. At width 16 the [retained Parent cases](../../../../../docs/deos/actors.integration.en.md#address-and-funding-ingress) with N = 34, 8,193, 8,225 and 9,249 occupy 3, 513, 515 and 579 range keys (1, 17, 17 and 19 index pages). Removing 101 alone leaves 102 in its range: update the mask rather than pop the heap. This counts total occupancy, not pages touched. Prior sibling permutations and repair extrema do not qualify the grouped representation.
 
-**Decision — no selection.** The 1,024 handles and 32 exact member pages remain. The 992 non-final member removals still require validation; unchanged member joins likewise do not become free. Charge range/bit authentication, page decoding and reverse checks, exact minimum lookup, handle cancellation, stale bits and rollback in the complete caller. Eight existing native selector, shared-key, index and vacancy controls passed only on the installed heap. Require representative dense versus sparse churn and complete-path evidence before implementation. No grouped execution, physical measurement or deadline relaxation.
+**Index-page traffic, not a runtime trace.** Model 32 consecutive joins per exact key before any removal, then 32 successful Retry returns per key in ascending order. Count one root Get per return (`classify_next_due_block_deadline`), not the separate dependency review path. For each of 992 non-first joins and 992 non-final removals, `update_deadline_index` reads self and each present parent/child, even on the same page. At zero-based occupied-range rank i, these are 1 + [i > 0] Gets at the insertion tail and min(3,G−i) at the removal root. Rank counts occupied ranges, not elapsed intervals. Checked both formulas over 246 width/start/stride combinations.
+
+**Reconstruction.** For first/last bit changes retaining a range, assume the same neighbor validation plus one fresh setter Get and one Put. Append reads the old page then writes the new page; add two post-append Gets for each non-root ascending insert. Root pop reads the pre-pop page three times, then writes the shortened page or deletes it. A surviving tail replacement costs one Get/Put pair. Each descent iteration reads parent and current if non-root, then, if children exist, left, optional right, current and smallest. Each swap adds four Gets and two Puts. Count returned Get and submitted Put value lengths at actual occupancy; absent Get and deletion contribute zero value bytes, not zero operations.
+
+| Width | Dense join / removal validation Gets | Dense all Gets | Dense read / written B | Dense total B, all alignments (min–max) | Sparse total B |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 1,953 / 2,883 | 6,914 | 598,388 / 23,646 | 622,034–622,034 | 622,034 |
+| 10 | 1,860 / 2,170 | 5,262 | 102,470 / 1,244 | 100,514–133,501 | 867,980 |
+| 16 | 1,550 / 2,356 | 5,130 | 86,322 / 991 | 52,146–88,465 | 867,980 |
+| 32 | 1,054 / 1,922 | 4,161 | 68,951 / 919 | 31,980–70,158 | 1,113,926 |
+| 64 | 992 / 992 | 3,136 | 43,890 / 882 | 44,772–99,462 | 1,605,818 |
+
+Dense counts and split bytes use start 66; alignment bounds enumerate starts 0..width−1 at stride one. At stride 64 all widths retain 6,914 Gets, with 7,169 nonempty page values across reads and writes totaling 122,973 encoded entries. Thus sparse bytes equal 7,169 + 122,973 × entry width. No empty-block probes, unrelated churn, key bytes, reverse mappings, member pages, failures, physical I/O or witness cost are included. These bounds describe only the specified trajectories and access algorithm.
+
+**Decision — stop before ranking.** Non-final validations account for 4,836 of 6,914 baseline Gets. At start 66 width 64 minimizes modeled dense value traffic but costs the most on sparse input; a shifted dense interval can favor 32. Even width 16 needs more than 31.5% dense sweeps to beat baseline on bytes alone in a two-point mix of start-66 dense and sparse sweeps (245,946 / 780,667). This is sensitivity, not a population estimate. Require representative arrival spacing, overlap, occupancy at mutation and complete-caller cost including cancellation and rollback before selecting any width. Eight existing selector, shared-key, index and vacancy controls passed on the installed heap only. No prototype, reservation or timing claim.
 
 ## Ingress responsiveness and deferred destruction
 
