@@ -6,6 +6,7 @@ use std::{cell::RefCell, time::Instant};
 
 #[path = "meter_attribution/fixed_prefix.rs"]
 mod fixed_prefix;
+pub(super) use fixed_prefix::check_import_pair;
 pub(crate) use fixed_prefix::observe_freeze;
 
 #[derive(Debug)]

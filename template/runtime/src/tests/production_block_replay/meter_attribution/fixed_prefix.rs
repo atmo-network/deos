@@ -417,6 +417,37 @@ fn capture(
   }
 }
 
+/// Import the same work through final verification, changing only the claimed state root.
+/// No clock, phase observer, diagnostic reads or logical-call subscriber in either arm.
+pub(in crate::tests::production_block_replay) fn check_import_pair(authored: &AuthoredBlock) {
+  for valid in [true, false] {
+    let mut block = authored.block.clone();
+    if !valid {
+      let wrong = H256::repeat_byte(0xa5);
+      assert_ne!(block.header.state_root(), &wrong);
+      block.header.set_state_root(wrong);
+    }
+    let row = capture(
+      &authored.pre_state,
+      &authored.post_state,
+      block.clone(),
+      false,
+      false,
+    );
+    assert_eq!(row.accepted, valid);
+    assert_eq!(replay(authored, block, &row.proof), valid);
+    let proof = row.proof.encode();
+    eprintln!(
+      "IMPORT_PAIR valid={valid} header={:?} proof_bytes={} proof={:02x?} before={:?} after={:?}",
+      authored.block.header,
+      proof.len(),
+      polkadot_sdk::sp_io::hashing::blake2_256(&proof),
+      row.before_commit,
+      row.after_commit
+    );
+  }
+}
+
 fn replay(authored: &AuthoredBlock, block: Block, proof: &StorageProof) -> bool {
   benchmark_observation::assert_unobserved();
   let original_root = BlakeTwo256::trie_root(

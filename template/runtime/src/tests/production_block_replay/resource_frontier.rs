@@ -258,6 +258,15 @@ fn manual_router_pending_promotion_trace() {
 }
 
 #[test]
+fn manual_router_opening_import_rolls_back_on_final_root_refusal() {
+  let (arm, _, _) = manual_router_opening_block();
+  assert_eq!(arm.metrics.prepass_steps, 40);
+  assert_eq!(arm.metrics.swap_out_steps, 40);
+  assert_eq!(arm.metrics.non_successful_steps, 0);
+  super::super::meter_attribution::check_import_pair(&arm);
+}
+
+#[test]
 fn manual_router_opening_prepass_settlement() {
   use pallet_deos_actors::{
     ProcessResidence, ServiceResidenceKind, WeightInfo as _,
