@@ -6214,7 +6214,14 @@ The [restored-failure ceiling](#two-asset-deposit-retry-accounting) does not cou
 
 **Why recipient identity matters.** [Ingress](../../template/pallets/actors/src/scheduler.rs) resolves the current sovereign index on each credit. A committed expiry Close removes that binding before the next instruction. Another deposit to the same account can still pay it without closing that Actor twice. A different expired sovereign can incur independent cleanup. One input holding, equal program length and equal fixed instruction Weight do not establish equal work.
 
-The [signed-holder replay](../../template/runtime/src/tests/production_block_replay/parent_dmp.rs) takes two of 102 units and leaves 100 in custody. The [single-recipient expiry control](../../template/runtime/src/configs/xcm_config/tests/held_assets.rs) establishes one committed Close. Neither compares two successful definite deposits from the same credit. Two one-unit deposits from two units suffice to distinguish repeated from distinct recipients; exercising a long program is unnecessary for that question.
+**Matched queue service.** [parent_definite_deposits_distinguish_repeated_and_distinct_expiry](../../template/runtime/src/configs/xcm_config/tests/held_assets.rs) prepares two expired System Actors A and B with the same window end. From one pre-enqueue root, only the second destination changes. Both equal-length wires issue two Parent units once, then deliver one unit twice. Neither uses a handler, appendix, retry or terminal trap.
+
+| Destinations | Ordered deposits and committed expiry events | Balances A / B | Surviving binding |
+| --- | --- | --- | --- |
+| A, A | Deposit A, Close A, deposit A | 2 / 0 | B retains its identity and sovereign index |
+| A, B | Deposit A, Close A, deposit B, Close B | 1 / 1 | Neither |
+
+Both admit at four instruction units plus `trap_bound(1)` (8,016,475,000 ps, 30,290 B). One unit short on either axis refuses before processor mutation. Both settle four units (6,233,180,000 ps, 24,232 B) with equal inclusive queue Weight. Each arm checks a single successful receipt, zero held balance, unchanged root after empty service, exact queued-root rollback and identical replay without resubmission. This is native prepared-state evidence, not a physical price or proof of the 98-placement ceiling's attainability.
 
 #### Foreign holding capacity boundary
 

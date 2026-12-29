@@ -1774,6 +1774,138 @@ fn parent_queue_overclaim_deadline_attempts() {
 }
 
 #[test]
+fn parent_definite_deposits_distinguish_repeated_and_distinct_expiry() {
+  use crate::{
+    Actors,
+    tests::common::{policy_recipient, seeded_test_ext},
+  };
+  use pallet_deos_actors::{CloseReason, Event::ActorClosed};
+  use sp_io::storage;
+
+  seeded_test_ext().execute_with(|| {
+    let class = register_relay_asset();
+    let end = <Runtime as pallet_deos_actors::Config>::MinWindowLength::get();
+    let (a, first) = policy_recipient(end);
+    let (b, second) = policy_recipient(end);
+    assert_ne!(first, second);
+    System::set_block_number(end + 1);
+    System::reset_events();
+    let count = Actors::active_actor_count();
+    let survivor = Actors::actor_identity(b).unwrap();
+    let root = || storage::root(crate::VERSION.state_version());
+    let original = root();
+    let instructions = UnitWeightCost::get().saturating_mul(4);
+    let required = instructions + queue::trap_bound(1);
+    let serve = |distinct: bool| {
+      let last = if distinct { &second } else { &first };
+      let one = |who: &AccountId| DepositAsset {
+        assets: Definite(assets(1)),
+        beneficiary: local(who.clone()),
+      };
+      let wire = VersionedXcm::from(Xcm::<RuntimeCall>(vec![
+        unpaid(),
+        ReserveAssetDeposited(assets(2)),
+        one(&first),
+        one(last),
+      ]))
+      .encode();
+      for short in [Weight::from_parts(1, 0), Weight::from_parts(0, 1)] {
+        assert_eq!(
+          execute(&wire, required - short),
+          (
+            Err(ProcessMessageError::Overweight(required)),
+            Weight::zero()
+          )
+        );
+        assert_eq!(root(), original);
+      }
+      storage::start_transaction();
+      assert_eq!(execute(&wire, required), (Ok(true), instructions));
+      storage::rollback_transaction();
+      assert_eq!(root(), original);
+
+      storage::start_transaction();
+      MessageQueue::enqueue_message(
+        wire.as_slice().try_into().unwrap(),
+        AggregateMessageOrigin::Parent,
+      );
+      let queued = root();
+      let run = || {
+        System::reset_events();
+        let spent = service_queue();
+        assert_eq!(parent_processor_weight(true), instructions);
+        let deposited = |who: &AccountId| {
+          RuntimeEvent::Assets(AssetEvent::Deposited {
+            asset_id: class,
+            who: who.clone(),
+            amount: 1,
+          })
+        };
+        let closed = |actor_id| {
+          RuntimeEvent::Actors(ActorClosed {
+            actor_id,
+            reason: CloseReason::WindowExpired,
+          })
+        };
+        let mut expected = vec![
+          RuntimeEvent::Assets(AssetEvent::IssuedCredit {
+            asset_id: class,
+            amount: 2,
+          }),
+          deposited(&first),
+          closed(a),
+          deposited(last),
+        ];
+        if distinct {
+          expected.push(closed(b));
+        }
+        let events = System::events()
+          .into_iter()
+          .map(|r| r.event)
+          .filter(|event| {
+            matches!(
+              event,
+              RuntimeEvent::Assets(_) | RuntimeEvent::Actors(ActorClosed { .. })
+            )
+          })
+          .collect::<Vec<_>>();
+        assert_eq!(events, expected);
+        assert!(xcm_events().is_empty());
+        assert_eq!(Assets::total_issuance(class), 2);
+        assert_eq!(Assets::balance(class, &first), if distinct { 1 } else { 2 });
+        assert_eq!(Assets::balance(class, &second), u128::from(distinct));
+        assert_parent_backing(class, 0);
+        assert_eq!(
+          Actors::active_actor_count(),
+          count - 1 - u32::from(distinct)
+        );
+        assert!(Actors::actor_identity(a).is_none());
+        assert_eq!(Actors::sovereign_index(&first), None);
+        assert_eq!(
+          Actors::actor_identity(b),
+          (!distinct).then_some(survivor.clone())
+        );
+        assert_eq!(Actors::sovereign_index(&second), (!distinct).then_some(b));
+        let settled = root();
+        service_queue();
+        assert_eq!(root(), settled);
+        (spent, settled)
+      };
+      storage::start_transaction();
+      let provisional = run();
+      storage::rollback_transaction();
+      assert_eq!(root(), queued);
+      // Replay the restored item without a second enqueue.
+      assert_eq!(run(), provisional);
+      storage::rollback_transaction();
+      assert_eq!(root(), original);
+      (wire.len(), provisional.0)
+    };
+    assert_eq!(serve(false), serve(true));
+  });
+}
+
+#[test]
 fn parent_queue_single_deposit_meter_does_not_distinguish_policy_expiry() {
   check_parent_policy_deposit(&[0]);
 }
