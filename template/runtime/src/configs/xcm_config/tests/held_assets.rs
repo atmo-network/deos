@@ -972,9 +972,27 @@ fn parent_queue_expired_policy_overclaim_commits_only_without_skipped_reserve() 
         );
       };
 
+      // Admission covers the complete wire and potential traps, not just
+      // the four instructions through UnknownClaim. A short meter never enters XCM.
+      let required = if skipped {
+        UnitWeightCost::get() * 5 + queue::trap_bound(3)
+      } else {
+        UnitWeightCost::get() * 4 + queue::trap_bound(2)
+      };
+      for short in [Weight::from_parts(1, 0), Weight::from_parts(0, 1)] {
+        assert_eq!(
+          execute(&wire, required - short),
+          (
+            Err(ProcessMessageError::Overweight(required)),
+            Weight::zero()
+          )
+        );
+        assert_eq!(root(), before);
+      }
       // Inspect the processor result before its caller decides the item transaction.
       let spent = frame_support::storage::with_transaction(|| {
-        let (result, spent) = execute(&wire, crate::configs::MessageQueueServiceWeight::get());
+        let (result, spent) = execute(&wire, required);
+        assert_eq!(spent, UnitWeightCost::get() * 4);
         assert_eq!(
           result,
           if skipped {
