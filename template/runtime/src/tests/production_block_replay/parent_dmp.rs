@@ -258,6 +258,20 @@ fn parent_deposit_repairs_surviving_deadline_pages_during_initialization() {
   }
 }
 
+#[test]
+#[ignore = "large prepared parent: 8,193 distinct Block deadlines per preset; run serially"]
+fn parent_deposit_repairs_full_depth_during_initialization() {
+  // After popping the sole entry of page 256, slot 8191 is the only depth-13 leaf.
+  // In ascending order each leftmost child wins. All off-path slots stay fixed.
+  let original = (0..=8192).collect::<Vec<u32>>();
+  let mut repaired = original[..8192].to_vec();
+  for level in 0..13 {
+    repaired[(1 << level) - 1] = (1 << (level + 1)) - 1;
+  }
+  repaired[8191] = 8192;
+  check_parent_policy_expiry(&original, &repaired);
+}
+
 fn check_parent_policy_expiry(original: &[u32], repaired: &[u32]) {
   use crate::tests::common::policy_recipient_contract;
   use pallet_deos_actors::{
@@ -276,7 +290,17 @@ fn check_parent_policy_expiry(original: &[u32], repaired: &[u32]) {
     // Prepared parent, not a reconstruction of preceding blocks or a signed Root dispatch.
     let mut ext = externalities_with_bound_code(preset_genesis_storage(&[], &preset));
     let (storage, class, actor, recipient) = ext.execute_with(|| {
+      use pallet_deos_actors::{ActiveActorLimit, Config};
+
       let class = assert_preset_assets(&preset);
+      let count = u32::try_from(original.len()).unwrap();
+      assert!(Actors::active_actor_count() + count <= ActiveActorLimit::<Runtime>::get());
+      assert!(
+        Actors::actor_identity_count() + count <= <Runtime as Config>::MaxActorIdentities::get()
+      );
+      assert!(
+        Actors::system_sovereign_count() + count <= <Runtime as Config>::MaxSystemSovereigns::get()
+      );
       System::set_block_number(end - 1);
       prepare_canonical_system_hash_window(end - 1);
       let actor = Actors::next_actor_id();
