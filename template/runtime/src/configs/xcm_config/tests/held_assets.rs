@@ -1033,6 +1033,126 @@ fn check_ordinary_residual_recovery(class: u32, wire: &[u8]) {
 }
 
 #[test]
+fn preset_parent_minimum_change_can_strand_existing_claims() {
+  use crate::tests::{
+    asset_registry_integration_tests::assert_preset_assets,
+    production_block_replay::preset_genesis_storage,
+  };
+  use frame_support::{
+    assert_noop,
+    storage::{TransactionOutcome, with_transaction},
+  };
+  use sp_io::{TestExternalities, storage};
+
+  for preset in crate::genesis_config_presets::preset_names() {
+    TestExternalities::new(preset_genesis_storage(&[], &preset)).execute_with(|| {
+      let class = assert_preset_assets(&preset);
+      System::set_block_number(1);
+      let owner = pallet_assets::Asset::<Runtime>::get(class).unwrap().owner;
+      // Even the configured owner cannot change a sufficient class with no accounts.
+      assert_noop!(
+        Assets::set_min_balance(RuntimeOrigin::signed(owner.clone()), class, 100),
+        pallet_assets::Error::<Runtime>::NoPermission
+      );
+      process_parent(
+        Xcm(vec![
+          unpaid(),
+          ReserveAssetDeposited(assets(100)),
+          deposit(BOB),
+        ]),
+        1,
+        true,
+      );
+      trap(99, 2);
+      trap_for_alice(1, 3);
+      let check = |parent, alice, delivered: Balance| {
+        assert_eq!(held(&Location::parent(), Location::parent()), parent);
+        assert_eq!(held(&local(ALICE), Location::parent()), alice);
+        assert_eq!(
+          Assets::balance(class, &crate::configs::fixture_trap_account()),
+          parent + alice
+        );
+        assert_eq!(Assets::balance(class, &BOB), 100 + delivered);
+        assert_eq!(Assets::total_issuance(class), 200);
+        assert_eq!(
+          AssetRegistry::location_to_asset(Location::parent()),
+          Some(class)
+        );
+        assert_eq!(
+          AssetRegistry::asset_to_location(class),
+          Some(Location::parent())
+        );
+      };
+      check(99, 1, 0);
+      let alice_claim = || {
+        PolkadotXcm::claim_assets(
+          RuntimeOrigin::signed(ALICE),
+          Box::new(xcm::VersionedAssets::from(assets(1))),
+          Box::new(xcm::VersionedLocation::from(local(BOB))),
+        )
+      };
+      let parent_claim = |ok| process_parent(Xcm(vec![unpaid(), claim(99), deposit(BOB)]), 4, ok);
+      let root = || storage::root(crate::VERSION.state_version());
+      let original = root();
+      let baseline: Result<(), DispatchError> = with_transaction(|| {
+        assert_ok!(alice_claim());
+        check(99, 0, 1);
+        parent_claim(true);
+        check(0, 0, 100);
+        TransactionOutcome::Rollback(Ok(()))
+      });
+      baseline.unwrap();
+      assert_eq!(root(), original);
+
+      let set = |origin| {
+        Assets::force_asset_status(
+          origin,
+          class,
+          owner.clone().into(),
+          owner.clone().into(),
+          owner.clone().into(),
+          owner.clone().into(),
+          100,
+          true,
+          false,
+        )
+      };
+      assert_noop!(
+        set(RuntimeOrigin::signed(owner.clone())),
+        DispatchError::BadOrigin
+      );
+      let mut expected = pallet_assets::Asset::<Runtime>::get(class).unwrap();
+      expected.min_balance = 100;
+      assert_ok!(set(RuntimeOrigin::root()));
+      assert_eq!(
+        pallet_assets::Asset::<Runtime>::get(class)
+          .unwrap()
+          .encode(),
+        expected.encode()
+      );
+      check(99, 1, 0);
+      assert_noop!(
+        alice_claim(),
+        pallet_xcm::Error::<Runtime>::LocalExecutionIncompleteWithError {
+          index: 0,
+          error: XcmError::UnknownClaim.into(),
+        }
+      );
+      System::reset_events();
+      parent_claim(false);
+      assert!(matches!(
+        xcm_events().as_slice(),
+        [pallet_xcm::Event::ProcessXcmError {
+          error: XcmError::UnknownClaim,
+          ..
+        }]
+      ));
+      check(99, 1, 0);
+    });
+  }
+}
+
+#[test]
 fn parent_partial_claim_cannot_sweep_the_outstanding_remainder() {
   for amount in [1, 99, 101] {
     new_test_ext().execute_with(|| {

@@ -37,7 +37,7 @@ pub(super) fn assert_demo_collateral() {
   );
 }
 
-pub(super) fn assert_preset_assets(preset: &str) -> u32 {
+pub(crate) fn assert_preset_assets(preset: &str) -> u32 {
   use crate::Runtime;
   use polkadot_sdk::frame_support::traits::Get;
 
