@@ -1666,16 +1666,7 @@ fn schedule_replacement_preserves_late_conflict_refusal_order() {
         contract.trigger = Trigger::cadenced(2);
         // Inject after public classification. Idle policy replacement carries its loaded
         // source through cancellation; plain replacement reloads before testing for a Run.
-        crate::mock::set_system_validation_hook(move || {
-          if locator {
-            ActorControlLocators::<Test>::insert(id, crate::ActorControlLocation::Unsignaled);
-          } else {
-            polkadot_sdk::sp_io::storage::set(
-              &ActorUnsignaledControlCells::<Test>::hashed_key_for(id),
-              &[0],
-            );
-          }
-        });
+        crate::mock::set_system_validation_hook(move || inject_control_conflict(id, locator));
         let expected = if retained {
           Error::<Test>::ActorInvariant
         } else {
@@ -2377,17 +2368,7 @@ fn activation_and_deactivation_reject_each_legacy_key_before_transition() {
       System::set_block_number(1);
       let id = create_system_with(ALICE, manual_schedule(), None, inert_contract_steps());
       let contract = Actors::load_actor_contract(id).unwrap();
-      let inject = || {
-        if locator {
-          ActorControlLocators::<Test>::insert(id, crate::ActorControlLocation::Unsignaled);
-        } else {
-          // Presence alone must block the transition, even without a decodable primary.
-          polkadot_sdk::sp_io::storage::set(
-            &ActorUnsignaledControlCells::<Test>::hashed_key_for(id),
-            &[0],
-          );
-        }
-      };
+      let inject = || inject_control_conflict(id, locator);
       let clear = || {
         ActorControlLocators::<Test>::remove(id);
         ActorUnsignaledControlCells::<Test>::remove(id);

@@ -628,6 +628,18 @@ fn setup_temporary_retry_pool() {
   set_asset_balance(&u64::MAX, TestAsset::Local(77), 10_000);
 }
 
+/// Conflict only: a locator with no primary, or an undecodable orphan with no locator.
+fn inject_control_conflict(id: ActorId, locator: bool) {
+  if locator {
+    crate::ActorControlLocators::<Test>::insert(id, crate::ActorControlLocation::Unsignaled);
+  } else {
+    polkadot_sdk::sp_io::storage::set(
+      &crate::ActorUnsignaledControlCells::<Test>::hashed_key_for(id),
+      &[0],
+    );
+  }
+}
+
 #[cfg(not(feature = "runtime-benchmarks"))]
 fn assert_no_legacy_actor_authority(actor_id: ActorId) {
   assert!(!crate::ActorControlLocators::<Test>::contains_key(actor_id));

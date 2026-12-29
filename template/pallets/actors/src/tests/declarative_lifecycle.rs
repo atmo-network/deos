@@ -2603,14 +2603,7 @@ fn deactivation_funding_sample_conflicts_preserve_refusal_order_and_rollback() {
       // The reference balance adapter does not publish control keys.
       crate::mock::set_balance_read_hook(move || {
         assert!(Actors::actor_declarative_lifecycle(id).is_some());
-        if fault == 0 {
-          crate::ActorControlLocators::<Test>::insert(id, crate::ActorControlLocation::Unsignaled);
-        } else {
-          polkadot_sdk::sp_io::storage::set(
-            &crate::ActorUnsignaledControlCells::<Test>::hashed_key_for(id),
-            &[0],
-          );
-        }
+        inject_control_conflict(id, fault == 0);
         if fault == 2 {
           crate::ActorSemanticStates::<Test>::remove(id);
         }

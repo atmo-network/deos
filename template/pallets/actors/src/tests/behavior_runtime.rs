@@ -162,6 +162,97 @@ fn install_prepared_policy_source_with_targets(
 }
 
 #[test]
+fn retained_replacement_late_conflict_preserves_the_committed_prefix() {
+  use crate::execution::LoadedCancellationContext;
+  use polkadot_sdk::frame_support::storage::{TransactionOutcome, with_transaction_unchecked};
+
+  for suspended in [false, true] {
+    for locator in [false, true] {
+      new_test_ext().execute_with(|| {
+        let steps = vec![transfer_step(None), temporary_retry_swap_plan()[0].clone()];
+        let (actor, mut replacement) = prepared_policy_source(
+          steps.try_into().unwrap(),
+          single_metric(crate::BehaviorMetric::CycleCleanTotal, 2),
+        );
+        let id = actor.actor_id;
+        setup_temporary_retry_pool();
+        set_temporary_dex_failure(true);
+        fund_native(id, 1_000);
+        let before = native_balance(&BOB);
+        run_canonical_block_at(2, Weight::MAX);
+        if suspended {
+          run_canonical_block_at(3, Weight::MAX);
+        }
+        let run = Actors::actor_run_state(id).unwrap();
+        assert_eq!(run.cursor, 1);
+        assert_eq!(run.cumulative_outcomes.committed_effectful_tasks, 1);
+        let state = Actors::active_actor_state(id).unwrap();
+        let admission = Actors::load_control_admission(id).unwrap();
+        let phase = if suspended {
+          CycleState::Suspended
+        } else {
+          CycleState::Running
+        };
+        assert_eq!(state.hot.cycle_state, phase);
+        assert!(!state.hot.pending_signal);
+        assert_eq!(native_balance(&BOB), before + 10);
+        System::set_block_number(4);
+        replacement.cooldown_blocks = 3;
+        let update = || Actors::update_contract(RuntimeOrigin::root(), id, replacement.clone());
+        let inject = move || inject_control_conflict(id, locator);
+        let fees = fee_collections();
+        // Observe the provisional cancellation separately: a failed public call alone cannot
+        // distinguish an unreachable writer from a publication rolled back by the schedule guard.
+        with_transaction_unchecked(|| {
+          inject();
+          let result = Actors::cancel_run_internal_loaded(
+            id,
+            &state.identity,
+            CancellationReason::ContractReplaced,
+            None,
+            LoadedCancellationContext::RetainedFrame {
+              admission,
+              state: state.clone(),
+            },
+          );
+          if locator {
+            assert_eq!(result, Err(Error::<Test>::ActorRunInvariant.into()));
+            assert_eq!(Actors::actor_run_state(id), Some(run.clone()));
+          } else {
+            assert_eq!(result, Ok(true));
+            let (location, cell) = Actors::actor_control_cell(id).unwrap();
+            assert_eq!(location, crate::ActorControlLocation::Unsignaled);
+            assert_eq!(cell.hot.cycle_state, CycleState::Idle);
+            assert!(Actors::actor_run_state(id).is_none());
+          }
+          TransactionOutcome::Rollback(())
+        });
+        crate::mock::set_system_validation_hook(inject);
+        let expected = || {
+          if locator {
+            Error::<Test>::ActorRunInvariant
+          } else {
+            Error::<Test>::ActorInvariant
+          }
+        };
+        assert_noop!(update(), expected());
+        let mut policy_only = Actors::load_actor_contract(id).unwrap();
+        policy_only.close_when = Some(single_metric(crate::BehaviorMetric::CycleCleanTotal, 3));
+        crate::mock::set_system_validation_hook(inject);
+        assert_noop!(
+          Actors::update_contract(RuntimeOrigin::root(), id, policy_only),
+          expected()
+        );
+        assert_eq!(Actors::actor_run_state(id), Some(run));
+        assert_eq!(fee_collections(), fees);
+        assert_ok!(update());
+        assert_eq!(native_balance(&BOB), before + 10);
+      });
+    }
+  }
+}
+
+#[test]
 fn behavior_runtime_clean_run_deactivation_preserves_custody_and_retires_policy() {
   use polkadot_sdk::frame_support::traits::fungible::InspectHold;
   // Run the simple controls first and stop at the first attributable clean-Run counterexample.
