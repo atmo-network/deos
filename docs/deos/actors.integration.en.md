@@ -6172,7 +6172,16 @@ In `parent_queue_reuses_only_its_singleton_and_restores_it_on_refusal_and_outer_
 
 **Claim shortfall, not capacity saturation.** In the [three-block overclaim](../../template/runtime/src/tests/production_block_replay/parent_dmp/overclaim.rs), the first deposit does not increase the Parent entitlement. Claiming 101 from 100 fails before the trailing reserve can execute. The [queue processor](../../template/runtime/src/configs/xcm_config/queue.rs) yields on that skipped obligation. With no matching legacy trap, `pallet-xcm 33.0.0::claim_held_assets` needs at least 101 for the matching versioned Parent claimer and asset, plus withdrawable backing; [ExactClaims](../../template/runtime/src/configs/xcm_config.rs) requires the exact credit. A balance donation alone cannot change the entitlement. The trailing reserve and terminal custody must also succeed. Actor expiry repairs none of these conditions.
 
-[The skipped-reserve control](../../template/runtime/src/configs/xcm_config/tests/held_assets.rs) supplies the missing unit through an independent Parent trap and then delivers once. That variant ends in a deposit; the retained three-block program does not. This proves conditional recovery, not an available independent production path. A later Parent trap queued behind the refusal cannot supply the unit through ordinary FIFO. The deferred split experiment below does not admit this claim-dependent program.
+**Matched recovery after expiry.** [check_recovery](../../template/runtime/src/tests/production_block_replay/parent_dmp/overclaim.rs) forks the same finalized block 103 root on each preset. Without replacing or re-enqueueing the item, direct processor setup independently traps one more unit, either for Parent or for its `PalletInstance(42)` descendant. Both arms start service with 101 issued and 101 in the trap account. Both pass the trap-account invariant before and after each of two direct stock-budget calls.
+
+| Entitlement before service (Parent / descendant) | Delivered | Final entitlement (Parent / descendant) | Final issuance | Parent queue |
+| --- | --- | --- | --- | --- |
+| 100 / 1 | 0 | 100 / 1 | 101 | Same head, cursor and body |
+| 101 / 0 | 100 | 201 / 0 | 301 | Empty after first call |
+
+Only the matching arm commits issuance of 100, delivery of 100 to the former sovereign, claim of 101, issuance of another 100, a replacement Parent trap of 201 and one successful receipt for the original wire hash, in that order. Unlike the [variant with a final deposit](../../template/runtime/src/configs/xcm_config/tests/held_assets.rs), the claim and trailing reserve remain in holding until terminal trapping. The claim moves existing value; it does not mint another 101. Neither arm changes on the second service in these observations.
+
+This is conditional recovery, not an independent production route or another authored block. A later Parent trap queued behind the refusal cannot supply the unit through ordinary FIFO. The deferred split experiment below does not admit this claim-dependent program.
 
 `delayed_identical_parent_notices_cannot_credit_the_wrong_head` uses test-only `CloseBinding` to yield the older notice. Both arrivals remain queued until the fixture lifts that deferral. It tests FIFO retention, not a capacity-aware production processor. The [singleton control](#singleton-recovery-at-saturation) establishes recovery only for recognized programs that reach service. The dependency above is a source inference combining these boundaries, not a replay of a blocked reserve transfer.
 

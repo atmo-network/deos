@@ -66,21 +66,7 @@ fn check_return(preset: &polkadot_sdk::sp_genesis_builder::PresetId) {
     let handle = DeadlineHandles::<Runtime>::get(actor).unwrap();
     assert_eq!(handle.key, due);
     assert_eq!(handle.actor.actor_id, actor);
-    let backing = VersionedXcm::from(Xcm::<RuntimeCall>(vec![
-      unpaid(),
-      ReserveAssetDeposited(reserve(100)),
-      Trap(0),
-    ]))
-    .encode();
-    assert_eq!(
-      <Runtime as pallet_message_queue::Config>::MessageProcessor::process_message(
-        &backing,
-        parent.clone(),
-        &mut WeightMeter::with_limit(crate::configs::MessageQueueServiceWeight::get()),
-        &mut polkadot_sdk::sp_io::hashing::blake2_256(&backing),
-      ),
-      Ok(false)
-    );
+    independent_trap(100, false);
     assert_parent_backing(class, 100);
     let wire = VersionedXcm::from(Xcm::<RuntimeCall>(vec![
       unpaid(),
@@ -264,6 +250,7 @@ fn check_return(preset: &polkadot_sdk::sp_genesis_builder::PresetId) {
       &[miss.clone(), miss.clone(), ("Put".into(), 18, false)]
     );
   });
+  check_recovery(&expired, class, &identity.sovereign_account, &wire);
   if h1_storage_trace::enabled() {
     // Independent replays of the same block, not additional queue visits.
     let index =
@@ -277,6 +264,126 @@ fn check_return(preset: &polkadot_sdk::sp_genesis_builder::PresetId) {
         assert!(operations.is_empty())
       });
     }
+  }
+}
+
+// Direct processor setup, not a way for later Parent traffic to bypass a queued head.
+fn independent_trap(amount: crate::Balance, descendant: bool) {
+  let mut program = vec![unpaid(), ReserveAssetDeposited(reserve(amount))];
+  if descendant {
+    program.push(DescendOrigin([PalletInstance(42)].into()));
+  }
+  program.push(Trap(0));
+  let backing = VersionedXcm::from(Xcm::<RuntimeCall>(program)).encode();
+  assert_eq!(
+    <Runtime as pallet_message_queue::Config>::MessageProcessor::process_message(
+      &backing,
+      AggregateMessageOrigin::Parent,
+      &mut WeightMeter::with_limit(crate::configs::MessageQueueServiceWeight::get()),
+      &mut polkadot_sdk::sp_io::hashing::blake2_256(&backing),
+    ),
+    Ok(false)
+  );
+}
+
+fn check_recovery(expired: &AuthoredBlock, class: u32, recipient: &crate::AccountId, wire: &[u8]) {
+  use crate::tests::common::held;
+  use polkadot_sdk::{frame_support::traits::ServiceQueues, pallet_assets::Event as AssetEvent};
+
+  let parent = AggregateMessageOrigin::Parent;
+  let relay = Location::parent();
+  let child = Location::new(1, [PalletInstance(42)]);
+  for descendant in [true, false] {
+    let mut ext = externalities_with_bound_code(expired.post_state.clone());
+    assert_eq!(ext.backend.root(), expired.block.header.state_root());
+    ext.execute_with(|| {
+      assert_pending(0, &[wire]);
+      assert_parent_backing(class, 100);
+      independent_trap(1, descendant);
+      System::reset_events();
+      let check = |settled: bool| {
+        let other = u128::from(descendant);
+        let backing = if settled { 201 } else { 101 };
+        let delivered = if settled { 100 } else { 0 };
+        assert_eq!(held(&relay, relay.clone()), backing - other);
+        assert_eq!(held(&child, relay.clone()), other);
+        assert_eq!(
+          Assets::balance(class, &crate::configs::fixture_trap_account()),
+          backing
+        );
+        assert_eq!(Assets::balance(class, recipient), delivered);
+        assert_eq!(Assets::total_issuance(class), backing + delivered);
+        assert_ok!(crate::PolkadotXcm::try_state_trap_account());
+        assert_eq!(Actors::sovereign_index(recipient), None);
+        assert_eq!(
+          ServiceHead::<Runtime>::get(),
+          (!settled).then_some(parent.clone())
+        );
+        if settled {
+          assert_pending(0, &[]);
+        } else {
+          assert_pending(0, &[wire]);
+        }
+        let mut events = Vec::new();
+        for record in System::events() {
+          match record.event {
+            RuntimeEvent::Assets(AssetEvent::IssuedCredit { asset_id, amount })
+              if asset_id == class =>
+            {
+              assert_eq!(amount, 100);
+              events.push("issue");
+            }
+            RuntimeEvent::Assets(AssetEvent::Deposited {
+              asset_id,
+              who,
+              amount,
+            }) if asset_id == class && &who == recipient => {
+              assert_eq!(amount, 100);
+              events.push("deliver");
+            }
+            RuntimeEvent::PolkadotXcm(XcmEvent::AssetsClaimed { hash, .. }) => {
+              assert_eq!(hash, ticket(101));
+              events.push("claim");
+            }
+            RuntimeEvent::PolkadotXcm(XcmEvent::AssetsTrapped { hash, .. }) => {
+              assert_eq!(hash, ticket(201));
+              events.push("trap");
+            }
+            RuntimeEvent::MessageQueue(QueueEvent::Processed {
+              origin,
+              id,
+              success,
+              ..
+            }) => {
+              assert_eq!(origin, parent);
+              assert_eq!(id.0, polkadot_sdk::sp_io::hashing::blake2_256(wire));
+              assert!(success);
+              events.push("processed");
+            }
+            RuntimeEvent::MessageQueue(
+              QueueEvent::ProcessingFailed { .. } | QueueEvent::OverweightEnqueued { .. },
+            )
+            | RuntimeEvent::PolkadotXcm(
+              XcmEvent::AssetsTrapFailed { .. } | XcmEvent::ProcessXcmError { .. },
+            ) => panic!("unexpected failure"),
+            _ => (),
+          }
+        }
+        if settled {
+          assert_eq!(
+            events,
+            ["issue", "deliver", "claim", "issue", "trap", "processed"]
+          );
+        } else {
+          assert!(events.is_empty());
+        }
+      };
+      check(false);
+      for _ in 0..2 {
+        MessageQueue::service_queues(crate::configs::MessageQueueServiceWeight::get());
+        check(!descendant);
+      }
+    });
   }
 }
 
