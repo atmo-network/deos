@@ -200,6 +200,8 @@ thread_local! {
   static FEE_COLLECTIONS: RefCell<alloc::vec::Vec<Balance>> = RefCell::new(alloc::vec::Vec::new());
   static FEE_COLLECTION_HOOK: RefCell<Option<alloc::boxed::Box<dyn FnOnce()>>> =
     const { RefCell::new(None) };
+  static SYSTEM_VALIDATION_HOOK: RefCell<Option<alloc::boxed::Box<dyn FnOnce()>>> =
+    const { RefCell::new(None) };
   static BALANCE_READ_HOOK: RefCell<Option<alloc::boxed::Box<dyn FnOnce()>>> =
     const { RefCell::new(None) };
   static FAIL_CREATE_CHECKPOINT: RefCell<bool> = RefCell::new(false);
@@ -324,6 +326,7 @@ pub fn reset_mock_adapters() {
   FEE_COLLECTIONS.with(|v| v.borrow_mut().clear());
   FEE_COLLECTION_HOOK.with(|v| *v.borrow_mut() = None);
   BALANCE_READ_HOOK.with(|v| *v.borrow_mut() = None);
+  SYSTEM_VALIDATION_HOOK.with(|v| *v.borrow_mut() = None);
   FAIL_CREATE_CHECKPOINT.with(|v| *v.borrow_mut() = false);
   FAIL_FEE_SINK_TRANSFER.with(|v| *v.borrow_mut() = false);
   FAIL_FEE_SINK_TRANSFER_FROM.with(|v| *v.borrow_mut() = None);
@@ -385,6 +388,22 @@ impl crate::ObservationProvider<u32, u64> for MockObservationProvider {
         .unwrap_or(crate::ScalarObservationState::Unavailable)
     })
   }
+}
+
+pub struct MockSystemValidator;
+
+impl<Contract> crate::SystemActorContractValidator<Contract> for MockSystemValidator {
+  fn validate(_: crate::ActorId, _: &Contract) -> DispatchResult {
+    let hook = SYSTEM_VALIDATION_HOOK.with(|value| value.borrow_mut().take());
+    if let Some(hook) = hook {
+      hook();
+    }
+    Ok(())
+  }
+}
+
+pub fn set_system_validation_hook(hook: impl FnOnce() + 'static) {
+  SYSTEM_VALIDATION_HOOK.with(|value| *value.borrow_mut() = Some(alloc::boxed::Box::new(hook)));
 }
 
 pub struct MockFeeCollector;
@@ -2194,7 +2213,7 @@ impl pallet_deos_actors::Config for Test {
   type BlockResourceBudget = TestBlockResourceBudget;
   type PrepassContext = ();
   type GenesisSystemActors = MockGenesisSystemActors;
-  type SystemActorContractValidator = ();
+  type SystemActorContractValidator = MockSystemValidator;
   #[cfg(feature = "runtime-benchmarks")]
   type BenchmarkHelper = MockBenchmarkHelper;
 }

@@ -1645,6 +1645,51 @@ fn lifecycle_mutations_keep_frame_identity_and_hot_authority_in_lockstep() {
   });
 }
 
+#[test]
+fn schedule_replacement_preserves_late_conflict_refusal_order() {
+  for retained in [false, true] {
+    for locator in [false, true] {
+      new_test_ext().execute_with(|| {
+        System::set_block_number(1);
+        let id = create_system_with(ALICE, manual_schedule(), None, inert_contract_steps());
+        let mut contract = Actors::load_actor_contract(id).unwrap();
+        if retained {
+          System::set_block_number(2);
+          contract.close_when = Some(close_when_action_and_normal_cycle());
+          assert_ok!(Actors::update_contract(
+            RuntimeOrigin::root(),
+            id,
+            contract.clone()
+          ));
+        }
+        System::set_block_number(3);
+        contract.trigger = Trigger::cadenced(2);
+        // Inject after public classification. Idle policy replacement carries its loaded
+        // source through cancellation; plain replacement reloads before testing for a Run.
+        crate::mock::set_system_validation_hook(move || {
+          if locator {
+            ActorControlLocators::<Test>::insert(id, crate::ActorControlLocation::Unsignaled);
+          } else {
+            polkadot_sdk::sp_io::storage::set(
+              &ActorUnsignaledControlCells::<Test>::hashed_key_for(id),
+              &[0],
+            );
+          }
+        });
+        let expected = if retained {
+          Error::<Test>::ActorInvariant
+        } else {
+          Error::<Test>::ActorRunInvariant
+        };
+        let update = || Actors::update_contract(RuntimeOrigin::root(), id, contract.clone());
+        assert_noop!(update(), expected);
+        assert_ok!(update());
+        assert_eq!(Actors::load_actor_contract(id), Some(contract));
+      });
+    }
+  }
+}
+
 #[cfg(not(feature = "runtime-benchmarks"))]
 #[test]
 fn policy_only_contract_replacement_uses_frame_authority_with_canonical_control() {

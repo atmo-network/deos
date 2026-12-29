@@ -4227,14 +4227,6 @@ impl<T: Config> Pallet<T> {
     Self::wakeup_substrate_invalidate_clock_loaded(actor_id, state, admission, WakeupClock::Block)
   }
 
-  pub(crate) fn trigger_wakeup_substrate_invalidate_loaded(
-    actor_id: ActorId,
-    state: ActiveActorStateOf<T>,
-    admission: &ActorAdmissionCertificateOf<T>,
-  ) -> Result<Option<WakeupPointer<BlockNumberFor<T>>>, EnqueueOutcome> {
-    Self::wakeup_substrate_invalidate_clock_loaded(actor_id, state, admission, WakeupClock::Tick)
-  }
-
   #[cfg(any(test, feature = "runtime-benchmarks"))]
   fn wakeup_substrate_invalidate_clock_inner(
     actor_id: ActorId,
