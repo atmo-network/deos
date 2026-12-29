@@ -719,6 +719,153 @@ fn parent_foreign_supply_separates_issue_deposit_and_claim_headroom() {
 }
 
 #[test]
+fn parent_full_claim_requires_backed_subminimum_remainder() {
+  use frame_support::{
+    storage::{TransactionOutcome, with_transaction},
+    traits::AccountTouch,
+  };
+  use pallet_xcm::Event as XcmEvent;
+  use sp_io::storage;
+
+  let wire = VersionedXcm::from(Xcm::<RuntimeCall>(vec![
+    unpaid(),
+    claim(100),
+    DepositAsset {
+      assets: Definite(assets(1)),
+      beneficiary: local(BOB),
+    },
+  ]))
+  .encode();
+  for touched in [false, true] {
+    new_test_ext().execute_with(|| {
+      let class = register_relay_asset_with_minimum(100);
+      let account = crate::configs::fixture_trap_account();
+      let parent = AggregateMessageOrigin::Parent;
+      assert_eq!(Assets::mint_into(class, &BOB, 100), Ok(100));
+      if touched {
+        assert_ok!(<Assets as AccountTouch<_, _>>::touch(
+          class, &account, &ALICE
+        ));
+      }
+      trap(100, 1);
+      System::reset_events();
+      let enqueue = |body: &[u8]| {
+        MessageQueue::enqueue_message(body.try_into().unwrap(), parent.clone());
+      };
+      enqueue(&wire);
+      let root = || storage::root(crate::VERSION.state_version());
+      let original = root();
+      let check = |delivered: Balance| {
+        assert_parent_backing(class, 100 - delivered);
+        assert_eq!(Assets::balance(class, &BOB), 100 + delivered);
+        assert_eq!(Assets::total_issuance(class), 200);
+      };
+      check(0);
+      // Inspect a real deposit before the caller rolls back a failed terminal credit.
+      let attempt: Result<(), DispatchError> = with_transaction(|| {
+        let (result, _) = execute(&wire, crate::configs::MessageQueueServiceWeight::get());
+        assert_eq!(
+          result,
+          if touched {
+            Ok(true)
+          } else {
+            Err(ProcessMessageError::Yield)
+          }
+        );
+        assert_eq!(Assets::balance(class, &BOB), 101);
+        assert_eq!(held(&Location::parent(), Location::parent()), 99);
+        assert_eq!(
+          Assets::balance(class, &account),
+          if touched { 99 } else { 0 }
+        );
+        assert_eq!(
+          pallet_assets::Account::<Runtime>::contains_key(class, &account),
+          touched
+        );
+        // The SDK can record the right even when dropping its unplaced credit.
+        assert_eq!(
+          Assets::total_issuance(class),
+          if touched { 200 } else { 101 }
+        );
+        let failures = xcm_events()
+          .into_iter()
+          .filter_map(|event| match event {
+            XcmEvent::AssetsTrapFailed { origin, asset, .. } => Some((origin, asset)),
+            _ => None,
+          })
+          .collect::<Vec<_>>();
+        if touched {
+          assert!(failures.is_empty());
+        } else {
+          assert_eq!(
+            failures,
+            [(
+              Location::parent(),
+              Asset::from((Location::parent(), 99u128))
+            )]
+          );
+        }
+        TransactionOutcome::Rollback(Ok(()))
+      });
+      attempt.unwrap();
+      assert_eq!(root(), original);
+
+      let serve = || {
+        let spent = service_queue();
+        assert!(spent.ref_time() > 0 && spent.proof_size() > 0);
+        if touched {
+          parent_processor_weight(true);
+          check(1);
+          let events = xcm_events();
+          let [
+            XcmEvent::AssetsClaimed { assets: taken, .. },
+            XcmEvent::AssetsTrapped {
+              assets: returned, ..
+            },
+          ] = events.as_slice()
+          else {
+            panic!("expected full claim followed by residual trap");
+          };
+          assert_eq!(*taken, xcm::VersionedAssets::from(assets(100)));
+          assert_eq!(*returned, xcm::VersionedAssets::from(assets(99)));
+        } else {
+          check(0);
+          assert!(System::events().is_empty());
+          assert_eq!(MessageQueue::footprint(parent.clone()).storage.count, 1);
+        }
+      };
+      let rollback: Result<(), DispatchError> = with_transaction(|| {
+        serve();
+        TransactionOutcome::Rollback(Ok(()))
+      });
+      rollback.unwrap();
+      assert_eq!(root(), original);
+      check(0);
+      serve();
+      if !touched {
+        assert_eq!(root(), original);
+        return;
+      }
+      let recovery =
+        VersionedXcm::from(Xcm::<RuntimeCall>(vec![unpaid(), claim(99), deposit(BOB)])).encode();
+      enqueue(&recovery);
+      assert_delivered_once(class, 200, 200);
+      enqueue(&recovery);
+      assert_processed_once(false, || {
+        check(100);
+        assert!(matches!(
+          xcm_events().as_slice(),
+          [XcmEvent::ProcessXcmError {
+            error: XcmError::UnknownClaim,
+            ..
+          }]
+        ));
+      });
+    });
+  }
+}
+
+#[test]
 fn parent_partial_claim_cannot_sweep_the_outstanding_remainder() {
   for amount in [1, 99, 101] {
     new_test_ext().execute_with(|| {

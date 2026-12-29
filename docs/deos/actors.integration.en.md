@@ -6399,7 +6399,16 @@ The [runtime queue](../../template/runtime/src/configs/xcm_config/queue.rs) uses
 | [Singleton](#singleton-recovery-at-saturation) and [class FIFO](#equal-parent-tickets-after-remapping) trials | Enclosing recovery transaction can restore the original ticket or class position instead of committing an incomplete redistribution | Closed whole-claim domains, not attribution of a delivered part and its remainder |
 | [Deferred split trial](#deferred-parent-delivery) | Transfer the whole unexecuted body and wakeup atomically, before issuance | Not a successor for a partially executed claim |
 
-**Residual credit boundary.** A full withdrawal followed by a partial deposit differs from a partial claim: terminal custody must receive a new credit even when the original trap account was just emptied. In the [Assets ledger](../../template/vendor/pallet-assets/src/functions.rs), `dead_account` can remove a sufficient account but retains a deposit-backed account on ordinary death. `can_increase` checks the class minimum for a missing account, not an existing one. Thus sufficient aggregate backing before execution does not establish that the exact residual credit can be returned. This source distinction does not authorize partial settlement or prescribe an account subsidy.
+**Residual credit boundary.** A full withdrawal followed by a partial deposit differs from a partial claim: terminal custody must receive a new credit even when the original trap account was just emptied. In the [Assets ledger](../../template/vendor/pallet-assets/src/functions.rs), `dead_account` can remove a sufficient account but retains a deposit-backed account on ordinary death. `can_increase` checks the class minimum for a missing account, not an existing one. Thus sufficient aggregate backing before execution does not establish that the exact residual credit can be returned.
+
+[The native residual control](../../template/runtime/src/configs/xcm_config/tests/held_assets.rs) sets the class minimum to 100. An existing recipient has 100 and Parent holds another backed 100. The same queued program claims all 100 and deposits exactly one. Inside a disposable FRAME transaction both arms temporarily show recipient balance 101 and a recorded Parent right of 99. Only the pre-touched trap account actually holds those 99.
+
+| Trap account before funding | Processor image before caller rollback | Committed queue service |
+| --- | --- | --- |
+| Ordinary sufficient account | Account removed, terminal credit fails, `AssetsTrapFailed(99)`, provisional issuance 101, `Yield` | Exact queued root restored, recipient 100, Parent backed 100, issuance 200 |
+| Deposit-backed by `AccountTouch` | Account retained, residual 99 backed, issuance 200, `Ok(true)` | Item retired, recipient 101, Parent backed 99, issuance 200 |
+
+Enclosing service rollback restores the original queued root in both arms. After committed success a new Parent claim delivers the 99 once, leaving recipient 200 and zero outstanding; replay produces `UnknownClaim`. The unbacked image never commits. The control demonstrates a conditional disposition, not a policy authorizing partial settlement, a subsidy or a way to pre-touch an already occupied ordinary account.
 
 #### Reserve-only claim boundary
 
