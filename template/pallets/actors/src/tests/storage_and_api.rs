@@ -12212,12 +12212,7 @@ fn pipeline_machine_envelope_absorbs_stop_cycle_control_effect() {
 #[test]
 fn try_state_rejects_pipeline_machine_envelope_drift() {
   new_test_ext().execute_with(|| {
-    let actor_id = create_system_with(
-      ALICE,
-      manual_schedule(),
-      None,
-      transfer_contract_steps(BOB, 1),
-    );
+    let actor_id = create_manual_transfer_system(ALICE, BOB, 1);
     assert_ok!(crate::Pallet::<Test>::do_try_state());
     ActorContractHeads::<Test>::mutate(actor_id, |maybe| {
       maybe
@@ -13307,12 +13302,7 @@ fn reverse_index_corruption_matrix_fails_closed_for_user_close() {
 fn system_locator_corruption_surfaces_one_invariant_error_on_close() {
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);
-    let actor_id = create_system_with(
-      ALICE,
-      manual_schedule(),
-      None,
-      transfer_contract_steps(BOB, 10),
-    );
+    let actor_id = create_manual_transfer_system(ALICE, BOB, 10);
     // Corrupt the locator truth: the live actor's entry no longer points at it.
     crate::SystemSovereigns::<Test>::insert(actor_id, SystemSovereignState::Vacant);
     assert_noop!(

@@ -475,6 +475,16 @@ fn create_user_with_slot(
   id
 }
 
+#[track_caller]
+fn create_manual_transfer_system(owner: AccountId, to: AccountId, amount: Balance) -> ActorId {
+  create_system_with(
+    owner,
+    manual_schedule(),
+    None,
+    transfer_contract_steps(to, amount),
+  )
+}
+
 fn create_system_with(
   owner: AccountId,
   schedule: RuntimeSchedule,

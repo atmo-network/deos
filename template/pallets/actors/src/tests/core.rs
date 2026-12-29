@@ -332,24 +332,14 @@ fn fresh_system_creation_cannot_capture_a_vacant_locator() {
     // A vacant locator exists after close. A fresh (non-reattachment) creation always
     // derives its own unregistered next id, so it can never capture the vacant locator's
     // registry entry; reattachment remains the only path authorized to regain control.
-    let first_id = create_system_with(
-      ALICE,
-      manual_schedule(),
-      None,
-      transfer_contract_steps(BOB, 1),
-    );
+    let first_id = create_manual_transfer_system(ALICE, BOB, 1);
     assert_ok!(Actors::close_actor(RuntimeOrigin::root(), first_id));
     assert_eq!(
       Actors::system_sovereigns(first_id),
       Some(SystemSovereignState::Vacant)
     );
     let next_before = Actors::next_actor_id();
-    let fresh_id = create_system_with(
-      BOB,
-      manual_schedule(),
-      None,
-      transfer_contract_steps(CHARLIE, 1),
-    );
+    let fresh_id = create_manual_transfer_system(BOB, CHARLIE, 1);
     assert_eq!(fresh_id, next_before);
     assert_ne!(fresh_id, first_id);
     assert_eq!(
@@ -708,12 +698,7 @@ fn address_event_cooldown_consumes_one_latch_without_duplicate_signal() {
 fn weight_deferral_is_silent_when_both_dimensions_are_exhausted() {
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);
-    let actor_id = create_system_with(
-      ALICE,
-      manual_schedule(),
-      None,
-      transfer_contract_steps(BOB, 10),
-    );
+    let actor_id = create_manual_transfer_system(ALICE, BOB, 10);
     assert_ok!(Actors::manual_trigger(
       RuntimeOrigin::signed(ALICE),
       actor_id
@@ -814,19 +799,9 @@ fn strict_head_of_line_heavy_head_deferral_preserves_follower_order() {
     let heavy_plan = BoundedVec::try_from(vec![step(1), step(2), step(3)]).expect("plan fits");
     let head = create_system_with(ALICE, manual_schedule(), None, heavy_plan);
     fund_native(head, 10_000);
-    let light_a = create_system_with(
-      ALICE,
-      manual_schedule(),
-      None,
-      transfer_contract_steps(BOB, 1),
-    );
+    let light_a = create_manual_transfer_system(ALICE, BOB, 1);
     fund_native(light_a, 10_000);
-    let light_b = create_system_with(
-      ALICE,
-      manual_schedule(),
-      None,
-      transfer_contract_steps(BOB, 1),
-    );
+    let light_b = create_manual_transfer_system(ALICE, BOB, 1);
     fund_native(light_b, 10_000);
     for actor_id in [head, light_a, light_b] {
       assert_ok!(Actors::manual_trigger(
@@ -1434,12 +1409,7 @@ fn permissionless_sweep_many_ignores_missing_and_preserves_unfunded_idle_users()
 fn mandatory_prepass_executes_the_base_pass_without_legacy_cutoff_authority() {
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);
-    let actor_id = create_system_with(
-      ALICE,
-      manual_schedule(),
-      None,
-      transfer_contract_steps(BOB, 10),
-    );
+    let actor_id = create_manual_transfer_system(ALICE, BOB, 10);
     fund_native(actor_id, 1_000);
     assert_ok!(Actors::manual_trigger(
       RuntimeOrigin::signed(ALICE),

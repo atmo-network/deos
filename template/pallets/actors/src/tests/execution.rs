@@ -718,12 +718,7 @@ fn actor_run_schema_round_trips_retry_position_without_historical_state() {
 fn ordinary_one_attempt_run_keeps_run_state_sparse() {
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);
-    let actor_id = create_system_with(
-      ALICE,
-      manual_schedule(),
-      None,
-      transfer_contract_steps(BOB, 1),
-    );
+    let actor_id = create_manual_transfer_system(ALICE, BOB, 1);
     assert_eq!(
       Actors::actor_hot(actor_id)
         .expect("actor exists")
@@ -1041,12 +1036,7 @@ fn generated_predicate_weight_scales_with_bounded_step_visits() {
 fn canonical_instance_readiness_state_tracks_lifecycle_and_schedule() {
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);
-    let actor_id = create_system_with(
-      ALICE,
-      manual_schedule(),
-      None,
-      transfer_contract_steps(BOB, 10),
-    );
+    let actor_id = create_manual_transfer_system(ALICE, BOB, 10);
     let initial = Actors::active_actor_view(actor_id).expect("Actors exists");
     assert_eq!(initial.actor_class.actor_type(), ActorType::System);
     assert!(matches!(initial.trigger, Trigger::Manual));
@@ -4533,12 +4523,7 @@ fn step_replacement_cancels_retry_and_resets_bounds_before_fresh_execution() {
 fn frozen_sweep_refuses_and_thawed_sweep_remains_lifecycle_only() {
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);
-    let actor_id = create_system_with(
-      ALICE,
-      manual_schedule(),
-      None,
-      transfer_contract_steps(BOB, 1),
-    );
+    let actor_id = create_manual_transfer_system(ALICE, BOB, 1);
     assert_ok!(Actors::set_global_circuit_breaker(
       RuntimeOrigin::root(),
       true
@@ -4968,12 +4953,7 @@ fn contract_steps_bound_is_single_and_encoded_for_both_classes() {
 fn cycle_nonce_max_value_is_the_last_executable_cycle() {
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);
-    let actor_id = create_system_with(
-      ALICE,
-      manual_schedule(),
-      None,
-      transfer_contract_steps(BOB, 1),
-    );
+    let actor_id = create_manual_transfer_system(ALICE, BOB, 1);
     fund_native(actor_id, 100);
     let bob_before = native_balance(&BOB);
     set_actor_cycle_nonce_coherent(actor_id, u64::MAX - 1);
@@ -5043,12 +5023,7 @@ fn cycle_nonce_exhaustion_closes_user_actor() {
 fn cycle_nonce_exhaustion_closes_system_actor() {
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);
-    let actor_id = create_system_with(
-      ALICE,
-      manual_schedule(),
-      None,
-      transfer_contract_steps(BOB, 1),
-    );
+    let actor_id = create_manual_transfer_system(ALICE, BOB, 1);
     let bob_before = native_balance(&BOB);
     set_actor_cycle_nonce_coherent(actor_id, u64::MAX);
     assert_ok!(Actors::manual_trigger(

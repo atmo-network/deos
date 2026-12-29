@@ -200,12 +200,7 @@ fn actor_state_hold_prices_exact_contract_geometry_and_releases_on_close() {
         > 0
     );
 
-    let system = create_system_with(
-      ALICE,
-      manual_schedule(),
-      None,
-      transfer_contract_steps(BOB, 1),
-    );
+    let system = create_manual_transfer_system(ALICE, BOB, 1);
     assert!(Actors::actor_state_hold(system).is_none());
   });
 }
@@ -1881,12 +1876,7 @@ fn create_system_does_not_charge_creation_fee() {
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);
     let owner_before = native_balance(&ALICE);
-    let _ = create_system_with(
-      ALICE,
-      manual_schedule(),
-      None,
-      transfer_contract_steps(BOB, 10),
-    );
+    let _ = create_manual_transfer_system(ALICE, BOB, 10);
     assert_eq!(native_balance(&ALICE), owner_before);
   });
 }
@@ -2068,12 +2058,7 @@ fn contract_admission_uses_class_neutral_canonical_step_resources() {
 fn system_sovereign_reattachment_creates_fresh_identity_with_same_custody() {
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);
-    let first_id = create_system_with(
-      ALICE,
-      manual_schedule(),
-      None,
-      transfer_contract_steps(BOB, 1),
-    );
+    let first_id = create_manual_transfer_system(ALICE, BOB, 1);
     let original_sovereign = sovereign_account(first_id);
     let _ = Balances::deposit_creating(&original_sovereign, 777);
     assert_ok!(Actors::close_actor(RuntimeOrigin::root(), first_id));
@@ -2112,12 +2097,7 @@ fn system_sovereign_reattachment_creates_fresh_identity_with_same_custody() {
 fn system_sovereign_reattachment_accepts_dormant_contract_input() {
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);
-    let first_id = create_system_with(
-      ALICE,
-      manual_schedule(),
-      None,
-      transfer_contract_steps(BOB, 1),
-    );
+    let first_id = create_manual_transfer_system(ALICE, BOB, 1);
     let sovereign = sovereign_account(first_id);
     assert_ok!(Actors::close_actor(RuntimeOrigin::root(), first_id));
     let fresh_id = Actors::next_actor_id();
@@ -2153,12 +2133,7 @@ fn system_sovereign_reattachment_requires_allocated_vacant_locator() {
       ),
       Error::<Test>::SystemSovereignUnknown
     );
-    let occupied_id = create_system_with(
-      ALICE,
-      manual_schedule(),
-      None,
-      transfer_contract_steps(BOB, 1),
-    );
+    let occupied_id = create_manual_transfer_system(ALICE, BOB, 1);
     assert_noop!(
       Actors::create_system_actor_at_sovereign_id(
         RuntimeOrigin::root(),
@@ -2735,12 +2710,7 @@ fn greater_than_reserved_actual_effect_weight_rolls_back_the_complete_attempt() 
   for excess in [Weight::from_parts(1, 0), Weight::from_parts(0, 1)] {
     new_test_ext().execute_with(|| {
       frame_system::Pallet::<Test>::set_block_number(1);
-      let actor_id = create_system_with(
-        ALICE,
-        manual_schedule(),
-        None,
-        transfer_contract_steps(BOB, 10),
-      );
+      let actor_id = create_manual_transfer_system(ALICE, BOB, 10);
       fund_native(actor_id, 100);
       let reserved = Actors::load_current_step_from_storage(actor_id, 0)
         .expect("current Step resources exist")
@@ -2786,12 +2756,7 @@ fn greater_than_reserved_actual_control_weight_rolls_back_the_complete_attempt()
   for excess in [Weight::from_parts(1, 0), Weight::from_parts(0, 1)] {
     new_test_ext().execute_with(|| {
       frame_system::Pallet::<Test>::set_block_number(1);
-      let actor_id = create_system_with(
-        ALICE,
-        manual_schedule(),
-        None,
-        transfer_contract_steps(BOB, 10),
-      );
+      let actor_id = create_manual_transfer_system(ALICE, BOB, 10);
       fund_native(actor_id, 100);
       assert_ok!(Actors::manual_trigger(
         RuntimeOrigin::signed(ALICE),
@@ -2838,12 +2803,7 @@ fn invalid_actual_domains_retain_admission_in_each_component() {
     for excess in [Weight::from_parts(1, 0), Weight::from_parts(0, 1)] {
       new_test_ext().execute_with(|| {
         System::set_block_number(1);
-        let id = create_system_with(
-          ALICE,
-          manual_schedule(),
-          None,
-          transfer_contract_steps(BOB, 10),
-        );
+        let id = create_manual_transfer_system(ALICE, BOB, 10);
         fund_native(id, 100);
         assert_ok!(Actors::manual_trigger(RuntimeOrigin::signed(ALICE), id));
         System::set_block_number(2);
@@ -2930,12 +2890,7 @@ fn late_fee_rollback_retains_work_and_preserves_committed_prefixes() {
         Mutability::Mutable,
         Some(contract)
       ));
-      let tail = create_system_with(
-        ALICE,
-        manual_schedule(),
-        None,
-        transfer_contract_steps(BOB, 100),
-      );
+      let tail = create_manual_transfer_system(ALICE, BOB, 100);
       for id in [prefix, failing, tail] {
         fund_native(id, 1_000);
       }
