@@ -1614,30 +1614,42 @@ fn composite_publication_commits_process_and_temporal_trigger_deadlines_atomical
   });
 }
 
+#[track_caller]
+fn prepare_detached_cadenced_retry(
+  actor_id: ActorId,
+) -> (
+  crate::ActorRef,
+  crate::ActiveActorStateOf<Test>,
+  crate::ActorStepResourceEnvelope,
+) {
+  let mut state = Actors::active_actor_state(actor_id).expect("real suspended Actor");
+  let resources = fixture_step_resource_envelope(actor_id);
+  let actor = Actors::load_actor_ref(actor_id).expect("active generation-bound reference");
+  state.contract.trigger = Trigger::Cadenced { every_ticks: 5 };
+  state.hot.trigger_runtime_state = TriggerRuntimeState::Cadenced {
+    anchor_tick: Some(0),
+  };
+  state.hot.trigger_wakeup_pointer = None;
+  let admission = Actors::build_admission_certificate(&state.contract)
+    .expect("temporal Contract remains admissible");
+  crate::ActorSemanticStates::<Test>::mutate(actor_id, |semantic| {
+    let Some(crate::ActorSemanticState::Active(record)) = semantic else {
+      panic!("active semantic record");
+    };
+    record.hot = state.hot.clone();
+    record.admission = admission;
+  });
+  let run_state = state.run_state.clone();
+  let state = Actors::detach_actor_publication(actor, state, run_state.as_ref())
+    .expect("canonical publication detaches");
+  (actor, state, resources)
+}
+
 #[test]
 fn temporal_trigger_deadline_removal_is_independent_and_transactional() {
   new_test_ext().execute_with(|| {
     let actor_id = create_suspended_system_retry(1);
-    let mut state = Actors::active_actor_state(actor_id).expect("real suspended Actor");
-    let resources = fixture_step_resource_envelope(actor_id);
-    let actor = Actors::load_actor_ref(actor_id).expect("active generation-bound reference");
-    state.contract.trigger = Trigger::Cadenced { every_ticks: 5 };
-    state.hot.trigger_runtime_state = TriggerRuntimeState::Cadenced {
-      anchor_tick: Some(0),
-    };
-    state.hot.trigger_wakeup_pointer = None;
-    let admission = Actors::build_admission_certificate(&state.contract)
-      .expect("temporal Contract remains admissible");
-    crate::ActorSemanticStates::<Test>::mutate(actor_id, |semantic| {
-      let Some(crate::ActorSemanticState::Active(record)) = semantic else {
-        panic!("active semantic record");
-      };
-      record.hot = state.hot.clone();
-      record.admission = admission;
-    });
-    let run_state = state.run_state.clone();
-    let state = Actors::detach_actor_publication(actor, state, run_state.as_ref())
-      .expect("canonical publication detaches");
+    let (actor, state, resources) = prepare_detached_cadenced_retry(actor_id);
     Actors::test_publish_actor_publication(actor, &state, state.run_state.as_ref(), resources, 0)
       .expect("complete canonical publication commits");
 
@@ -1732,26 +1744,7 @@ fn canonical_occurrence_preserves_busy_process_residence() {
 fn canonical_lifecycle_transition_atomically_pauses_and_resumes_service_authority() {
   new_test_ext().execute_with(|| {
     let actor_id = create_suspended_system_retry(1);
-    let mut state = Actors::active_actor_state(actor_id).expect("real suspended Actor");
-    let resources = fixture_step_resource_envelope(actor_id);
-    let actor = Actors::load_actor_ref(actor_id).expect("active generation-bound reference");
-    state.contract.trigger = Trigger::Cadenced { every_ticks: 5 };
-    state.hot.trigger_runtime_state = TriggerRuntimeState::Cadenced {
-      anchor_tick: Some(0),
-    };
-    state.hot.trigger_wakeup_pointer = None;
-    let admission = Actors::build_admission_certificate(&state.contract)
-      .expect("temporal Contract remains admissible");
-    crate::ActorSemanticStates::<Test>::mutate(actor_id, |semantic| {
-      let Some(crate::ActorSemanticState::Active(record)) = semantic else {
-        panic!("active semantic record");
-      };
-      record.hot = state.hot.clone();
-      record.admission = admission;
-    });
-    let run_state = state.run_state.clone();
-    let state = Actors::detach_actor_publication(actor, state, run_state.as_ref())
-      .expect("canonical publication detaches");
+    let (actor, state, resources) = prepare_detached_cadenced_retry(actor_id);
     Actors::test_publish_actor_publication(actor, &state, state.run_state.as_ref(), resources, 0)
       .expect("complete canonical publication commits");
 
@@ -1980,26 +1973,7 @@ fn composite_publication_rolls_back_every_owner_after_carrier_mutation_failures(
 
   new_test_ext().execute_with(|| {
     let actor_id = create_suspended_system_retry(1);
-    let mut state = Actors::active_actor_state(actor_id).expect("real suspended Actor");
-    let resources = fixture_step_resource_envelope(actor_id);
-    let actor = Actors::load_actor_ref(actor_id).expect("active generation-bound reference");
-    state.contract.trigger = Trigger::Cadenced { every_ticks: 5 };
-    state.hot.trigger_runtime_state = TriggerRuntimeState::Cadenced {
-      anchor_tick: Some(0),
-    };
-    state.hot.trigger_wakeup_pointer = None;
-    let admission = Actors::build_admission_certificate(&state.contract)
-      .expect("temporal Contract remains admissible");
-    crate::ActorSemanticStates::<Test>::mutate(actor_id, |semantic| {
-      let Some(crate::ActorSemanticState::Active(record)) = semantic else {
-        panic!("active semantic record");
-      };
-      record.hot = state.hot.clone();
-      record.admission = admission;
-    });
-    let run_state = state.run_state.clone();
-    let state = Actors::detach_actor_publication(actor, state, run_state.as_ref())
-      .expect("canonical publication detaches");
+    let (actor, state, resources) = prepare_detached_cadenced_retry(actor_id);
     let (_, _, _, _, trigger_deadline) = Actors::test_plan_actor_publication(
       actor,
       &state,
