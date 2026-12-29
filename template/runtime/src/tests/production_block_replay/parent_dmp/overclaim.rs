@@ -66,7 +66,7 @@ fn check_return(preset: &polkadot_sdk::sp_genesis_builder::PresetId) {
     let handle = DeadlineHandles::<Runtime>::get(actor).unwrap();
     assert_eq!(handle.key, due);
     assert_eq!(handle.actor.actor_id, actor);
-    independent_trap(100, false);
+    independent_trap(&trap_wire(100, false));
     assert_parent_backing(class, 100);
     let wire = VersionedXcm::from(Xcm::<RuntimeCall>(vec![
       unpaid(),
@@ -267,20 +267,23 @@ fn check_return(preset: &polkadot_sdk::sp_genesis_builder::PresetId) {
   }
 }
 
-// Direct processor setup, not a way for later Parent traffic to bypass a queued head.
-fn independent_trap(amount: crate::Balance, descendant: bool) {
+fn trap_wire(amount: crate::Balance, descendant: bool) -> Vec<u8> {
   let mut program = vec![unpaid(), ReserveAssetDeposited(reserve(amount))];
   if descendant {
     program.push(DescendOrigin([PalletInstance(42)].into()));
   }
   program.push(Trap(0));
-  let backing = VersionedXcm::from(Xcm::<RuntimeCall>(program)).encode();
+  VersionedXcm::from(Xcm::<RuntimeCall>(program)).encode()
+}
+
+// Direct processor setup, not a way for later Parent traffic to bypass a queued head.
+fn independent_trap(backing: &[u8]) {
   assert_eq!(
     <Runtime as pallet_message_queue::Config>::MessageProcessor::process_message(
-      &backing,
+      backing,
       AggregateMessageOrigin::Parent,
       &mut WeightMeter::with_limit(crate::configs::MessageQueueServiceWeight::get()),
-      &mut polkadot_sdk::sp_io::hashing::blake2_256(&backing),
+      &mut polkadot_sdk::sp_io::hashing::blake2_256(backing),
     ),
     Ok(false)
   );
@@ -293,13 +296,16 @@ fn check_recovery(expired: &AuthoredBlock, class: u32, recipient: &crate::Accoun
   let parent = AggregateMessageOrigin::Parent;
   let relay = Location::parent();
   let child = Location::new(1, [PalletInstance(42)]);
-  for descendant in [true, false] {
+  let unit = trap_wire(1, false);
+  check_fifo_dependency(expired, class, recipient, wire, &unit);
+  let other = trap_wire(1, true);
+  for (descendant, setup) in [(true, &other), (false, &unit)] {
     let mut ext = externalities_with_bound_code(expired.post_state.clone());
     assert_eq!(ext.backend.root(), expired.block.header.state_root());
     ext.execute_with(|| {
       assert_pending(0, &[wire]);
       assert_parent_backing(class, 100);
-      independent_trap(1, descendant);
+      independent_trap(setup);
       System::reset_events();
       let check = |settled: bool| {
         let other = u128::from(descendant);
@@ -385,6 +391,110 @@ fn check_recovery(expired: &AuthoredBlock, class: u32, recipient: &crate::Accoun
       }
     });
   }
+}
+
+fn check_fifo_dependency(
+  expired: &AuthoredBlock,
+  class: u32,
+  recipient: &crate::AccountId,
+  wire: &[u8],
+  unit: &[u8],
+) {
+  use polkadot_sdk::{
+    frame_support::traits::ServiceQueues,
+    sp_io::{hashing::blake2_256, storage},
+  };
+
+  let mut ext = externalities_with_bound_code(expired.post_state.clone());
+  assert_eq!(ext.backend.root(), expired.block.header.state_root());
+  ext.execute_with(|| {
+    let parent = AggregateMessageOrigin::Parent;
+    let service = || MessageQueue::service_queues(crate::configs::MessageQueueServiceWeight::get());
+    let root = || storage::root(crate::VERSION.state_version());
+    assert_pending(0, &[wire]);
+    MessageQueue::enqueue_message(unit.try_into().unwrap(), parent.clone());
+    System::reset_events();
+    let blocked = root();
+    for _ in 0..2 {
+      assert_eq!(ServiceHead::<Runtime>::get(), Some(parent.clone()));
+      assert_pending(0, &[wire, unit]);
+      assert_parent_backing(class, 100);
+      assert_eq!(Assets::total_issuance(class), 100);
+      assert_eq!(Assets::balance(class, recipient), 0);
+      assert!(service().ref_time() > 0);
+      assert_eq!(root(), blocked);
+    }
+
+    // A distinct, independently executed occurrence supplies the missing unit.
+    // The identical queued body is still owed and must run only after the head.
+    independent_trap(unit);
+    assert_pending(0, &[wire, unit]);
+    assert_parent_backing(class, 101);
+    assert_eq!(Assets::total_issuance(class), 101);
+    System::reset_events();
+    service();
+    assert_pending(0, &[]);
+    assert_eq!(ServiceHead::<Runtime>::get(), None);
+    assert_parent_backing(class, 202);
+    assert_eq!(Assets::total_issuance(class), 302);
+    assert_eq!(Assets::balance(class, recipient), 100);
+    assert_eq!(Actors::sovereign_index(recipient), None);
+    let mut order = Vec::new();
+    for record in System::events() {
+      match record.event {
+        RuntimeEvent::MessageQueue(QueueEvent::Processed {
+          origin,
+          id,
+          success,
+          ..
+        }) => {
+          assert_eq!(origin, parent);
+          assert_eq!(id.0, blake2_256(if success { wire } else { unit }));
+          order.push(if success { "head" } else { "follower" });
+        }
+        RuntimeEvent::PolkadotXcm(XcmEvent::AssetsClaimed { hash, .. }) => {
+          assert_eq!(hash, ticket(101));
+          order.push("claim");
+        }
+        RuntimeEvent::PolkadotXcm(XcmEvent::AssetsTrapped { hash, .. }) => {
+          assert!(hash == ticket(201) || hash == ticket(1));
+          order.push(if hash == ticket(201) {
+            "re-trap"
+          } else {
+            "unit"
+          });
+        }
+        RuntimeEvent::PolkadotXcm(XcmEvent::ProcessXcmError {
+          error, message_id, ..
+        }) => {
+          assert_eq!(error, XcmError::Trap(0));
+          assert_eq!(message_id, blake2_256(unit));
+          order.push("explicit trap");
+        }
+        RuntimeEvent::MessageQueue(
+          QueueEvent::ProcessingFailed { .. } | QueueEvent::OverweightEnqueued { .. },
+        )
+        | RuntimeEvent::PolkadotXcm(XcmEvent::AssetsTrapFailed { .. }) => {
+          panic!("unexpected failure")
+        }
+        _ => (),
+      }
+    }
+    assert_eq!(
+      order,
+      [
+        "claim",
+        "re-trap",
+        "head",
+        "explicit trap",
+        "unit",
+        "follower"
+      ]
+    );
+    let drained = root();
+    service();
+    assert_eq!(root(), drained);
+  });
 }
 
 fn replay_return(
