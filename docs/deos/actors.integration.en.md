@@ -6272,13 +6272,37 @@ The [runtime transactor](../../template/runtime/src/configs/xcm_config.rs) wraps
 | `TransferAsset`, `TransferReserveAsset` | Origin → recipient via internal transfer | Explicit asset list, not holding |
 | `InitiateReserveWithdraw`, `InitiateTeleport` | Prepare outward withdrawal or teleport | No local beneficiary deposit group |
 
-**Reserve groups.** `staging-xcm 27.0.0::v5::MaxAssetTransferFilters` bounds only the principal vector. The executor checks the reanchored remote fee set for exactly one asset **after** the reserve deposit. Definite filters can split one credit repeatedly. With at most two entries per group and singleton returns, seven groups give a loose screen of 28 outer calls in one instruction, not seven fresh holdings, destinations or Closes. Each group consumes remaining value; an unresolved retry stops later groups. The [shared budget](#shared-deposit-instruction-budget) counts instruction slots, not these groups. Neither 28 calls nor an aggregate processor maximum has been demonstrated.
+**Reserve groups.** In v5 `InitiateTransfer`, the [instruction budget](#shared-deposit-instruction-budget) counts the instruction once, not its filters. Use the [shared reserve bound](#shared-reserve-deposit-bound) for the native/Parent pair. For other representations retain the loose seven-group screen (28 outer calls under the two-entry, singleton-return premises) unless reanchoring and retry behavior are established.
 
 **Route ordering.** `DenyReserveTransferToRelayChain` rejects Parent destinations for the two named reserve transfer/deposit instructions, not the v5 filter form. For `DepositReserveAsset` with empty fees and no just-in-time withdrawal, delivery-fee estimation validates the route before deposit. Otherwise that preliminary check is skipped. `InitiateTransfer` performs local reserve deposits before final send validation. A local AccountId32 alias can resolve for credit without being routable by the Parent/sibling router. A later send error restores storage, holding and fees, not the work. Barrier acceptance, convertible destination, actual notification and committed outbound delivery require separate evidence.
 
 **Internal transfer and fallback.** Wire asset lists decode at most 20 entries in v3–v5. Both configured adapters implement internal transfer; native Balances and [foreign Assets](../../template/vendor/pallet-assets/src/impl_fungibles.rs) move value without the XCM deposit callback. Account conversion and ledger refusals return `FailedToTransactAsset`. Only `AssetNotFound` or `Unimplemented` selects the SDK withdrawal/deposit fallback, with a best-effort return on deposit refusal. Under the same stable native/foreign matchers a tuple miss also misses withdrawal. Do not book a successful fallback deposit for every transfer or infer that internal transfers are free.
 
 **Fees and termination.** Local execution purchases use the native trader; its remaining credit goes through [RuntimeFeeCollector](../../template/runtime/src/configs/mod.rs) directly to the Fee Sink ledger. Delivery charges use `FeeManager = ()`, not a beneficiary callback. Neither is the remote fee reserve group above. After refund and trader drop, `post_process` traps nonempty holding and fees separately. `ExactClaims` delegates to `pallet-xcm 33.0.0::drop_assets`: one deposit per remaining singleton to the trap account without the VM retry loop. The [queue](../../template/runtime/src/configs/xcm_config/queue.rs) reserves up to three terminal legs, not coverage for preceding filter groups.
+
+#### Shared reserve deposit bound
+
+**Domain.** One v5 `InitiateTransfer` starts with up to two positive fungibles, local `Here` and Parent, in amounts `a,b` (zero if absent). Count reserve deposits only, to one local AccountId32 alias. Assume positive integer extractions, no replenishment inside the instruction and at most one returned singleton per failed call. Count the initial selection once even on refusal. A retry reuses the returned credit, not a second selection.
+
+**Fee gate.** In `staging-xcm-executor 31.0.0`, `do_reserve_deposit_assets` deposits locally before the caller checks `reanchored_fees.len() == 1`. For this destination, v5 `Location::reanchor` prepends one parent: the two IDs become one and two parents with empty interiors, respectively. Neither disappears nor merges. A two-entry reserve fee selection can therefore attempt both deposits but cannot reach a principal filter. Do not generalize from output length alone: `AssetsInHolding::reanchored_assets` filters out failed conversions and collects into normalized assets.
+
+**Shared holding.** Let `N` count first-pass singletons reached. With no principal reached, `N ≤ 2`. Otherwise at most one fee singleton and six principal filters can contribute. Each filter draws at most once per ID. Thus in either case:
+
+`N ≤ min(min(a,7) + min(b,7), 1 + min(a,6) + min(b,6)) ≤ 13`
+
+Reaching 13 needs at least seven base units of one asset and six of the other, with partial selections preserving both IDs through the last pair. Wildcard exhaustion can reduce the count. The bound includes a last group whose retry fails; no later group runs.
+
+| Premise | Outer deposit calls per instruction |
+| --- | ---: |
+| Generic retry | ≤ 2N ≤ 26 |
+| Exact returns and unchanged refusal inputs absent an intervening success | ≤ min(2N, 19) |
+| All deposits succeed on first pass | N ≤ 13 |
+
+Under the [stable retry premise](#two-asset-deposit-retry-accounting), a pair costs at most three calls. A singleton costs one on success or two on terminal refusal. A continuing reserve fee group therefore costs one, followed by at most six groups of at most three calls. A stopping fee group costs at most three. This does not establish that the same destination can repeatedly require a retry.
+
+**Rollback and Close.** If the final send rejects the local alias, `transactional_process` restores storage and the original registers after the groups ran. For `R` such failed instructions and `S` successful ordinary deposits, use `P + S + R + max(0,R − 1) ≤ 100` before further depth and operand constraints. Sum the applicable call bounds over reached instructions, recomputing amounts after committed consumption; do not deduct rolled-back selections permanently. Terminal traps remain separate.
+
+With fresh sovereign lookup, no recreation and no cleanup inside refused adapters, the first successful expiry Close removes the sole target binding for all remaining groups in that instruction. At most `R` such provisional Closes arise from those failures, not `13R`; rollback permits a later fragment to encounter the binding again. Failed cleanup attempts need independent coverage. These are source ceilings, not prepared or executed maxima, route guarantees or Weight evidence.
 
 #### Foreign holding capacity boundary
 
