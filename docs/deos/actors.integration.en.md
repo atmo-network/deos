@@ -6172,6 +6172,19 @@ Both processors admit at four instruction units plus `trap_bound(2)` (9,799,770,
 
 The beneficiary's [foreign account](../../template/vendor/pallet-assets/src/functions.rs) has two 66-byte reads in **both** arms. Liquid `credit_balance` reads once in `can_increase` and again for mutation, then writes. Blocked `can_increase` refuses before mutation on both attempts; no write follows. The SDK loop and ledger branches distinguish one successful foreign call from two failed calls, not the read total alone. Terminal deposits target a different account. No physical cost or general reduction to three calls follows.
 
+**Re-entry through local fragments (source screen).** The retry bound applies to one invocation, not to one queue item. In `staging-xcm-executor 31.0.0`, `DepositAsset` takes assets inside `transactional_process`. [The configured transaction processor](../../template/runtime/src/configs/xcm_config/queue.rs) delegates to `FrameTransactionalProcessor`, which rolls back storage on error. The executor restores holding and fees from their backups before `process` emits the failure event. Thus a successful first-leg Close undone by the second leg can be attempted again with the same credits, without another withdrawal or reserve issue.
+
+For the matched program above, let `D` be the same two-asset deposit. Install `SetErrorHandler([D])` and `SetAppendix([D])` before the final `D`. The executor takes and clears the handler on the first failure. If its deposit also fails, the empty handler lets `Xcm::or_else` take the appendix. A third failure leaves neither fragment installed. These are sequential VM fragments, not recursive queue visits. The original reserve has already issued, no required reserve is skipped, and beneficiary failures are not terminal trap failures. With no fee remainder, only final `post_process` traps the restored pair.
+
+**Predicted accounting, not replay evidence.** `staging-xcm-builder 33.0.0::FixedWeightBounds` counts six top-level instructions and two nested deposits against the same 100-instruction limit. The setters weigh their fragments at installation; this does not add another declared copy. Nested fragments select the full three-leg terminal allowance. Admission is eight units plus `trap_bound(3)` (17,816,245,000 ps, 66,638 B). No failed deposit has a skipped suffix in this shape.
+
+| Branch | Expected fragment work | Expected processor settlement (ps / B) |
+| --- | --- | ---: |
+| Liquid | Main delivers both; unused handler refunded, appendix runs on empty holding | 7 units: 10,908,065,000 / 42,406 |
+| Blocked | Three provisional Closes, each rolled back; three failure events, one joint trap | 8 units plus `trap_weight(2)`: 15,932,950,000 / 60,580 |
+
+The blocked prediction implies nine beneficiary calls and two terminal calls in one processing attempt. No single per-instruction retry limit or terminal surcharge proves coverage for the repeated cleanup. This is a finite discriminator, not a maximum across nested programs.
+
 #### Foreign holding capacity boundary
 
 On `staging-xcm-executor 31`, withdrawal and reserve deposit enter through the transactor inside instruction transactions. Current fungible claims withdraw from the SDK trap account. The legacy mint-based fallback has no fresh-genesis input. Teleporting is disabled. A terminal callback alone cannot account for every exit. For example, `BurnAsset` can empty holding without a transactor call or a subsequent `DropAssets`.
