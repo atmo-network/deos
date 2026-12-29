@@ -182,9 +182,18 @@ fn router_system_manual_wave_actors_first_drain() {
       });
     };
     if block == 14 {
-      // The first swap creates the payer's foreign holding, the second updates it.
-      for swaps in [0, 2] {
+      // Keep two swaps and Charlie's remark suffix; vary only who signs and receives swap two.
+      let mut single_payer = None;
+      for swaps in [[0, 0], [2, 0], [1, 1]] {
         let signed = matched_router_demand(&authored, &parent, &actors.actor_profiles, swaps);
+        if swaps == [2, 0] {
+          single_payer = Some((signed.metrics.user_calls, signed.block.encoded_size()));
+        } else if swaps == [1, 1] {
+          // Charlie's suffix starts at nonce 1 instead of 2: one more compact nonce below 64.
+          let (calls, bytes) = single_payer.unwrap();
+          assert_eq!(signed.metrics.user_calls, calls);
+          assert_eq!(signed.block.encoded_size() + 1, bytes);
+        }
         let mut branch = ManualWave {
           workload: wave.workload,
           length,
@@ -205,37 +214,43 @@ fn matched_router_demand(
   base: &AuthoredBlock,
   parent: &Header,
   profiles: &BTreeMap<ActorId, WorkloadActorProfile>,
-  swaps: u32,
+  swap_counts: [u32; 2],
 ) -> AuthoredBlock {
-  use polkadot_sdk::sp_keyring::Sr25519Keyring;
+  use polkadot_sdk::sp_keyring::Sr25519Keyring::{Charlie, Dave};
   use primitives::AssetKind::{Foreign, Native};
-  let signer = Sr25519Keyring::Charlie.pair();
-  let payer = Sr25519Keyring::Charlie.to_account_id();
-  let funding = TestExternalities::new(base.pre_state.clone()).execute_with(|| {
-    assert_eq!(System::account_nonce(&payer), 0);
-    assert!(!polkadot_sdk::pallet_assets::Account::<Runtime>::contains_key(FOREIGN, &payer));
-    Balances::free_balance(&payer)
+  let signers = [Charlie.pair(), Dave.pair()];
+  let payers = [Charlie.to_account_id(), Dave.to_account_id()];
+  let funding = 1u128 << 60;
+  TestExternalities::new(base.pre_state.clone()).execute_with(|| {
+    for payer in &payers {
+      assert_eq!(System::account_nonce(payer), 0);
+      assert!(!polkadot_sdk::pallet_assets::Account::<Runtime>::contains_key(FOREIGN, payer));
+      assert_eq!(Balances::free_balance(payer), funding);
+    }
   });
-  assert_eq!(funding, 1u128 << 60);
   let amount_in = super::super::super::common::SWAP_AMOUNT;
-  let call = RuntimeCall::DeosRouter(pallet_deos_router::Call::swap {
-    from: Native,
-    to: Foreign(FOREIGN),
-    amount_in,
-    min_amount_out: 1,
-    recipient: payer.clone(),
-    deadline: base.block.header.number + 1,
+  let calls = payers.each_ref().map(|payer| {
+    RuntimeCall::DeosRouter(pallet_deos_router::Call::swap {
+      from: Native,
+      to: Foreign(FOREIGN),
+      amount_in,
+      min_amount_out: 1,
+      recipient: payer.clone(),
+      deadline: base.block.header.number + 1,
+    })
   });
-  let prefix = (0..swaps)
-    .map(|nonce| (&signer, nonce, &call))
-    .collect::<Vec<_>>();
+  let mut prefix = Vec::new();
+  for ((signer, call), count) in signers.iter().zip(&calls).zip(swap_counts) {
+    prefix.extend((0..count).map(|nonce| (signer, nonce, call)));
+  }
+  let swaps = swap_counts.iter().sum::<u32>();
   let signed = author_complete_block_after_with_context(
     base.pre_state.clone(),
     &[],
     parent,
     base.block.header.number,
     UserDemand::ContinuousShared,
-    &signer,
+    &signers[0],
     0,
     profiles,
     &prefix,
@@ -243,6 +258,11 @@ fn matched_router_demand(
   );
   assert_complete_block_replays_natively(&signed, &[]);
   let m = &signed.metrics;
+  assert_eq!(
+    signed.block.header.parent_hash,
+    base.block.header.parent_hash
+  );
+  assert_eq!(signed.block.header.number, base.block.header.number);
   assert!(m.user_calls > swaps && m.swap_out_steps > 0);
   assert_eq!(m.non_successful_steps, 0);
   assert_eq!(
@@ -278,10 +298,11 @@ fn matched_router_demand(
   let charged = room.checked_sub(&m.pre_idle_remaining).unwrap();
   assert_eq!(charged.ref_time(), m.user_dispatch.ref_time());
   TestExternalities::new(signed.post_state.clone()).execute_with(|| {
-    assert_eq!(System::account_nonce(&payer), m.user_calls);
-    let mut fees = 0u128;
-    let mut received = 0u128;
-    let mut executed = 0;
+    let remarks = m.user_calls - swaps;
+    let mut fees = [0u128; 2];
+    let mut receipts = [0u32; 2];
+    let mut received = [0u128; 2];
+    let mut executed = [0u32; 2];
     for event in System::events() {
       match event.event {
         RuntimeEvent::TransactionPayment(
@@ -291,15 +312,19 @@ fn matched_router_demand(
             ..
           },
         ) => {
-          assert_eq!(who, payer);
-          fees = fees.checked_add(actual_fee).unwrap();
+          let i = payers.iter().position(|p| p == &who).expect("known fee payer");
+          fees[i] = fees[i].checked_add(actual_fee).unwrap();
+          receipts[i] += 1;
         }
         RuntimeEvent::DeosRouter(pallet_deos_router::Event::SwapExecuted {
           who,
           from,
           to,
           outcome,
-        }) if who == payer => {
+        }) => {
+          let Some(i) = payers.iter().position(|p| p == &who) else {
+            continue;
+          };
           assert_eq!((from, to), (Native, Foreign(FOREIGN)));
           assert_eq!(outcome.family, pallet_deos_router::RouteFamily::DirectXyk);
           assert_eq!(outcome.total_amount_in, amount_in);
@@ -308,22 +333,25 @@ fn matched_router_demand(
             crate::DeosRouter::calculate_router_fee(amount_in)
           );
           assert!(outcome.recipient_amount_out > 0);
-          received = received.checked_add(outcome.recipient_amount_out).unwrap();
-          executed += 1;
+          received[i] = received[i].checked_add(outcome.recipient_amount_out).unwrap();
+          executed[i] += 1;
         }
         _ => {}
       }
     }
-    assert_eq!(executed, swaps);
-    assert!(fees > 0);
-    assert_eq!(Assets::balance(FOREIGN, &payer), received);
-    assert_eq!(
-      Balances::free_balance(&payer),
-      funding - fees - u128::from(swaps) * amount_in,
-    );
+    assert_eq!(executed, swap_counts);
+    assert_eq!(receipts, [swap_counts[0] + remarks, swap_counts[1]]);
+    for (i, payer) in payers.iter().enumerate() {
+      assert_eq!(System::account_nonce(payer), receipts[i]);
+      assert_eq!(fees[i] > 0, receipts[i] > 0);
+      assert_eq!(Assets::balance(FOREIGN, payer), received[i]);
+      assert_eq!(
+        Balances::free_balance(payer),
+        funding - fees[i] - u128::from(swap_counts[i]) * amount_in,
+      );
+    }
     eprintln!(
-      "Matched Router demand: swaps={swaps} remarks={} fees={fees} received={received}",
-      m.user_calls - swaps
+      "Matched Router demand: swaps={swap_counts:?} remarks={remarks} fees={fees:?} received={received:?} shared={shared:?}"
     );
   });
   check_drain_headroom(m, room, charged);
