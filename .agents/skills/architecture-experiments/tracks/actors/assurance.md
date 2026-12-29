@@ -320,6 +320,21 @@ The [recurring Router control](../../../../../template/runtime/src/tests/product
 
 Zero-Step and effectful nonterminal Idle publication share this finish; a settled terminal instead enters Closing and advances Service. No host callback intervenes between Disabled insert and readback. Nevertheless the fresh Get checks the **published** generation before granting the stamp. Checking only the descriptor or old Service record is not equivalent. Park/Deadline stamp their transferred successor. The extra `zero_step_policy_placement_finish` benchmark measures caller transaction plus finish after setup (Disabled still owns unlink); the split test invokes Process only after unlink. Neither establishes complete Prepass cost. Preserve both writes. Reopen only for a separately admitted design preserving late authority and refusal images, with matched W0 and broader physical evidence; no evidence here excludes all conditional designs or yields pricing credit.
 
+## Ingress responsiveness and deferred destruction
+
+**Boundary screen.** Actors package tree `04bcdb363c5663fec78afbdcf19dab5218b495ff`. Compare the [ordinary expiry owner](../../../../../template/pallets/actors/src/scheduler.rs) with the [declarative mechanism](../../../../../template/pallets/actors/src/lib.rs) for attribution only. The runtime binds `DeclarativeLifecycleGate = ()`. The latter is not an enabled alternative to ordinary ingress, nor a drop-in transition for arbitrary contracts or Running sources.
+
+| Source at terminal decision | Work before declarative intent commits | Later Service obligation |
+| --- | --- | --- |
+| Idle Block Deadline | `append_declarative_cleanup` detaches the existing publication, including last-member heap repair if needed, retires paid readiness and appends a cleanup-only node | Admit destruction and unlink the new node |
+| Existing Service member | `mark_service_member_closing` retains position, removes any trigger deadline and clears readiness | Admit destruction and unlink the retained node |
+
+**Result.** Merely deferring final destruction does not remove Deadline repair from the first path. A later XCM rollback can undo the new placement after paying that work, leaving no committed cleanup to amortize it. An in-place Service transition has a different cost question. Do not extrapolate between residences or claim the standalone Close declaration as savings.
+
+**Native pallet controls.** Seven [declarative lifecycle tests](../../../../../template/pallets/actors/src/tests/declarative_lifecycle.rs) passed: `closing_replaces_each_deadline_at_the_tail_without_cutting_the_round` (intent at 2, eligible and destroyed at 3 with ample meter), balance-only AddressEvent, append height overflow, paid Deadline rollback, single final release and both direct/reserved Control deficit and rollback paths. Height overflow is not a full ring. The one-block outcome is not a latency bound.
+
+**Next discriminator.** Hold the terminal decision and target state fixed. Separate earliest eligibility from completion behind an admitted peer when the remaining budget cannot admit cleanup. Protect the original order, held backing and final single release. Use the [responsiveness comparison](experiments.md#record-comparison-and-responsiveness); no runtime change, blanket deferral or timing selection follows from these controls.
+
 ## Complete Service Opening Native Host Consumer
 
 **Disposition: IMPLEMENTED / SELECTED NATIVE OBSERVABILITY ACCEPTED, NOT CONSERVATIVE PRICING.** The separately authorized single P0-B implementation iteration supplies one real consumer without extracting a kernel carrier. P0-C remains BLOCKED: MISSING PHYSICAL CONSUMER; this Actor trace does not qualify the fixed-prefix quarter. Both earlier candidates remain REVISE; scoped8794B is unchanged and is not promoted to a production theorem.
