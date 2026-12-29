@@ -4270,6 +4270,25 @@ fn asset_conversion_second_add_liquidity_proves_original_accounts_and_lp_class()
   assert_eq!(parent_proof.value(&pool_native_key), Some(old_pool_native));
 }
 
+#[cfg(not(feature = "runtime-benchmarks"))]
+#[track_caller]
+fn seed_native_local_pool(local_id: u32, liquidity: u128) {
+  let pair = (AssetKind::Native, AssetKind::Local(local_id));
+  create_test_asset(local_id, &ALICE).expect("local asset");
+  assert_ok!(mint_tokens(local_id, &ALICE, &ALICE, 2 * liquidity));
+  assert_ok!(create_pool(RuntimeOrigin::signed(ALICE), pair.0, pair.1));
+  assert_ok!(add_liquidity(
+    RuntimeOrigin::signed(ALICE),
+    pair.0,
+    pair.1,
+    liquidity,
+    liquidity,
+    1,
+    1,
+    &ALICE,
+  ));
+}
+
 #[test]
 #[cfg(not(feature = "runtime-benchmarks"))]
 fn asset_conversion_remove_liquidity_proves_original_accounts_and_lp_class() {
@@ -4293,19 +4312,7 @@ fn asset_conversion_remove_liquidity_proves_original_accounts_and_lp_class() {
     old_alice_native,
     old_pool_native,
   ) = ext.execute_with(|| {
-    create_test_asset(local_id, &ALICE).expect("local asset");
-    assert_ok!(mint_tokens(local_id, &ALICE, &ALICE, 2 * liquidity));
-    assert_ok!(create_pool(RuntimeOrigin::signed(ALICE), pair.0, pair.1));
-    assert_ok!(add_liquidity(
-      RuntimeOrigin::signed(ALICE),
-      pair.0,
-      pair.1,
-      liquidity,
-      liquidity,
-      1,
-      1,
-      &ALICE,
-    ));
+    seed_native_local_pool(local_id, liquidity);
     let lp_token = Pools::<Runtime>::get(pair).expect("pool").lp_token;
     let lp_balance = Assets::balance(lp_token, &ALICE);
     assert!(lp_balance > 0);
@@ -4388,19 +4395,7 @@ fn asset_conversion_near_full_remove_liquidity_proves_original_accounts_and_lp_c
   let mut ext = seeded_test_ext();
   let (lp_token, lp_burn, lp_remaining, old_class, old_alice_lp, old_pool_local, old_alice_native) =
     ext.execute_with(|| {
-      create_test_asset(local_id, &ALICE).expect("local asset");
-      assert_ok!(mint_tokens(local_id, &ALICE, &ALICE, 2 * liquidity));
-      assert_ok!(create_pool(RuntimeOrigin::signed(ALICE), pair.0, pair.1));
-      assert_ok!(add_liquidity(
-        RuntimeOrigin::signed(ALICE),
-        pair.0,
-        pair.1,
-        liquidity,
-        liquidity,
-        1,
-        1,
-        &ALICE,
-      ));
+      seed_native_local_pool(local_id, liquidity);
       let lp_token = Pools::<Runtime>::get(pair).expect("pool").lp_token;
       let lp_balance = Assets::balance(lp_token, &ALICE);
       let lp_remaining = lp_balance / 1_000;
@@ -4485,19 +4480,7 @@ fn asset_conversion_swap_proves_original_pool_and_trader_account_domains() {
   let mut ext = seeded_test_ext();
   let (old_pool_local, old_trader_local, old_pool_native, old_trader_native) =
     ext.execute_with(|| {
-      create_test_asset(local_id, &ALICE).expect("local asset");
-      assert_ok!(mint_tokens(local_id, &ALICE, &ALICE, 2 * liquidity));
-      assert_ok!(create_pool(RuntimeOrigin::signed(ALICE), pair.0, pair.1));
-      assert_ok!(add_liquidity(
-        RuntimeOrigin::signed(ALICE),
-        pair.0,
-        pair.1,
-        liquidity,
-        liquidity,
-        1,
-        1,
-        &ALICE,
-      ));
+      seed_native_local_pool(local_id, liquidity);
       assert_ok!(mint_tokens(local_id, &ALICE, &BOB, swap_amount));
       (
         AssetAccount::<Runtime>::get(local_id, &pool_account)
@@ -4578,19 +4561,7 @@ fn asset_conversion_exact_output_swap_proves_original_pool_and_trader_accounts()
   let mut ext = seeded_test_ext();
   let (old_pool_local, old_trader_local, old_pool_native, old_trader_native) =
     ext.execute_with(|| {
-      create_test_asset(local_id, &ALICE).expect("local asset");
-      assert_ok!(mint_tokens(local_id, &ALICE, &ALICE, 2 * liquidity));
-      assert_ok!(create_pool(RuntimeOrigin::signed(ALICE), pair.0, pair.1));
-      assert_ok!(add_liquidity(
-        RuntimeOrigin::signed(ALICE),
-        pair.0,
-        pair.1,
-        liquidity,
-        liquidity,
-        1,
-        1,
-        &ALICE,
-      ));
+      seed_native_local_pool(local_id, liquidity);
       assert_ok!(mint_tokens(local_id, &ALICE, &BOB, amount_in_max));
       (
         AssetAccount::<Runtime>::get(local_id, &pool_account)
@@ -4670,19 +4641,7 @@ fn asset_conversion_reverse_swap_proves_original_pool_trader_and_absent_local_ac
       .expect("pool account");
   let mut ext = seeded_test_ext();
   let (old_pool_local, old_pool_native, old_trader_native) = ext.execute_with(|| {
-    create_test_asset(local_id, &ALICE).expect("local asset");
-    assert_ok!(mint_tokens(local_id, &ALICE, &ALICE, 2 * liquidity));
-    assert_ok!(create_pool(RuntimeOrigin::signed(ALICE), pair.0, pair.1));
-    assert_ok!(add_liquidity(
-      RuntimeOrigin::signed(ALICE),
-      pair.0,
-      pair.1,
-      liquidity,
-      liquidity,
-      1,
-      1,
-      &ALICE,
-    ));
+    seed_native_local_pool(local_id, liquidity);
     assert!(!AssetAccount::<Runtime>::contains_key(local_id, &BOB));
     (
       AssetAccount::<Runtime>::get(local_id, &pool_account)
