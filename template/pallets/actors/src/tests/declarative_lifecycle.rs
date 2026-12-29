@@ -508,6 +508,17 @@ fn declarative_state(
   )
 }
 
+#[track_caller]
+fn create_inert_manual_user(owner: AccountId) -> ActorId {
+  create_user_with(
+    owner,
+    Mutability::Mutable,
+    manual_schedule(),
+    None,
+    inert_contract_steps(),
+  )
+}
+
 fn fixture_storage_root() -> Vec<u8> {
   polkadot_sdk::sp_io::storage::root(polkadot_sdk::sp_runtime::StateVersion::V1)
 }
@@ -515,13 +526,7 @@ fn fixture_storage_root() -> Vec<u8> {
 #[test]
 fn declarative_gate_refuses_sidecar_before_any_mutation() {
   new_test_ext().execute_with(|| {
-    let actor_id = create_user_with(
-      ALICE,
-      Mutability::Mutable,
-      manual_schedule(),
-      None,
-      inert_contract_steps(),
-    );
+    let actor_id = create_inert_manual_user(ALICE);
     let before = fixture_storage_root();
     set_declarative_lifecycle_gate(false);
 
@@ -560,13 +565,7 @@ fn declarative_gate_refuses_sidecar_before_any_mutation() {
 #[test]
 fn declarative_sidecar_round_trips_on_admitted_mutable_user_and_removes_cleanly() {
   new_test_ext().execute_with(|| {
-    let actor_id = create_user_with(
-      ALICE,
-      Mutability::Mutable,
-      manual_schedule(),
-      None,
-      inert_contract_steps(),
-    );
+    let actor_id = create_inert_manual_user(ALICE);
     // The common path owns no companion key at all.
     assert_eq!(Actors::actor_declarative_lifecycle(actor_id), None);
 
@@ -626,13 +625,7 @@ fn declarative_sidecar_refuses_system_and_immutable_owners() {
 #[test]
 fn declarative_sidecar_refuses_overlapping_lifecycle_authority() {
   new_test_ext().execute_with(|| {
-    let actor_id = create_user_with(
-      ALICE,
-      Mutability::Mutable,
-      manual_schedule(),
-      None,
-      inert_contract_steps(),
-    );
+    let actor_id = create_inert_manual_user(ALICE);
     let before = fixture_storage_root();
 
     // A committed Closing intent releases the whole Cycle reservation; carrying both is refused.
@@ -678,13 +671,7 @@ mod try_state_ownership {
   #[test]
   fn try_state_rejects_sidecar_while_host_gate_refuses_the_profile() {
     new_test_ext().execute_with(|| {
-      let actor_id = create_user_with(
-        ALICE,
-        Mutability::Mutable,
-        manual_schedule(),
-        None,
-        inert_contract_steps(),
-      );
+      let actor_id = create_inert_manual_user(ALICE);
       assert_ok!(Actors::do_try_state());
       set_declarative_lifecycle_gate(false);
       crate::ActorDeclarativeLifecycles::<Test>::insert(
@@ -704,13 +691,7 @@ mod try_state_ownership {
   fn try_state_rejects_sidecar_without_active_mutable_user_owner() {
     new_test_ext().execute_with(|| {
       let system_id = create_system_with(CHARLIE, manual_schedule(), None, inert_contract_steps());
-      let user_id = create_user_with(
-        ALICE,
-        Mutability::Mutable,
-        manual_schedule(),
-        None,
-        inert_contract_steps(),
-      );
+      let user_id = create_inert_manual_user(ALICE);
       assert_ok!(Actors::do_try_state());
 
       // A directly planted sidecar bypasses the gate-checked writer, which is exactly what
@@ -876,13 +857,7 @@ fn appended_variants_preserve_every_preexisting_scale_index() {
 #[test]
 fn common_path_owns_no_sidecar_and_holds_no_declarative_component() {
   new_test_ext().execute_with(|| {
-    let actor_id = create_user_with(
-      ALICE,
-      Mutability::Mutable,
-      manual_schedule(),
-      None,
-      inert_contract_steps(),
-    );
+    let actor_id = create_inert_manual_user(ALICE);
     assert_eq!(Actors::actor_declarative_lifecycle(actor_id), None);
     assert_eq!(hold_breakdown(actor_id).declarative_lifecycle, 0);
   });
@@ -891,13 +866,7 @@ fn common_path_owns_no_sidecar_and_holds_no_declarative_component() {
 #[test]
 fn admission_owner_prices_the_sidecar_and_clears_it_exactly_once() {
   new_test_ext().execute_with(|| {
-    let actor_id = create_user_with(
-      ALICE,
-      Mutability::Mutable,
-      manual_schedule(),
-      None,
-      inert_contract_steps(),
-    );
+    let actor_id = create_inert_manual_user(ALICE);
     let before = hold_total(&hold_breakdown(actor_id));
 
     assert_ok!(Actors::set_declarative_lifecycle(
@@ -957,13 +926,7 @@ fn admission_owner_prices_the_sidecar_and_clears_it_exactly_once() {
 #[test]
 fn declarative_owner_refusal_is_atomic_including_the_hold() {
   new_test_ext().execute_with(|| {
-    let actor_id = create_user_with(
-      ALICE,
-      Mutability::Mutable,
-      manual_schedule(),
-      None,
-      inert_contract_steps(),
-    );
+    let actor_id = create_inert_manual_user(ALICE);
     let before = fixture_storage_root();
     set_declarative_lifecycle_gate(false);
 
@@ -997,13 +960,7 @@ fn declarative_owner_refusal_is_atomic_including_the_hold() {
 #[test]
 fn policy_update_refuses_to_orphan_an_open_cycle_reservation() {
   new_test_ext().execute_with(|| {
-    let actor_id = create_user_with(
-      ALICE,
-      Mutability::Mutable,
-      manual_schedule(),
-      None,
-      inert_contract_steps(),
-    );
+    let actor_id = create_inert_manual_user(ALICE);
     let mut reserved = declarative_state(declarative_policy(), 250);
     reserved.cycle_fee_reservation = 100;
     crate::ActorDeclarativeLifecycles::<Test>::insert(actor_id, reserved);
@@ -1056,13 +1013,7 @@ fn policy_update_refuses_to_orphan_an_open_cycle_reservation() {
 #[test]
 fn committed_closing_is_irreversible_and_preserves_close_backing() {
   new_test_ext().execute_with(|| {
-    let actor_id = create_user_with(
-      ALICE,
-      Mutability::Mutable,
-      manual_schedule(),
-      None,
-      inert_contract_steps(),
-    );
+    let actor_id = create_inert_manual_user(ALICE);
     publish_live_service(actor_id);
     let service_before = crate::ServiceNodes::<Test>::contains_key(actor_id);
     assert!(
@@ -1144,13 +1095,7 @@ fn committed_closing_is_irreversible_and_preserves_close_backing() {
 #[test]
 fn final_close_releases_the_sidecar_and_its_hold_exactly_once() {
   new_test_ext().execute_with(|| {
-    let actor_id = create_user_with(
-      ALICE,
-      Mutability::Mutable,
-      manual_schedule(),
-      None,
-      inert_contract_steps(),
-    );
+    let actor_id = create_inert_manual_user(ALICE);
     let baseline = hold_total(&hold_breakdown(actor_id));
     assert!(!crate::ServiceNodes::<Test>::contains_key(actor_id));
     assert_ok!(Actors::set_declarative_lifecycle(
@@ -1203,13 +1148,7 @@ fn final_close_releases_the_sidecar_and_its_hold_exactly_once() {
       Error::<Test>::ActorNotFound
     );
     // A fresh Actor reusing the same slot starts without a companion key or component.
-    let fresh_id = create_user_with(
-      ALICE,
-      Mutability::Mutable,
-      manual_schedule(),
-      None,
-      inert_contract_steps(),
-    );
+    let fresh_id = create_inert_manual_user(ALICE);
     assert_eq!(Actors::actor_declarative_lifecycle(fresh_id), None);
     assert_eq!(hold_breakdown(fresh_id).declarative_lifecycle, 0);
     assert_eq!(hold_total(&hold_breakdown(fresh_id)), baseline);
@@ -1251,13 +1190,7 @@ fn closing_replaces_each_deadline_at_the_tail_without_cutting_the_round() {
   for temporal in [false, true] {
     new_test_ext().execute_with(|| {
       let id = scheduled_closing_source(temporal);
-      let peer = create_user_with(
-        BOB,
-        Mutability::Mutable,
-        manual_schedule(),
-        None,
-        inert_contract_steps(),
-      );
+      let peer = create_inert_manual_user(BOB);
       publish_live_service(peer);
       let head = crate::ServiceHeader::<Test>::get().cursor.unwrap();
       let source = Actors::actor_processes(id).unwrap();
@@ -1646,13 +1579,7 @@ mod try_state_closing_agreement {
   #[test]
   fn try_state_ties_cleanup_only_membership_to_the_committed_intent() {
     new_test_ext().execute_with(|| {
-      let actor_id = create_user_with(
-        ALICE,
-        Mutability::Mutable,
-        manual_schedule(),
-        None,
-        inert_contract_steps(),
-      );
+      let actor_id = create_inert_manual_user(ALICE);
       publish_live_service(actor_id);
       assert_ok!(Actors::set_declarative_lifecycle(
         actor_id,
@@ -1688,13 +1615,7 @@ fn arm_declarative_boundary_fixture(
   crate::ActorStateHoldBreakdownOf<Test>,
 ) {
   System::set_block_number(1);
-  let actor_id = create_user_with(
-    ALICE,
-    Mutability::Mutable,
-    manual_schedule(),
-    None,
-    inert_contract_steps(),
-  );
+  let actor_id = create_inert_manual_user(ALICE);
   publish_live_service(actor_id);
   // Fund the sovereign well above any configured threshold so installation takes an armed
   // baseline; the later depletion is therefore a true downward crossing.
@@ -1980,13 +1901,7 @@ fn cycle_limit_installed_after_a_completed_cycle_still_allows_the_next_cycle() {
 #[test]
 fn cycle_limit_replacement_binds_once_and_preserves_the_authored_count() {
   new_test_ext().execute_with(|| {
-    let id = create_user_with(
-      ALICE,
-      Mutability::Mutable,
-      manual_schedule(),
-      None,
-      inert_contract_steps(),
-    );
+    let id = create_inert_manual_user(ALICE);
     set_actor_cycle_nonce_coherent(id, 40);
     let read = || Actors::actor_declarative_lifecycle(id).unwrap();
     let policy = cycle_limit_policy(5);
@@ -2035,13 +1950,7 @@ fn cycle_limit_replacement_binds_once_and_preserves_the_authored_count() {
 #[test]
 fn policy_replacement_preserves_only_the_unchanged_threshold_baseline() {
   new_test_ext().execute_with(|| {
-    let id = create_user_with(
-      ALICE,
-      Mutability::Mutable,
-      manual_schedule(),
-      None,
-      inert_contract_steps(),
-    );
+    let id = create_inert_manual_user(ALICE);
     fund_native(id, 10_000_000_000);
     let install = |funding_threshold, max_cycles| {
       Actors::set_declarative_lifecycle(
@@ -2119,13 +2028,7 @@ fn cycle_limit_at_the_bound_target_precedes_a_simultaneous_funding_crossing() {
 #[test]
 fn cycle_limit_audit_rejects_missing_past_or_future_based_targets() {
   new_test_ext().execute_with(|| {
-    let id = create_user_with(
-      ALICE,
-      Mutability::Mutable,
-      manual_schedule(),
-      None,
-      inert_contract_steps(),
-    );
+    let id = create_inert_manual_user(ALICE);
     set_actor_cycle_nonce_coherent(id, 40);
     assert_ok!(Actors::set_declarative_lifecycle(
       id,
@@ -2145,13 +2048,7 @@ fn cycle_limit_audit_rejects_missing_past_or_future_based_targets() {
 #[test]
 fn cycle_limit_refuses_invalid_installation_and_replacement_atomically() {
   new_test_ext().execute_with(|| {
-    let id = create_user_with(
-      ALICE,
-      Mutability::Mutable,
-      manual_schedule(),
-      None,
-      inert_contract_steps(),
-    );
+    let id = create_inert_manual_user(ALICE);
     let horizon = TestMaxAutoCloseNonceHorizon::get();
     for n in [0, horizon + 1] {
       assert_noop!(
@@ -3408,13 +3305,7 @@ fn suspended_retry_does_not_sample_funding_or_replay_the_paid_prefix() {
 fn unlatched_idle_consideration_preserves_the_crossing_for_actual_opening() {
   new_test_ext().execute_with(|| {
     System::set_block_number(1);
-    let id = create_user_with(
-      ALICE,
-      Mutability::Mutable,
-      manual_schedule(),
-      None,
-      inert_contract_steps(),
-    );
+    let id = create_inert_manual_user(ALICE);
     publish_live_service(id);
     fund_native(id, 10_000_000_000);
     assert_ok!(Actors::set_declarative_lifecycle(
@@ -3606,13 +3497,7 @@ fn a_retained_closing_head_does_not_starve_the_next_ring_member() {
   new_test_ext().execute_with(|| {
     let (actor_id, actor, held) = arm_declarative_boundary_fixture(Some(1_000_000));
     // A second plain Mutable User follows the declarative head in the same ring.
-    let follower = create_user_with(
-      BOB,
-      Mutability::Mutable,
-      manual_schedule(),
-      None,
-      inert_contract_steps(),
-    );
+    let follower = create_inert_manual_user(BOB);
     publish_live_service(follower);
     let ring_before = crate::ServiceHeader::<Test>::get().count;
     assert_eq!(ring_before, 2, "fixture owns two ring members");
@@ -3666,13 +3551,7 @@ fn a_retained_closing_head_does_not_starve_the_next_ring_member() {
 fn retained_intent_outside_service_defers_only_cleanup_not_the_following_turn() {
   new_test_ext().execute_with(|| {
     let (id, actor, held) = arm_declarative_boundary_fixture(Some(1_000_000));
-    let peer = create_user_with(
-      BOB,
-      Mutability::Mutable,
-      manual_schedule(),
-      None,
-      inert_contract_steps(),
-    );
+    let peer = create_inert_manual_user(BOB);
     publish_live_service(peer);
     let original = crate::ServiceNodes::<Test>::get(id).unwrap();
     assert_eq!(original.next.actor_id, peer);
@@ -4011,13 +3890,7 @@ fn disabled_gate_cannot_close_an_active_actor_carrying_a_sidecar() {
 #[test]
 fn disabled_gate_still_closes_an_ordinary_actor_without_a_sidecar() {
   new_test_ext().execute_with(|| {
-    let id = create_user_with(
-      ALICE,
-      Mutability::Mutable,
-      manual_schedule(),
-      None,
-      inert_contract_steps(),
-    );
+    let id = create_inert_manual_user(ALICE);
     assert_eq!(Actors::actor_declarative_lifecycle(id), None);
     System::set_block_number(2);
     set_declarative_lifecycle_gate(false);
@@ -4030,13 +3903,7 @@ fn disabled_gate_still_closes_an_ordinary_actor_without_a_sidecar() {
 #[test]
 fn disabled_profile_cannot_close_a_sidecar_even_without_a_recorded_component() {
   new_test_ext().execute_with(|| {
-    let id = create_user_with(
-      ALICE,
-      Mutability::Mutable,
-      manual_schedule(),
-      None,
-      inert_contract_steps(),
-    );
+    let id = create_inert_manual_user(ALICE);
     // Prepared orphan: a zero component is not proof of absence on a switchable host.
     assert_eq!(hold_breakdown(id).declarative_lifecycle, 0);
     crate::ActorDeclarativeLifecycles::<Test>::insert(
