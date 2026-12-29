@@ -759,15 +759,18 @@ fn parent_queue_single_deposit_meter_does_not_distinguish_policy_expiry() {
     Actors,
     tests::common::{policy_recipient, seeded_test_ext},
   };
+  use frame_support::traits::StorageInfoTrait;
   use pallet_deos_actors::{ActorBehaviorMonitors, ActorBehaviorPolicies, CloseReason};
+  use sp_core::Blake2Hasher;
+  use sp_trie::{LayoutV1, read_trie_value, recorder::Recorder};
 
   let deliver = |expired: bool| {
-    seeded_test_ext().execute_with(|| {
+    let end = <Runtime as pallet_deos_actors::Config>::MinWindowLength::get();
+    let mut ext = seeded_test_ext();
+    let (class, actor, recipient, count, wire) = ext.execute_with(|| {
       let class = register_relay_asset();
-      let end = <Runtime as pallet_deos_actors::Config>::MinWindowLength::get();
       let (actor, recipient) = policy_recipient(end);
       let count = Actors::active_actor_count();
-      System::set_block_number(end + u32::from(expired));
       let wire = VersionedXcm::<RuntimeCall>::from(Xcm(vec![
         unpaid(),
         ReserveAssetDeposited(assets(100)),
@@ -779,7 +782,31 @@ fn parent_queue_single_deposit_meter_does_not_distinguish_policy_expiry() {
         AggregateMessageOrigin::Parent,
       );
       System::reset_events();
-      let service = service_queue();
+      (class, actor, recipient, count, wire)
+    });
+    ext.commit_all().unwrap();
+    let root = *ext.backend.root();
+    // Only the height differs in the overlay. Neither setup nor diagnostics feed the proof.
+    ext.execute_with(|| System::set_block_number(end + u32::from(expired)));
+    let recorder = Recorder::<Blake2Hasher>::default();
+    let service = ext.execute_with_recorder(recorder.clone(), service_queue);
+    let records = recorder.recorded_keys();
+    assert_eq!(records.len(), 1);
+    let keys = &records[&root];
+    let proof = recorder.to_storage_proof();
+    let bytes = recorder.estimate_encoded_size();
+    assert_eq!(
+      bytes,
+      proof.iter_nodes().map(Encode::encoded_size).sum::<usize>()
+    );
+    let observed = (keys.len(), proof.len(), bytes);
+    let expected = if expired {
+      (38, 60, 7127)
+    } else {
+      (27, 51, 6264)
+    };
+    assert_eq!(observed, expected);
+    let processor = ext.execute_with(|| {
       let processor = parent_processor_weight(true);
       assert_eq!(processor, UnitWeightCost::get().saturating_mul(3));
       assert!(processor.all_lt(service));
@@ -808,10 +835,56 @@ fn parent_queue_single_deposit_meter_does_not_distinguish_policy_expiry() {
       println!(
         "Parent policy deposit: expired={expired} processor={processor:?} service={service:?}"
       );
-      (wire, service)
-    })
+      processor
+    });
+    ((root, wire, service, processor), records, proof)
   };
-  assert_eq!(deliver(false), deliver(true));
+  let (live, live_keys, live_proof) = deliver(false);
+  let (expired, expired_keys, expired_proof) = deliver(true);
+  assert_eq!(live, expired);
+  let root = live.0;
+  let common = &live_keys[&root];
+  let all = &expired_keys[&root];
+  assert!(common.iter().all(|(k, access)| all.get(k) == Some(access)));
+  let db = expired_proof.to_memory_db::<Blake2Hasher>();
+  assert!(
+    live_proof
+      .into_nodes()
+      .is_subset(&expired_proof.into_nodes())
+  );
+
+  let info = crate::AllPalletsWithSystem::storage_info();
+  let mut extra = Vec::new();
+  for key in all.keys().filter(|k| !common.contains_key(*k)) {
+    let owner = info
+      .iter()
+      .find(|item| key.starts_with(&item.prefix))
+      .unwrap();
+    assert_eq!(owner.pallet_name, b"Actors");
+    let original =
+      read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, key, None, None).unwrap();
+    extra.push((
+      std::str::from_utf8(&owner.storage_name).unwrap(),
+      original.map(|v| v.len()),
+    ));
+  }
+  extra.sort();
+  assert_eq!(
+    extra,
+    [
+      ("ActiveActorCount", Some(4)),
+      ("ActorIdentityCount", Some(4)),
+      ("ActorStateHolds", None),
+      ("ActorWaitingCursorIndices", None),
+      ("ActorWaitingOccupancies", None),
+      ("DeadlineHeaders", Some(41)),
+      ("DeadlineIndexLen", Some(4)),
+      ("DeadlineIndexPages", Some(6)),
+      ("DeadlineIndexPositions", Some(4)),
+      ("SystemSovereigns", Some(9)),
+      ("TriggerDeadlineHandles", None),
+    ]
+  );
 }
 
 #[test]
