@@ -16648,6 +16648,83 @@ fn assert_successful_transfer_resource_ledger(
   );
 }
 
+#[test]
+#[ignore = "isolated SDK state-event observation; run without concurrent subscribers"]
+fn manual_prepass_passive_publication_trace() {
+  use super::h1_storage_trace::{key_operations, recorded};
+  use pallet_deos_actors::{ActorProcesses, ProcessStatus, ServiceHeader, ServiceNodes};
+  let one = prepare_actor_fixture(&[], 1, WorkloadSchedule::ManualOnly);
+  let id = one.actor_ids[0];
+  let base = author_complete_block(
+    one.storage,
+    &[],
+    2,
+    UserDemand::ActorOnly,
+    &one.signer,
+    &one.actor_profiles,
+  );
+  assert_eq!(base.metrics.prepass_steps, 1);
+  assert_eq!(base.metrics.actor_steps, 1);
+  assert_successful_transfer_outcomes(&base.metrics);
+  assert_complete_block_replays_natively(&base, &[]);
+  let [context, timestamp, prepass] = base.block.extrinsics.as_slice() else {
+    panic!("expected only the three inherents");
+  };
+  // Repeat the same authored input per key. A missing trace must not look like a saved write.
+  for (key, writes) in [
+    (ActorProcesses::<Runtime>::hashed_key_for(id), &[14, 18][..]),
+    (ServiceNodes::<Runtime>::hashed_key_for(id), &[0]),
+    (
+      ServiceHeader::<Runtime>::hashed_key().to_vec(),
+      &[26, 6, 10],
+    ),
+  ] {
+    let mut ext = TestExternalities::new_with_code_and_state(
+      &[],
+      base.pre_state.clone(),
+      crate::VERSION.state_version(),
+    );
+    let recorder = Recorder::<polkadot_sdk::sp_core::Blake2Hasher>::default();
+    ext.register_extension(ProofSizeExt::new(RecordingProofSizeProvider::new(
+      recorder.clone(),
+    )));
+    ext.execute_with_recorder(recorder, || {
+      Executive::initialize_block(&base.block.header);
+      for xt in [context, timestamp] {
+        Executive::apply_extrinsic(xt.clone()).unwrap().unwrap();
+      }
+      let (result, operations) = recorded(|| {
+        key_operations("prepass", &key, || {
+          Executive::apply_extrinsic(prepass.clone())
+        })
+      });
+      result.unwrap().unwrap();
+      assert_eq!(Executive::finalize_block(), base.block.header);
+      let process = Actors::actor_processes(id).unwrap();
+      assert!(matches!(process.status, ProcessStatus::Disabled(_)));
+      assert!(process.residence.is_none());
+      assert_eq!(process.last_attempted, Some(2));
+      assert!(Actors::service_nodes(id).is_none());
+      let puts = operations
+        .iter()
+        .filter(|(method, _, _)| method == "Put")
+        .map(|(_, bytes, missing)| {
+          assert_eq!(*missing, *bytes == 0);
+          *bytes
+        })
+        .collect::<Vec<_>>();
+      assert_eq!(puts, writes, "{operations:?}");
+      if key == ActorProcesses::<Runtime>::hashed_key_for(id) {
+        assert!(operations.ends_with(&[
+          ("Put".into(), 14, false),
+          ("Get".into(), 14, false),
+          ("Put".into(), 18, false),
+        ]));
+      }
+    });
+  }
+}
+
 fn assert_prepared_w0_w1(wasm: &[u8], replay_wasm: bool) {
   let empty = prepare_actor_fixture(wasm, 0, WorkloadSchedule::ManualOnly);
   let w0_empty = author_complete_block(

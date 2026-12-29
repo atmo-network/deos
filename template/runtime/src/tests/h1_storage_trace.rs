@@ -209,7 +209,6 @@ pub(super) fn logical_calls<R>(run: impl FnOnce() -> R) -> (R, BTreeMap<String, 
 
 /// Selected-key logical events only; the caller independently verifies complete state and Weight.
 /// No snapshot-domain increase or claim of CPU/backend I/O observation.
-#[cfg(feature = "runtime-benchmarks")]
 pub(super) fn key_operations<R>(
   phase: &'static str,
   key: &[u8],
@@ -512,7 +511,6 @@ fn point_access_keys_include_other_point_keys_but_exclude_setup() {
   });
 }
 
-#[cfg(feature = "runtime-benchmarks")]
 #[test]
 fn selected_key_operations_exclude_setup_verification_and_other_keys() {
   polkadot_sdk::sp_io::TestExternalities::default().execute_with(|| {

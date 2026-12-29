@@ -255,6 +255,18 @@ The current complete-call collectors expose storage operations, proof or phase b
 
 [EXP-003](EXP-003.md) direct advance and Pipeline reuse stay closed. No cache, stack-array substitution, O39/O42 layout change, O40 floor, O41 quote or O43 residual is selected. The [complete Service Opening host consumer](#complete-service-opening-native-host-consumer) remains the owner of the distinct scaffolded LP boundary; do not rerun it as a substitute for this System case.
 
+**P28-15 — Disabled publication attributed, no candidate installed.** At `6c883cc8` plus [the isolated W0 trace](../../../../../template/runtime/src/tests/production_block_replay.rs) (`manual_prepass_passive_publication_trace`, default native, ignored, one test thread), replay the same authored block separately per key. Record only the third inherent through Executive after context and timestamp. Each observed execution finalizes to the unobserved header, including the state root. The [SDK state events](../../../../../template/runtime/src/tests/h1_storage_trace.rs) show logical submissions, not disk writes, CPU, unique witness or proof savings.
+
+| Key | Observed Put payload lengths (bytes) | Source attribution |
+| --- | --- | --- |
+| Workload ActorProcesses | 14, 18 | Disabled publication, fresh Get of 14, then Q1 stamp |
+| Workload ServiceNodes | Delete | Singleton unlink, no Pending-to-Live promotion |
+| ServiceHeader | 26, 6, 10 | Begin populated round, reset singleton to empty, begin empty round |
+
+`publish_cycle_boundary` stores Idle semantics; `try_store_service_control_state` promotes only non-Idle successors. `prepare_idle_service_placement` validates the process and supplies the Disabled descriptor. `remove_service_member` rechecks generation and residence, deletes the node and resets the singleton header. `finish_idle_service_process` inserts Disabled and then uses fresh `try_mutate` to validate generation and stamp the attempt. The Get consumes the first Put; the writes are not identical. The header reset and later round stamp straddle separate encounters, not a local redundant pair. Do not elide either ring write.
+
+**Matched falsifier, not implementation approval.** Only the Disabled arm has a candidate: could one publish the final stamped record and still freshly read back the successor at the same late check? First prove error ordering and the absence of an intermediate observer, including malformed descriptors, failed unlink, enclosing rollback, shared zero-Step and benchmark callers. Never stamp cached Service over Deadline or Park. Keep both writes if the current readback contract cannot be preserved. Only then compare the same W0 parent and complete Prepass: two process Puts to one, retain the read (expect 18 rather than 14 B), identical ordered events, fees, resource ledgers, header, roots, FIFO and Q1. Reject shifted logical writes, lost validation or changed failures. Protect pair/interior unlink, abort, reentry, stale generations and late callbacks. No O39 marker move, price credit or inference of physical gain from logical savings.
+
 ## Complete Service Opening Native Host Consumer
 
 **Disposition: IMPLEMENTED / SELECTED NATIVE OBSERVABILITY ACCEPTED, NOT CONSERVATIVE PRICING.** The separately authorized single P0-B implementation iteration supplies one real consumer without extracting a kernel carrier. P0-C remains BLOCKED: MISSING PHYSICAL CONSUMER; this Actor trace does not qualify the fixed-prefix quarter. Both earlier candidates remain REVISE; scoped8794B is unchanged and is not promoted to a production theorem.
