@@ -6142,6 +6142,23 @@ Zero committed writes can coexist with attempted mutation and rollback. Recognit
 
 [The native queue control](../../template/runtime/src/configs/xcm_config/tests/held_assets.rs) `parent_queue_tracks_the_effective_claimer_across_origin_changes` uses one registered class and no claimer hint. A Parent reserve of 100 followed by `DescendOrigin(PalletInstance(42))` traps for that descendant. The next reserve of 100 follows the same steps plus `ClearOrigin` and traps for Parent. Parent takes its 100 and cannot take even one more. A descendant claim of 40 followed by `Trap` emits matching claim and trap receipts for 40. Two later deposits deliver 40 and 60, leaving zero held, 200 credited and 200 issued. A final one-unit descendant claim fails. Both exhausted claimants produce only `UnknownClaim` on the XCM event stream. Each queue item processes once across two service calls. The SDK chooses the terminal claimer from the explicit hint, current origin or original origin in that order. This example checks two distinct claimant balances. It cannot bind an aggregate to a remote occurrence or authorize a later change of beneficiary.
 
+#### Two-asset deposit retry accounting
+
+**Counting unit.** One `DepositAsset` instruction in `staging-xcm-executor 31.0.0` takes the selected holding inside `transactional_process` and calls `deposit_assets_with_retry` once. Count outer `deposit_asset_with_surplus` calls, not internal tuple probes, preflight checks or successful credits. [MaxAssetsIntoHolding](../../template/runtime/src/configs/xcm_config.rs) is one, but the SDK admission check allows twice that number. The following cases start with two distinct positive fungibles and at most one returned singleton per failed call.
+
+| First pass | Retry | Calls |
+| --- | --- | ---: |
+| Both succeed | None | 2 |
+| One fails | Only the failed leg, regardless of outcome | 3 |
+| Both fail and return both assets | First retry fails; `?` stops the loop | 3 |
+| Both fail and return both assets | First retry succeeds; second retry is reached | 4 |
+
+For two exact returns, `AssetsInHolding::subsume_assets` inserts into distinct vacant keys; `into_per_asset_holdings` revisits them in the same order. No successful intervening deposit can explain a fourth call. If both failures restore every decision input, the same first credit, beneficiary and context must encounter the same refusal. One successful placement can change the next decision, but then at most one leg needs retry.
+
+**Evidence for three, not a general reduction.** The [runtime adapter](../../template/runtime/src/configs/xcm_config.rs) inherits the SDK's zero-surplus wrapper. Native refusal restores the incoming credit after ledger rollback; [foreign resolution](../../template/vendor/pallet-assets/src/functions.rs) returns the unspent credit on a failed storage layer. [Queue failure tracking](../../template/runtime/src/configs/xcm_config/queue.rs) only marks a deposit failure while trapping, outside this beneficiary pass. The [mixed controls](#mixed-deposit-processor-diagnostics) establish exact returns and stable refusal in prepared cases. Equal roots alone cannot prove unchanged non-storage inputs. The generic four-call envelope remains where the returning handler, fallback, callback or credit reconstruction lacks that proof.
+
+**Separate terminal work.** A failed instruction can undo a successful first credit and restore both assets. For two remaining singletons, `pallet-xcm 33.0.0::drop_assets` calls the transactor once each at the trap location, outside the retry loop. Thus one success followed by two failed attempts on the other leg and a two-asset trap entails three beneficiary calls and two terminal calls, not five retries. Terminal admission and settlement already have separate owners. This source count is not a measured cost, a whole-message ceiling or a queue-visit bound.
+
 #### Foreign holding capacity boundary
 
 On `staging-xcm-executor 31`, withdrawal and reserve deposit enter through the transactor inside instruction transactions. Current fungible claims withdraw from the SDK trap account. The legacy mint-based fallback has no fresh-genesis input. Teleporting is disabled. A terminal callback alone cannot account for every exit. For example, `BurnAsset` can empty holding without a transactor call or a subsequent `DropAssets`.
