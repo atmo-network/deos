@@ -1074,7 +1074,18 @@ The raw-only extra `scheduler_service_zero_step_user_complete` reuses public Use
 
 Temporal owners measure `process_due_temporal_deadline` against bounded deep-index and page-neighbor geometry. Useful AtTime and Cadenced work, the three legal busy Cadenced residences, dependency review alternatives, and source-preserving refusal each retain distinct complete owners. Ordinary admission constructs every benchmark state; profiles do not fabricate raw process residence or Deadline authority.
 
-Service placement uses `service_round_admit_eligible`; deepest-index Service-to-Deadline movement uses `service_member_to_deadline_new_key`. Live `insert_service_member` is reached through Trigger publication and Step/Service transitions (`lib.rs`, `scheduler.rs`) and must be covered inside each calling owner. `publish_service_member` is reached only by benchmark fixtures and tests; its `service_member_publish_empty/populated` Weight methods and the standalone `service_member_insert_populated` benchmark are not separately charged on the live path. Adding these standalone values to complete owners would double count insertion, while excluding them does not yet prove physical containment. The generic suffix is a conservative allowance, not proof of another placement mutation. Its apparent overlap cannot justify removal while residual bookkeeping and Service retirement lack complete source-traced containment.
+### Service publication reachability
+
+Only pallet tests and `runtime-benchmarks` compile the crate-private `publish_service_member` → `publish_legacy_process_transition` chain. The wrapper supplies `LegacyProcessPlacement::Ready` (Live or Pending) to the planner. Benchmarks use it in retry and Park fixtures and measure it in `service_member_publish_empty/populated`. The Waiting and Unsignaled compiler arms have test coverage, not live publisher callers. The public Rust planner and `compile_legacy_process` remain available through `types` independently of the fixture writers. No old-state decoder is installed.
+
+| Live source | Publication or observation |
+| --- | --- |
+| Active genesis, creation, activation | `insert_active_actor` → `insert_active_actor_with_admission` → `publish_actor_publication`; `commit_actor_publication` inserts Service only for that destination |
+| Trigger, Park, funding and due work | `commit_canonical_trigger_occurrence_with_authority`, `wake_parked_member_to_service`, `return_financial_wait_to_service` and `return_due_deadline_member_to_service` use the shared ring insertion, not the fixture compiler |
+| Lifecycle and removal | `append_declarative_cleanup` can insert Closing; `remove_actor_publication_and_finalize` and `retire_service_member` are removal owners, not fixture republication |
+| Eligibility | `actor_eligibility` reads authenticated state and current process residence, not legacy placement evidence |
+
+Service placement uses `service_round_admit_eligible`; deepest-index Service-to-Deadline movement uses `service_member_to_deadline_new_key`. Live `insert_service_member` is reached through Trigger publication and Step/Service transitions (`lib.rs`, `scheduler.rs`) and must be covered inside each calling owner. The `service_member_publish_empty/populated` Weight methods and the standalone `service_member_insert_populated` benchmark are not separately charged on the live path. Adding these standalone values to complete owners would double count insertion, while excluding them does not yet prove physical containment. The generic suffix is a conservative allowance, not proof of another placement mutation. Its apparent overlap cannot justify removal while residual bookkeeping and Service retirement lack complete source-traced containment.
 
 | Path | Placement already inside the inner owner | Remaining qualification |
 | --- | --- | --- |

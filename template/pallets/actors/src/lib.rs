@@ -4804,10 +4804,7 @@ pub mod pallet {
     /// Publishes one already-inventoried legacy transition only inside its caller's transaction.
     /// The legacy locator must have been removed first, so failure rolls the whole authority move
     /// back rather than creating dual process residence.
-    #[allow(
-      dead_code,
-      reason = "publication helper remains unreachable until all legacy mutation cohorts cut over together"
-    )]
+    #[cfg(any(test, feature = "runtime-benchmarks"))]
     pub(crate) fn publish_legacy_process_transition(
       actor_id: ActorId,
       current: ActorProcessOf<T>,
@@ -4844,13 +4841,9 @@ pub mod pallet {
       Ok(next)
     }
 
-    /// Atomically publishes one typed service process and inserts its generation-bound ring node.
-    /// This is the complete canonical carrier owner for a caller that has already removed legacy
-    /// authority; either both storage surfaces commit or neither does.
-    #[allow(
-      dead_code,
-      reason = "atomic service publication remains unreachable until supported callers cut over"
-    )]
+    /// Fixture and standalone benchmark publication. Live transitions supply their own process
+    /// and call `insert_service_member` inside the owning transaction.
+    #[cfg(any(test, feature = "runtime-benchmarks"))]
     pub(crate) fn publish_service_member(
       actor: ActorRef,
       kind: ServiceResidenceKind,
