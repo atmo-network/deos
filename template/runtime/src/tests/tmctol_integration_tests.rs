@@ -1495,14 +1495,9 @@ fn tmc_create_curve_authenticates_prior_curve_absence() {
   assert_eq!(read.unwrap(), None);
 }
 
-#[test]
-#[cfg(not(feature = "runtime-benchmarks"))]
-fn native_tmc_first_mint_authenticates_prior_total_absence_and_recovers_curve() {
-  use codec::Encode;
-  use pallet_tmc::{TokenCurves, TotalNativeMinted};
-  let mut ext = seeded_test_ext();
-  let amount = 10 * primitives::ecosystem::params::PRECISION;
-  let steps = ContractSteps::<Runtime>::try_from(vec![pallet_deos_actors::StepOf::<Runtime> {
+#[track_caller]
+fn one_unit_native_transfer_plan() -> ContractSteps<Runtime> {
+  ContractSteps::<Runtime>::try_from(vec![pallet_deos_actors::StepOf::<Runtime> {
     precondition: None,
     task: Task::Transfer {
       to: ALICE,
@@ -1511,7 +1506,17 @@ fn native_tmc_first_mint_authenticates_prior_total_absence_and_recovers_curve() 
     },
     on_error: StepErrorPolicy::AbortCycle,
   }])
-  .unwrap();
+  .expect("liquidity actor test plan fits")
+}
+
+#[test]
+#[cfg(not(feature = "runtime-benchmarks"))]
+fn native_tmc_first_mint_authenticates_prior_total_absence_and_recovers_curve() {
+  use codec::Encode;
+  use pallet_tmc::{TokenCurves, TotalNativeMinted};
+  let mut ext = seeded_test_ext();
+  let amount = 10 * primitives::ecosystem::params::PRECISION;
+  let steps = one_unit_native_transfer_plan();
   let old_curve = ext.execute_with(|| {
     let liquidity_actor_id = actor_ids::LIQUIDITY_ACTOR_ACTORS_ID;
     assert_ok!(activate_dormant_system(liquidity_actor_id, steps));
@@ -1553,16 +1558,7 @@ fn native_tmc_mint_update_proves_original_total_and_curve_domain() {
   use pallet_tmc::{TokenCurves, TotalNativeMinted};
   let mut ext = seeded_test_ext();
   let amount = 10 * primitives::ecosystem::params::PRECISION;
-  let steps = ContractSteps::<Runtime>::try_from(vec![pallet_deos_actors::StepOf::<Runtime> {
-    precondition: None,
-    task: Task::Transfer {
-      to: ALICE,
-      asset: AssetKind::Native,
-      amount: AmountResolution::Fixed(1),
-    },
-    on_error: StepErrorPolicy::AbortCycle,
-  }])
-  .unwrap();
+  let steps = one_unit_native_transfer_plan();
   let (
     old_total,
     old_curve,
@@ -1676,16 +1672,7 @@ fn native_tmc_mint_routes_collateral_and_tokens_to_default_liquidity_actor_sink(
     let foreign_amount = 10 * primitives::ecosystem::params::PRECISION;
     let liquidity_actor_id = actor_ids::LIQUIDITY_ACTOR_ACTORS_ID;
     let liquidity_actor = liquidity_actor_account();
-    let steps = ContractSteps::<Runtime>::try_from(vec![pallet_deos_actors::StepOf::<Runtime> {
-      precondition: None,
-      task: Task::Transfer {
-        to: ALICE,
-        asset: AssetKind::Native,
-        amount: AmountResolution::Fixed(1),
-      },
-      on_error: StepErrorPolicy::AbortCycle,
-    }])
-    .expect("liquidity actor test plan fits");
+    let steps = one_unit_native_transfer_plan();
     assert_ok!(activate_dormant_system(liquidity_actor_id, steps));
     assert!(
       !Actors::actor_hot(liquidity_actor_id)
@@ -1751,16 +1738,7 @@ fn frozen_producer_tmc_distribution_preserves_the_whole_mint_and_admits_after_th
   seeded_test_ext().execute_with(|| {
     let foreign_amount = 10 * primitives::ecosystem::params::PRECISION;
     let liquidity_actor_id = actor_ids::LIQUIDITY_ACTOR_ACTORS_ID;
-    let steps = ContractSteps::<Runtime>::try_from(vec![pallet_deos_actors::StepOf::<Runtime> {
-      precondition: None,
-      task: Task::Transfer {
-        to: ALICE,
-        asset: AssetKind::Native,
-        amount: AmountResolution::Fixed(1),
-      },
-      on_error: StepErrorPolicy::AbortCycle,
-    }])
-    .unwrap();
+    let steps = one_unit_native_transfer_plan();
     assert_ok!(activate_dormant_system(liquidity_actor_id, steps));
     assert_ok!(TokenMintingCurve::create_curve(
       RuntimeOrigin::root(),
@@ -1807,16 +1785,7 @@ fn native_tmc_late_distribution_ingress_failure_restores_exact_root() {
   seeded_test_ext().execute_with(|| {
     let foreign_amount = 10 * primitives::ecosystem::params::PRECISION;
     let liquidity_actor_id = actor_ids::LIQUIDITY_ACTOR_ACTORS_ID;
-    let steps = ContractSteps::<Runtime>::try_from(vec![pallet_deos_actors::StepOf::<Runtime> {
-      precondition: None,
-      task: Task::Transfer {
-        to: ALICE,
-        asset: AssetKind::Native,
-        amount: AmountResolution::Fixed(1),
-      },
-      on_error: StepErrorPolicy::AbortCycle,
-    }])
-    .expect("liquidity actor test plan fits");
+    let steps = one_unit_native_transfer_plan();
     assert_ok!(activate_dormant_system(liquidity_actor_id, steps));
     assert_ok!(TokenMintingCurve::create_curve(
       RuntimeOrigin::root(),

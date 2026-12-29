@@ -54,7 +54,7 @@ Detailed evidence lives in its owners: [framework distribution](docs/deos/framew
 | template/runtime/src/weights and *.generated.* | 7,230 | 7,233 | +3 |
 | fixtures, proptest-regressions, ledgers, research/, architecture-experiments/tracks, release-assurance/{config,evidence}, .agents and scripts/inputs JSON | 123,424 | 123,699 | +275 |
 
-The SDK/custody interval to `6971a2b5` netted −3,882 total, then correctness, assurance and other work to `1e8d8f99` added 5,011 net. Neither interval isolates migration from cleanup. The final six replay consolidations removed 201 net Rust lines plus one backlog line; those 201 are already in the 638-line series, not additional savings. Runtime tests alone fell 137,566 → 136,519 but config-local XCM tests grew 1,708 → 4,792, including extraction from mixed modules. Together +2,037, not a pure addition count. Next compare the five one-unit native Transfer plans in `tmctol_integration_tests.rs`; preserve each activation, mint, proof, freeze and rollback boundary.
+The SDK/custody interval to `6971a2b5` netted −3,882 total, then correctness, assurance and other work to `1e8d8f99` added 5,011 net. Neither interval isolates migration from cleanup. The final six replay consolidations removed 201 net Rust lines plus one backlog line; those 201 are already in the 638-line series, not additional savings. Runtime tests alone fell 137,566 → 136,519 but config-local XCM tests grew 1,708 → 4,792, including extraction from mixed modules. Together +2,037, not a pure addition count. Next compare conditional native Transfer fixtures in Actors `tests/fees_and_funding.rs`; keep predicate inputs, funding, fee checks and skipped versus executed outcomes explicit.
 
 ### Implementation priorities
 
