@@ -4192,6 +4192,16 @@ Do not assume the marker always remains on the ring: permanently overweight item
 
 The matched control also checks exact processor admission and one-unit deficits on both axes. With the skipped reserve, five instructions plus three terminal legs require (13,141,360,000 ps, 48,464 B); without it, four plus two require (9,799,770,000 ps, 36,348 B). A short meter returns `Overweight` with zero processor charge and unchanged root, not zero queue cost. Both admitted outcomes consume four instructions (6,233,180,000 ps, 24,232 B). [Queue preparation](../../template/runtime/src/configs/xcm_config/queue.rs) is checked against remaining capacity, not charged again on settlement.
 
+**Third Parent admission.** The Parent-first control replays the same queued root with smaller direct service limits, not a different runtime cap. Before the third Parent admission, the shared meter has paid one head bump, four queue/page/item probes, the sibling receipt and two Parent executions: (24,476,323,000 ps, 396,672 B). Adding the full skipped-reserve requirement gives the exact threshold below. One unit short on either axis still pays the fourth probe, but cannot execute the third Parent deposit.
+
+| Direct service limit (ps, B) | Settled service (ps, B) | H1 operations on pages 0 / 1 | Repairs |
+| --- | --- | --- | --- |
+| 37,617,683,000 / 445,136 | 30,709,503,000 / 420,904 | 171 / 27 | 3 |
+| 37,617,682,999 / 445,136 | 24,476,323,000 / 396,672 | 114 / 18 | 2 |
+| 37,617,683,000 / 445,135 | 24,476,323,000 / 396,672 | 114 / 18 | 2 |
+
+All three final roots match stock service: the sibling commits once, the Parent page and cursor remain, the expired Actor and index survive, and 100 units remain backed. The settlement difference is exactly four instruction units, **not** another probe or the full admission requirement. The H1 sequences are logical storage events, not physical I/O or a price estimate.
+
 For the unchanged yielding head reaching this same overclaim each time, `k` such visits require at least `3,514 + k × 78,601 + (k − 1) × 24,232 + 48,464` proof bytes before the last execution. Eight require 850,410 B; nine require 953,243 B. Even one other origin reaching its page adds at least 78,601 B, excluding eight. If Parent always starts at this head and the marker stays linked until reset or termination, all but a possible final singleton repeat need intervening progress: at least `max(0, k − 2)` other productive visits. Six then require at least 959,148 B. These are necessary capacity screens, not attainable counts, physical cost, or SDK retry multipliers. The independent complete-block sibling controls demonstrate shared proof deferral and normal delivery; the yielding pair above uses direct service.
 
 Independently, [late reserve saturation](../../template/runtime/src/tests/production_block_replay/parent_dmp.rs) retains two 100-unit legs with 199 issuance units free and delivers both with 200 to ordinary accounts.

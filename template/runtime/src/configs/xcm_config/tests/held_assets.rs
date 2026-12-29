@@ -1065,21 +1065,32 @@ fn parent_queue_expired_policy_overclaim_commits_only_without_skipped_reserve() 
         YieldAlone | SiblingFirst => 2,
         ParentFirst => 3,
       };
-      let mut observed = None;
-      if h1_storage_trace::enabled() {
-        for index in [0, 1] {
-          let key = DeadlineIndexPages::<Runtime>::hashed_key_for(WakeupClock::Block, index);
-          storage::start_transaction();
-          let (weight, operations) =
-            h1_storage_trace::key_operations("parent-overclaim", &key, service_queue);
-          assert_deadline_page_attempts(index, true, visits, &operations);
-          let outcome = (weight, root());
-          assert_eq!(observed.get_or_insert(outcome.clone()), &outcome);
-          storage::rollback_transaction();
-          assert_eq!(root(), before);
+      let serve = |limit, repairs| {
+        let run = || MessageQueue::service_queues(limit);
+        let mut observed = None;
+        if h1_storage_trace::enabled() {
+          for index in [0, 1] {
+            let key = DeadlineIndexPages::<Runtime>::hashed_key_for(WakeupClock::Block, index);
+            storage::start_transaction();
+            let (weight, operations) =
+              h1_storage_trace::key_operations("parent-overclaim", &key, run);
+            assert_deadline_page_attempts(index, true, repairs, &operations);
+            let outcome = (weight, root());
+            assert_eq!(observed.get_or_insert(outcome.clone()), &outcome);
+            storage::rollback_transaction();
+            assert_eq!(root(), before);
+          }
         }
+        let charged = run();
+        if let Some(outcome) = observed {
+          assert_eq!((charged, root()), outcome);
+        }
+        charged
+      };
+      if case == ParentFirst {
+        storage::start_transaction();
       }
-      let service = service_queue();
+      let service = serve(crate::configs::MessageQueueServiceWeight::get(), visits);
       let bump = W::bump_service_head();
       let visit = crate::configs::parent_service::single_head_control::<W>() - bump;
       let extra = if let Some((topic, balance)) = paid {
@@ -1117,8 +1128,25 @@ fn parent_queue_expired_policy_overclaim_commits_only_without_skipped_reserve() 
         W::service_queue_base() + W::ready_ring_unknit()
       };
       assert_eq!(service, bump + (visit + spent) * visits as u64 + extra);
-      if let Some(outcome) = observed {
-        assert_eq!((service, root()), outcome);
+      if case == ParentFirst {
+        let settled = root();
+        storage::rollback_transaction();
+        // All four queue/page/item probes, the sibling and two executed Parent
+        // prefixes are paid before the third Parent processor admission check.
+        let prefix = bump + extra + visit * 3 + spent * 2;
+        let exact = prefix + required;
+        assert!(exact.all_lte(crate::configs::MessageQueueServiceWeight::get()));
+        for short in [Weight::from_parts(1, 0), Weight::from_parts(0, 1)] {
+          assert_eq!(root(), before);
+          storage::start_transaction();
+          assert_eq!(serve(exact - short, 2), prefix);
+          assert_eq!(root(), settled);
+          check(false);
+          storage::rollback_transaction();
+        }
+        assert_eq!(root(), before);
+        assert_eq!(serve(exact, 3), service);
+        assert_eq!(root(), settled);
       }
       check(!skipped);
       if skipped {
