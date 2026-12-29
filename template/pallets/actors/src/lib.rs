@@ -4244,7 +4244,7 @@ pub mod pallet {
       })
     }
 
-    #[cfg(any(test, feature = "runtime-benchmarks"))]
+    #[cfg(feature = "runtime-benchmarks")]
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn build_current_step_plan(
       actor_id: ActorId,
@@ -4387,11 +4387,7 @@ pub mod pallet {
       })
     }
 
-    #[cfg(any(test, feature = "runtime-benchmarks"))]
-    #[allow(
-      dead_code,
-      reason = "legacy paged-FIFO Opening planner is reachable only from runtime-benchmark fixtures after the canonical Service cutover"
-    )]
+    #[cfg(feature = "runtime-benchmarks")]
     pub(crate) fn load_current_step_plan_from_storage(
       ticket: ActorStepTicketOf<T>,
     ) -> Option<CurrentStepPlanOf<T>> {
@@ -7572,7 +7568,7 @@ pub mod pallet {
       ActorSemanticStates::<T>::contains_key(actor_id)
     }
 
-    #[cfg(any(test, feature = "runtime-benchmarks"))]
+    #[cfg(feature = "runtime-benchmarks")]
     pub(crate) fn validate_loaded_step_authority(
       actor_id: ActorId,
       queue_ticket: QueueTicket,
