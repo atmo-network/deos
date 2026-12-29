@@ -275,6 +275,10 @@ fn parent_queue_keeps_a_skipped_reserve_even_after_a_successful_handler() {
 
 #[test]
 fn parent_queue_counts_a_reserve_only_when_the_whole_instruction_commits() {
+  use frame_support::storage::{TransactionOutcome, with_transaction};
+  use polkadot_sdk::sp_runtime::traits::Convert;
+  use sp_io::storage;
+
   for in_appendix in [false, true] {
     new_test_ext().execute_with(|| {
       let class = register_relay_asset();
@@ -299,14 +303,75 @@ fn parent_queue_counts_a_reserve_only_when_the_whole_instruction_commits() {
         assert_eq!(Assets::total_issuance(class), 0);
         assert_eq!(Assets::balance(class, &BOB), 0);
       });
-      let second = register_reserve(other, 1);
-      assert_processed_once(true, || {
-        for (id, amount) in [(class, 100), (second, 7)] {
-          assert_eq!(Assets::balance(id, &BOB), amount);
-          assert_eq!(Assets::total_issuance(id), amount);
-        }
-        assert_parent_backing(class, 0);
-      });
+      // The retained location has no assigned class. Compare two first bindings,
+      // not a migration or a second submission of the same message.
+      let automatic = LocationToAssetId::convert(other.clone());
+      let explicit = primitives::assets::TYPE_FOREIGN | 125;
+      assert_ne!(automatic, explicit);
+      let page = || {
+        pallet_message_queue::Pages::<Runtime>::get(AggregateMessageOrigin::Parent, 0)
+          .unwrap()
+          .encode()
+      };
+      let pending = page();
+      let root = || storage::root(crate::VERSION.state_version());
+      let original = root();
+      let unused = |id| {
+        assert_eq!(AssetRegistry::asset_to_location(id), None);
+        assert!(!pallet_assets::Asset::<Runtime>::contains_key(id));
+        assert!(!pallet_assets::Account::<Runtime>::contains_key(id, &BOB));
+      };
+      assert_eq!(AssetRegistry::location_to_asset(other.clone()), None);
+      unused(automatic);
+      unused(explicit);
+      for (second, alternative) in [(automatic, explicit), (explicit, automatic)] {
+        let fork: Result<(), DispatchError> = with_transaction(|| {
+          let metadata = primitives::assets::CurrencyMetadata {
+            name: b"Second".to_vec(),
+            symbol: b"TWO".to_vec(),
+            decimals: 12,
+          };
+          if second == automatic {
+            assert_ok!(AssetRegistry::register_foreign_asset(
+              RuntimeOrigin::root(),
+              other.clone(),
+              metadata,
+              1,
+              true
+            ));
+          } else {
+            assert_ok!(AssetRegistry::register_foreign_asset_with_id(
+              RuntimeOrigin::root(),
+              other.clone(),
+              second,
+              metadata,
+              1,
+              true
+            ));
+          }
+          assert_eq!(page(), pending);
+          let check = |first_amount, second_amount| {
+            for (id, location, amount) in [
+              (class, Location::parent(), first_amount),
+              (second, other.clone(), second_amount),
+            ] {
+              assert_eq!(AssetRegistry::location_to_asset(location.clone()), Some(id));
+              assert_eq!(AssetRegistry::asset_to_location(id), Some(location.clone()));
+              assert_eq!(Assets::balance(id, &BOB), amount);
+              assert_eq!(Assets::total_issuance(id), amount);
+              assert_eq!(held(&Location::parent(), location), 0);
+            }
+            assert_parent_backing(class, 0);
+            unused(alternative);
+          };
+          check(0, 0);
+          assert_processed_once(true, || check(100, 7));
+          TransactionOutcome::Rollback(Ok(()))
+        });
+        fork.unwrap();
+        assert_eq!(root(), original);
+        assert_eq!(page(), pending);
+      }
     });
   }
 }
