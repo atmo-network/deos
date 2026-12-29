@@ -182,17 +182,32 @@ fn router_system_manual_wave_actors_first_drain() {
       });
     };
     if block == 14 {
-      // Keep two swaps and Charlie's remark suffix; vary only who signs and receives swap two.
-      let mut single_payer = None;
-      for swaps in [[0, 0], [2, 0], [1, 1]] {
+      // (Signer, recipient): change the second recipient before changing the signer.
+      let (charlie, dave) = (0, 1);
+      let first = (charlie, charlie);
+      let mut same_recipient = None;
+      for swaps in [
+        &[][..],
+        &[first, first],
+        &[first, (charlie, dave)],
+        &[first, (dave, dave)],
+      ] {
         let signed = matched_router_demand(&authored, &parent, &actors.actor_profiles, swaps);
-        if swaps == [2, 0] {
-          single_payer = Some((signed.metrics.user_calls, signed.block.encoded_size()));
-        } else if swaps == [1, 1] {
-          // Charlie's suffix starts at nonce 1 instead of 2: one more compact nonce below 64.
-          let (calls, bytes) = single_payer.unwrap();
-          assert_eq!(signed.metrics.user_calls, calls);
-          assert_eq!(signed.block.encoded_size() + 1, bytes);
+        if let Some(&(payer, recipient)) = swaps.get(1) {
+          let bytes = signed.block.encoded_size();
+          let m = &signed.metrics;
+          if recipient == charlie {
+            same_recipient = Some((m.user_calls, bytes, m.user_dispatch, m.pre_idle_remaining));
+          } else {
+            let (calls, original_bytes, dispatch, room) = same_recipient.unwrap();
+            assert_eq!(m.user_calls, calls);
+            // Dave signing leaves one more Charlie remark nonce below 64.
+            assert_eq!(bytes + usize::from(payer == dave), original_bytes);
+            if payer == charlie {
+              assert_eq!(m.user_dispatch, dispatch);
+              assert!(m.pre_idle_remaining.proof_size() < room.proof_size());
+            }
+          }
         }
         let mut branch = ManualWave {
           workload: wave.workload,
@@ -214,7 +229,7 @@ fn matched_router_demand(
   base: &AuthoredBlock,
   parent: &Header,
   profiles: &BTreeMap<ActorId, WorkloadActorProfile>,
-  swap_counts: [u32; 2],
+  routes: &[(usize, usize)],
 ) -> AuthoredBlock {
   use polkadot_sdk::sp_keyring::Sr25519Keyring::{Charlie, Dave};
   use primitives::AssetKind::{Foreign, Native};
@@ -240,10 +255,12 @@ fn matched_router_demand(
     })
   });
   let mut prefix = Vec::new();
-  for ((signer, call), count) in signers.iter().zip(&calls).zip(swap_counts) {
-    prefix.extend((0..count).map(|nonce| (signer, nonce, call)));
+  let mut swap_counts = [0u32; 2];
+  for &(payer, recipient) in routes {
+    prefix.push((&signers[payer], swap_counts[payer], &calls[recipient]));
+    swap_counts[payer] += 1;
   }
-  let swaps = swap_counts.iter().sum::<u32>();
+  let swaps = routes.len() as u32;
   let signed = author_complete_block_after_with_context(
     base.pre_state.clone(),
     &[],
@@ -302,7 +319,7 @@ fn matched_router_demand(
     let mut fees = [0u128; 2];
     let mut receipts = [0u32; 2];
     let mut received = [0u128; 2];
-    let mut executed = [0u32; 2];
+    let mut expected = routes.iter();
     for event in System::events() {
       match event.event {
         RuntimeEvent::TransactionPayment(
@@ -333,13 +350,16 @@ fn matched_router_demand(
             crate::DeosRouter::calculate_router_fee(amount_in)
           );
           assert!(outcome.recipient_amount_out > 0);
-          received[i] = received[i].checked_add(outcome.recipient_amount_out).unwrap();
-          executed[i] += 1;
+          let &(payer, recipient) = expected.next().expect("unexpected signed swap");
+          assert_eq!(i, payer);
+          received[recipient] = received[recipient]
+            .checked_add(outcome.recipient_amount_out)
+            .unwrap();
         }
         _ => {}
       }
     }
-    assert_eq!(executed, swap_counts);
+    assert_eq!(expected.next(), None);
     assert_eq!(receipts, [swap_counts[0] + remarks, swap_counts[1]]);
     for (i, payer) in payers.iter().enumerate() {
       assert_eq!(System::account_nonce(payer), receipts[i]);
@@ -351,7 +371,7 @@ fn matched_router_demand(
       );
     }
     eprintln!(
-      "Matched Router demand: swaps={swap_counts:?} remarks={remarks} fees={fees:?} received={received:?} shared={shared:?}"
+      "Matched Router demand: routes={routes:?} remarks={remarks} fees={fees:?} received={received:?} shared={shared:?}"
     );
   });
   check_drain_headroom(m, room, charged);
