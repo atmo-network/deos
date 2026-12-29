@@ -77,8 +77,7 @@ fn router_system_recurring_actors_first_drain() {
   assert!(checked);
 }
 
-#[test]
-fn router_system_manual_wave_actors_first_drain() {
+fn manual_router_fixture() -> (BaselineFixture, Workload, u32) {
   let profile = Baseline {
     workload: Workload::RouterFourPredicates,
     ..Baseline::full(ActorType::System, false)
@@ -91,9 +90,163 @@ fn router_system_manual_wave_actors_first_drain() {
     steps.try_into().unwrap(),
     FundingHorizon::CompleteManualCycle,
   );
+  (fixture, profile.workload, length)
+}
+
+#[test]
+fn manual_router_opening_prepass_settlement() {
+  use pallet_deos_actors::{
+    ProcessResidence, ServiceResidenceKind, WeightInfo as _,
+    benchmark_observation::{self, Phase},
+  };
+  use std::cell::RefCell;
+  type W = <Runtime as pallet_deos_actors::Config>::WeightInfo;
+  type P = <Runtime as pallet_deos_actors::Config>::StepControlWeight;
+  let (fixture, workload, length) = manual_router_fixture();
+  let actors = fixture.actors;
+  let parent = parent_header_for(actors.storage.clone(), &[], 2);
+  let arm = author_complete_block_after(
+    actors.storage,
+    &[],
+    &parent,
+    3,
+    UserDemand::ActorOnly,
+    &actors.signer,
+    0,
+    &actors.actor_profiles,
+  );
+  let m = &arm.metrics;
+  assert_eq!(m.prepass_steps, 40);
+  assert_eq!(m.opening_steps, m.prepass_steps);
+  assert_eq!(m.swap_out_steps, m.prepass_steps);
+  assert_eq!(m.non_successful_steps, 0);
+
+  // Adjacent Prepass samples bracket one settlement. Capture the refused
+  // head again in Drain to isolate the last inspection from the 40 successes.
+  thread_local! {
+    static HEADS: RefCell<Vec<(ActorId, Weight, Weight)>> = const { RefCell::new(Vec::new()) };
+  }
+  HEADS.with_borrow_mut(Vec::clear);
+  benchmark_observation::with_observer(
+    |phase, entering| {
+      if (phase, entering) == (Phase::PrepassBody, false) {
+        HEADS.with_borrow(|heads| assert_eq!(heads.len(), 41));
+      }
+      if let (
+        Phase::HeadAdmission {
+          actor,
+          meter_remaining: [t, p],
+          caller_control: Some([ct, cp]),
+          ..
+        },
+        true,
+      ) = (phase, entering)
+      {
+        HEADS.with_borrow_mut(|heads| {
+          assert!(heads.len() < 42);
+          heads.push((actor, Weight::from_parts(t, p), Weight::from_parts(ct, cp)));
+        });
+      }
+    },
+    || assert_complete_block_replays_natively(&arm, &[]),
+  );
+  let heads = HEADS.take();
+  assert_eq!(m.progressed_steps.len(), 40);
+  assert_eq!(heads.len(), 42);
+  assert_eq!(heads[40].0, heads[41].0);
+  let context = StepControlWeightContext {
+    cursor: 0,
+    steps_in_fragment: 1,
+    opening_tail_chunks: (length - 1).div_ceil(pallet_deos_actors::MAX_STEPS_PER_TAIL_CHUNK),
+    predicate_evaluation_units: workload.predicates(),
+  };
+  let step = &workload.steps()[0];
+  let maximum = P::maximum_control_weight(context, step).unwrap();
+  let execution = StepControlExecution {
+    phase: StepControlPhase::Opening,
+    outcome: StepControlOutcome::Continued,
+    placement: StepControlPlacement::Queue,
+    task_effect: TaskEffectExecution::Invoked,
+    action_fee_collected: false,
+  };
+  let inner = P::actual_control_weight(context, step, maximum, execution).unwrap();
+  let queue = W::service_round_admit_eligible();
+  let tail = W::contract_geometry_reconstruct(context.opening_tail_chunks)
+    .checked_sub(&W::contract_geometry_reconstruct(0))
+    .unwrap();
+  let p = context.predicate_evaluation_units;
+  let predicates = W::predicate_set_evaluation(p)
+    .max(W::predicate_asset_evaluation(p))
+    .max(W::predicate_observation_heavy_evaluation(p - 1));
+  assert_eq!(
+    inner,
+    W::current_step_plan_opening_head()
+      + tail
+      + predicates
+      + W::run_progress()
+      + queue
+      + W::action_invocation_receipt()
+  );
+  let suffix = W::service_member_retire_interior();
+  let inspection = W::service_round_begin_populated()
+    + W::service_round_probe_eligible()
+    + W::scheduler_actor_state_probe();
+  let control = inspection + inner + suffix;
+  let effect = crate::configs::actor_config::TmctolTaskEffectWeight::swap_out();
+  eprintln!(
+    "Opening settlement: first={:?} stop={:?} drain={:?} inner={inner:?} queue={queue:?} control={control:?} prepass={:?}",
+    heads[0], heads[40], heads[41], m.prepass_actor_control
+  );
+  for (pair, &(actor, cursor)) in heads[..41].windows(2).zip(&m.progressed_steps) {
+    assert_eq!((pair[0].0, 0), (actor, cursor));
+    assert_eq!(pair[0].2.checked_sub(&pair[1].2), Some(control));
+    assert_eq!(pair[0].1.checked_sub(&pair[1].1), Some(control + effect));
+  }
+  assert_eq!(heads[40].2.checked_sub(&heads[41].2), Some(inspection));
+  let prefix = W::scheduler_on_initialize_cutoff()
+    + W::classify_due_block_deadline()
+    + W::classify_due_tick_deadline()
+    + W::at_time_trigger_occurrence().max(W::cadenced_trigger_occurrence())
+    + W::dependency_scan_source_probe();
+  let limits = crate::configs::BlockResourceBudgetValue::get().limits();
+  let floor = W::scheduler_on_idle_base() + W::block_resource_finalize();
+  assert_eq!(heads[0].2 + prefix + floor, limits.actor_control());
+  assert_eq!(heads[0].1, heads[0].2 + limits.actor_base_turn());
+  assert_eq!(
+    m.prepass_actor_control,
+    prefix + control.saturating_mul(40) + inspection
+  );
+  assert_eq!(m.prepass_actor_effect, effect.saturating_mul(40));
+  for (state, kind) in [
+    (&arm.pre_state, ServiceResidenceKind::Pending),
+    (&arm.post_state, ServiceResidenceKind::Live),
+  ] {
+    TestExternalities::new(state.clone()).execute_with(|| {
+      for &(id, _) in &m.progressed_steps {
+        let process = Actors::actor_processes(id).unwrap();
+        let node = Actors::service_nodes(id).unwrap();
+        assert_eq!(process.residence, Some(ProcessResidence::Service(kind)));
+        assert_eq!(node.kind, kind);
+        if kind == ServiceResidenceKind::Live {
+          assert_eq!(process.last_attempted, Some(3));
+          assert_eq!(node.last_considered, 3);
+          assert_eq!(Actors::actor_run_state(id).unwrap().cursor, 1);
+        } else {
+          assert_eq!(process.last_attempted, None);
+          assert!(node.last_considered < 3);
+          assert!(Actors::actor_run_state(id).is_none());
+        }
+      }
+    });
+  }
+}
+
+#[test]
+fn router_system_manual_wave_actors_first_drain() {
+  let (fixture, workload, length) = manual_router_fixture();
   let actors = fixture.actors;
   assert_eq!(actors.actor_ids.len(), 128);
-  let mut wave = ManualWave::new(profile.workload, length, &actors.actor_ids);
+  let mut wave = ManualWave::new(workload, length, &actors.actor_ids);
   let mut fifo = actors.actor_ids.iter().copied().collect::<VecDeque<_>>();
   let mut authority = BTreeMap::new();
   let mut state = actors.storage;
