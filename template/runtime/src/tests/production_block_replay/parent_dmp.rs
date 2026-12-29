@@ -239,6 +239,172 @@ fn parent_queue_keeps_both_relay_splits_if_the_trader_skips_principal() {
     replay_unpaid_split(&preset, preset_genesis_storage(&[], &preset), &[]);
   }
 }
+#[test]
+fn parent_deposit_closes_expired_policy_during_initialization() {
+  use crate::tests::common::policy_recipient_contract;
+  use pallet_deos_actors::{
+    ActorBehaviorMonitors, ActorBehaviorPolicies, DeadlineHandles, DeadlineHeaders,
+    DeadlineIndexPages, DeadlineIndexPositions, DeadlinePages, ServiceNodes, WakeupClock,
+    WakeupKey,
+  };
+  use polkadot_sdk::{
+    frame_system::Phase, pallet_assets::Event as AssetEvent, sp_keyring::Sr25519Keyring,
+  };
+
+  let end = <Runtime as pallet_deos_actors::Config>::MinWindowLength::get();
+  let due = WakeupKey::Block(end + 1);
+  let signer = Sr25519Keyring::Alice.pair();
+  for preset in crate::genesis_config_presets::preset_names() {
+    // Prepared parent, not a reconstruction of preceding blocks or a signed Root dispatch.
+    let mut ext = externalities_with_bound_code(preset_genesis_storage(&[], &preset));
+    let (storage, class, actor, recipient) = ext.execute_with(|| {
+      let class = assert_preset_assets(&preset);
+      System::set_block_number(end - 1);
+      prepare_canonical_system_hash_window(end - 1);
+      let actor = Actors::next_actor_id();
+      assert_ok!(Actors::create_system_actor(
+        RuntimeOrigin::root(),
+        Sr25519Keyring::Alice.to_account_id(),
+        Mutability::Mutable,
+        Some(policy_recipient_contract(end)),
+      ));
+      (
+        current_top_storage(),
+        class,
+        actor,
+        Actors::sovereign_account_id_system(actor),
+      )
+    });
+    let wire = VersionedXcm::from(Xcm::<RuntimeCall>(vec![
+      unpaid(),
+      ReserveAssetDeposited(reserve(100)),
+      deposit(&recipient),
+    ]))
+    .encode();
+    let mut chain = ParentChain {
+      preset: &preset,
+      wasm: &[],
+      parent: parent_header_for(storage.clone(), &[], end - 1),
+      storage,
+      dmq: MessageQueueChain::default(),
+    };
+    assert_construction_parent_matches_state(&mut ext, &chain.parent);
+    for delivered in [false, true] {
+      let queued = (!delivered).then_some(wire.as_slice());
+      chain.advance(&signer, "policy_expiry", queued, |block, previous| {
+        assert_eq!(*block.header.number(), end + u32::from(delivered));
+        assert_transport(block, previous, queued.as_slice(), end, 0);
+        let pending = !delivered;
+        assert_eq!(Actors::actor_identity(actor).is_some(), pending);
+        assert_eq!(
+          Actors::sovereign_index(&recipient),
+          pending.then_some(actor)
+        );
+        assert_eq!(
+          ActorBehaviorPolicies::<Runtime>::contains_key(actor),
+          pending
+        );
+        assert_eq!(
+          ActorBehaviorMonitors::<Runtime>::contains_key(actor),
+          pending
+        );
+        assert!(!ServiceNodes::<Runtime>::contains_key(actor));
+        assert_eq!(
+          DeadlineHeaders::<Runtime>::get(due).map(|h| h.count),
+          pending.then_some(1)
+        );
+        assert_eq!(
+          DeadlineIndexPositions::<Runtime>::get(due),
+          pending.then_some(0)
+        );
+        if pending {
+          let handle = DeadlineHandles::<Runtime>::get(actor).unwrap();
+          assert_eq!(handle.actor.actor_id, actor);
+          assert_eq!(handle.key, due);
+          let page = DeadlinePages::<Runtime>::get(due, handle.page).unwrap();
+          assert_eq!(page.entries[usize::from(handle.slot)], Some(handle.actor));
+          assert_eq!(
+            DeadlineIndexPages::<Runtime>::get(WakeupClock::Block, 0).unwrap()[0],
+            due
+          );
+        } else {
+          assert!(!DeadlineHandles::<Runtime>::contains_key(actor));
+          assert!(!DeadlineIndexPages::<Runtime>::contains_key(
+            WakeupClock::Block,
+            0
+          ));
+        }
+        let amount = if delivered { 100 } else { 0 };
+        assert_eq!(Assets::total_issuance(class), amount);
+        assert_eq!(Assets::balance(class, &recipient), amount);
+        assert_parent_backing(class, 0);
+        let mut order = Vec::new();
+        for record in System::events() {
+          let label = match record.event {
+            RuntimeEvent::ParachainSystem(
+              polkadot_sdk::cumulus_pallet_parachain_system::Event::DownwardMessagesProcessed {
+                dmq_head,
+                ..
+              },
+            ) => {
+              assert_eq!(record.phase, Phase::ApplyExtrinsic(0));
+              assert_eq!(dmq_head, LastDmqMqcHead::<Runtime>::get().head());
+              order.push("enqueue");
+              continue;
+            }
+            RuntimeEvent::Assets(AssetEvent::IssuedCredit { asset_id, amount })
+              if asset_id == class =>
+            {
+              assert_eq!(amount, 100);
+              "issue"
+            }
+            RuntimeEvent::Assets(AssetEvent::Deposited {
+              asset_id,
+              who,
+              amount,
+            }) if asset_id == class => {
+              assert_eq!(who, recipient);
+              assert_eq!(amount, 100);
+              "deposit"
+            }
+            RuntimeEvent::Actors(pallet_deos_actors::Event::ActorClosed { actor_id, reason })
+              if actor_id == actor =>
+            {
+              assert_eq!(reason, pallet_deos_actors::CloseReason::WindowExpired);
+              "close"
+            }
+            RuntimeEvent::MessageQueue(QueueEvent::Processed {
+              origin,
+              id,
+              success,
+              ..
+            }) => {
+              assert_eq!(origin, AggregateMessageOrigin::Parent);
+              assert_eq!(id, BlakeTwo256::hash(&wire));
+              assert!(success);
+              "processed"
+            }
+            RuntimeEvent::MessageQueue(
+              QueueEvent::ProcessingFailed { .. } | QueueEvent::OverweightEnqueued { .. },
+            )
+            | RuntimeEvent::PolkadotXcm(
+              XcmEvent::ProcessXcmError { .. } | XcmEvent::AssetsTrapped { .. },
+            ) => panic!("unexpected Parent failure"),
+            _ => continue,
+          };
+          assert_eq!(record.phase, Phase::Initialization, "{label}");
+          order.push(label);
+        }
+        if delivered {
+          assert_eq!(order, ["issue", "deposit", "close", "processed"]);
+        } else {
+          assert_eq!(order, ["enqueue"]);
+        }
+      });
+    }
+  }
+}
+
 fn first_service(preset: &str, storage: Storage, wasm: &[u8]) {
   let relay = Location::parent();
   let recipient = crate::AccountId::new([77; 32]);
@@ -885,7 +1051,13 @@ fn check_signed_parent_holder(wasm: &[u8]) {
 }
 
 // Each small batch fits one fresh Parent page and drains before the next enqueue.
-fn assert_fee_transport(block: &Block, previous_head: H256, queued: &[&[u8]]) {
+fn assert_transport(
+  block: &Block,
+  previous_head: H256,
+  queued: &[&[u8]],
+  last_sent: u32,
+  page_index: u32,
+) {
   use polkadot_sdk::cumulus_pallet_parachain_system::{
     Call, LastProcessedDownwardMessage, ProcessedDownwardMessages,
   };
@@ -911,11 +1083,7 @@ fn assert_fee_transport(block: &Block, previous_head: H256, queued: &[&[u8]]) {
   }
   assert_eq!(LastDmqMqcHead::<Runtime>::get().head(), prefix.head());
   let cursor = LastProcessedDownwardMessage::<Runtime>::get().unwrap();
-  let page_index = (number - 1) / 2;
-  assert_eq!(
-    (cursor.sent_at, cursor.reverse_idx),
-    (2 * page_index + 1, 0)
-  );
+  assert_eq!((cursor.sent_at, cursor.reverse_idx), (last_sent, 0));
   assert_pending(page_index, queued);
 }
 
@@ -1069,7 +1237,8 @@ fn replay_fee_claims(preset: &polkadot_sdk::sp_genesis_builder::PresetId, steps:
       queued.iter().copied(),
       |block, previous_head| {
         let number = *block.header.number();
-        assert_fee_transport(block, previous_head, &queued);
+        let page = (*block.header.number() - 1) / 2;
+        assert_transport(block, previous_head, &queued, 2 * page + 1, page);
         let mut processed = Vec::new();
         let mut errors = Vec::new();
         let mut traps = Vec::new();
