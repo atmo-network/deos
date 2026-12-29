@@ -353,22 +353,34 @@ pub(super) fn logical_owners<R>(
   };
   let mut remaining = operations.as_slice();
   let mut geometry = Vec::new();
-  let mut pairs = 0;
+  // A prior Put is an ordering observation, not proof it survived an inner rollback.
+  let mut puts = BTreeSet::new();
+  let mut pairs_by_prior_puts = BTreeMap::<Vec<usize>, usize>::new();
   while let Some((op, rest)) = remaining.split_first() {
     if matches(remaining) && matches(&remaining[pattern.len()..]) {
       let (first, tail) = remaining.split_at(pattern.len());
       for (a, b) in first.iter().zip(tail) {
         assert_eq!((a.bytes, a.missing), (b.bytes, b.missing));
       }
-      pairs += 1;
+      let positions = first
+        .iter()
+        .enumerate()
+        .filter_map(|(i, read)| puts.contains(read.key.as_slice()).then_some(i))
+        .collect();
+      *pairs_by_prior_puts.entry(positions).or_default() += 1;
       remaining = tail;
     } else {
+      if op.method == "Put" && focus.contains(&op.key) {
+        assert!(!op.missing && puts.insert(op.key.as_slice()));
+      }
       (&op.method, &op.key, op.bytes as u64, op.missing).encode_to(&mut geometry);
       remaining = rest;
     }
   }
   let digest = polkadot_sdk::sp_io::hashing::blake2_256(&geometry);
+  let pairs = pairs_by_prior_puts.values().sum::<usize>();
   eprintln!("PREPASS_GEOMETRY adjacent_pairs={pairs} collapsed={digest:02x?}");
+  eprintln!("PREPASS_PRIOR_PUTS zero_based_pattern_positions={pairs_by_prior_puts:?}");
   let owner = storage_owner();
   let mut owners = BTreeMap::<String, Counts>::new();
   let mut selected = BTreeMap::<String, Counts>::new();

@@ -132,6 +132,13 @@ fn manual_router_prepass_logical_owners() {
     ActorControlLocators::<Runtime>::hashed_key_for(burn),
     ActorUnsignaledControlCells::<Runtime>::hashed_key_for(burn),
   ];
+  // Check persistence independently of trace order: only semantic, process and node change.
+  for (index, key) in focus.iter().enumerate() {
+    assert_eq!(
+      arm.pre_state.top.get(key) != arm.post_state.top.get(key),
+      index < 3
+    );
+  }
   replay_prepass(
     &arm,
     |xt| {
@@ -174,6 +181,14 @@ fn manual_router_prepass_logical_owners() {
       assert_eq!(selected.len(), focus.len());
       for (name, row) in selected {
         assert_eq!(row["keys_or_prefixes"], 1);
+        let published = matches!(
+          name.as_str(),
+          "Actors.ActorSemanticStates" | "Actors.ActorProcesses" | "Actors.ServiceNodes"
+        );
+        assert_eq!(
+          row["calls"]["Put"].as_u64().unwrap_or(0),
+          u64::from(published)
+        );
         assert!(trace["owners"][name]["keys_or_prefixes"].as_u64().unwrap() > 1);
       }
       eprintln!("MANUAL_PREPASS_OWNERS {trace}");

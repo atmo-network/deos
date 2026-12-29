@@ -418,7 +418,7 @@ fn capture(
 }
 
 /// Import the same work through final verification, changing only the claimed state root.
-/// No clock, phase observer, diagnostic reads or logical-call subscriber in either arm.
+/// Compare plain and passively observed imports without clocks or entry probes.
 pub(in crate::tests::production_block_replay) fn check_import_pair(authored: &AuthoredBlock) {
   for valid in [true, false] {
     let mut block = authored.block.clone();
@@ -435,6 +435,27 @@ pub(in crate::tests::production_block_replay) fn check_import_pair(authored: &Au
       false,
     );
     assert_eq!(row.accepted, valid);
+    let observed = capture(
+      &authored.pre_state,
+      &authored.post_state,
+      block.clone(),
+      true,
+      false,
+    );
+    assert_eq!(observed.accepted, valid);
+    assert_eq!(observed.top, row.top);
+    assert_eq!(observed.proof, row.proof);
+    assert_eq!(observed.before_commit, row.before_commit);
+    assert_eq!(observed.after_commit, row.after_commit);
+    let boundaries = observed
+      .boundaries
+      .iter()
+      .map(|b| (b.name, b.db))
+      .collect::<Vec<_>>();
+    eprintln!(
+      "IMPORT_READS valid={valid} calls={:?} cumulative={boundaries:?}",
+      observed.calls
+    );
     assert_eq!(replay(authored, block, &row.proof), valid);
     let proof = row.proof.encode();
     eprintln!(
