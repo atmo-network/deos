@@ -6612,6 +6612,25 @@ Alice can still mint one unit after linking. With six units of room, two charged
 
 A successful link proves neither that the pre-existing supply represents upstream reserves nor that future issue capacity belongs to the queued leg. The latter is a separate constraint from class identity: a link-time capacity check alone cannot protect an unissued obligation against later supply growth. A backed withdrawal, unlike fresh issuance, need not consume that room.
 
+#### Unissued supply and competing writers
+
+**Acceptance decision.** For each accepted local class, can an invariant cover every permitted increase in supply and every outstanding issue commitment, or does admission require enforceable capacity accounting across writers? This is a test of the [custody contract](xcm-custody.contract.en.md#progress-at-capacity), not a new registry duty or a selected mechanism.
+
+Let `S` be actual local issuance and `U` the maximum additional issuance owed concurrently for accepted, still-unissued legs in that class, in local base units. For an unconditional capacity guarantee require `U ≤ Balance::MAX − S` at each relevant boundary, including the peak within a program. Count an obligation once across transport, queue and deferral. A new independent issue of `x` needs `x ≤ Balance::MAX − S − U` under that invariant. Use checked subtraction in this order; saturating a short issue does not settle it.
+
+Execution of a reserved leg moves its amount from unissued to issued atomically; rollback restores both sides. A previously issued credit, including a backed claim, is already in `S`: withdrawal, resolution and re-trapping of that same credit need no second issue allowance. A burn can free arithmetic room only when committed; it does not by itself cancel an obligation. The [deferred split trial](../../template/runtime/src/configs/xcm_config/tests/parent_fee/deferred.rs) checks room for a pending split alongside a later issue, not a reservation respected by every writer.
+
+| Surface | Supply consequence | Evidence boundary |
+| --- | --- | --- |
+| [XCM reserve issue](../../template/runtime/src/configs/xcm_config.rs) | Fresh credits for the same class compete, including another program's legs | Exact-credit check rejects short issue at execution; it does not reserve upstream capacity |
+| [Assets](../../template/vendor/pallet-assets/src/lib.rs) | Signed issuer mint consumes room. Owner team changes and Root status changes can replace the issuer without issuing | Funded link preserves the issuer; registry-owned preset roles do not demonstrate signing access |
+| [System Actor Mint](../../template/pallets/actors/src/execution.rs) | [Host adapter](../../template/runtime/src/configs/actor_config.rs) can mint into a foreign class through the ledger trait without the signed issuer call | System-only Task; a conditional writer, not evidence of a configured Parent mint |
+| [TMC distribution](../../template/pallets/tmc/src/lib.rs) | A curve with foreign **output** can mint into that class. Foreign collateral transfer alone does not | [Root-configured curves](../../template/runtime/src/configs/tmc_config.rs); the [preset curve](../../template/runtime/src/genesis_config_presets.rs) issues Native against demo collateral, not Parent |
+
+**Proof boundary.** A sufficient alternative to a separate local reservation would be a proven common ceiling: all local issuance and outstanding commitments draw disjoint amounts from one authenticated, non-reused backing allocation bounded by the local balance type. That proof must cover opening supply at link, conversions, every subsequent issue path and release at most once. Foreign namespace membership, a registry issuer, a remote total supply or an empty local queue alone proves none of this. The writer table identifies relevant paths, not a closed-world attestation for a future runtime.
+
+**Unresolved input.** External evidence must establish reserve provenance, accepted in-flight amounts and final disposition. Instance policy determines whether pre-funded classes and non-reserve issuance may share that domain. Without the common proof, protected issuance capacity or an enforceable lossless refusal or return is still needed before irreversible acceptance. Neither an ordinary transfer of existing units nor a test administrator's willingness to burn closes this decision.
+
 #### Registry relocation and outstanding claims
 
 **Local class at settlement.** `ExactClaims` compares XCM locations and amounts. In `staging-xcm-builder 33`, `ConvertedConcreteId::matches_fungibles` consults the current mapping on both issue and withdrawal. The credit in holding uses the XCM location. `ActorAwareAssetTransactor::deposit_held` resolves it again at deposit. Neither the XCM location nor the SDK's held amount identifies the class that originally backed a pending claim.
