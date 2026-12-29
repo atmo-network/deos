@@ -53,7 +53,26 @@ Verification proof includes runtime code; these are fixture proof metrics, not n
 - `Readiness limitation`: The separate 1,024-Actor cadence campaigns observed one Transfer Step/Actor per measured block, in an unwarmed readiness-source-limited window. Those are not saturated execution records and cannot compete with the prepared first-block coordinate. Their evidence remains in `template/target/actors-transfer-baseline/{system-recurring,user-recurring}/summary.json`.
 - `Promotion rule`: Update the best table only after a qualifying run for the same coordinate; keep different budgets, phases, hosts, Weight identities or validation tiers separate. Do not cherry-pick a favourable block from a longer window or average System/User and light/heavy work. The native fresh-Cycle correction is retained, while complete physical-owner and production-binding gates remain open; none of these historical records certifies that corrected kernel.
 
+## Record comparison and responsiveness
+
+Apply [Best Verified Results](../../SKILL.md#best-verified-results) and the [performance metrics](../../../../../docs/deos/actors-performance-assurance.specification.en.md#11-independent-throughput-axes) together. At each qualification reconcile the existing coordinate, not just faster runs. Keep the prior verified result and identify the limiting phase or first refusal when an apparent gain fails comparison.
+
+| Objective frozen before collection | Compare | Do not promote |
+| --- | --- | --- |
+| First eligible block | Successful Steps and distinct effect Actors alongside S/A; Prepass + Drain, signed demand and next binding axis | A later best block or extra inspections |
+| Sustained service | Full predeclared window distribution, arrivals, completions, remaining debt and service gaps | A burst draining prepared work, or summed block counts as unique Actors |
+| Responsive reaction | Same input phase and eligible population; first successful effect and completion latency, p50/p95/p99/max, unfinished count and age | A latch, eligibility or terminal marker as completed work |
+| Resource efficiency | Full cohort cost per useful outcome including failures, retries, rollback and deferred cleanup | Work moved outside the measured interval or estimates relabeled as physical cost |
+
+For delayed reaction comparisons retain block **and phase** of committed ingress, readiness, first eligibility, first attempt, first useful effect and completion. Report ingress-to-effect as well as eligible-to-effect; an unchanged scheduler latency can hide a later eligibility gate. For terminal-only cases substitute loss of execution authority and final destruction as separate endpoints, not economic effects. Count rolled-back attempts as work, not new arrivals. Compare the same quiet, busy and capacity-refused inputs, including unaffected peers. Freeze allowed regressions before measuring; missing or censored tails cannot establish a latency guarantee.
+
 ## Native Workflow Diagnostic Coordinates
+
+| Prepared window, not a sustained record | Observed outcome | Qualification boundary |
+| --- | --- | --- |
+| SDK 2612 Manual System Router, 128 Actors × 12 Steps, four predicates, Actor-only blocks 3–14 | 611 successful swaps; per-block S = A, sum of A = 611 Actor-blocks; 128 unfinished Cycles | Block 14 alone: 40 Prepass + 15 Drain versus 40 + 0 with matched signed demand. Neither 611 distinct Actors nor a 55/block sustained rate. |
+
+[Manual wave](../../../../../template/runtime/src/tests/production_block_replay/resource_frontier.rs) native author/import, `router_system_manual_wave_actors_first_drain`, diagnostic stderr SHA-256 `a3fae0dc22775c245269eb111ccba3655b9729f361ff0c5f4786a575a42200a7`. Block 14 Actor-only Drain C/E alone: [47395778480,670350] / [113322795000,529275]. [Phase and demand evidence](../../../../../docs/deos/actors.integration.en.md#runtime-bounds-and-block-budget) distinguishes signed forks from the control window. Whole-window cost and exact-Wasm sustained record: **Not verified**.
 
 The [quiet pilot](assurance.md#p28-06-quiet-native-dataset) and [H3 route-to-delivery companion](assurance.md#p28-06-h3-prepared-native-route-to-delivery-dataset) are qualified finite native diagnostics, not new best exact-Wasm performance rows or matched improvements. Quiet covers60preset/block rows with 6background Fee Sink cycles/12skipped Steps and zero successful economic effects. H3 covers one User, blocks3..5, two successful Steps/one effect Actor: actual SwapOut then one ED Native delivery, one completion and a no-repeat block. Its per-block global C is [11760013321,190490]/[6390618660,96211]/[1771689000,24590], E [3423784000,19253]/[1463533000,6196]/[0,0], with User dispatch[0,0]. Report83540fe8… and source00ad4caf…/eb1adabd… bind the H3 coordinate; the dossier owns full identities, distinct native/Foreign fees and independent gates. Physical metrics are absent, and installed declaration vectors do not qualify CPU, witness bounds, capacity or lifecycle ROI.
 
