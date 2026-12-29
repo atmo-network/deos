@@ -6172,6 +6172,15 @@ In `parent_queue_reuses_only_its_singleton_and_restores_it_on_refusal_and_outer_
 
 **Claim shortfall, not capacity saturation.** In the [three-block overclaim](../../template/runtime/src/tests/production_block_replay/parent_dmp/overclaim.rs), the first deposit does not increase the Parent entitlement. Claiming 101 from 100 fails before the trailing reserve can execute. The [queue processor](../../template/runtime/src/configs/xcm_config/queue.rs) yields on that skipped obligation. With no matching legacy trap, `pallet-xcm 33.0.0::claim_held_assets` needs at least 101 for the matching versioned Parent claimer and asset, plus withdrawable backing; [ExactClaims](../../template/runtime/src/configs/xcm_config.rs) requires the exact credit. A balance donation alone cannot change the entitlement. The trailing reserve and terminal custody must also succeed. Actor expiry repairs none of these conditions.
 
+**A snapshot is not a reservation.** [parent_claim_snapshot_does_not_reserve_the_following_entitlement](../../template/runtime/src/tests/production_block_replay/parent_dmp/overclaim.rs) forks each preset with 101 issued, held and backed for Parent. Before direct stock service both arms queue a one-unit claim then the same five-instruction request for 101. Only the first program's final deposit differs. Both prefixes claim one and report success, but only one consumes a net unit of entitlement.
+
+| Prefix disposition | Delivered (first / following) | Final Parent right and backing | Issuance | FIFO result |
+| --- | --- | --- | --- | --- |
+| Deposit one | 1 / 0 | 100 | 101 | Prefix marked processed, index 1 at the unchanged suffix |
+| Re-trap one | 0 / 100 | 201 | 301 | Both processed in order, page removed |
+
+In the first arm the following item's provisional deposit rolls back, not the earlier delivery. Its full body is still ready at the byte offset immediately after the prefix; a charged retry preserves the exact root. In the second, the one-unit replacement trap precedes the first receipt. The next item claims 101 and re-traps 201 before its receipt; empty service preserves the drained root. The same initial amount and even the same two requested amounts cannot distinguish these outcomes. This falsifies independent checks against a common snapshot, not conservative refusal or a reservation covering prior commitments. It is not a relay admission experiment.
+
 **Matched recovery after expiry.** [check_recovery](../../template/runtime/src/tests/production_block_replay/parent_dmp/overclaim.rs) forks the same finalized block 103 root on each preset. Without replacing or re-enqueueing the item, direct processor setup independently traps one more unit, either for Parent or for its `PalletInstance(42)` descendant. Both arms start service with 101 issued and 101 in the trap account. Both pass the trap-account invariant before and after each of two direct stock-budget calls.
 
 | Entitlement before service (Parent / descendant) | Delivered | Final entitlement (Parent / descendant) | Final issuance | Parent queue |

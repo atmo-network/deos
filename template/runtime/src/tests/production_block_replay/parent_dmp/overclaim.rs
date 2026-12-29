@@ -68,17 +68,7 @@ fn check_return(preset: &polkadot_sdk::sp_genesis_builder::PresetId) {
     assert_eq!(handle.actor.actor_id, actor);
     independent_trap(&trap_wire(100, false));
     assert_parent_backing(class, 100);
-    let wire = VersionedXcm::from(Xcm::<RuntimeCall>(vec![
-      unpaid(),
-      ReserveAssetDeposited(reserve(100)),
-      deposit(&identity.sovereign_account),
-      ClaimAsset {
-        assets: reserve(101),
-        ticket: Location::here(),
-      },
-      ReserveAssetDeposited(reserve(100)),
-    ]))
-    .encode();
+    let wire = overclaim_wire(&identity.sovereign_account);
     let sovereign: crate::AccountId = Sibling::from(peer).into_account_truncating();
     assert_ok!(Balances::transfer_keep_alive(
       RuntimeOrigin::signed(alice),
@@ -262,6 +252,149 @@ fn check_return(preset: &polkadot_sdk::sp_genesis_builder::PresetId) {
     for key in [&live_key, &process_key, &handle_key] {
       replay_return(&expired, &check, key, 1, |operations| {
         assert!(operations.is_empty())
+      });
+    }
+  }
+}
+
+fn overclaim_wire(recipient: &crate::AccountId) -> Vec<u8> {
+  VersionedXcm::from(Xcm::<RuntimeCall>(vec![
+    unpaid(),
+    ReserveAssetDeposited(reserve(100)),
+    deposit(recipient),
+    ClaimAsset {
+      assets: reserve(101),
+      ticket: Location::here(),
+    },
+    ReserveAssetDeposited(reserve(100)),
+  ]))
+  .encode()
+}
+
+#[test]
+fn parent_claim_snapshot_does_not_reserve_the_following_entitlement() {
+  use polkadot_sdk::{
+    frame_support::traits::ServiceQueues,
+    pallet_message_queue::Pages,
+    sp_io::{hashing::blake2_256, storage},
+  };
+  let parent = AggregateMessageOrigin::Parent;
+  let first = Sr25519Keyring::Bob.to_account_id();
+  for preset in crate::genesis_config_presets::preset_names() {
+    // Same unreserved 101-unit snapshot, before either FIFO item has run.
+    let mut ext = externalities_with_bound_code(preset_genesis_storage(&[], &preset));
+    let (state, class, recipient) = ext.execute_with(|| {
+      let class = assert_preset_assets(&preset);
+      System::set_block_number(1);
+      independent_trap(&trap_wire(101, false));
+      let recipient = Actors::sovereign_account_id_system(Actors::next_actor_id());
+      assert_eq!(Actors::sovereign_index(&recipient), None);
+      (current_top_storage(), class, recipient)
+    });
+    let wire = overclaim_wire(&recipient);
+    for deliver in [true, false] {
+      let mut fork = externalities_with_bound_code(state.clone());
+      fork.execute_with(|| {
+        let mut steps = vec![
+          unpaid(),
+          ClaimAsset {
+            assets: reserve(1),
+            ticket: Location::here(),
+          },
+        ];
+        if deliver {
+          steps.push(deposit(&first));
+        }
+        let prefix = VersionedXcm::from(Xcm::<RuntimeCall>(steps)).encode();
+        for body in [&prefix, &wire] {
+          MessageQueue::enqueue_message(body.as_slice().try_into().unwrap(), parent.clone());
+        }
+        System::reset_events();
+        assert_pending(0, &[&prefix, &wire]);
+        assert_parent_backing(class, 101);
+        assert_eq!(Assets::total_issuance(class), 101);
+        assert_eq!(Assets::balance(class, &first), 0);
+        assert_eq!(Assets::balance(class, &recipient), 0);
+        let service =
+          || MessageQueue::service_queues(crate::configs::MessageQueueServiceWeight::get());
+        service();
+        let mut events = Vec::new();
+        for record in System::events() {
+          match record.event {
+            RuntimeEvent::PolkadotXcm(XcmEvent::AssetsClaimed { hash, .. }) => {
+              events.push(("claim", hash))
+            }
+            RuntimeEvent::PolkadotXcm(XcmEvent::AssetsTrapped { hash, .. }) => {
+              events.push(("trap", hash))
+            }
+            RuntimeEvent::MessageQueue(QueueEvent::Processed {
+              origin,
+              id,
+              success,
+              ..
+            }) => {
+              assert_eq!(origin, parent);
+              assert!(success);
+              events.push(("processed", id));
+            }
+            RuntimeEvent::MessageQueue(
+              QueueEvent::ProcessingFailed { .. } | QueueEvent::OverweightEnqueued { .. },
+            )
+            | RuntimeEvent::PolkadotXcm(
+              XcmEvent::AssetsTrapFailed { .. } | XcmEvent::ProcessXcmError { .. },
+            ) => panic!("unexpected failure"),
+            _ => (),
+          }
+        }
+        let processed = |body: &[u8]| ("processed", H256::from(blake2_256(body)));
+        if deliver {
+          assert_eq!(events, [("claim", ticket(1)), processed(&prefix)]);
+          // The committed prefix remains marked in the same page. Only the exact suffix is ready.
+          let mut heap = (prefix.len() as u32, true).encode();
+          heap.extend_from_slice(&prefix);
+          let offset = heap.len() as u32;
+          let size = wire.len() as u32;
+          (size, false).encode_to(&mut heap);
+          heap.extend_from_slice(&wire);
+          let page = Pages::<Runtime>::get(parent.clone(), 0).unwrap();
+          assert_eq!(
+            page.encode(),
+            (1u32, size, 1u32, offset, offset, heap).encode()
+          );
+          let footprint = MessageQueue::footprint(parent.clone()).storage;
+          assert_eq!((footprint.count, footprint.size), (1, u64::from(size)));
+          assert_eq!(ServiceHead::<Runtime>::get(), Some(parent.clone()));
+        } else {
+          assert_eq!(
+            events,
+            [
+              ("claim", ticket(1)),
+              ("trap", ticket(1)),
+              processed(&prefix),
+              ("claim", ticket(101)),
+              ("trap", ticket(201)),
+              processed(&wire),
+            ]
+          );
+          assert_pending(0, &[]);
+          assert_eq!(ServiceHead::<Runtime>::get(), None);
+        }
+        assert_eq!(Assets::balance(class, &first), u128::from(deliver));
+        assert_eq!(
+          Assets::balance(class, &recipient),
+          if deliver { 0 } else { 100 }
+        );
+        assert_parent_backing(class, if deliver { 100 } else { 201 });
+        assert_eq!(
+          Assets::total_issuance(class),
+          if deliver { 101 } else { 301 }
+        );
+        let root = storage::root(crate::VERSION.state_version());
+        let retry = service();
+        if deliver {
+          assert!(retry.ref_time() > 0 && retry.proof_size() > 0);
+        }
+        assert_eq!(storage::root(crate::VERSION.state_version()), root);
       });
     }
   }
