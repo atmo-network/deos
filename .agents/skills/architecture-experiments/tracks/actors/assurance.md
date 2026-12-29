@@ -364,6 +364,16 @@ Dense counts and split bytes use start 66; alignment bounds enumerate starts 0..
 
 **Baseline falsifier.** [Storage controls](../../../../../template/pallets/actors/src/tests/storage_and_api.rs) blob `d854b6311276c245224b1ee93c66838cc2d6bbd9`, `canonical_deadline_index_update_checks_each_neighbor_on_the_current_page_image`: 67 ascending keys per clock, self at 1, 31 or 32. Violating any one parent/left/right comparison after a successful validation returns `CorruptHeap` without changing the corrupted root; wrong self takes precedence as `StaleIndex`. Restoration succeeds in the same transaction. Compare inner roots at equal FRAME transaction level and outer roots after rollback. Stop before implementation pending complete caller attribution; do not infer repeat frequency from occupied key count.
 
+**Complete native Transfer control.** [Runtime test](../../../../../template/runtime/src/tests/actors_integration_tests.rs) blob `ad7942823bfb4691526e1603519ab3c9ec64b8e3`, ignored `asset_ops_transfer_deadline_membership_page_reads`, isolated default H1. Use the existing direct `TmctolAssetOps::transfer` expiry caller, one native ED from BOB to the first policy recipient at end+1, not the scheduler or Executive. Add peers by inclusive window-end offsets. Within each arm, replay plain and selected-key calls under outer rollback, then commit a complete logical-call observation from the restored root. All three final roots agree within that arm; check balances, target destruction, surviving handles and root position. Exclude setup, checks and other replays from the denominator.
+
+| Peer offsets | Block index page 0, ordered | Get / Exists / Put / Append | Total |
+| --- | --- | --- | ---: |
+| None | 3 × Get 6 B, delete | 175 / 40 / 31 / 3 | 249 |
+| 0 | Get 6 B | 171 / 41 / 26 / 3 | 241 |
+| 0, 1, 2 | 3 × Get 16 B | 173 / 41 / 26 / 3 | 243 |
+
+**Stop for this caller.** The singleton's three Gets belong to removal, not retained-key validation. Sharing one key alone adds no neighbor. With both children the same page is read three times; self and two child checks account for the sequence by source, not a per-instruction trace. Local reuse could omit at most 2/243 logical events (0.82%, 32 returned bytes) here. No execution-time bound, general service frequency or improvement follows. Do not select from this Transfer. Reopen for separate evidence of materiality on another complete owner, not more offsets.
+
 ## Ingress responsiveness and deferred destruction
 
 **Boundary screen.** Actors package tree `04bcdb363c5663fec78afbdcf19dab5218b495ff`. Compare the [ordinary expiry owner](../../../../../template/pallets/actors/src/scheduler.rs) with the [declarative mechanism](../../../../../template/pallets/actors/src/lib.rs) for attribution only. The runtime binds `DeclarativeLifecycleGate = ()`. The latter is not an enabled alternative to ordinary ingress, nor a drop-in transition for arbitrary contracts or Running sources.

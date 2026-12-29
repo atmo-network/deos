@@ -20995,6 +20995,92 @@ fn scheduled_transfer_separates_recipient_expiry_from_sender_cleanup() {
   assert!(both.0.all_gt(expired.0));
 }
 
+#[cfg(not(feature = "runtime-benchmarks"))]
+#[test]
+#[ignore = "isolated SDK state-event observation; run without concurrent subscribers"]
+fn asset_ops_transfer_deadline_membership_page_reads() {
+  use super::{common::policy_recipient, h1_storage_trace};
+  use pallet_deos_actors::{DeadlineIndexPages, WakeupClock, WakeupKey};
+  use polkadot_sdk::sp_io::storage;
+
+  h1_storage_trace::recorded(|| {
+    for offsets in [&[][..], &[0], &[0, 1, 2]] {
+      seeded_test_ext().execute_with(|| {
+        let end = <Runtime as pallet_deos_actors::Config>::MinWindowLength::get();
+        let (actor, recipient) = policy_recipient(end);
+        let peers = offsets
+          .iter()
+          .map(|offset| policy_recipient(end + offset).0)
+          .collect::<Vec<_>>();
+        System::set_block_number(end + 1);
+        let amount = crate::EXISTENTIAL_DEPOSIT;
+        let asset = AssetKind::Native;
+        let balance = |account| TmctolAssetOps::total_balance(account, asset);
+        let before = (balance(&BOB), balance(&recipient));
+        let transfer = || TmctolAssetOps::transfer(&BOB, &recipient, asset, amount);
+        let root = || storage::root(crate::VERSION.state_version());
+        let initial = root();
+        storage::start_transaction();
+        assert_ok!(transfer());
+        let expected = root();
+        storage::rollback_transaction();
+        assert_eq!(root(), initial);
+
+        let page = DeadlineIndexPages::<Runtime>::hashed_key_for(WakeupClock::Block, 0);
+        storage::start_transaction();
+        let (result, operations) = h1_storage_trace::key_operations("transfer", &page, transfer);
+        assert_ok!(result);
+        assert_eq!(root(), expected);
+        storage::rollback_transaction();
+        assert_eq!(root(), initial);
+        let (result, calls) = h1_storage_trace::logical_calls(transfer);
+        assert_ok!(result);
+        assert_eq!(root(), expected);
+        // Last member pops the only key. A surviving bucket validates self,
+        // then each present child, even when both share the same index page.
+        let get = |bytes| ("Get".to_owned(), bytes, false);
+        let (expected_page, exists, gets, puts) = match offsets {
+          [] => (
+            vec![get(6), get(6), get(6), ("Put".into(), 0, true)],
+            40,
+            175,
+            31,
+          ),
+          [0] => (vec![get(6)], 41, 171, 26),
+          [0, 1, 2] => (vec![get(16); 3], 41, 173, 26),
+          _ => unreachable!(),
+        };
+        assert_eq!(operations, expected_page);
+        assert_eq!(
+          calls,
+          std::collections::BTreeMap::from([
+            ("Append".into(), 3),
+            ("Exists".into(), exists),
+            ("Get".into(), gets),
+            ("Put".into(), puts),
+          ])
+        );
+        assert_eq!(
+          (balance(&BOB), balance(&recipient)),
+          (before.0 - amount, before.1 + amount)
+        );
+        assert!(Actors::actor_identity(actor).is_none());
+        assert!(Actors::deadline_handles(actor).is_none());
+        for (peer, offset) in peers.into_iter().zip(offsets) {
+          assert!(Actors::actor_identity(peer).is_some());
+          let deadline = WakeupKey::Block(end + 1 + offset);
+          assert_eq!(Actors::deadline_handles(peer).unwrap().key, deadline);
+          assert_eq!(Actors::deadline_headers(deadline).unwrap().count, 1);
+        }
+        assert_eq!(
+          Actors::deadline_index_positions(WakeupKey::Block(end + 1)),
+          (!offsets.is_empty()).then_some(0)
+        );
+      });
+    }
+  });
+}
+
 #[test]
 fn asset_ops_transfer_rolls_back_expired_policy_close_on_late_publication_failure() {
   use pallet_deos_actors::{
