@@ -372,8 +372,85 @@ fn parent_queue_counts_a_reserve_only_when_the_whole_instruction_commits() {
         assert_eq!(root(), original);
         assert_eq!(page(), pending);
       }
+      if !in_appendix {
+        check_linked_supply(class, other, explicit, page);
+      }
     });
   }
+}
+
+// Linking preserves a pre-existing issuer. A valid mapping and enough room at
+// link time do not reserve that room for an already pending second leg.
+fn check_linked_supply(first: u32, other: Location, second: u32, page: impl Fn() -> Vec<u8>) {
+  use crate::tests::common::{create_test_asset, mint_tokens};
+  use frame_support::storage::{TransactionOutcome, with_transaction};
+  use sp_io::storage;
+
+  let pending = page();
+  let funding = Balance::MAX - 7;
+  assert_ok!(create_test_asset(second, &ALICE));
+  assert_ok!(mint_tokens(second, &ALICE, &ALICE, funding));
+  let details = || {
+    pallet_assets::Asset::<Runtime>::get(second)
+      .unwrap()
+      .encode()
+  };
+  let funded = details();
+  assert_ok!(AssetRegistry::link_existing_asset(
+    RuntimeOrigin::root(),
+    other.clone(),
+    second
+  ));
+  assert_eq!(details(), funded);
+  let check = |prior: Balance, delivered: bool| {
+    let (a, b) = if delivered { (100, 7) } else { (0, 0) };
+    assert_eq!(
+      AssetRegistry::location_to_asset(other.clone()),
+      Some(second)
+    );
+    assert_eq!(
+      AssetRegistry::asset_to_location(second),
+      Some(other.clone())
+    );
+    assert_eq!(Assets::balance(second, &ALICE), prior);
+    assert_eq!(Assets::balance(second, &BOB), b);
+    assert_eq!(Assets::total_issuance(second), prior + b);
+    assert_eq!(Assets::balance(first, &BOB), a);
+    assert_eq!(Assets::total_issuance(first), a);
+    assert_parent_backing(first, 0);
+    assert_eq!(held(&Location::parent(), other.clone()), 0);
+  };
+  let root = || storage::root(crate::VERSION.state_version());
+  let linked = root();
+  assert_eq!(page(), pending);
+  check(funding, false);
+  let baseline: Result<(), DispatchError> = with_transaction(|| {
+    assert_processed_once(true, || check(funding, true));
+    TransactionOutcome::Rollback(Ok(()))
+  });
+  baseline.unwrap();
+  assert_eq!(root(), linked);
+
+  assert_ok!(mint_tokens(second, &ALICE, &ALICE, 1));
+  System::reset_events();
+  let short = root();
+  for _ in 0..2 {
+    assert!(service_queue().all_gte(UnitWeightCost::get()));
+    assert_eq!(page(), pending);
+    assert!(System::events().is_empty());
+    check(funding + 1, false);
+    assert_eq!(root(), short);
+  }
+
+  assert_ok!(Assets::burn(
+    RuntimeOrigin::signed(ALICE),
+    second,
+    ALICE.into(),
+    1
+  ));
+  assert_eq!(page(), pending);
+  check(funding, false);
+  assert_processed_once(true, || check(funding, true));
 }
 
 #[test]
