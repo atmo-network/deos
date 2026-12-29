@@ -831,7 +831,29 @@ fn replay_parent_after_outer_rollback(
 
   // The restored page, not another enqueue, supplies the committed execution.
   let replay = Recorder::default();
-  let service = ext.execute_with_recorder(replay.clone(), service_queue);
+  let service = ext.execute_with_recorder(replay.clone(), || {
+    if !h1_storage_trace::enabled() {
+      return service_queue();
+    }
+    let (weight, calls) = h1_storage_trace::logical_calls(service_queue);
+    // One complete queue service, not the sum of the two selected-key replays.
+    // Includes provisional operations from both attempts on late refusal.
+    let [append, exists, get, put] = if refused {
+      [8, 70, 445, 109]
+    } else {
+      [4, 39, 242, 70]
+    };
+    assert_eq!(
+      calls,
+      std::collections::BTreeMap::from([
+        ("Append".into(), append),
+        ("Exists".into(), exists),
+        ("Get".into(), get),
+        ("Put".into(), put),
+      ])
+    );
+    weight
+  });
   assert_eq!(service, charged);
   assert_eq!(image(ext), provisional);
   assert_eq!(replay.to_storage_proof(), proof);

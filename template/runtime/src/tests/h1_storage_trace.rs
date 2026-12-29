@@ -198,7 +198,7 @@ fn capture_operations<R>(phase: &'static str, run: impl FnOnce() -> R) -> (R, Ve
 
 /// Complete selected SDK-event counts, including operations whose mutations later roll back.
 #[cfg(not(feature = "runtime-benchmarks"))]
-pub(super) fn logical_calls<R>(run: impl FnOnce() -> R) -> (R, BTreeMap<String, u64>) {
+pub(crate) fn logical_calls<R>(run: impl FnOnce() -> R) -> (R, BTreeMap<String, u64>) {
   let (result, operations) = capture_operations("complete-caller", run);
   let mut calls = BTreeMap::new();
   for operation in operations {
