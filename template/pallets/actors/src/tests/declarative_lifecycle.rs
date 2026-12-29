@@ -508,17 +508,6 @@ fn declarative_state(
   )
 }
 
-#[track_caller]
-fn create_inert_manual_user(owner: AccountId) -> ActorId {
-  create_user_with(
-    owner,
-    Mutability::Mutable,
-    manual_schedule(),
-    None,
-    inert_contract_steps(),
-  )
-}
-
 fn fixture_storage_root() -> Vec<u8> {
   polkadot_sdk::sp_io::storage::root(polkadot_sdk::sp_runtime::StateVersion::V1)
 }

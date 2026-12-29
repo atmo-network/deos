@@ -233,13 +233,7 @@ fn maximum_contract_admission_uses_one_step_envelope_instead_of_suffix_sum() {
 #[test]
 fn plan_updates_reject_a_prospective_run_above_the_idle_budget() {
   new_test_ext().execute_with(|| {
-    let actor_id = create_user_with(
-      ALICE,
-      Mutability::Mutable,
-      manual_schedule(),
-      None,
-      inert_contract_steps(),
-    );
+    let actor_id = create_inert_manual_user(ALICE);
     let before = Actors::active_actor_view(actor_id).expect("Actors exists");
     let replacement = transfer_contract_steps(BOB, 10);
     let required = Actors::contract_steps_admission_weight_upper(ActorType::User, &replacement);

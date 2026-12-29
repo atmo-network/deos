@@ -13308,20 +13308,8 @@ fn reverse_index_corruption_matrix_fails_closed_for_user_close() {
   for corruption in 0u8..3 {
     new_test_ext().execute_with(|| {
       frame_system::Pallet::<Test>::set_block_number(1);
-      let actor_id = create_user_with(
-        ALICE,
-        Mutability::Mutable,
-        manual_schedule(),
-        None,
-        inert_contract_steps(),
-      );
-      let other = create_user_with(
-        BOB,
-        Mutability::Mutable,
-        manual_schedule(),
-        None,
-        inert_contract_steps(),
-      );
+      let actor_id = create_inert_manual_user(ALICE);
+      let other = create_inert_manual_user(BOB);
       let identity = Actors::actor_identity(actor_id).expect("user identity");
       match corruption {
         0 => SovereignIndex::<Test>::remove(&identity.sovereign_account),

@@ -421,13 +421,7 @@ fn disabled_user_creation_preserves_existing_service_activation_and_system_creat
       Mutability::Mutable,
       None
     ));
-    let reenabled = create_user_with(
-      ALICE,
-      Mutability::Mutable,
-      manual_schedule(),
-      None,
-      inert_contract_steps(),
-    );
+    let reenabled = create_inert_manual_user(ALICE);
     assert!(Actors::active_actor_state(reenabled).is_some());
   });
 }

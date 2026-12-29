@@ -415,6 +415,17 @@ fn user_active_contract(
   })
 }
 
+#[track_caller]
+fn create_inert_manual_user(owner: AccountId) -> ActorId {
+  create_user_with(
+    owner,
+    Mutability::Mutable,
+    manual_schedule(),
+    None,
+    inert_contract_steps(),
+  )
+}
+
 fn create_user_with(
   owner: AccountId,
   mutability: Mutability,

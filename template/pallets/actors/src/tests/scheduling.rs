@@ -5761,21 +5761,9 @@ fn scheduler_retries_manual_continuation_after_cooldown_without_new_signal() {
 fn canonical_fifo_executes_global_ticket_order_across_actor_types() {
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);
-    let user_a = create_user_with(
-      ALICE,
-      Mutability::Mutable,
-      manual_schedule(),
-      None,
-      inert_contract_steps(),
-    );
+    let user_a = create_inert_manual_user(ALICE);
     let system_a = create_system_with(ALICE, manual_schedule(), None, inert_contract_steps());
-    let user_b = create_user_with(
-      BOB,
-      Mutability::Mutable,
-      manual_schedule(),
-      None,
-      inert_contract_steps(),
-    );
+    let user_b = create_inert_manual_user(BOB);
     let system_b = create_system_with(ALICE, manual_schedule(), None, inert_contract_steps());
     fund_native(user_a, 1_000_000_000_000_000);
     fund_native(user_b, 1_000_000_000_000_000);
@@ -5990,21 +5978,9 @@ fn canonical_fifo_uses_one_physical_ticket_sequence() {
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);
     let system_a = create_system_with(ALICE, manual_schedule(), None, inert_contract_steps());
-    let user_a = create_user_with(
-      ALICE,
-      Mutability::Mutable,
-      manual_schedule(),
-      None,
-      inert_contract_steps(),
-    );
+    let user_a = create_inert_manual_user(ALICE);
     let system_b = create_system_with(ALICE, manual_schedule(), None, inert_contract_steps());
-    let user_b = create_user_with(
-      BOB,
-      Mutability::Mutable,
-      manual_schedule(),
-      None,
-      inert_contract_steps(),
-    );
+    let user_b = create_inert_manual_user(BOB);
 
     let triggered = [system_a, user_a, system_b, user_b];
     for (owner, actor_id) in [
@@ -11093,13 +11069,7 @@ fn mandatory_prepass_stops_after_apoptosis_before_a_fitting_transfer() {
 fn scheduler_continues_after_in_loop_close_and_executes_following_ready_actors() {
   new_test_ext().execute_with(|| {
     System::set_block_number(1);
-    let close_id = create_user_with(
-      ALICE,
-      Mutability::Mutable,
-      manual_schedule(),
-      None,
-      inert_contract_steps(),
-    );
+    let close_id = create_inert_manual_user(ALICE);
     deplete_user_sovereign(
       close_id,
       user_prefunding_requirement(&inert_contract_steps()),
@@ -11108,20 +11078,8 @@ fn scheduler_continues_after_in_loop_close_and_executes_following_ready_actors()
       close_id,
       TestMinUserBalance::get().saturating_add(manual_trigger_fee()),
     );
-    let live_id_1 = create_user_with(
-      ALICE,
-      Mutability::Mutable,
-      manual_schedule(),
-      None,
-      inert_contract_steps(),
-    );
-    let live_id_2 = create_user_with(
-      ALICE,
-      Mutability::Mutable,
-      manual_schedule(),
-      None,
-      inert_contract_steps(),
-    );
+    let live_id_1 = create_inert_manual_user(ALICE);
+    let live_id_2 = create_inert_manual_user(ALICE);
     fund_native(live_id_1, 1_000);
     fund_native(live_id_2, 1_000);
     assert_ok!(Actors::manual_trigger(
@@ -11158,34 +11116,10 @@ fn scheduler_continues_after_in_loop_close_and_executes_following_ready_actors()
 fn queue_progress_handles_adjacent_removal() {
   new_test_ext().execute_with(|| {
     System::set_block_number(1);
-    let id0 = create_user_with(
-      ALICE,
-      Mutability::Mutable,
-      manual_schedule(),
-      None,
-      inert_contract_steps(),
-    );
-    let id1 = create_user_with(
-      ALICE,
-      Mutability::Mutable,
-      manual_schedule(),
-      None,
-      inert_contract_steps(),
-    );
-    let id2 = create_user_with(
-      ALICE,
-      Mutability::Mutable,
-      manual_schedule(),
-      None,
-      inert_contract_steps(),
-    );
-    let id3 = create_user_with(
-      ALICE,
-      Mutability::Mutable,
-      manual_schedule(),
-      None,
-      inert_contract_steps(),
-    );
+    let id0 = create_inert_manual_user(ALICE);
+    let id1 = create_inert_manual_user(ALICE);
+    let id2 = create_inert_manual_user(ALICE);
+    let id3 = create_inert_manual_user(ALICE);
     deplete_user_sovereign(id3, user_prefunding_requirement(&inert_contract_steps()));
     fund_native(
       id3,
@@ -11235,27 +11169,9 @@ fn queue_progress_matrix_keeps_progress_and_coverage() {
     new_test_ext().execute_with(|| {
       System::set_block_number(1);
       let ids = [
-        create_user_with(
-          ALICE,
-          Mutability::Mutable,
-          manual_schedule(),
-          None,
-          inert_contract_steps(),
-        ),
-        create_user_with(
-          ALICE,
-          Mutability::Mutable,
-          manual_schedule(),
-          None,
-          inert_contract_steps(),
-        ),
-        create_user_with(
-          ALICE,
-          Mutability::Mutable,
-          manual_schedule(),
-          None,
-          inert_contract_steps(),
-        ),
+        create_inert_manual_user(ALICE),
+        create_inert_manual_user(ALICE),
+        create_inert_manual_user(ALICE),
       ];
       for (idx, actor_id) in ids.iter().enumerate() {
         deplete_user_sovereign(
@@ -11508,13 +11424,7 @@ fn eligibility_projection_reports_exact_cadence_gate_without_actor_phase() {
 fn canonical_in_place_hot_mutation_requires_no_legacy_primary() {
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);
-    let actor_id = create_user_with(
-      ALICE,
-      Mutability::Mutable,
-      manual_schedule(),
-      None,
-      inert_contract_steps(),
-    );
+    let actor_id = create_inert_manual_user(ALICE);
     assert!(!ActorControlLocators::<Test>::contains_key(actor_id));
     assert!(!crate::ActorUnsignaledControlCells::<Test>::contains_key(
       actor_id

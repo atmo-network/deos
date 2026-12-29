@@ -5713,13 +5713,7 @@ fn deferred_cycle_does_not_consume_auto_close_nonce_target() {
 fn pure_close_does_not_start_normal_cycle_or_execute_tasks() {
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);
-    let actor_id = create_user_with(
-      ALICE,
-      Mutability::Mutable,
-      manual_schedule(),
-      None,
-      inert_contract_steps(),
-    );
+    let actor_id = create_inert_manual_user(ALICE);
     let sovereign = sovereign_account(actor_id);
     fund_native_raw(&sovereign, 1_000);
     assert_ok!(Actors::manual_trigger(
@@ -6245,13 +6239,7 @@ fn simulation_non_ready_terminal_cleanup_is_budgeted_and_custody_neutral() {
 fn simulation_non_ready_terminal_refuses_real_user_hold_release_failure() {
   use polkadot_sdk::frame_support::traits::{fungible::MutateHold, tokens::Precision};
   new_test_ext().execute_with(|| {
-    let actor_id = create_user_with(
-      ALICE,
-      Mutability::Mutable,
-      manual_schedule(),
-      None,
-      inert_contract_steps(),
-    );
+    let actor_id = create_inert_manual_user(ALICE);
     crate::ActorSemanticStates::<Test>::mutate(actor_id, |state| {
       let Some(crate::ActorSemanticState::Active(record)) = state else {
         panic!("active source");

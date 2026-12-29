@@ -179,13 +179,7 @@ fn service_removal_committed_root_proof_has_exact_three_node_inventory() {
         let actor_id = if system {
           create_system_with(ALICE, manual_schedule(), None, inert_contract_steps())
         } else {
-          create_user_with(
-            ALICE,
-            Mutability::Mutable,
-            manual_schedule(),
-            None,
-            inert_contract_steps(),
-          )
+          create_inert_manual_user(ALICE)
         };
         assert_ok!(Actors::manual_trigger(
           if system {
@@ -952,13 +946,7 @@ fn deactivation_removes_active_epoch_and_all_contract_fragments_without_orphans(
 fn deactivate_activate_preserves_nonce_but_resets_active_epoch_state_for_both_classes() {
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);
-    let user_id = create_user_with(
-      ALICE,
-      Mutability::Mutable,
-      manual_schedule(),
-      None,
-      inert_contract_steps(),
-    );
+    let user_id = create_inert_manual_user(ALICE);
     let system_id = create_system_with(ALICE, manual_schedule(), None, inert_contract_steps());
     fund_native(user_id, 1_000_000_000_000);
     fund_native(system_id, 100);
@@ -1717,13 +1705,7 @@ fn policy_only_contract_replacement_uses_frame_authority_with_canonical_control(
 fn user_contract_replacement_reconciles_state_hold_from_frame_authority() {
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);
-    let actor_id = create_user_with(
-      ALICE,
-      Mutability::Mutable,
-      manual_schedule(),
-      None,
-      inert_contract_steps(),
-    );
+    let actor_id = create_inert_manual_user(ALICE);
     let hold_before = crate::ActorStateHolds::<Test>::get(actor_id).expect("User hold exists");
     let crate::LoadedActorStateOf::Active(state) = Actors::load_actor_state(actor_id) else {
       panic!("active User frame state");
@@ -3084,16 +3066,7 @@ fn control_authority_matrix_is_class_mutability_and_breaker_complete() {
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);
     let actors = [
-      (
-        create_user_with(
-          ALICE,
-          Mutability::Mutable,
-          manual_schedule(),
-          None,
-          inert_contract_steps(),
-        ),
-        ActorType::User,
-      ),
+      (create_inert_manual_user(ALICE), ActorType::User),
       (
         create_user_with(
           ALICE,
