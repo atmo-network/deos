@@ -1065,8 +1065,7 @@ fn parent_queue_expired_policy_overclaim_commits_only_without_skipped_reserve() 
         YieldAlone | SiblingFirst => 2,
         ParentFirst => 3,
       };
-      let serve = |limit, repairs| {
-        let run = || MessageQueue::service_queues(limit);
+      let serve = |run: &dyn Fn() -> Weight, repairs| {
         let mut observed = None;
         if h1_storage_trace::enabled() {
           for index in [0, 1] {
@@ -1090,7 +1089,7 @@ fn parent_queue_expired_policy_overclaim_commits_only_without_skipped_reserve() 
       if case == ParentFirst {
         storage::start_transaction();
       }
-      let service = serve(crate::configs::MessageQueueServiceWeight::get(), visits);
+      let service = serve(&service_queue, visits);
       let bump = W::bump_service_head();
       let visit = crate::configs::parent_service::single_head_control::<W>() - bump;
       let extra = if let Some((topic, balance)) = paid {
@@ -1131,6 +1130,16 @@ fn parent_queue_expired_policy_overclaim_commits_only_without_skipped_reserve() 
       if case == ParentFirst {
         let settled = root();
         storage::rollback_transaction();
+        assert_eq!(root(), before);
+        // Same queued state and height, but the hook selects its own service cap.
+        // This isolates the pallet hook, not the surrounding Executive or Prepass.
+        storage::start_transaction();
+        let initialize =
+          || <MessageQueue as frame_support::traits::OnInitialize<u32>>::on_initialize(end + 1);
+        assert_eq!(serve(&initialize, visits), service);
+        assert_eq!(root(), settled);
+        check(false);
+        storage::rollback_transaction();
         // All four queue/page/item probes, the sibling and two executed Parent
         // prefixes are paid before the third Parent processor admission check.
         let prefix = bump + extra + visit * 3 + spent * 2;
@@ -1139,13 +1148,16 @@ fn parent_queue_expired_policy_overclaim_commits_only_without_skipped_reserve() 
         for short in [Weight::from_parts(1, 0), Weight::from_parts(0, 1)] {
           assert_eq!(root(), before);
           storage::start_transaction();
-          assert_eq!(serve(exact - short, 2), prefix);
+          assert_eq!(
+            serve(&|| MessageQueue::service_queues(exact - short), 2),
+            prefix
+          );
           assert_eq!(root(), settled);
           check(false);
           storage::rollback_transaction();
         }
         assert_eq!(root(), before);
-        assert_eq!(serve(exact, 3), service);
+        assert_eq!(serve(&|| MessageQueue::service_queues(exact), 3), service);
         assert_eq!(root(), settled);
       }
       check(!skipped);
