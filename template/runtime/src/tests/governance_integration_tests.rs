@@ -7164,42 +7164,47 @@ fn l2_treasury_spend_capacity_and_transfer_refusals_preserve_payout_ledger() {
   }
 }
 
+#[track_caller]
+fn fund_and_note_bldr_invoice() -> (crate::AccountId, u128, crate::Hash) {
+  let treasury_account =
+    Actors::sovereign_account_id_system(primitives::ecosystem::actor_ids::BLDR_TREASURY_ACTORS_ID);
+  if !<Assets as FungiblesInspect<_>>::asset_exists(TACTICAL_GOVERNANCE_DOMAIN) {
+    assert_ok!(Assets::force_create(
+      RuntimeOrigin::root(),
+      TACTICAL_GOVERNANCE_DOMAIN,
+      MultiAddress::Id(ALICE),
+      true,
+      1,
+    ));
+  }
+  let spend_amount = 25 * crate::EXISTENTIAL_DEPOSIT;
+  assert_ok!(
+    <crate::Assets as FungiblesMutate<crate::AccountId>>::mint_into(
+      TACTICAL_GOVERNANCE_DOMAIN,
+      &treasury_account,
+      spend_amount.saturating_mul(2),
+    )
+  );
+  let payload = TacticalTreasuryInvoicePayload {
+    beneficiary: BOB,
+    payout_asset: TACTICAL_GOVERNANCE_DOMAIN,
+    base_amount: spend_amount,
+    invoice_cid: invoice_cid(),
+    treasury_account: invoice_treasury(),
+  };
+  let encoded_payload = payload.encode();
+  let payload_hash = <Runtime as frame_system::Config>::Hashing::hash(&encoded_payload);
+  assert_ok!(Preimage::note_preimage(
+    RuntimeOrigin::signed(ALICE),
+    encoded_payload,
+  ));
+  (treasury_account, spend_amount, payload_hash)
+}
+
 #[test]
 fn l2_treasury_spend_transfers_bldr_from_bldr_treasury_account() {
   new_test_ext().execute_with(|| {
-    let treasury_account = Actors::sovereign_account_id_system(
-      primitives::ecosystem::actor_ids::BLDR_TREASURY_ACTORS_ID,
-    );
-    if !<Assets as FungiblesInspect<_>>::asset_exists(TACTICAL_GOVERNANCE_DOMAIN) {
-      assert_ok!(Assets::force_create(
-        RuntimeOrigin::root(),
-        TACTICAL_GOVERNANCE_DOMAIN,
-        MultiAddress::Id(ALICE),
-        true,
-        1,
-      ));
-    }
-    let spend_amount = 25 * crate::EXISTENTIAL_DEPOSIT;
-    assert_ok!(
-      <crate::Assets as FungiblesMutate<crate::AccountId>>::mint_into(
-        TACTICAL_GOVERNANCE_DOMAIN,
-        &treasury_account,
-        spend_amount.saturating_mul(2),
-      )
-    );
-    let payload = TacticalTreasuryInvoicePayload {
-      beneficiary: BOB,
-      payout_asset: TACTICAL_GOVERNANCE_DOMAIN,
-      base_amount: spend_amount,
-      invoice_cid: invoice_cid(),
-      treasury_account: invoice_treasury(),
-    };
-    let encoded_payload = payload.encode();
-    let payload_hash = <Runtime as frame_system::Config>::Hashing::hash(&encoded_payload);
-    assert_ok!(Preimage::note_preimage(
-      RuntimeOrigin::signed(ALICE),
-      encoded_payload,
-    ));
+    let (treasury_account, spend_amount, payload_hash) = fund_and_note_bldr_invoice();
     let bob_before = Assets::balance(TACTICAL_GOVERNANCE_DOMAIN, &BOB);
     assert_ok!(Governance::submit_proposal(
       RuntimeOrigin::root(),
@@ -7395,39 +7400,7 @@ fn l2_treasury_spend_transfers_non_bldr_asset_from_same_treasury_account() {
 #[test]
 fn l2_treasury_spend_fails_without_winning_primary_option_reason() {
   new_test_ext().execute_with(|| {
-    let treasury_account = Actors::sovereign_account_id_system(
-      primitives::ecosystem::actor_ids::BLDR_TREASURY_ACTORS_ID,
-    );
-    if !<Assets as FungiblesInspect<_>>::asset_exists(TACTICAL_GOVERNANCE_DOMAIN) {
-      assert_ok!(Assets::force_create(
-        RuntimeOrigin::root(),
-        TACTICAL_GOVERNANCE_DOMAIN,
-        MultiAddress::Id(ALICE),
-        true,
-        1,
-      ));
-    }
-    let spend_amount = 25 * crate::EXISTENTIAL_DEPOSIT;
-    assert_ok!(
-      <crate::Assets as FungiblesMutate<crate::AccountId>>::mint_into(
-        TACTICAL_GOVERNANCE_DOMAIN,
-        &treasury_account,
-        spend_amount.saturating_mul(2),
-      )
-    );
-    let payload = TacticalTreasuryInvoicePayload {
-      beneficiary: BOB,
-      payout_asset: TACTICAL_GOVERNANCE_DOMAIN,
-      base_amount: spend_amount,
-      invoice_cid: invoice_cid(),
-      treasury_account: invoice_treasury(),
-    };
-    let encoded_payload = payload.encode();
-    let payload_hash = <Runtime as frame_system::Config>::Hashing::hash(&encoded_payload);
-    assert_ok!(Preimage::note_preimage(
-      RuntimeOrigin::signed(ALICE),
-      encoded_payload,
-    ));
+    let (_, _, payload_hash) = fund_and_note_bldr_invoice();
     assert_ok!(Governance::submit_proposal(
       RuntimeOrigin::root(),
       TACTICAL_GOVERNANCE_DOMAIN,
