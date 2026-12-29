@@ -40581,6 +40581,61 @@ mod benches {
 
   #[cfg(test)]
   #[test]
+  fn pure_deadline_descent_real_tail_page_thresholds() {
+    // At fixed stop, growing the heap can only add child reads. When the tail
+    // moves to a new page, that page was previously unreachable and replaces
+    // at most one old page. Thus each predecessor bounds all smaller heaps.
+    for (keys, reads, writes) in [
+      (8224, 18, 0),
+      (8448, 0, 11),
+      (9248, 17, 11),
+      (10000, 18, 11),
+    ] {
+      let last = keys - 1;
+      for stop in 0..last {
+        let path =
+          core::iter::successors(Some(stop), |&i| (i > 0).then(|| (i - 1) / 2)).collect::<Vec<_>>();
+        let (r, w) = close_deadline_descent_pages(&path, last, last / 32);
+        assert!(
+          r.len() < reads || w.len() < writes,
+          "keys={keys} stop={stop}"
+        );
+      }
+    }
+
+    // Ascending insertion order except for at most one sibling reversal.
+    // The largest key replaces the root and sinks to the selected leaf.
+    for (keys, turn, leaf, expected) in [
+      (8193u32, None, 8191, (17, 10)),
+      (8225, None, 8191, (18, 10)),
+      (8449, Some(32), 8447, (14, 11)),
+      (9249, Some(8), 9215, (17, 11)),
+    ] {
+      let last = keys - 1;
+      let mut heap = (0..keys).collect::<Vec<_>>();
+      if let Some(right) = turn {
+        heap.swap(right - 1, right);
+      }
+      for child in 1..heap.len() {
+        assert!(heap[(child - 1) / 2] < heap[child]);
+      }
+      let mut path = vec![0];
+      let mut index = 0;
+      while 2 * index + 1 < last {
+        let left = 2 * index + 1;
+        index = (left..=(left + 1).min(last - 1))
+          .min_by_key(|&i| heap[i as usize])
+          .unwrap();
+        path.push(index);
+      }
+      assert_eq!(index, leaf);
+      let (r, w) = close_deadline_descent_pages(&path, last, last / 32);
+      assert_eq!((r.len(), w.len()), expected);
+    }
+  }
+
+  #[cfg(test)]
+  #[test]
   fn pure_deadline_descent_geometry_covers_interior_suffixes() {
     for (maximum, prefix, selected_reads, read_bound, write_bound) in
       [(1_024u32, 992, 11, 11, 7), (10_000, 9952, 17, 18, 11)]
