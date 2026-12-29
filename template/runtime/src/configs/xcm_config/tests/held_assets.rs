@@ -758,7 +758,9 @@ fn parent_partial_claim_cannot_sweep_the_outstanding_remainder() {
 fn replay_parent_after_outer_rollback(
   ext: &mut polkadot_sdk::sp_io::TestExternalities,
   refused: bool,
+  offsets: &[u32],
 ) -> (Weight, sp_trie::recorder::Recorder<sp_core::Blake2Hasher>) {
+  use crate::tests::h1_storage_trace;
   use polkadot_sdk::sp_state_machine::Backend;
   use sp_io::storage;
   use sp_trie::recorder::Recorder;
@@ -784,6 +786,48 @@ fn replay_parent_after_outer_rollback(
   assert_eq!(image(ext), before);
   assert_eq!(attempt.to_storage_proof(), proof);
   assert_eq!(attempt.recorded_keys(), keys);
+
+  if h1_storage_trace::enabled() {
+    use pallet_deos_actors::{DeadlineIndexPages, WakeupClock};
+    assert_eq!(offsets.len(), 34);
+    for page in [0u64, 1] {
+      let key = DeadlineIndexPages::<Runtime>::hashed_key_for(WakeupClock::Block, page);
+      let observed = Recorder::default();
+      ext.execute_with(storage::start_transaction);
+      let (weight, operations) = ext.execute_with_recorder(observed.clone(), || {
+        h1_storage_trace::key_operations("parent-service", &key, service_queue)
+      });
+      assert_eq!(weight, charged);
+      assert_eq!(image(ext), provisional);
+      assert_eq!(observed.to_storage_proof(), proof);
+      assert_eq!(observed.recorded_keys(), keys);
+      ext.execute_with(storage::rollback_transaction);
+      assert_eq!(image(ext), before);
+      // The SDK retries the single failed deposit inside this same service call.
+      // Compare ordered events, not just totals: the tail must restart at two keys.
+      let crosses = offsets[31] == 32;
+      let (length, puts): (usize, &[usize]) = match (page, crosses) {
+        (0, false) => (62, &[2, 10, 12, 22, 24, 34, 36, 46, 48, 57, 59]),
+        (0, true) => (57, &[2, 10, 12, 22, 24, 34, 36, 46, 48, 55]),
+        (1, false) => (4, &[2]),
+        (1, true) => (9, &[2, 7]),
+        _ => unreachable!(),
+      };
+      assert_eq!(operations.len(), length * if refused { 2 } else { 1 });
+      for attempt in operations.chunks_exact(length) {
+        for (index, (method, bytes, missing)) in attempt.iter().enumerate() {
+          let expected = match (page, index) {
+            (0, _) => 161,
+            (_, 0 | 1) => 11,
+            _ => 6,
+          };
+          assert!(!missing);
+          assert_eq!(*bytes, expected);
+          assert_eq!(method, if puts.contains(&index) { "Put" } else { "Get" });
+        }
+      }
+    }
+  }
 
   // The restored page, not another enqueue, supplies the committed execution.
   let replay = Recorder::default();
@@ -826,6 +870,14 @@ fn parent_queue_policy_expiry_swaps_across_surviving_deadline_pages() {
   let (right_root, right) = check_parent_policy_deposit(&offsets);
   assert_ne!(left_root, right_root);
   assert_eq!(left, right);
+}
+
+#[test]
+#[ignore = "isolated SDK state-event observation; run without concurrent subscribers"]
+fn parent_queue_deadline_page_attempts() {
+  crate::tests::h1_storage_trace::recorded(
+    parent_queue_policy_expiry_swaps_across_surviving_deadline_pages,
+  );
 }
 
 fn check_parent_deadline_repair(
@@ -953,7 +1005,7 @@ fn check_parent_policy_deposit(offsets: &[u32]) -> (sp_core::H256, (Vec<u8>, Wei
       Actors::actor_identity(actor).unwrap()
     });
     let (service, recorder) = if matches!(case, OverlaySuccess | OverlayRefusal) {
-      replay_parent_after_outer_rollback(&mut ext, refused)
+      replay_parent_after_outer_rollback(&mut ext, refused, offsets)
     } else {
       let recorder = Recorder::<Blake2Hasher>::default();
       (

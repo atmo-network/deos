@@ -4185,6 +4185,15 @@ Shadowing the correct count again removes one recorded key without changing the 
 
 Both orders retain identical counts (keys / nodes / encoded bytes): live 27 / 61 / 10,362; expired 45 / 81 / 13,195; correct counter overlay 44 / 81 / 13,195; late refusal 45 / 80 / 12,674. Both preserve the same charges, custody and outer rollback checks. Neither occupancy nor these totals identify the final swap. Equal sizes do not mean identical proofs, equal CPU cost or a qualified price.
 
+**Attempted page work.** Run the ignored native `parent_queue_deadline_page_attempts` alone with one test thread. The existing [H1 observer](../../template/runtime/src/tests/h1_storage_trace.rs) selects one page per separate replay of the same counter-overlay service. Each must match its unobserved provisional TOP, root, charge, recorded keys and proof, then restore the pre-service image. The following counts are logical SDK Get / Put events per successful service, not a simultaneous cross-key trace.
+
+| Final child | Page 0 | Page 1 | Get result + Put input bytes |
+| --- | --- | --- | ---: |
+| 31, same page | 51 / 11 | 3 / 1 | 10,016 |
+| 32, across pages | 47 / 10 | 7 / 2 | 9,241 |
+
+Both totals are 54 Gets and 12 Puts. Four Gets and one Put move from a 161 B page to a 6 B page after the tail shrinks from 11 B. The 775 B difference counts repeated value lengths, not witness bytes or physical I/O. Under late refusal each selected page repeats its complete ordered sequence twice within **one** queue service, including both initial 11 B Gets on the restored tail. This matches the single failed asset retry in locked `staging-xcm-executor 31.0.0::deposit_assets_with_retry`, not another enqueue or the harness replay. Neither attempt commits Actor mutations; one backed trap remains. The observation does not bound other failures or justify a price.
+
 Even one asset can reach this terminal branch. The `xcm_asset_deposit` benchmark verifies readiness rather than destruction. Its installed unit (1,558,295,000 ps, 6,058 B) is below the standalone policy-bearing Close declaration (4,131,069,000 ps, 16,032 B) on both axes. This compares declarations, not measured incremental cost: the shared reads and full processor path require separate qualification. Restricting multiplicity alone would not qualify expiry.
 
 `ActorAwareAssetTransactor` follows the pinned SDK Balanced deposit/resolve accounting: an exact ledger deposit returns Debt, retained until the Actors consequence succeeds. Success offsets Debt against the incoming credit; refusal drops Debt inside the storage transaction before rollback and leaves the original holding unconsumed. The inherited surplus entrypoint uses this same path and returns zero surplus. Native User Close-policy witnesses cover sourced/source-less ordinary/surplus deposits, payment from arriving Trigger funds, late Service refusal, exact-root rollback and real native/foreign credit issuance. Those fixtures do not qualify public AwaitFunding ingress, complete physical costs or production Weight/Wasm; the changed deposit owner requires refreshed evidence.

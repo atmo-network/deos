@@ -24,14 +24,14 @@ thread_local! {
   static ENABLED: Cell<bool> = const { Cell::new(false) };
 }
 
-pub(super) fn enabled() -> bool {
+pub(crate) fn enabled() -> bool {
   ENABLED.get()
 }
 
 // Serialize diagnostic subscriber installation; concurrent observation is not this collector's domain.
 static OBSERVER_SCOPE: Mutex<()> = Mutex::new(());
 
-pub(super) fn recorded<R>(run: impl FnOnce() -> R) -> R {
+pub(crate) fn recorded<R>(run: impl FnOnce() -> R) -> R {
   assert!(!enabled(), "storage observer scopes cannot nest");
   let _scope = OBSERVER_SCOPE
     .lock()
@@ -209,7 +209,7 @@ pub(super) fn logical_calls<R>(run: impl FnOnce() -> R) -> (R, BTreeMap<String, 
 
 /// Selected-key logical events only; the caller independently verifies complete state and Weight.
 /// No snapshot-domain increase or claim of CPU/backend I/O observation.
-pub(super) fn key_operations<R>(
+pub(crate) fn key_operations<R>(
   phase: &'static str,
   key: &[u8],
   run: impl FnOnce() -> R,

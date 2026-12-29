@@ -51,7 +51,7 @@ mod governance_root_carrier;
 #[cfg(all(test, not(feature = "runtime-benchmarks")))]
 mod h1_geometry;
 #[cfg(test)]
-mod h1_storage_trace;
+pub(crate) mod h1_storage_trace;
 #[cfg(test)]
 pub mod integrity_tests;
 #[cfg(test)]
