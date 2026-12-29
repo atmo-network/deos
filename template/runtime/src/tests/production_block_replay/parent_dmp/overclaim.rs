@@ -271,6 +271,144 @@ fn overclaim_wire(recipient: &crate::AccountId) -> Vec<u8> {
   .encode()
 }
 
+fn one_unit_claim(destination: Option<&crate::AccountId>) -> Vec<u8> {
+  let mut steps = vec![
+    unpaid(),
+    ClaimAsset {
+      assets: reserve(1),
+      ticket: Location::here(),
+    },
+  ];
+  if let Some(who) = destination {
+    steps.push(deposit(who));
+  }
+  VersionedXcm::from(Xcm::<RuntimeCall>(steps)).encode()
+}
+
+#[test]
+fn retired_parent_claim_distinguishes_blocked_destinations_only_in_receipts() {
+  use crate::{configs::assets_config::AssetRegistryAccount, tests::common::held};
+  use polkadot_sdk::{
+    frame_support::{
+      storage::storage_prefix,
+      traits::{AccountTouch, ServiceQueues},
+    },
+    sp_io::hashing::blake2_256,
+  };
+
+  let destinations = [Sr25519Keyring::Bob, Sr25519Keyring::Charlie].map(|key| key.to_account_id());
+  let relay = Location::parent();
+  let events_key = storage_prefix(b"System", b"Events").to_vec();
+  for preset in crate::genesis_config_presets::preset_names() {
+    let mut ext = externalities_with_bound_code(preset_genesis_storage(&[], &preset));
+    let (state, class) = ext.execute_with(|| {
+      let class = assert_preset_assets(&preset);
+      System::set_block_number(1);
+      for who in &destinations {
+        assert_ok!(<Assets as AccountTouch<_, _>>::touch(class, who, who));
+        assert_ok!(Assets::block(
+          RuntimeOrigin::signed(AssetRegistryAccount::get()),
+          class,
+          who.clone().into()
+        ));
+      }
+      independent_trap(&trap_wire(1, false));
+      assert_parent_backing(class, 1);
+      System::reset_events();
+      (current_top_storage(), class)
+    });
+
+    let [left, right] = destinations.each_ref().map(|who| {
+      let mut fork = externalities_with_bound_code(state.clone());
+      fork.execute_with(|| {
+        let wire = one_unit_claim(Some(who));
+        let id = blake2_256(&wire);
+        MessageQueue::enqueue_message(
+          wire.as_slice().try_into().unwrap(),
+          AggregateMessageOrigin::Parent,
+        );
+        assert_pending(0, &[&wire]);
+        MessageQueue::service_queues(crate::configs::MessageQueueServiceWeight::get());
+        assert_pending(0, &[]);
+        assert_eq!(ServiceHead::<Runtime>::get(), None);
+        assert_eq!(Assets::total_issuance(class), 1);
+        assert_parent_backing(class, 1);
+        for account in &destinations {
+          assert_eq!(Assets::balance(class, account), 0);
+          let local = Location::new(
+            0,
+            [AccountId32 {
+              network: None,
+              id: account.clone().into(),
+            }],
+          );
+          assert_eq!(held(&local, relay.clone()), 0);
+        }
+        (id, current_top_storage().top, System::events())
+      })
+    });
+    let (left_id, a, left_events) = left;
+    let (right_id, b, right_events) = right;
+    assert_ne!(left_id, right_id);
+    // Compare the entire union first, including absent keys and raw event storage.
+    let changed = a
+      .keys()
+      .chain(b.keys())
+      .filter(|k| a.get(*k) != b.get(*k))
+      .cloned()
+      .collect::<BTreeSet<_>>();
+    assert_eq!(changed, BTreeSet::from([events_key.clone()]));
+    let mut normalized = Vec::new();
+    for (id, top, mut records) in [(left_id, a, left_events), (right_id, b, right_events)] {
+      assert_eq!(top[&events_key], records.encode());
+      let mut order = Vec::new();
+      for record in &mut records {
+        match &mut record.event {
+          RuntimeEvent::PolkadotXcm(XcmEvent::AssetsClaimed { origin, hash, .. }) => {
+            assert_eq!(*origin, relay);
+            assert_eq!(*hash, ticket(1));
+            order.push("claim");
+          }
+          RuntimeEvent::PolkadotXcm(XcmEvent::ProcessXcmError {
+            origin,
+            message_id,
+            error: XcmError::FailedToTransactAsset(_),
+          }) => {
+            assert_eq!(*origin, relay);
+            assert_eq!(*message_id, id);
+            *message_id = [0; 32];
+            order.push("refused");
+          }
+          RuntimeEvent::PolkadotXcm(XcmEvent::AssetsTrapped { origin, hash, .. }) => {
+            assert_eq!(*origin, relay);
+            assert_eq!(*hash, ticket(1));
+            order.push("restored");
+          }
+          RuntimeEvent::MessageQueue(QueueEvent::Processed {
+            origin,
+            id: receipt,
+            success,
+            ..
+          }) => {
+            assert_eq!(*origin, AggregateMessageOrigin::Parent);
+            assert!(!*success);
+            assert_eq!(receipt.0, id);
+            *receipt = H256::zero();
+            order.push("retired");
+          }
+          RuntimeEvent::MessageQueue(_) | RuntimeEvent::PolkadotXcm(_) => {
+            panic!("unexpected queue or XCM event")
+          }
+          _ => (),
+        }
+      }
+      assert_eq!(order, ["claim", "refused", "restored", "retired"]);
+      normalized.push(records.encode());
+    }
+    assert_eq!(normalized[0], normalized[1]);
+  }
+}
+
 #[test]
 fn parent_claim_snapshot_does_not_reserve_the_following_entitlement() {
   use crate::configs::assets_config::AssetRegistryAccount;
@@ -316,17 +454,7 @@ fn parent_claim_snapshot_does_not_reserve_the_following_entitlement() {
             ));
           }
         }
-        let mut steps = vec![
-          unpaid(),
-          ClaimAsset {
-            assets: reserve(1),
-            ticket: Location::here(),
-          },
-        ];
-        if !matches!(case, NoDeposit) {
-          steps.push(deposit(&first));
-        }
-        let prefix = VersionedXcm::from(Xcm::<RuntimeCall>(steps)).encode();
+        let prefix = one_unit_claim((!matches!(case, NoDeposit)).then_some(&first));
         for body in [&prefix, &wire] {
           MessageQueue::enqueue_message(body.as_slice().try_into().unwrap(), parent.clone());
         }
