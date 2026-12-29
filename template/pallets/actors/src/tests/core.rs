@@ -178,11 +178,7 @@ fn contract_admission_checks_fresh_control_and_effect_turns_before_payment() {
           Some(contract),
         ));
         let actor_id = crate::NextActorId::<Test>::get() - 1;
-        fund_native(actor_id, 1_000_000_000);
-        assert_ok!(Actors::manual_trigger(
-          RuntimeOrigin::signed(ALICE),
-          actor_id
-        ));
+        fund_native_and_trigger(actor_id, 1_000_000_000, ALICE);
         System::set_block_number(2);
         assert_ok!(Actors::actor_prepass(RuntimeOrigin::none()));
         assert_eq!(Actors::actor_identity(actor_id).unwrap().cycle_nonce, 1);
@@ -1410,11 +1406,7 @@ fn mandatory_prepass_executes_the_base_pass_without_legacy_cutoff_authority() {
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);
     let actor_id = create_manual_transfer_system(ALICE, BOB, 10);
-    fund_native(actor_id, 1_000);
-    assert_ok!(Actors::manual_trigger(
-      RuntimeOrigin::signed(ALICE),
-      actor_id
-    ));
+    fund_native_and_trigger(actor_id, 1_000, ALICE);
     frame_system::Pallet::<Test>::set_block_number(2);
     assert_eq!(Actors::on_initialize(2), Weight::zero());
     let consumed = Actors::actor_prepass(RuntimeOrigin::none())
@@ -1972,11 +1964,7 @@ fn condition_block_number_above_skips_before_threshold() {
     };
     let contract_steps = contract_steps_with_step(step);
     let actor_id = create_system_with(ALICE, manual_schedule(), None, contract_steps);
-    fund_native(actor_id, 100);
-    assert_ok!(Actors::manual_trigger(
-      RuntimeOrigin::signed(ALICE),
-      actor_id
-    ));
+    fund_native_and_trigger(actor_id, 100, ALICE);
     run_idle(Weight::MAX);
     assert!(has_actor_event(|e| matches!(
       e,
@@ -2000,11 +1988,7 @@ fn condition_block_number_below_skips_after_threshold() {
     };
     let contract_steps = contract_steps_with_step(step);
     let actor_id = create_system_with(ALICE, manual_schedule(), None, contract_steps);
-    fund_native(actor_id, 100);
-    assert_ok!(Actors::manual_trigger(
-      RuntimeOrigin::signed(ALICE),
-      actor_id
-    ));
+    fund_native_and_trigger(actor_id, 100, ALICE);
     run_idle(Weight::MAX);
     assert!(has_actor_event(|e| matches!(
       e,
@@ -2244,11 +2228,7 @@ fn fresh_current_plan_simulation_returns_runtime_trace_and_rolls_back_every_writ
     let expected_contract = system_active_contract(manual_schedule(), None, contract_steps.clone())
       .expect("direct Actor Contract");
     let actor_id = create_system_with(ALICE, manual_schedule(), None, contract_steps);
-    fund_native(actor_id, 100);
-    assert_ok!(Actors::manual_trigger(
-      RuntimeOrigin::signed(ALICE),
-      actor_id
-    ));
+    fund_native_and_trigger(actor_id, 100, ALICE);
     // Canonical publication serves the occurrence at B+1, so the simulated plan is admitted one
     // block after the trigger.
     frame_system::Pallet::<Test>::set_block_number(2);

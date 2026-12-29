@@ -348,11 +348,7 @@ fn machine_freeze_after_prepass_preserves_committed_prefix_and_halts_drain_after
       None,
       vec![step.clone(), step].try_into().unwrap(),
     );
-    fund_native(actor_id, 1_000_000);
-    assert_ok!(Actors::manual_trigger(
-      RuntimeOrigin::signed(ALICE),
-      actor_id
-    ));
+    fund_native_and_trigger(actor_id, 1_000_000, ALICE);
     System::set_block_number(2);
     assert_ok!(Actors::actor_prepass(RuntimeOrigin::none()));
     let semantic = crate::ActorSemanticStates::<Test>::get(actor_id);

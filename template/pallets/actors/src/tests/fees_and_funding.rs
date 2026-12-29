@@ -371,11 +371,7 @@ fn actor_run_state_hold_is_reserved_for_the_active_installed_lifetime() {
     let actor_id = create_user_with(ALICE, Mutability::Mutable, manual_schedule(), None, steps);
     let installed_hold = Actors::actor_state_hold(actor_id).expect("idle hold exists");
     assert!(installed_hold.breakdown.run > 0);
-    fund_native(actor_id, 1_000_000_000_000_000_000);
-    assert_ok!(Actors::manual_trigger(
-      RuntimeOrigin::signed(ALICE),
-      actor_id
-    ));
+    fund_native_and_trigger(actor_id, 1_000_000_000_000_000_000, ALICE);
     System::reset_events();
     frame_system::Pallet::<Test>::set_block_number(2);
     run_idle(Weight::MAX);
@@ -416,11 +412,7 @@ fn frame_only_cancellation_preserves_active_user_state_hold() {
     retry_step.on_error = RETRY_LATER;
     let steps = BoundedVec::try_from(vec![retry_step]).expect("one retry Step fits");
     let actor_id = create_user_with(ALICE, Mutability::Mutable, manual_schedule(), None, steps);
-    fund_native(actor_id, 1_000_000_000_000_000_000);
-    assert_ok!(Actors::manual_trigger(
-      RuntimeOrigin::signed(ALICE),
-      actor_id
-    ));
+    fund_native_and_trigger(actor_id, 1_000_000_000_000_000_000, ALICE);
     frame_system::Pallet::<Test>::set_block_number(2);
     run_idle(Weight::MAX);
     frame_system::Pallet::<Test>::set_block_number(3);
@@ -2328,11 +2320,7 @@ fn non_invoked_task_releases_effect_weight_after_maximum_admission() {
         on_error: StepErrorPolicy::AbortCycle,
       }),
     );
-    fund_native(actor_id, 100);
-    assert_ok!(Actors::manual_trigger(
-      RuntimeOrigin::signed(ALICE),
-      actor_id
-    ));
+    fund_native_and_trigger(actor_id, 100, ALICE);
     // Canonical occurrence publication admits the Pending Service at B+1.
     frame_system::Pallet::<Test>::set_block_number(2);
     let resources = Actors::load_current_step_from_storage(actor_id, 0)
@@ -2411,11 +2399,7 @@ fn successful_actor_pass_separates_actual_effect_from_control() {
         on_error: StepErrorPolicy::AbortCycle,
       }),
     );
-    fund_native(actor_id, 100);
-    assert_ok!(Actors::manual_trigger(
-      RuntimeOrigin::signed(ALICE),
-      actor_id
-    ));
+    fund_native_and_trigger(actor_id, 100, ALICE);
     // Canonical occurrence publication admits the Pending Service at B+1.
     frame_system::Pallet::<Test>::set_block_number(2);
 
@@ -2525,11 +2509,7 @@ fn valid_zero_actual_control_charges_pipeline_but_no_action_fee() {
         on_error: StepErrorPolicy::AbortCycle,
       }),
     );
-    fund_native(actor_id, 1_000);
-    assert_ok!(Actors::manual_trigger(
-      RuntimeOrigin::signed(ALICE),
-      actor_id
-    ));
+    fund_native_and_trigger(actor_id, 1_000, ALICE);
     // Canonical occurrence publication admits the Pending Service at B+1.
     frame_system::Pallet::<Test>::set_block_number(2);
     set_step_control_actual_weight_override(Some(Weight::zero()));
@@ -2620,11 +2600,7 @@ fn assert_missing_actual_weight_rolls_back_without_fee_collection(missing_contro
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);
     let actor_id = create_manual_transfer_user(ALICE, BOB, 10);
-    fund_native(actor_id, 1_000);
-    assert_ok!(Actors::manual_trigger(
-      RuntimeOrigin::signed(ALICE),
-      actor_id
-    ));
+    fund_native_and_trigger(actor_id, 1_000, ALICE);
     // Canonical occurrence publication admits the Pending Service at B+1.
     frame_system::Pallet::<Test>::set_block_number(2);
     // Round opening now shares the rejected attempt's rollback boundary.
@@ -2757,11 +2733,7 @@ fn greater_than_reserved_actual_control_weight_rolls_back_the_complete_attempt()
     new_test_ext().execute_with(|| {
       frame_system::Pallet::<Test>::set_block_number(1);
       let actor_id = create_manual_transfer_system(ALICE, BOB, 10);
-      fund_native(actor_id, 100);
-      assert_ok!(Actors::manual_trigger(
-        RuntimeOrigin::signed(ALICE),
-        actor_id
-      ));
+      fund_native_and_trigger(actor_id, 100, ALICE);
       // Canonical occurrence publication admits the Pending Service at B+1.
       frame_system::Pallet::<Test>::set_block_number(2);
       // Round opening now shares the rejected attempt's rollback boundary.
@@ -3331,11 +3303,7 @@ fn running_action_fee_failure_rolls_back_effect_and_preserves_retryable_frame() 
       None,
       contract_steps,
     );
-    fund_native(actor_id, 1_000_000_000);
-    assert_ok!(Actors::manual_trigger(
-      RuntimeOrigin::signed(ALICE),
-      actor_id
-    ));
+    fund_native_and_trigger(actor_id, 1_000_000_000, ALICE);
     run_idle(Weight::MAX);
 
     let actor = sovereign_account(actor_id);
@@ -3480,11 +3448,7 @@ fn stop_cycle_fee_failure_rolls_back_before_step_policy_or_stop() {
       None,
       contract_steps_with_step(make_step(Task::StopCycle)),
     );
-    fund_native(actor_id, 100_000);
-    assert_ok!(Actors::manual_trigger(
-      RuntimeOrigin::signed(ALICE),
-      actor_id
-    ));
+    fund_native_and_trigger(actor_id, 100_000, ALICE);
     let sink_before = native_balance(&TestFeeSink::get());
     set_fail_fee_sink_transfer(true);
     run_idle(Weight::MAX);
@@ -3554,11 +3518,7 @@ fn simulation_projects_fee_collection_failure_as_interface_error_and_rolls_back(
       None,
       contract_steps,
     );
-    fund_native(actor_id, 100_000);
-    assert_ok!(Actors::manual_trigger(
-      RuntimeOrigin::signed(ALICE),
-      actor_id
-    ));
+    fund_native_and_trigger(actor_id, 100_000, ALICE);
     // Canonical occurrence publication admits the Pending Service at B+1; simulation projects the
     // admitted round at that block.
     frame_system::Pallet::<Test>::set_block_number(2);
@@ -3818,11 +3778,7 @@ fn user_resolution_skip_charges_pipeline_but_no_action_fee() {
       contract_steps,
     );
     let actor = sovereign_account(actor_id);
-    fund_native(actor_id, 1_000);
-    assert_ok!(Actors::manual_trigger(
-      RuntimeOrigin::signed(ALICE),
-      actor_id
-    ));
+    fund_native_and_trigger(actor_id, 1_000, ALICE);
     let before = native_balance(&actor);
     clear_fee_collections();
     run_idle(Weight::MAX);
@@ -3871,11 +3827,7 @@ fn condition_skip_charges_pipeline_but_no_action_fee() {
       None,
       contract_steps_with_step(step),
     );
-    fund_native(actor_id, 1_000);
-    assert_ok!(Actors::manual_trigger(
-      RuntimeOrigin::signed(ALICE),
-      actor_id
-    ));
+    fund_native_and_trigger(actor_id, 1_000, ALICE);
     clear_fee_collections();
     run_idle(Weight::MAX);
     let pipeline_fee = pipeline_opening_fee(
@@ -4639,11 +4591,7 @@ fn overspend_resolves_to_funding_unavailable_for_system_without_pause() {
       amount: AmountResolution::Fixed(1_000_000),
     }));
     let actor_id = create_system_with(ALICE, manual_schedule(), None, contract_steps);
-    fund_native(actor_id, 100);
-    assert_ok!(Actors::manual_trigger(
-      RuntimeOrigin::signed(ALICE),
-      actor_id
-    ));
+    fund_native_and_trigger(actor_id, 100, ALICE);
     run_idle(Weight::MAX);
     assert!(has_actor_event(|event| {
       matches!(
@@ -4948,11 +4896,7 @@ fn condition_balance_above_skips_when_below() {
     };
     let contract_steps = contract_steps_with_step(step);
     let actor_id = create_system_with(ALICE, manual_schedule(), None, contract_steps);
-    fund_native(actor_id, 100);
-    assert_ok!(Actors::manual_trigger(
-      RuntimeOrigin::signed(ALICE),
-      actor_id
-    ));
+    fund_native_and_trigger(actor_id, 100, ALICE);
     run_idle(Weight::MAX);
     let actor = sovereign_account(actor_id);
     assert_eq!(
@@ -5539,11 +5483,7 @@ fn condition_balance_below_skips_when_above() {
       asset: TestAsset::Native,
       threshold: 50,
     });
-    fund_native(actor_id, 100);
-    assert_ok!(Actors::manual_trigger(
-      RuntimeOrigin::signed(ALICE),
-      actor_id
-    ));
+    fund_native_and_trigger(actor_id, 100, ALICE);
     run_idle(Weight::MAX);
     assert!(has_actor_event(|e| matches!(
       e,
@@ -5602,11 +5542,7 @@ fn condition_balance_equals_skips_when_not_equal() {
       asset: TestAsset::Native,
       threshold: 999,
     });
-    fund_native(actor_id, 100);
-    assert_ok!(Actors::manual_trigger(
-      RuntimeOrigin::signed(ALICE),
-      actor_id
-    ));
+    fund_native_and_trigger(actor_id, 100, ALICE);
     run_idle(Weight::MAX);
     assert!(has_actor_event(|e| matches!(
       e,
@@ -5642,11 +5578,7 @@ fn condition_balance_not_equals_skips_when_equal() {
       asset: TestAsset::Native,
       threshold: 100,
     });
-    fund_native(actor_id, 100);
-    assert_ok!(Actors::manual_trigger(
-      RuntimeOrigin::signed(ALICE),
-      actor_id
-    ));
+    fund_native_and_trigger(actor_id, 100, ALICE);
     run_idle(Weight::MAX);
     assert!(has_actor_event(|e| matches!(
       e,
@@ -5682,11 +5614,7 @@ fn condition_sees_spendable_not_raw_balance_for_user_actor() {
       contract_steps,
     );
     deplete_user_sovereign(actor_id, prefunded);
-    fund_native(actor_id, 400);
-    assert_ok!(Actors::manual_trigger(
-      RuntimeOrigin::signed(ALICE),
-      actor_id
-    ));
+    fund_native_and_trigger(actor_id, 400, ALICE);
     run_idle(Weight::MAX);
     // The raw balance exceeds the threshold, but the fee reservation leaves less spendable.
     assert!(has_actor_event(|e| matches!(

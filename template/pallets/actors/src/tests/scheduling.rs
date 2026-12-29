@@ -661,11 +661,7 @@ fn user_pipeline_insolvency_closes_before_effect_capacity_deferral() {
       new_test_ext().execute_with(|| {
         System::set_block_number(1);
         let actor_id = create_manual_transfer_user(ALICE, BOB, 10);
-        fund_native(actor_id, 1_000_000_000_000_000);
-        assert_ok!(Actors::manual_trigger(
-          RuntimeOrigin::signed(ALICE),
-          actor_id
-        ));
+        fund_native_and_trigger(actor_id, 1_000_000_000_000_000, ALICE);
         let sovereign = sovereign_account(actor_id);
         if !solvent {
           let excess = native_balance(&sovereign)
@@ -760,11 +756,7 @@ fn canonical_weight_refusal_reads_no_actor_cold_state() {
         ActorType::System => create_manual_transfer_system(ALICE, BOB, 10),
         ActorType::User => create_manual_transfer_user(ALICE, BOB, 10),
       };
-      fund_native(actor_id, 1_000_000_000_000_000);
-      assert_ok!(Actors::manual_trigger(
-        RuntimeOrigin::signed(ALICE),
-        actor_id
-      ));
+      fund_native_and_trigger(actor_id, 1_000_000_000_000_000, ALICE);
       // The occurrence published at block 1 is served at B+1.
       System::set_block_number(2);
       let selector = <TestWeightInfo as crate::WeightInfo>::service_round_begin_populated()
@@ -2008,11 +2000,7 @@ fn supplied_run_is_the_only_consumed_scheduling_authority() {
         ])
         .expect("two steps fit");
         let actor_id = create_system_with(ALICE, manual_schedule(), None, steps);
-        fund_native(actor_id, 10);
-        assert_ok!(Actors::manual_trigger(
-          RuntimeOrigin::signed(ALICE),
-          actor_id
-        ));
+        fund_native_and_trigger(actor_id, 10, ALICE);
         run_idle(Weight::MAX);
         actor_id
       };
@@ -2902,11 +2890,7 @@ fn stop_cycle_service_owns_control_with_exhausted_effect_and_checked_overflow() 
           } else {
             create_system_with(ALICE, manual_schedule(), None, steps)
           };
-          fund_native(actor_id, 1_000_000_000_000_000_000);
-          assert_ok!(Actors::manual_trigger(
-            RuntimeOrigin::signed(ALICE),
-            actor_id
-          ));
+          fund_native_and_trigger(actor_id, 1_000_000_000_000_000_000, ALICE);
           clear_fee_collections();
           System::set_block_number(2);
           let price = crate::ActorContractHeads::<Test>::get(actor_id)
@@ -5520,11 +5504,7 @@ fn repeated_scheduler_pass_same_block_preserves_one_committed_step_turn() {
       None,
       BoundedVec::try_from(steps).expect("two Steps fit"),
     );
-    fund_native(actor_id, 1_000_000_000_000_000);
-    assert_ok!(Actors::manual_trigger(
-      RuntimeOrigin::signed(ALICE),
-      actor_id
-    ));
+    fund_native_and_trigger(actor_id, 1_000_000_000_000_000, ALICE);
     let recipient_before = MockAssetOps::balance(&BOB, TestAsset::Native);
 
     frame_system::Pallet::<Test>::set_block_number(2);
@@ -6474,11 +6454,7 @@ fn proof_size_exhaustion_counts_as_idle_starvation() {
   new_test_ext().execute_with(|| {
     let threshold = TestMaxIdleStarvationBlocks::get();
     let actor_id = create_manual_transfer_system(ALICE, BOB, 10);
-    fund_native(actor_id, 1_000);
-    assert_ok!(Actors::manual_trigger(
-      RuntimeOrigin::signed(ALICE),
-      actor_id
-    ));
+    fund_native_and_trigger(actor_id, 1_000, ALICE);
     for block in 2..=(threshold + 1) {
       frame_system::Pallet::<Test>::set_block_number(u64::from(block));
       run_drain_only(starvation_blocked_budget(actor_id));
@@ -6522,11 +6498,7 @@ fn starvation_recovery_is_observable_once_and_healthy_idle_stays_sparse() {
     run_idle(Weight::MAX);
     assert!(!IdleStarvationState::<Test>::exists());
     let actor_id = create_manual_transfer_system(ALICE, BOB, 10);
-    fund_native(actor_id, 1_000);
-    assert_ok!(Actors::manual_trigger(
-      RuntimeOrigin::signed(ALICE),
-      actor_id
-    ));
+    fund_native_and_trigger(actor_id, 1_000, ALICE);
     for block in 2..=(threshold + 1) {
       frame_system::Pallet::<Test>::set_block_number(block as u64);
       run_drain_only(starvation_blocked_budget(actor_id));
@@ -6571,11 +6543,7 @@ fn breaker_freezes_starvation_count_without_recovery_event() {
   new_test_ext().execute_with(|| {
     let threshold = TestMaxIdleStarvationBlocks::get();
     let actor_id = create_manual_transfer_system(ALICE, BOB, 10);
-    fund_native(actor_id, 1_000);
-    assert_ok!(Actors::manual_trigger(
-      RuntimeOrigin::signed(ALICE),
-      actor_id
-    ));
+    fund_native_and_trigger(actor_id, 1_000, ALICE);
     for block in 2..=(threshold + 1) {
       frame_system::Pallet::<Test>::set_block_number(block as u64);
       run_drain_only(starvation_blocked_budget(actor_id));
@@ -6675,11 +6643,7 @@ fn breaker_defers_scheduler_owned_window_expiry_close() {
       Some(ScheduleWindow { start: 1, end: 101 }),
       transfer_contract_steps(BOB, 1),
     );
-    fund_native(actor_id, 1_000);
-    assert_ok!(Actors::manual_trigger(
-      RuntimeOrigin::signed(ALICE),
-      actor_id
-    ));
+    fund_native_and_trigger(actor_id, 1_000, ALICE);
     assert_ok!(Actors::set_global_circuit_breaker(
       RuntimeOrigin::root(),
       true

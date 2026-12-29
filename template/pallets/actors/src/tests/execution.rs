@@ -726,11 +726,7 @@ fn ordinary_one_attempt_run_keeps_run_state_sparse() {
       CycleState::Idle
     );
     assert!(Actors::actor_run_state(actor_id).is_none());
-    fund_native(actor_id, 10);
-    assert_ok!(Actors::manual_trigger(
-      RuntimeOrigin::signed(ALICE),
-      actor_id
-    ));
+    fund_native_and_trigger(actor_id, 10, ALICE);
     run_idle(Weight::MAX);
     assert_eq!(
       Actors::actor_hot(actor_id)
@@ -1305,11 +1301,7 @@ fn frame_only_running_abort_cycle_failure_never_materializes_scalar_hot() {
     ])
     .expect("three Steps fit");
     let actor_id = create_system_with(ALICE, manual_schedule(), None, steps);
-    fund_native(actor_id, 100);
-    assert_ok!(Actors::manual_trigger(
-      RuntimeOrigin::signed(ALICE),
-      actor_id
-    ));
+    fund_native_and_trigger(actor_id, 100, ALICE);
 
     run_next_idle(Weight::MAX);
     assert_eq!(
@@ -1791,11 +1783,7 @@ fn frame_only_running_swap_retry_and_resume_never_materialize_scalar_hot() {
     ])
     .expect("three Steps fit");
     let actor_id = create_system_with(ALICE, manual_schedule(), None, steps);
-    fund_native(actor_id, 100);
-    assert_ok!(Actors::manual_trigger(
-      RuntimeOrigin::signed(ALICE),
-      actor_id
-    ));
+    fund_native_and_trigger(actor_id, 100, ALICE);
 
     run_next_idle(Weight::MAX);
     assert_eq!(
@@ -1859,11 +1847,7 @@ fn frame_only_opening_continue_next_step_failure_never_materializes_scalar_hot()
     ])
     .expect("two Steps fit");
     let actor_id = create_system_with(ALICE, manual_schedule(), None, steps);
-    fund_native(actor_id, 100);
-    assert_ok!(Actors::manual_trigger(
-      RuntimeOrigin::signed(ALICE),
-      actor_id
-    ));
+    fund_native_and_trigger(actor_id, 100, ALICE);
     set_temporary_dex_failure(true);
 
     run_next_idle(Weight::MAX);
@@ -1914,11 +1898,7 @@ fn frame_only_stake_continue_next_step_rolls_back_without_scalar_hot() {
     .expect("two Steps fit");
     let actor_id = create_system_with(ALICE, manual_schedule(), None, steps);
     let actor = sovereign_account(actor_id);
-    fund_native(actor_id, 120);
-    assert_ok!(Actors::manual_trigger(
-      RuntimeOrigin::signed(ALICE),
-      actor_id
-    ));
+    fund_native_and_trigger(actor_id, 120, ALICE);
     set_fail_staking_after_burn(true);
 
     run_next_idle(Weight::MAX);
@@ -1970,11 +1950,7 @@ fn frame_only_stake_retry_later_permanent_failure_terminates_without_scalar_hot(
     });
     let actor_id = create_system_with(ALICE, manual_schedule(), None, plan);
     let actor = sovereign_account(actor_id);
-    fund_native(actor_id, 120);
-    assert_ok!(Actors::manual_trigger(
-      RuntimeOrigin::signed(ALICE),
-      actor_id
-    ));
+    fund_native_and_trigger(actor_id, 120, ALICE);
     set_fail_staking_after_burn(true);
 
     run_next_idle(Weight::MAX);
@@ -2017,11 +1993,7 @@ fn frame_only_retry_attempt_exhaustion_closes_from_consumed_authority() {
       on_error: StepErrorPolicy::RetryLater { max_attempts: 2 },
     });
     let actor_id = create_system_with(ALICE, manual_schedule(), None, plan);
-    fund_native(actor_id, 100);
-    assert_ok!(Actors::manual_trigger(
-      RuntimeOrigin::signed(ALICE),
-      actor_id
-    ));
+    fund_native_and_trigger(actor_id, 100, ALICE);
     set_temporary_dex_failure(true);
 
     run_next_idle(Weight::MAX);
@@ -2073,11 +2045,7 @@ fn frame_only_running_continue_next_step_failure_never_materializes_scalar_hot()
     ])
     .expect("three Steps fit");
     let actor_id = create_system_with(ALICE, manual_schedule(), None, steps);
-    fund_native(actor_id, 100);
-    assert_ok!(Actors::manual_trigger(
-      RuntimeOrigin::signed(ALICE),
-      actor_id
-    ));
+    fund_native_and_trigger(actor_id, 100, ALICE);
 
     run_next_idle(Weight::MAX);
     assert_eq!(
@@ -2377,11 +2345,7 @@ fn exercise_current_step_behavior_observations(has_tail: bool) {
             None,
             BoundedVec::try_from(steps).expect("bounded observation Contract"),
           );
-          fund_native(actor_id, 100);
-          assert_ok!(Actors::manual_trigger(
-            RuntimeOrigin::signed(ALICE),
-            actor_id
-          ));
+          fund_native_and_trigger(actor_id, 100, ALICE);
           if source != CycleState::Idle {
             run_next_idle(Weight::MAX);
             let run = Actors::actor_run_state(actor_id).expect("real predecessor retains Run");
@@ -4556,11 +4520,7 @@ fn tiny_percentage_amount_is_skipped_without_contract_steps_failure() {
       amount: AmountResolution::Percent(Perbill::from_parts(1)),
     }));
     let actor_id = create_system_with(ALICE, manual_schedule(), None, contract_steps);
-    fund_native(actor_id, 100);
-    assert_ok!(Actors::manual_trigger(
-      RuntimeOrigin::signed(ALICE),
-      actor_id
-    ));
+    fund_native_and_trigger(actor_id, 100, ALICE);
     run_idle(Weight::MAX);
     let inst = Actors::active_actor_view(actor_id).expect("Actors exists");
     assert_eq!(inst.unsuccessful_attempt_streak, 0);
@@ -4637,11 +4597,7 @@ fn cycle_summary_tracks_step_outcomes() {
     ])
     .expect("contract_steps must fit");
     let actor_id = create_system_with(ALICE, manual_schedule(), None, contract_steps);
-    fund_native(actor_id, 100);
-    assert_ok!(Actors::manual_trigger(
-      RuntimeOrigin::signed(ALICE),
-      actor_id
-    ));
+    fund_native_and_trigger(actor_id, 100, ALICE);
     run_next_idle_to_completion(actor_id);
     assert!(has_actor_event(|event| {
       matches!(
@@ -5309,11 +5265,7 @@ fn any_skip_cannot_create_continuation() {
       None,
       contract_steps_with_step(step),
     );
-    fund_native(actor_id, 100);
-    assert_ok!(Actors::manual_trigger(
-      RuntimeOrigin::signed(ALICE),
-      actor_id
-    ));
+    fund_native_and_trigger(actor_id, 100, ALICE);
     run_idle(Weight::MAX);
     assert!(Actors::actor_run_state(actor_id).is_none());
     assert_eq!(
@@ -6250,11 +6202,7 @@ fn running_simulation_obeys_q1_and_returns_only_the_current_step() {
     let contract =
       system_active_contract(manual_schedule(), None, steps.clone()).expect("valid Contract");
     let actor_id = create_system_with(ALICE, manual_schedule(), None, steps);
-    fund_native(actor_id, 100);
-    assert_ok!(Actors::manual_trigger(
-      RuntimeOrigin::signed(ALICE),
-      actor_id
-    ));
+    fund_native_and_trigger(actor_id, 100, ALICE);
     // Canonical publication serves the Trigger occurrence at B+1, so the opening round must run at
     // block 2 rather than in the trigger block.
     frame_system::Pallet::<Test>::set_block_number(2);
@@ -6504,11 +6452,7 @@ fn simulation_rejects_contract_and_mode_mismatch_without_execution() {
       .err(),
       Some(SimulationError::NotReady)
     );
-    fund_native(actor_id, 100);
-    assert_ok!(Actors::manual_trigger(
-      RuntimeOrigin::signed(ALICE),
-      actor_id
-    ));
+    fund_native_and_trigger(actor_id, 100, ALICE);
     let events_before = frame_system::Pallet::<Test>::event_count();
 
     assert_eq!(

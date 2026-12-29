@@ -569,6 +569,15 @@ fn fund_native(actor_id: u64, amount: Balance) {
   let _ = <Balances as frame::traits::Currency<AccountId>>::deposit_creating(&actor_acc, amount);
 }
 
+#[track_caller]
+fn fund_native_and_trigger(actor_id: ActorId, amount: Balance, signer: AccountId) {
+  fund_native(actor_id, amount);
+  assert_ok!(Actors::manual_trigger(
+    RuntimeOrigin::signed(signer),
+    actor_id
+  ));
+}
+
 fn mutate_actor_hot_coherent(
   actor_id: ActorId,
   mutate: impl FnOnce(&mut crate::ActorHotStateOf<Test>),

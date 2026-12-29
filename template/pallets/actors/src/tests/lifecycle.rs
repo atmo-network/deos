@@ -3903,11 +3903,7 @@ fn eligibility_projection_waits_for_cooldown_and_reports_next_block() {
       None,
       transfer_contract_steps(BOB, 10),
     );
-    fund_native(actor_id, 2_000);
-    assert_ok!(Actors::manual_trigger(
-      RuntimeOrigin::signed(ALICE),
-      actor_id
-    ));
+    fund_native_and_trigger(actor_id, 2_000, ALICE);
     run_idle(Weight::MAX);
     assert_eq!(
       Actors::active_actor_view(actor_id)

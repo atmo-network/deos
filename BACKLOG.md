@@ -54,7 +54,7 @@ Detailed evidence lives in its owners: [framework distribution](docs/deos/framew
 | template/runtime/src/weights and *.generated.* | 7,230 | 7,233 | +3 |
 | fixtures, proptest-regressions, ledgers, research/, architecture-experiments/tracks, release-assurance/{config,evidence}, .agents and scripts/inputs JSON | 123,424 | 123,699 | +275 |
 
-The SDK/custody interval to `6971a2b5` netted −3,882 total, then correctness, assurance and other work to `1e8d8f99` added 5,011 net. Neither interval isolates migration from cleanup. The 638-line replay series and 1,003 subsequent fixture lines saved through this checkpoint are already counted. Runtime tests fell 137,566 → 136,271 but config-local XCM tests grew 1,708 → 4,792, including extraction from mixed modules. Together +1,789, not a pure addition count. Next screen adjacent native funding and successful signed Manual triggers used only as Actors test setup; preserve explicit amounts and signers, direct dispatch oracles, and all intervening observations.
+The SDK/custody interval to `6971a2b5` netted −3,882 total, then correctness, assurance and other work to `1e8d8f99` added 5,011 net. Neither interval isolates migration from cleanup. The 638-line replay series and 1,003 subsequent fixture lines saved through this checkpoint are already counted. Runtime tests fell 137,566 → 136,271 but config-local XCM tests grew 1,708 → 4,792, including extraction from mixed modules. Together +1,789, not a pure addition count. Next screen repeated fixed native Transfer Step construction in Actors tests; preserve explicit recipients, amounts, later Step mutations and independent expected outcomes.
 
 ### Implementation priorities
 

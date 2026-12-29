@@ -198,11 +198,7 @@ fn dex_adapter_receives_authoritative_actor_type() {
       None,
       temporary_retry_swap_plan(),
     );
-    fund_native(actor_id, 1_000_000_000_000);
-    assert_ok!(Actors::manual_trigger(
-      RuntimeOrigin::signed(ALICE),
-      actor_id
-    ));
+    fund_native_and_trigger(actor_id, 1_000_000_000_000, ALICE);
     frame_system::Pallet::<Test>::set_block_number(2);
     run_idle(Weight::MAX);
     assert_eq!(last_dex_actor_type(), Some(ActorType::User));
@@ -212,11 +208,7 @@ fn dex_adapter_receives_authoritative_actor_type() {
     frame_system::Pallet::<Test>::set_block_number(1);
     setup_temporary_retry_pool();
     let actor_id = create_system_with(ALICE, manual_schedule(), None, temporary_retry_swap_plan());
-    fund_native(actor_id, 1_000_000_000_000);
-    assert_ok!(Actors::manual_trigger(
-      RuntimeOrigin::signed(ALICE),
-      actor_id
-    ));
+    fund_native_and_trigger(actor_id, 1_000_000_000_000, ALICE);
     frame_system::Pallet::<Test>::set_block_number(2);
     run_idle(Weight::MAX);
     assert_eq!(last_dex_actor_type(), Some(ActorType::System));
