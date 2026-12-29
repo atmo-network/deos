@@ -12004,7 +12004,6 @@ fn full_hash_windows_survive_sealed_native_pruning_and_horizon() {
         }
         if number == start + 15 {
           check_full_window_prefix(&authored, &parent);
-          check_window_mortal_demand(&authored, &signer, nonce);
         }
         let input = authored
           .inherent_data
@@ -12031,7 +12030,14 @@ fn full_hash_windows_survive_sealed_native_pruning_and_horizon() {
           observed.is_subset(&allowed),
           "System hash access must not scan its full window"
         );
-        let sealed = assert_complete_block_replays_with_aura(&authored);
+        let sealed = if number == start + 15 {
+          let (sealed, unsigned) =
+            observe_idle_argument(|| assert_complete_block_replays_with_aura(&authored));
+          check_window_mortal_demand(&authored, &signer, nonce, unsigned.unwrap());
+          sealed
+        } else {
+          assert_complete_block_replays_with_aura(&authored)
+        };
         if number == start + 1 {
           assert_previous_parachain_fields_replaced(&authored, &preset);
         }
@@ -23405,8 +23411,49 @@ fn window_births(height: u32, count: u32) -> impl Iterator<Item = u32> {
 }
 
 #[cfg(not(feature = "runtime-benchmarks"))]
-fn check_window_mortal_demand(authored: &AuthoredBlock, signer: &sr25519::Pair, nonce: u32) {
+fn observe_idle_argument<R>(run: impl FnOnce() -> R) -> (R, Option<Weight>) {
+  use pallet_deos_actors::benchmark_observation::{self, Phase};
+  use std::cell::Cell;
+  thread_local! {
+    static ARGUMENT: Cell<Option<Weight>> = const { Cell::new(None) };
+  }
+  benchmark_observation::assert_unobserved();
+  ARGUMENT.set(None);
+  let result = benchmark_observation::with_observer(
+    |phase, entering| {
+      if let (Phase::DrainBody { argument: [t, p] }, true) = (phase, entering) {
+        assert!(ARGUMENT.replace(Some(Weight::from_parts(t, p))).is_none());
+      }
+    },
+    run,
+  );
+  (result, ARGUMENT.take())
+}
+
+#[cfg(not(feature = "runtime-benchmarks"))]
+fn actors_before_xcmp(number: u32) -> bool {
+  use polkadot_sdk::frame_support::traits::PalletsInfoAccess;
+  let pallets = crate::AllPalletsWithSystem::infos();
+  let first = pallets
+    .iter()
+    .cycle()
+    .skip(number as usize % pallets.len())
+    .take(pallets.len())
+    .find(|p| matches!(p.name, "Actors" | "XcmpQueue"))
+    .unwrap();
+  first.name == "Actors"
+}
+
+#[cfg(not(feature = "runtime-benchmarks"))]
+fn check_window_mortal_demand(
+  authored: &AuthoredBlock,
+  signer: &sr25519::Pair,
+  nonce: u32,
+  unsigned_argument: Weight,
+) {
+  use pallet_deos_actors::WeightInfo as _;
   use polkadot_sdk::sp_runtime::generic::Era;
+  type W = <Runtime as pallet_deos_actors::Config>::WeightInfo;
   let number = *authored.block.header.number();
   let count = <Runtime as polkadot_sdk::frame_system::Config>::BlockHashCount::get();
   let fresh = || {
@@ -23442,11 +23489,16 @@ fn check_window_mortal_demand(authored: &AuthoredBlock, signer: &sr25519::Pair, 
       .collect::<Vec<_>>()
   });
   assert_eq!(calls.len(), 200);
+  let unsigned_budget = TestExternalities::new(authored.post_state.clone()).execute_with(|| {
+    let telemetry = Actors::finalized_block_resource_telemetry().unwrap();
+    assert_eq!(telemetry.block_number(), number);
+    telemetry.budget()
+  });
   let mut ext = fresh();
   let recorder = Recorder::<polkadot_sdk::sp_core::Blake2Hasher>::default();
   let provider = RecordingProofSizeProvider::new(recorder.clone());
   ext.register_extension(ProofSizeExt::new(provider.clone()));
-  let (block, metrics) = ext.execute_with_recorder(recorder.clone(), || {
+  let (block, metrics, argument) = ext.execute_with_recorder(recorder.clone(), || {
     Executive::initialize_block(&authored.block.header);
     let mut extrinsics = authored.inherent_data.create_extrinsics();
     assert_eq!(extrinsics.encode(), authored.block.extrinsics.encode());
@@ -23462,6 +23514,8 @@ fn check_window_mortal_demand(authored: &AuthoredBlock, signer: &sr25519::Pair, 
     );
     let mut first = None;
     let mut total = 0;
+    let mut encoded = 0;
+    let mut measured = 0;
     for (i, xt) in calls.into_iter().enumerate() {
       let index = provider.recorded_estimations().len();
       let before = System::block_weight().total().proof_size();
@@ -23481,6 +23535,8 @@ fn check_window_mortal_demand(authored: &AuthoredBlock, signer: &sr25519::Pair, 
         first.get_or_insert(i + 1);
       }
       total += topup;
+      encoded += bytes;
+      measured += growth;
     }
     let charged = System::block_weight()
       .total()
@@ -23491,10 +23547,9 @@ fn check_window_mortal_demand(authored: &AuthoredBlock, signer: &sr25519::Pair, 
     let room = maximum
       .checked_sub(&System::block_weight().total())
       .unwrap();
-    let block = Block {
-      header: Executive::finalize_block(),
-      extrinsics,
-    };
+    let (header, argument) = observe_idle_argument(Executive::finalize_block);
+    let argument = argument.unwrap();
+    let block = Block { header, extrinsics };
     assert!(Actors::block_resource_state().is_none());
     let finalized = Actors::finalized_block_resource_telemetry().unwrap();
     assert_eq!(finalized.block_number(), number);
@@ -23512,12 +23567,42 @@ fn check_window_mortal_demand(authored: &AuthoredBlock, signer: &sr25519::Pair, 
     );
     assert_eq!(metrics.user_dispatch, state.usage().user_dispatch_used());
     check_drain_headroom(&metrics, authored.metrics.pre_idle_remaining, charged);
+    // Compare actual uncapped arguments. The signed FRAME delta already includes every top-up.
+    let actors_first = actors_before_xcmp(number);
+    let q = crate::XcmpQueue::on_idle_weight();
+    let h = W::scheduler_on_idle_base() + W::block_resource_finalize();
+    let preceding = if actors_first { Weight::zero() } else { q };
+    assert_eq!(
+      unsigned_argument.checked_add(&preceding),
+      Some(authored.metrics.pre_idle_remaining)
+    );
+    assert_eq!(argument + preceding, room);
+    assert_eq!(unsigned_argument.checked_sub(&argument), Some(charged));
+    assert_eq!(charged.proof_size(), encoded + measured + total);
+    assert_eq!(charged.ref_time(), metrics.user_dispatch.ref_time());
+    assert_eq!(metrics.prepass_actor_control, authored.metrics.prepass_actor_control);
+    assert_eq!(metrics.prepass_actor_effect, authored.metrics.prepass_actor_effect);
+    assert_eq!(finalized.budget(), unsigned_budget);
+    assert_eq!(finalized.budget(), state.budget().unwrap());
+    assert_eq!(finalized.usage().user_dispatch_used(), metrics.user_dispatch);
+    let control = metrics.actor_control.checked_sub(&metrics.prepass_actor_control).unwrap();
+    let effects = metrics.actor_effect.checked_sub(&metrics.prepass_actor_effect).unwrap();
+    let control_room = finalized.budget().limits().actor_control()
+      .checked_sub(&metrics.prepass_actor_control).unwrap();
+    let drain = control.checked_add(&effects).unwrap();
+    let cap = <Runtime as pallet_deos_actors::Config>::ActorOnIdleReserve::get();
+    assert!(h.all_lte(control) && control.all_lte(control_room));
+    assert!(drain.all_lte(argument.min(cap)));
+    let idle = q.checked_add(&drain).unwrap();
+    assert!(idle.all_lte(room));
+    assert_eq!(System::block_weight().total(), maximum.checked_sub(&room).unwrap() + idle);
+    println!("Mortal idle: block={number} actors_first={actors_first} unsigned={unsigned_argument:?} argument={argument:?} control={control:?} effects={effects:?} encoded={encoded} measured={measured}");
     println!(
       "Mortal demand: block={number} first={first:?} topups={total} charged={charged:?} user={:?}",
       metrics.user_dispatch
     );
     assert!(total > 0);
-    (block, metrics)
+    (block, metrics, argument)
   });
   let signed = finish_recorded_block(
     ext,
@@ -23555,7 +23640,8 @@ fn check_window_mortal_demand(authored: &AuthoredBlock, signer: &sr25519::Pair, 
     assert_ne!(header.state_root(), signed.block.header.state_root());
   }
   check_host_inherent_construction(&signed, &provider.recorded_estimations());
-  assert_complete_block_replays_with_aura(&signed);
+  let (_, imported) = observe_idle_argument(|| assert_complete_block_replays_with_aura(&signed));
+  assert_eq!(imported, Some(argument));
 }
 
 // Disposable replay: do not feed a diagnostic full-map read into authoring or import.
@@ -23833,18 +23919,12 @@ fn signed_correction_prefix(
 // Keep the signed call, parent, Prepass and block-2 XCMP-first rotation unchanged.
 #[cfg(not(feature = "runtime-benchmarks"))]
 fn check_signed_drain_thresholds(authored: &AuthoredBlock, split: usize) {
-  use pallet_deos_actors::{
-    WeightInfo as _,
-    benchmark_observation::{self, Phase},
-  };
+  use pallet_deos_actors::WeightInfo as _;
   use polkadot_sdk::sp_trie::proof_size_extension::{
     RecordedProofSizeEstimations, ReplayProofSizeProvider,
   };
-  use std::{cell::Cell, panic::AssertUnwindSafe};
+  use std::panic::AssertUnwindSafe;
   type W = <Runtime as pallet_deos_actors::Config>::WeightInfo;
-  thread_local! {
-    static ARGUMENT: Cell<Option<Weight>> = const { Cell::new(None) };
-  }
   let maximum = crate::configs::RuntimeBlockWeights::get().max_block;
   let h = W::scheduler_on_idle_base() + W::block_resource_finalize();
   let q = crate::XcmpQueue::on_idle_weight();
@@ -23891,19 +23971,11 @@ fn check_signed_drain_thresholds(authored: &AuthoredBlock, split: usize) {
       let remaining = maximum.checked_sub(&used).unwrap();
       assert_eq!(remaining.proof_size(), room);
       assert!(remaining.ref_time() > joint.ref_time());
-      ARGUMENT.set(None);
-      let result = std::panic::catch_unwind(AssertUnwindSafe(|| {
-        benchmark_observation::with_observer(
-          |phase, entering| {
-            if let (Phase::DrainBody { argument: [t, p] }, true) = (phase, entering) {
-              assert!(ARGUMENT.replace(Some(Weight::from_parts(t, p))).is_none());
-            }
-          },
-          Executive::finalize_block,
-        )
-      }));
+      let (result, argument) = observe_idle_argument(|| {
+        std::panic::catch_unwind(AssertUnwindSafe(Executive::finalize_block))
+      });
       let expected = (room != 0).then(|| remaining.checked_sub(&q).unwrap_or(remaining));
-      assert_eq!(ARGUMENT.take(), expected);
+      assert_eq!(argument, expected);
       assert_eq!(provider.recorded_estimations(), samples);
       if succeeds {
         assert_eq!(result.unwrap().number, 2);

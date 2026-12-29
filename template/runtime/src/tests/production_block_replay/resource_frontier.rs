@@ -948,7 +948,7 @@ fn assert_router_idle(authored: &AuthoredBlock, control: Weight, actors_first: b
 // Derive the argument from this block's ledger, not a second invocation of the idle tuple.
 fn assert_router_settlement(authored: &AuthoredBlock, control: Weight, actors_first: bool) {
   use pallet_deos_actors::WeightInfo as _;
-  use polkadot_sdk::{frame_support::traits::PalletsInfoAccess, frame_system};
+  use polkadot_sdk::frame_system;
   type W = <Runtime as pallet_deos_actors::Config>::WeightInfo;
   // Inherent-only finalization can still call PostInherents and OnPoll. The current tuple's
   // zero poll charge is also checked by the final FRAME reconciliation below.
@@ -958,17 +958,9 @@ fn assert_router_settlement(authored: &AuthoredBlock, control: Weight, actors_fi
   }
   require_unit_hooks::<Runtime>();
   let m = &authored.metrics;
-  let pallets = crate::AllPalletsWithSystem::infos();
-  let first = pallets
-    .iter()
-    .cycle()
-    .skip(authored.block.header.number as usize % pallets.len())
-    .take(pallets.len())
-    .find(|p| matches!(p.name, "Actors" | "XcmpQueue"))
-    .unwrap();
   assert_eq!(
-    first.name,
-    if actors_first { "Actors" } else { "XcmpQueue" }
+    actors_before_xcmp(authored.block.header.number),
+    actors_first
   );
   let xcmp = crate::XcmpQueue::on_idle_weight();
   let argument = if actors_first {
