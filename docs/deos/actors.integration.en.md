@@ -6195,7 +6195,16 @@ Three processing errors precede one joint Parent trap of one ED and 100 foreign 
 
 Partition execution into runs starting at the root or at a taken appendix, followed only by handler transitions. A run starting at level `d` contains at most `10 − d` counted deposits: every handler is taken once and its body is a deeper child. At run start no appendix remains installed. Any next appendix must have been installed in that run, at a level strictly deeper than **the run start**, though it can be shallower than the last handler. Replacing it discards the old value; there is no return stack. Thus the run starts strictly increase. Summing gives **at most 9 + 8 + … + 1 = 45** counted failures. This also covers runs with intervening non-deposit errors or a successful fragment that discards its handler.
 
-The triangular schedule in the control-flow model preserves a pending appendix while walking a handler chain, then repeats one level deeper. At 45 failures it needs 44 setters and the three prefix instructions, or 92 total. This is a source ceiling, **not** a decoded or executed 45-Close witness. Memory, wire size, available meter and actual ledger outcomes remain independent gates. For the matched blocked path only, three beneficiary calls per failure give at most 135 such calls; one final two-credit trap is separate. The observed three Closes remain the execution evidence. Do not extrapolate physical Weight from either count.
+**Version transfer.** The triangular schedule preserves a pending appendix while walking a handler chain, then repeats one level deeper. The depth argument depends on the **input** representation. `ProcessXcmMessage` decodes the wire version before conversion. In `staging-xcm 27.0.0`, v3 `Junctions::X1(Junction)` stores this beneficiary inline. V4 and v5 use `X1(Arc<[Junction; 1]>)`. Conversion from v3 through v4 to v5 maps the instructions and nested bodies without decoding the resulting v5 bytes again. The new in-memory `Arc` therefore does not consume another level of the original decoder.
+
+| Wire version | Deepest matched deposit vector | Depth-only ceiling | With 100 instructions | Prepared run lengths |
+| --- | ---: | ---: | ---: | --- |
+| v3 | 10 | 55 | 49 | 10, 9, 8, 7, 6, 5, 4 |
+| v4 and v5 | 9 | 45 | 45 | 9, 8, 7, 6, 5, 4, 3, 2, 1 |
+
+[The preparation control](../../template/runtime/src/configs/xcm_config/tests/held_assets.rs) decodes the 92-instruction shape in all three versions. Only v3 decodes the ten-level chain and the 100-instruction shape. Eleven levels fail in all versions. Appending one shallow instruction to the 100-instruction v3 program fails decoding without increasing its depth. For accepted inputs it checks byte-identical converted instructions against the intended v5 program, fixed weighing, queue preparation including the full three-leg terminal allowance, and the stock Parent barrier with zero initial credit.
+
+**Common ceiling: 49** restored failures for this prefix and beneficiary across the three input versions. The 49-deposit program uses 48 setters; a 50th failure requires at least 102 instructions. Under the matched blocked-path premises only, 49 × 3 gives at most 147 beneficiary calls, plus a separate final two-credit trap. Preparation does not execute the ledger, prove meter availability at service or establish physical coverage. Three provisional Closes remain the executed witness. Neither ceiling transfers to a different prefix or a global per-item Close count.
 
 #### Foreign holding capacity boundary
 

@@ -2143,6 +2143,98 @@ fn check_parent_policy_deposit(offsets: &[u32]) -> (sp_core::H256, (Vec<u8>, Wei
   (root, (wire, service, processor))
 }
 
+// Preparation only: no ledger execution or assumption that every deposit fails.
+#[test]
+fn mixed_deposit_wire_depth_precedes_conversion_and_weighing() {
+  use polkadot_sdk::staging_xcm_executor::traits::WeightBounds;
+  use xcm::IntoVersion;
+
+  // Each run installs the next appendix and then takes a chain of handlers.
+  // Build inside out so no handler overwrites its run's pending appendix.
+  fn program(runs: &[usize]) -> Xcm<RuntimeCall> {
+    let deposit = || DepositAsset {
+      assets: AllCounted(2).into(),
+      beneficiary: local(BOB),
+    };
+    let mut next = None;
+    for &length in runs.iter().rev() {
+      let mut body = Xcm(vec![deposit()]);
+      for _ in 1..length {
+        body = Xcm(vec![SetErrorHandler(body), deposit()]);
+      }
+      if let Some(appendix) = next {
+        body.0.insert(0, SetAppendix(appendix));
+      }
+      next = Some(body);
+    }
+    let mut prefix = vec![
+      unpaid(),
+      WithdrawAsset((Here, crate::EXISTENTIAL_DEPOSIT).into()),
+      ReserveAssetDeposited(assets(100)),
+    ];
+    prefix.extend(next.unwrap().0);
+    Xcm(prefix)
+  }
+
+  new_test_ext().execute_with(|| {
+    for version in [3, 4, 5] {
+      for (runs, accepted) in [
+        (&[9, 8, 7, 6, 5, 4, 3, 2, 1][..], true),
+        (&[10][..], version == 3),
+        (&[11][..], false),
+        (&[10, 9, 8, 7, 6, 5, 4][..], version == 3),
+        (&[10, 9, 8, 7, 6, 5, 4, 1][..], false),
+      ] {
+        let wire = VersionedXcm::from(program(runs))
+          .into_version(version)
+          .unwrap()
+          .encode();
+        let decoded =
+          VersionedXcm::<RuntimeCall>::decode_all_with_mem_and_depth_limit(&mut &wire[..]);
+        assert_eq!(
+          decoded.is_ok(),
+          accepted,
+          "v{version} {runs:?}: {:?}",
+          decoded.as_ref().err()
+        );
+        if !accepted {
+          continue;
+        }
+        let mut current = Xcm::<RuntimeCall>::try_from(decoded.unwrap()).unwrap();
+        assert_eq!(current.encode(), program(runs).encode());
+        let count = 2 * runs.iter().sum::<usize>() + 2;
+        let weight =
+          <XcmConfig as xcm_executor::Config>::Weigher::weight(&mut current, Weight::MAX).unwrap();
+        assert_eq!(weight, UnitWeightCost::get().saturating_mul(count as u64));
+        let prepared = queue::QueueExecutor::prepare(current.clone(), Weight::MAX).unwrap();
+        assert_eq!(prepared.weight_of(), weight + queue::trap_bound(3));
+        if count == 100 {
+          let mut over = current.clone();
+          over.0.push(ClearError);
+          let bytes = VersionedXcm::from(over)
+            .into_version(version)
+            .unwrap()
+            .encode();
+          assert!(
+            VersionedXcm::<RuntimeCall>::decode_all_with_mem_and_depth_limit(&mut &bytes[..])
+              .is_err()
+          );
+        }
+        let mut properties = Properties {
+          weight_credit: Weight::zero(),
+          message_id: None,
+        };
+        assert_ok!(MessageBarrier::<TakeWeightCredit>::should_execute(
+          &Location::parent(),
+          current.inner_mut(),
+          weight,
+          &mut properties
+        ));
+      }
+    }
+  });
+}
+
 #[test]
 fn parent_mixed_expiry_close_depends_on_second_credit() {
   for nested in [false, true] {
