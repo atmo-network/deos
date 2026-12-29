@@ -1345,6 +1345,112 @@ fn paid_deadline_source(owner: AccountId) -> ActorId {
 }
 
 #[test]
+fn closing_peer_can_delay_eligible_cleanup_without_releasing_its_backing() {
+  use crate::{ServiceRoundEncounter, ServiceRoundError};
+  use polkadot_sdk::frame_support::traits::fungible::InspectHold;
+
+  let inspection = closing_inspection();
+  let complete = inspection
+    .checked_add(&Actors::close_cleanup_weight_upper())
+    .unwrap();
+  for deficit in [
+    Weight::zero(),
+    Weight::from_parts(1, 0),
+    Weight::from_parts(0, 1),
+  ] {
+    new_test_ext().execute_with(|| {
+      System::set_block_number(1);
+      let peer = paid_deadline_source(BOB);
+      let target = paid_deadline_source(ALICE);
+      let held = hold_breakdown(target);
+      let reason: RuntimeHoldReason = crate::HoldReason::ActorState.into();
+      let backing = || Balances::balance_on_hold(&reason, &ALICE);
+      assert!(held.declarative_lifecycle > 0);
+      assert_eq!(backing(), hold_total(&held));
+      let fees = fee_collections();
+      System::set_block_number(2);
+      for id in [peer, target] {
+        assert_ok!(Actors::enter_declarative_closing(
+          id,
+          DeclarativeTerminalReason::OwnerInitiated
+        ));
+        assert_eq!(
+          crate::ServiceNodes::<Test>::get(id).unwrap().eligible_from,
+          3
+        );
+      }
+      let head = || crate::ServiceHeader::<Test>::get().cursor.unwrap().actor_id;
+      let closed = || {
+        System::events()
+          .into_iter()
+          .filter_map(|record| match record.event {
+            RuntimeEvent::Actors(Event::ActorClosed {
+              actor_id,
+              reason: CloseReason::OwnerInitiated,
+            }) => Some(actor_id),
+            _ => None,
+          })
+          .collect::<Vec<_>>()
+      };
+      let close = ServiceRoundEncounter::TerminallyClosed(CloseReason::OwnerInitiated);
+      System::set_block_number(3);
+      let remaining = complete.checked_sub(&deficit).unwrap();
+      let mut meter = WeightMeter::with_limit(complete.checked_add(&remaining).unwrap());
+      assert_eq!(head(), peer);
+      assert_eq!(
+        Actors::service_canonical_round_head(&mut meter, 3),
+        Ok(close)
+      );
+      assert_eq!(meter.remaining(), remaining);
+      assert_eq!(closed(), vec![peer]);
+      assert_eq!(Balances::balance_on_hold(&reason, &BOB), 0);
+      assert_eq!(head(), target);
+      assert_eq!(backing(), hold_total(&held));
+      if deficit != Weight::zero() {
+        let before = fixture_storage_root();
+        assert_eq!(
+          Actors::service_canonical_round_head(&mut meter, 3),
+          Err(ServiceRoundError::InsufficientWeight)
+        );
+        assert_eq!(meter.consumed(), complete.checked_add(&inspection).unwrap());
+        assert_eq!(fixture_storage_root(), before);
+        assert_eq!(head(), target);
+        assert_eq!(backing(), hold_total(&held));
+        assert_eq!(
+          Actors::actor_declarative_lifecycle(target)
+            .unwrap()
+            .close_backing_reserve,
+          250
+        );
+        System::set_block_number(4);
+        meter = WeightMeter::with_limit(complete);
+      }
+      let now = System::block_number();
+      assert_eq!(
+        Actors::service_canonical_round_head(&mut meter, now),
+        Ok(close)
+      );
+      assert_eq!(meter.remaining(), Weight::zero());
+      assert_eq!(backing(), 0);
+      assert_eq!(Actors::actor_state_hold(target), None);
+      assert_eq!(Actors::actor_declarative_lifecycle(target), None);
+      assert_eq!(crate::ServiceHeader::<Test>::get().count, 0);
+      System::set_block_number(now + 1);
+      let mut next = WeightMeter::with_limit(Weight::MAX);
+      assert_eq!(
+        Actors::service_canonical_round_head(&mut next, now + 1),
+        Ok(ServiceRoundEncounter::Empty)
+      );
+      assert_eq!(closed(), vec![peer, target]);
+      assert_eq!(backing(), 0);
+      assert_eq!(fee_collections(), fees);
+      #[cfg(feature = "try-runtime")]
+      assert_ok!(Actors::do_try_state());
+    });
+  }
+}
+
+#[test]
 fn paid_deadline_closing_retires_only_its_latch_and_never_recharges_the_trigger() {
   new_test_ext().execute_with(|| {
     System::set_block_number(1);
