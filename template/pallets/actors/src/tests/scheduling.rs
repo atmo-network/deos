@@ -10928,7 +10928,10 @@ fn scheduler_ignores_sparse_id_gaps() {
 #[test]
 fn mandatory_prepass_stops_after_apoptosis_before_a_fitting_transfer() {
   use crate::{BlockResourcePhase, ServiceHeader, ServiceResidenceKind, WeightInfo};
-  use polkadot_sdk::frame_support::traits::Get;
+  use polkadot_sdk::frame_support::{
+    storage::{TransactionOutcome, with_transaction_unchecked},
+    traits::{Get, fungible::InspectHold},
+  };
 
   new_test_ext().execute_with(|| {
     System::set_block_number(1);
@@ -11020,24 +11023,95 @@ fn mandatory_prepass_stops_after_apoptosis_before_a_fitting_transfer() {
         .all_lte(control.checked_add(&effects).unwrap())
     );
 
-    // No dispatch, funding, ledger substitution or block advance between passes.
-    Actors::on_idle(2, TestActorOnIdleReserve::get());
-    let after = Actors::block_resource_state().unwrap();
-    assert_eq!(after.phase(), BlockResourcePhase::Finalizable);
-    assert_eq!(after.budget(), Ok(frozen));
-    assert_eq!(after.outstanding_reservations(), 0);
-    assert_eq!(System::block_number(), 2);
+    let account = sovereign_account(next);
+    let custody = native_balance(&account);
+    let reason: RuntimeHoldReason = crate::HoldReason::ActorState.into();
+    let owner_hold = || Balances::balance_on_hold(&reason, &ALICE);
+    let held = actor_state_hold_total(next);
+    assert!(held > 0);
+    assert_eq!(owner_hold(), held);
+    let closes = || {
+      System::events()
+        .into_iter()
+        .filter_map(|record| match record.event {
+          RuntimeEvent::Actors(Event::ActorClosed { actor_id, reason }) => Some((actor_id, reason)),
+          _ => None,
+        })
+        .collect::<Vec<_>>()
+    };
+    let first = (head, CloseReason::CycleAdmissionInsufficient);
+    assert_eq!(closes(), vec![first]);
+    let drain = |effect| {
+      Actors::on_idle(2, TestActorOnIdleReserve::get());
+      let after = Actors::block_resource_state().unwrap();
+      assert_eq!(after.phase(), BlockResourcePhase::Finalizable);
+      assert_eq!(after.budget(), Ok(frozen));
+      assert_eq!(after.outstanding_reservations(), 0);
+      assert_eq!(after.usage().user_dispatch_used(), Weight::zero());
+      assert_eq!(after.usage().actor_effect_used(), effect);
+      assert_eq!(System::block_number(), 2);
+      Actors::on_finalize(2);
+    };
+
+    // Direct signed origin checks owner authority, not Executive validity or dispatch admission.
+    let root = || polkadot_sdk::sp_io::storage::root(polkadot_sdk::sp_runtime::StateVersion::V1);
+    let original = root();
+    with_transaction_unchecked(|| {
+      assert_ok!(Actors::close_actor(RuntimeOrigin::signed(ALICE), next));
+      assert_eq!(closes(), vec![first, (next, CloseReason::OwnerInitiated)]);
+      assert!(Actors::actor_identity(next).is_none());
+      assert!(Actors::actor_state_hold(next).is_none());
+      assert_eq!(owner_hold(), 0);
+      assert_eq!(ServiceHeader::<Test>::get().count, 0);
+      drain(Weight::zero());
+      assert_eq!(native_balance(&BOB), before);
+      assert_eq!(native_balance(&account), custody);
+      assert_eq!(fee_collections(), paid);
+      assert!(!has_actor_event(|e| matches!(
+        e,
+        Event::PipelineFeeCharged { .. } | Event::ActionFeeCharged { .. }
+      )));
+      TransactionOutcome::Rollback(())
+    });
+    assert_eq!(root(), original);
+    assert_eq!(Actors::block_resource_state(), Some(state));
+    assert_eq!(closes(), vec![first]);
+    assert_eq!(native_balance(&account), custody);
+    assert_eq!(owner_hold(), held);
+    assert!(Actors::pending_signal(next));
+    assert_eq!(fee_collections(), paid);
+
+    // Empty external suffix from the identical post-Prepass root.
+    drain(required.effect);
+    assert_eq!(closes(), vec![first]);
     assert_eq!(native_balance(&BOB), before + 10);
     assert_eq!(Actors::active_actor_view(next).unwrap().cycle_nonce, 1);
     assert!(!Actors::pending_signal(next));
+    assert_eq!(owner_hold(), held);
+    let plan = transfer_contract_steps(BOB, 10);
+    let pipeline = pipeline_opening_fee(&plan);
+    let action = user_step_fee(&plan[0]);
+    assert_eq!(native_balance(&account), custody - 10 - pipeline - action);
+    assert_eq!(fee_collections(), [paid, vec![pipeline, action]].concat());
+    let charges = System::events()
+      .into_iter()
+      .filter_map(|record| match record.event {
+        RuntimeEvent::Actors(Event::PipelineFeeCharged { actor_id, fee }) => {
+          Some((actor_id, None, fee))
+        }
+        RuntimeEvent::Actors(Event::ActionFeeCharged {
+          actor_id,
+          step_index,
+          fee,
+          ..
+        }) => Some((actor_id, Some(step_index), fee)),
+        _ => None,
+      })
+      .collect::<Vec<_>>();
     assert_eq!(
-      actor_event_count(|e| matches!(
-        e, Event::ActionFeeCharged { actor_id, .. } if *actor_id == next
-      )),
-      1
+      charges,
+      vec![(next, None, pipeline), (next, Some(0), action)]
     );
-    assert_eq!(after.usage().actor_effect_used(), required.effect);
-    Actors::on_finalize(2);
   });
 }
 
