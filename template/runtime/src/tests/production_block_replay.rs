@@ -23636,8 +23636,150 @@ fn check_mortal_birth_checkpoints(authored: &AuthoredBlock, split: usize) {
   });
 }
 
-// Counterfactual host samples isolate the SDK correction. This is not a
-// reachable proof history or a complete block under the substituted provider.
+// Apply the original mandatory prefix before installing a counterfactual signed provider.
+fn signed_correction_prefix(
+  authored: &AuthoredBlock,
+  inherents: &[crate::UncheckedExtrinsic],
+) -> (TestExternalities, Weight, u64) {
+  let mut ext = TestExternalities::new_with_code_and_state(
+    &[],
+    authored.pre_state.clone(),
+    crate::VERSION.state_version(),
+  );
+  let (frame, length) = ext.execute_with(|| {
+    Executive::initialize_block(&authored.block.header);
+    for xt in inherents {
+      Executive::apply_extrinsic(xt.clone()).unwrap().unwrap();
+    }
+    (
+      System::block_weight().total(),
+      u64::from(polkadot_sdk::frame_system::BlockSize::<Runtime>::get().unwrap()),
+    )
+  });
+  (ext, frame, length)
+}
+
+// Counterfactual provider debt, not a reachable proof estimate or a dispatch limit.
+// Keep the signed call, parent, Prepass and block-2 XCMP-first rotation unchanged.
+#[cfg(not(feature = "runtime-benchmarks"))]
+fn check_signed_drain_thresholds(authored: &AuthoredBlock, split: usize) {
+  use pallet_deos_actors::{
+    WeightInfo as _,
+    benchmark_observation::{self, Phase},
+  };
+  use polkadot_sdk::sp_trie::proof_size_extension::{
+    RecordedProofSizeEstimations, ReplayProofSizeProvider,
+  };
+  use std::{cell::Cell, panic::AssertUnwindSafe};
+  type W = <Runtime as pallet_deos_actors::Config>::WeightInfo;
+  thread_local! {
+    static ARGUMENT: Cell<Option<Weight>> = const { Cell::new(None) };
+  }
+  let maximum = crate::configs::RuntimeBlockWeights::get().max_block;
+  let h = W::scheduler_on_idle_base() + W::block_resource_finalize();
+  let q = crate::XcmpQueue::on_idle_weight();
+  let joint = h.checked_add(&q).unwrap();
+  assert!(h.all_lt(q));
+  assert_eq!(authored.block.header.number, 2);
+  let (inherents, signed) = authored.block.extrinsics.split_at(split);
+  let remark = &signed[0];
+  let bytes = remark.encoded_size() as u64;
+  let mut reference = None;
+  for (room, succeeds) in [
+    (0, false),
+    (h.proof_size() - 1, false),
+    (h.proof_size(), true),
+    (q.proof_size() - 1, true),
+    (q.proof_size(), false),
+    (joint.proof_size() - 1, false),
+    (joint.proof_size(), true),
+  ] {
+    let (mut ext, frame, length) = signed_correction_prefix(authored, inherents);
+    let estimate = maximum
+      .proof_size()
+      .checked_sub(room + length + bytes)
+      .unwrap();
+    let debt = estimate.checked_sub(frame.proof_size() - length).unwrap();
+    let samples = [usize::try_from(estimate).unwrap(); 2];
+    let provider = RecordingProofSizeProvider::new(ReplayProofSizeProvider::from_recorded(
+      RecordedProofSizeEstimations(samples.into()),
+    ));
+    ext.register_extension(ProofSizeExt::new(provider.clone()));
+    ext.execute_with(|| {
+      Executive::apply_extrinsic(remark.clone()).unwrap().unwrap();
+      assert_eq!(provider.recorded_estimations(), samples);
+      let state = Actors::block_resource_state().unwrap();
+      assert_eq!(state.outstanding_reservations(), 0);
+      let head = Actors::service_header().cursor.unwrap();
+      assert_eq!(reference.get_or_insert((state, head)), &(state, head));
+      let used = System::block_weight().total();
+      assert_eq!(used.proof_size() - frame.proof_size(), bytes + debt);
+      assert_eq!(
+        used.ref_time() - frame.ref_time(),
+        state.usage().user_dispatch_used().ref_time()
+      );
+      let remaining = maximum.checked_sub(&used).unwrap();
+      assert_eq!(remaining.proof_size(), room);
+      assert!(remaining.ref_time() > joint.ref_time());
+      ARGUMENT.set(None);
+      let result = std::panic::catch_unwind(AssertUnwindSafe(|| {
+        benchmark_observation::with_observer(
+          |phase, entering| {
+            if let (Phase::DrainBody { argument: [t, p] }, true) = (phase, entering) {
+              assert!(ARGUMENT.replace(Some(Weight::from_parts(t, p))).is_none());
+            }
+          },
+          Executive::finalize_block,
+        )
+      }));
+      let expected = (room != 0).then(|| remaining.checked_sub(&q).unwrap_or(remaining));
+      assert_eq!(ARGUMENT.take(), expected);
+      assert_eq!(provider.recorded_estimations(), samples);
+      if succeeds {
+        assert_eq!(result.unwrap().number, 2);
+        let final_state = Actors::finalized_block_resource_telemetry().unwrap();
+        assert_eq!(final_state.budget(), state.budget().unwrap());
+        let control = final_state
+          .usage()
+          .actor_control_used()
+          .checked_sub(&state.usage().actor_control_used())
+          .unwrap();
+        if room == q.proof_size() - 1 {
+          // XCMP declines, so Actors can inspect the next head but cannot buy the full turn.
+          let inspection = W::service_round_begin_populated()
+            + W::service_round_probe_eligible()
+            + W::scheduler_actor_state_probe();
+          assert_eq!(control, h + inspection);
+        } else {
+          assert_eq!(control, h);
+        }
+        assert_eq!(Actors::service_header().cursor, Some(head));
+        assert_eq!(
+          final_state.usage().user_dispatch_used(),
+          state.usage().user_dispatch_used()
+        );
+        assert_eq!(
+          final_state.usage().actor_effect_used(),
+          state.usage().actor_effect_used()
+        );
+      } else {
+        let error = result.unwrap_err();
+        let message = error
+          .downcast_ref::<&str>()
+          .copied()
+          .or_else(|| error.downcast_ref::<String>().map(String::as_str));
+        assert_eq!(
+          message,
+          Some("Actors block resource protocol did not finalize")
+        );
+      }
+      println!(
+        "Synthetic Drain: room={room} debt={debt} argument={expected:?} finalized={succeeds}"
+      );
+    });
+  }
+}
+
 fn check_signed_proof_shortfall(authored: &AuthoredBlock, split: usize) {
   use polkadot_sdk::sp_trie::proof_size_extension::{
     RecordedProofSizeEstimations, ReplayProofSizeProvider,
@@ -23645,21 +23787,7 @@ fn check_signed_proof_shortfall(authored: &AuthoredBlock, split: usize) {
   let (inherents, signed) = authored.block.extrinsics.split_at(split);
   let mut reference = None;
   for (debt, growth) in [(0u64, 0u64), (1, 0), (0, 17), (16_384, 17)] {
-    let mut ext = TestExternalities::new_with_code_and_state(
-      &[],
-      authored.pre_state.clone(),
-      crate::VERSION.state_version(),
-    );
-    let (frame, length) = ext.execute_with(|| {
-      Executive::initialize_block(&authored.block.header);
-      for xt in inherents {
-        Executive::apply_extrinsic(xt.clone()).unwrap().unwrap();
-      }
-      (
-        System::block_weight().total(),
-        u64::from(polkadot_sdk::frame_system::BlockSize::<Runtime>::get().unwrap()),
-      )
-    });
+    let (mut ext, frame, length) = signed_correction_prefix(authored, inherents);
     let start = frame.proof_size().checked_sub(length).unwrap() + debt;
     let end = start + growth;
     let samples = [start, end, end, end].map(|n| usize::try_from(n).unwrap());
@@ -23841,6 +23969,8 @@ fn full_executive_matched_demand_isolates_busy_drain_control() {
       check_host_rejected_remark(&authored);
       check_alternating_signers(&authored, split);
       check_signed_proof_shortfall(&authored, split);
+      #[cfg(not(feature = "runtime-benchmarks"))]
+      check_signed_drain_thresholds(&authored, split);
     }
     if demand == UserDemand::ActorOnly {
       assert_eq!((charged, m.user_dispatch), (Weight::zero(), Weight::zero()));

@@ -4879,6 +4879,20 @@ The following owner inventory separates selected execution from conservative adm
 | J | XCMP runs; Actors finalize without S | Actors finalize and charge S too; XCMP returns zero |
 | J + S | Both run, including S | Both run, including S |
 
+**Signed correction at the invocation boundary.** [`check_signed_drain_thresholds`](../../template/runtime/src/tests/production_block_replay.rs) keeps block 2’s XCMP-first rotation, the original three inherents, 54 Prepass Transfers and one 116-byte signed remark. It substitutes two equal provider estimates after the prefix. Growth is zero. Positive correction is the estimate plus stored prefix BlockSize minus prefix FRAME proof; FRAME adds that debt and the remark bytes once. The same frozen economic state and FIFO head precede every finalization. No third estimate is consumed. This does not price work after the last sample.
+
+| FRAME proof remaining (B) | Observed Actor argument (B) | Executive finalization |
+| --- | --- | --- |
+| 0 | No invocation | Idle tuple skipped; invalid |
+| 3,217 | 3,217 | Below H; invalid |
+| 3,218 | 3,218 | Housekeeping only |
+| 109,280 | 109,280 | XCMP declines; housekeeping and head inspection |
+| 109,281 | 0 | XCMP consumes Q; invalid |
+| 112,498 | 3,217 | After Q, one byte below H; invalid |
+| 112,499 | 3,218 | After Q, housekeeping only |
+
+RefTime remains above J. Failure must be the Actors finalization invariant, not an arbitrary panic. Success preserves the head, frozen budget, effects and User settlement. A one-byte increase at Q can therefore reverse success even after an admitted remark. These counterfactual estimates exercise the actual signed extension and Executive author finalization, not a reachable Recorder history, a valid imported block or a universal bound.
+
 **Quarter versus invocation.** The [fixed-envelope regression](../../template/runtime/src/configs/resource_meter.rs) fails the policy inequality even granting both inbound declarations for free. That is a statement about configured maxima, not a particular idle argument. Conversely, `check_drain_headroom` in [native replay](../../template/runtime/src/tests/production_block_replay.rs) subtracts the full XCMP idle declaration and Actor housekeeping from one parent's pre-idle remainder. This screens all normally returning rotations for that remainder, not all admissible parents. XCMP idle is already in `frame_and_other_fixed_weight`; subtracting it here tests the caller's room, not a second fixed booking.
 
 For an eligible idle tuple with entry remainder R, let Q be XCMP idle and H Actor housekeeping. The argument test is `R ≥ H` if Actors leads **or** Q does not fit, otherwise `R ≥ Q + H` (componentwise). It is not monotone below J: with XCMP first, R = H passes because Q cannot run, whereas R = Q admits XCMP and leaves zero. The tuple reproduces this reversal in all 14 XCMP-first rotations. In the other 13, Q exceeds H on both axes but lacks RefTime for H + S. These are injected remainders, not claims of reachable blocks. J is a sufficient rotation-independent argument bound, not a necessary condition on every successful invocation.
