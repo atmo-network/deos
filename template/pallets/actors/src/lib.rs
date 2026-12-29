@@ -4564,78 +4564,6 @@ pub mod pallet {
     }
 
     #[cfg(feature = "runtime-benchmarks")]
-    #[allow(
-      dead_code,
-      reason = "zero-Step frame projection remains test-only until the atomic production cutover"
-    )]
-    pub(crate) fn control_zero_step_opening_cell_from_scalar(
-      actor_id: ActorId,
-      identity: ActorIdentityOf<T>,
-      hot: ActorHotStateOf<T>,
-      admission: ActorAdmissionCertificateOf<T>,
-      ticket: &ActorStepTicketOf<T>,
-    ) -> Option<ActorControlCellOf<T>> {
-      if hot.cycle_state != CycleState::Idle
-        || hot.queue_ticket != Some(ticket.ticket)
-        || ticket.actor_id != actor_id
-        || ticket.cursor != 0
-        || ticket.cycle_nonce != identity.cycle_nonce.checked_add(1)?
-        || ticket.eligible_at > frame_system::Pallet::<T>::block_number()
-        || !admission.has_valid_identity()
-      {
-        return None;
-      }
-      Some(ActorControlCell {
-        actor_id,
-        identity: Self::control_identity_from_scalar(identity)?,
-        hot: Self::control_hot_from_scalar(hot),
-        pipeline_service_identity: pipeline_service_identity(admission.admission_identity),
-        cursor: 0,
-        eligible_at: Some(ticket.eligible_at),
-        admission,
-        resources: ActorStepResourceEnvelope {
-          control: T::WeightInfo::scheduler_inner_zero_step_complete(),
-          effect: Weight::zero(),
-        },
-      })
-    }
-
-    #[cfg(feature = "runtime-benchmarks")]
-    #[allow(
-      dead_code,
-      reason = "zero-Step frame projection remains test-only until the atomic production cutover"
-    )]
-    pub(crate) fn control_zero_step_unsignaled_cell_from_scalar(
-      actor_id: ActorId,
-      identity: ActorIdentityOf<T>,
-      hot: ActorHotStateOf<T>,
-      admission: ActorAdmissionCertificateOf<T>,
-    ) -> Option<ActorControlCellOf<T>> {
-      if hot.cycle_state != CycleState::Idle
-        || hot.pending_signal
-        || hot.queue_ticket.is_some()
-        || hot.wakeup_pointer.is_some()
-        || hot.trigger_wakeup_pointer.is_some()
-        || !admission.has_valid_identity()
-      {
-        return None;
-      }
-      Some(ActorControlCell {
-        actor_id,
-        identity: Self::control_identity_from_scalar(identity)?,
-        hot: Self::control_hot_from_scalar(hot),
-        pipeline_service_identity: pipeline_service_identity(admission.admission_identity),
-        cursor: 0,
-        eligible_at: None,
-        admission,
-        resources: ActorStepResourceEnvelope {
-          control: T::WeightInfo::scheduler_inner_zero_step_complete(),
-          effect: Weight::zero(),
-        },
-      })
-    }
-
-    #[cfg(feature = "runtime-benchmarks")]
     pub(crate) fn control_unsignaled_cell_from_scalar(
       actor_id: ActorId,
       identity: ActorIdentityOf<T>,
@@ -4665,26 +4593,6 @@ pub mod pallet {
           && admission.configured_bounds_commitment == authority.configured_bounds_commitment
           && admission.maximum_lifecycle_weight == authority.maximum_lifecycle_weight
       })
-    }
-
-    #[cfg(any(test, feature = "runtime-benchmarks"))]
-    #[allow(
-      dead_code,
-      reason = "qualified host wake projection remains candidate-only until the atomic control cutover"
-    )]
-    pub(crate) fn project_control_cell_for_wake(
-      cell: &ActorControlCellOf<T>,
-      location: ActorControlLocation<BlockNumberFor<T>>,
-      qualification: ActorWakeQualification,
-    ) -> Option<(
-      ActorIdentityOf<T>,
-      ActorHotStateOf<T>,
-      ActorAdmissionCertificateOf<T>,
-    )> {
-      cell
-        .admission
-        .authorizes_wake(qualification)
-        .then(|| Self::project_control_cell(cell, location))?
     }
 
     pub(crate) fn project_control_cell(
