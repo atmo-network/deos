@@ -4,6 +4,14 @@
 
 This contract defines the reference runtime's obligations for foreign-asset entitlements already accepted into XCM custody and not yet delivered. Transport acknowledgement, a successful instruction, or a token's aggregate issuance is not a delivery receipt. The [Asset Registry](../../template/pallets/asset-registry/docs/architecture.en.md) owns the live `Location` ↔ `AssetId` mapping; the custody owner must preserve the right to the undelivered value independently of changes to that mapping. This contract does not create a new public query, recovery authority or storage layout.
 
+## Inbound economic boundary
+
+The DEOS reference profile uses XCM for asset transport and settlement, not remote economic programming. Transport may include the authentication, fees, custody and recovery needed for delivery. System channel management and notifications are separate. A sender may choose an authorized destination, including an Actor sovereign account, but cannot supply an Actor Contract, trigger a Step directly or obtain priority.
+
+For Actor destinations, use only ordinary Omnivorous Intake. Preserve the actual source when convertible, XCM provenance, and ordinary source-less rules otherwise. Credit and its required ingress consequences share the same transaction. Readiness, fees, expiry and Service order follow the local Actor contract; delivery neither guarantees activation nor depends on the success of a subsequent Task. A refused or rolled-back credit cannot leave a committed activation. No second signal or remote retry scheduler is authorized.
+
+An Actor may use DEOS Router through its locally authored Tasks. A direct XCM call to DEOS Router would require a separate explicit decision; the transport profile grants none. Enforce supported economic shapes before irreversible acceptance, including nested programs. Do not silently reinterpret an atomic transfer-and-action request as an unconditional payment or discard a previously accepted obligation.
+
 ## Registered class lifetime
 
 A retained foreign mapping protects the class from entering destruction, even with zero issuance. Neither Root, the asset owner nor an internal ledger caller may start draining it. Refuse before the status change, event or cleanup; preserve both mappings, backing and outstanding claims. Conversely, an already destroying class cannot be linked. LP protection is independent. The reference runtime must refuse destruction start for the entire `TYPE_FOREIGN` namespace, including unregistered classes, while selective admission lacks a qualified cost. This temporary restriction deliberately prevents destruction-based cleanup and deposit refunds even on unlinked classes. It does not disable independent account, approval or metadata operations, unwind custody, or change the handling of an already destroying class.

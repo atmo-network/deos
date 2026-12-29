@@ -206,7 +206,7 @@ The Actors package specification owns the exhaustive amount-resolution variants 
 
 ## 5. Network Architecture: The Connected Automaton
 
-The DEOS reference runtime extends its "Omnivorous" philosophy to the Polkadot ecosystem via XCM (Cross-Consensus Messaging), treating foreign chains as just another source of balance ingress.
+The [inbound economic boundary](xcm-custody.contract.en.md#inbound-economic-boundary) assigns asset transport to XCM and local Actor reactions to Omnivorous Intake. The current [transactor paths](actors.integration.en.md#local-xcm-ingress-by-instruction-family) distinguish held deposits from internal transfers. Runtime-call filters alone do not enforce a transport-only instruction profile.
 
 ### 5.1 XCM Integration Strategy
 
