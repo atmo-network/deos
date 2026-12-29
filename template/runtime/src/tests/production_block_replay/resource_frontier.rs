@@ -123,7 +123,8 @@ fn router_system_manual_wave_actors_first_drain() {
       .progressed_steps
       .windows(2)
       .any(|pair| pair[0].1 != pair[1].1);
-    // Fork the independent oracle before either matched suffix advances it.
+    let matched = block == 3 || block >= 13;
+    // At the later forks every Opening authority is already known.
     if block >= 13 {
       assert_eq!(authority.len(), actors.actor_ids.len());
     }
@@ -150,27 +151,41 @@ fn router_system_manual_wave_actors_first_drain() {
           if index > 0 && index < length {
             assert_eq!(hot.cycle_state, CycleState::Running);
             let run = Actors::actor_run_state(id).unwrap();
-            let opening = authority.entry(id).or_insert(run.contract_authority);
-            assert_eq!(run.contract_authority, *opening);
+            if signed && block == 3 {
+              // A fork must not seed the continuing control's authority oracle.
+              assert_eq!(run.last_committed_step_block, Some(block));
+              assert!(run.eligible_at > block);
+            } else {
+              let opening = authority.entry(id).or_insert(run.contract_authority);
+              assert_eq!(run.contract_authority, *opening);
+            }
           } else {
             assert_eq!(hot.cycle_state, CycleState::Idle);
           }
         }
-        if block >= 13 {
+        if matched {
           let head = Actors::service_header().cursor.unwrap();
           let id = head.actor_id;
           let node = Actors::service_nodes(id).unwrap();
-          let run = Actors::actor_run_state(id).expect("busy Running head");
           let censored = wave.cursors.values().filter(|&&i| i < length).count();
-          eprintln!("Manual Router signed={signed} calls={} censored={censored} head_cursor={} eligible={} last={} block_swaps={}", m.user_calls, run.cursor, run.eligible_at, node.last_considered, m.swap_out_steps);
+          eprintln!("Manual Router block={block} signed={signed} calls={} censored={censored} head_cursor={} eligible_from={} last={} block_swaps={}", m.user_calls, wave.cursors[&id], node.eligible_from, node.last_considered, m.swap_out_steps);
           assert_eq!(fifo.front(), Some(&id));
           assert_eq!(fifo.len(), censored);
           assert_eq!(head.generation, fixture.members[&id].generation);
           assert_eq!(node.generation, head.generation);
           assert!(node.eligible_from <= block && node.last_considered < block);
-          assert!(run.eligible_at <= block && run.last_committed_step_block.unwrap() < block);
           assert!(!m.progressed_steps.iter().any(|(actor, _)| *actor == id));
-          assert!(m.swap_out_steps > 0 && mixed);
+          assert!(m.swap_out_steps > 0);
+          if block == 3 {
+            assert_eq!(m.opening_steps, m.swap_out_steps);
+            assert_eq!(wave.cursors[&id], 0);
+            assert!(Actors::actor_hot(id).unwrap().pending_signal);
+            assert!(Actors::actor_run_state(id).is_none());
+          } else {
+            assert!(mixed);
+            let run = Actors::actor_run_state(id).expect("busy Running head");
+            assert!(run.eligible_at <= block && run.last_committed_step_block.unwrap() < block);
+          }
           let telemetry = Actors::finalized_block_resource_telemetry().unwrap();
           assert_eq!(telemetry.block_number(), block);
           assert_eq!(telemetry.budget(), crate::configs::BlockResourceBudgetValue::get());
@@ -183,23 +198,31 @@ fn router_system_manual_wave_actors_first_drain() {
         }
       });
     };
-    if block >= 13 {
+    if matched {
       // (Signer, recipient). Charlie alone signs remarks. Separate recipients first,
       // then move both swaps off Charlie and vary only the second payer.
       let (charlie, dave, eve, ferdie, stash) = (0, 1, 2, 3, 4);
       let first = (charlie, charlie);
       let mut same_recipient = None;
       let mut signed_control = None;
-      for swaps in [
+      let split = &[(eve, stash), (dave, ferdie)][..];
+      let opening = [&[][..], &[first, first], split];
+      let running = [
         &[][..],
         &[first, first],
         &[first, (charlie, dave)],
         &[first, (dave, dave)],
         &[first, (dave, ferdie)],
         &[(charlie, stash), (dave, ferdie)],
-        &[(eve, stash), (dave, ferdie)],
+        split,
         &[(eve, stash), (eve, ferdie)],
-      ] {
+      ];
+      let routes = if block == 3 {
+        &opening[..]
+      } else {
+        &running[..]
+      };
+      for &swaps in routes {
         let signed = matched_router_demand(
           &authored,
           &parent,
@@ -379,9 +402,14 @@ fn matched_router_demand(
   assert_eq!(m.prepass_actor_control, base.metrics.prepass_actor_control);
   assert_eq!(m.prepass_actor_effect, base.metrics.prepass_actor_effect);
   assert_eq!(m.prepass_steps, base.metrics.prepass_steps);
-  // Signed competition removes the control's additional Drain progress, not the
-  // already committed FIFO prefix. FRAME proof reclaim cannot fund another effect.
-  assert!(base.metrics.swap_out_steps > m.prepass_steps);
+  // Opening already stops at the Prepass prefix without signed competition.
+  // Only the later Running controls gain additional Drain progress.
+  if base.block.header.number == 3 {
+    assert_eq!(base.metrics.swap_out_steps, m.prepass_steps);
+    assert_eq!(m.progressed_steps, base.metrics.progressed_steps);
+  } else {
+    assert!(base.metrics.swap_out_steps > m.prepass_steps);
+  }
   assert_eq!(m.swap_out_steps, m.prepass_steps);
   assert_eq!(
     m.progressed_steps,

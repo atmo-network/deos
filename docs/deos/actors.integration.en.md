@@ -4897,14 +4897,19 @@ For each block, `assert_router_idle` derives the Actor argument as `pre_idle_rem
 
 At block 14 the Service cursor matches the unserved workload FIFO head and generation. Its latch is clear; the Run is at cursor 4, last considered at 12 and eligible from 13. It did not execute at 14. Unlike the recurring case, this head was already eligible. The same Actors-first check admits housekeeping against the frozen Control intersection, fits XCMP after Drain and reconciles the exact FRAME increase. The control executes 40 swaps in Prepass and 15 in Drain. This does not establish later completion or a universal floor.
 
-**Observed Manual Drain arguments.** [`assert_manual_drain_argument`](../../template/runtime/src/tests/production_block_replay/resource_frontier.rs) captures exactly one uncapped `DrainBody` entry during each native `Executive::execute_block` import. The existing native test observer reads only the argument; it neither calls the tuple again nor queries storage. The 12 control blocks (3–14) and eight signed alternatives at each of 13 and 14 all cover J = (1,321,333,000 ps, 112,499 B) in the authored pre-idle ledger. Import independently receives R − Q at 3–13 and R at 14. The following rows pair both axes of each selected observation, not independent minima.
+**Observed Manual Drain arguments.** [`assert_manual_drain_argument`](../../template/runtime/src/tests/production_block_replay/resource_frontier.rs) captures exactly one uncapped `DrainBody` entry during each native `Executive::execute_block` import. The existing native test observer reads only the argument; it neither calls the tuple again nor queries storage. The 12 control blocks (3–14), three signed alternatives at 3 and eight signed alternatives at each of 13 and 14 all cover J = (1,321,333,000 ps, 112,499 B) in the authored pre-idle ledger. Import independently receives R − Q at 3–13 and R at 14. The following rows pair both axes of each selected observation, not independent minima.
 
 | Block and demand | R − J (ps, B) | Observed Actor argument (ps, B) |
 | --- | --- | --- |
-| 3, Actor-only; lowest ProofSize in these 28 imports | 1,566,981,900,204; 6,476,225 | 1,567,586,233,204; 6,479,443 |
-| 13, 404 remarks; lowest signed ProofSize | 1,296,554,013,674; 6,976,512 | 1,297,158,346,674; 6,979,730 |
+| 3, Actor-only | 1,566,981,900,204; 6,476,225 | 1,567,586,233,204; 6,479,443 |
+| 3, 404 remarks; lowest ProofSize in these 31 imports | 1,309,614,552,704; 6,428,500 | 1,310,218,885,704; 6,431,718 |
+| 3, Charlie pays and receives twice plus 386 remarks | 1,289,415,346,314; 6,429,985 | 1,290,019,679,314; 6,433,203 |
+| 3, five-account split plus 386 remarks | 1,289,415,595,344; 6,429,655 | 1,290,019,928,344; 6,432,873 |
+| 13, 404 remarks | 1,296,554,013,674; 6,976,512 | 1,297,158,346,674; 6,979,730 |
 | 13, Charlie pays and receives twice plus 386 remarks; tied lowest RefTime | 1,276,354,807,284; 6,977,832 | 1,276,959,140,284; 6,981,050 |
 | 14, 404 remarks; Actors first | 1,303,531,529,674; 7,084,217 | 1,304,852,862,674; 7,196,716 |
+
+At block 3 all four branches commit the identical 40 Opening swaps in Prepass and none in Drain. The unserved FIFO head is Idle with a pending signal and no Run, eligible from 3 and last considered at 2. In the signed forks each opened Run committed at 3 and is not yet eligible again. Drain settles (1,186,541,000 ps, 15,750 B) of Control and zero effects, leaving (182,840,632,548 ps, 58,172 B) of frozen Control in every branch. The signed suffixes add 521, 778 and 1,110 recorder bytes respectively, with zero top-ups. The unsaturated control rules out signed competition as a necessary cause of zero Drain swaps. Neither the uncapped argument nor the final Control balance identifies the first failed admission check.
 
 At block 13 the signed branches preserve the same 40 Prepass swaps as their control but add zero instead of 12 Drain swaps. Their eligible Running head was last considered at 11 and eligible from 12; remaining frozen Control after settlement is (170,543,292,108 ps, 606,372 B). The five-account split records 1,357 B rather than block 14’s 1,498 B. Each rotation has its own parent: these differences do not isolate rotation cost. No complete import here reaches J exactly, forces XCMP refusal or establishes a universal floor. The below-J reversal remains a prepared tuple result.
 
