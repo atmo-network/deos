@@ -116,22 +116,31 @@ fn check_return(preset: &polkadot_sdk::sp_genesis_builder::PresetId) {
   });
   let header = parent_header_for(storage.clone(), &[], end);
   assert_construction_parent_matches_state(&mut source, &header);
-  let authored = author_complete_block_after(
-    storage,
-    &[],
-    &header,
-    now,
-    UserDemand::ActorOnly,
-    &Sr25519Keyring::Alice.pair(),
-    0,
-    &BTreeMap::new(),
-  );
-  assert_complete_block_replays_natively(&authored, &[]);
+  let author = |state, parent: &Header| {
+    let block = author_complete_block_after(
+      state,
+      &[],
+      parent,
+      *parent.number() + 1,
+      UserDemand::ActorOnly,
+      &Sr25519Keyring::Alice.pair(),
+      0,
+      &BTreeMap::new(),
+    );
+    assert_complete_block_replays_natively(&block, &[]);
+    block
+  };
+  let authored = author(storage, &header);
   let live_key = ServiceNodes::<Runtime>::hashed_key_for(actor);
   let process_key = pallet_deos_actors::ActorProcesses::<Runtime>::hashed_key_for(actor);
+  let recipient_key = polkadot_sdk::pallet_assets::Account::<Runtime>::hashed_key_for(
+    class,
+    &identity.sovereign_account,
+  );
   let check = |block, after_prepass| {
     let second = block == now + 1;
-    let closed = second && after_prepass;
+    let expires = second && after_prepass;
+    let closed = expires || block == now + 2;
     assert_pending(0, &[&wire]);
     assert_eq!(ServiceHead::<Runtime>::get(), Some(parent.clone()));
     assert_eq!(MessageQueue::footprint(sibling.clone()), Default::default());
@@ -176,10 +185,11 @@ fn check_return(preset: &polkadot_sdk::sp_genesis_builder::PresetId) {
         _ => (),
       }
     }
-    assert_eq!(receipts, u32::from(!second));
-    assert_eq!(closes, u32::from(closed));
+    assert_eq!(receipts, u32::from(block == now));
+    assert_eq!(closes, u32::from(expires));
+    assert!(polkadot_sdk::sp_io::storage::get(&recipient_key).is_none());
     if closed {
-      // A different member is due at 102. Do not attribute its index changes to this Close.
+      // Other members are due at 102 and 103. Their repairs do not belong to this target.
       assert!(!DeadlineHandles::<Runtime>::contains_key(actor));
       assert!(!ServiceNodes::<Runtime>::contains_key(actor));
       assert!(Actors::actor_processes(actor).is_none());
@@ -228,22 +238,55 @@ fn check_return(preset: &polkadot_sdk::sp_genesis_builder::PresetId) {
     }
   };
 
-  replay_return(&authored, None, &check);
-  let next = author_complete_block_after(
-    authored.post_state.clone(),
-    &[],
-    &authored.block.header,
-    now + 1,
-    UserDemand::ActorOnly,
-    &Sr25519Keyring::Alice.pair(),
-    0,
-    &BTreeMap::new(),
-  );
-  assert_complete_block_replays_natively(&next, &[]);
-  replay_return(&next, Some(&live_key), check);
+  let page = DeadlineIndexPages::<Runtime>::hashed_key_for(WakeupClock::Block, 1);
+  replay_return(&authored, &check, &page, 3, |attempt| {
+    assert_eq!(attempt.len(), 9);
+    for (i, (method, bytes, missing)) in attempt.iter().enumerate() {
+      assert_eq!(method, if matches!(i, 2 | 7) { "Put" } else { "Get" });
+      assert_eq!(*bytes, if i < 2 { 11 } else { 6 });
+      assert!(!missing);
+    }
+  });
+  let next = author(authored.post_state.clone(), &authored.block.header);
+  replay_return(&next, &check, &live_key, 2, |attempt| {
+    // Both singleton visits delete this node. The second reads the restored value.
+    assert_eq!(attempt.len(), 10);
+    for (method, bytes, missing) in &attempt[..9] {
+      assert_eq!((method.as_str(), *bytes, *missing), ("Get", 49, false));
+    }
+    assert_eq!(attempt[9], ("Put".into(), 0, true));
+  });
+  let expired = author(next.post_state, &next.block.header);
+  let miss = ("Get".to_owned(), 0, true);
+  replay_return(&expired, &check, &recipient_key, 2, |attempt| {
+    assert_eq!(
+      attempt,
+      &[miss.clone(), miss.clone(), ("Put".into(), 18, false)]
+    );
+  });
+  if h1_storage_trace::enabled() {
+    // Independent replays of the same block, not additional queue visits.
+    let index =
+      pallet_deos_actors::SovereignIndex::<Runtime>::hashed_key_for(&identity.sovereign_account);
+    replay_return(&expired, &check, &index, 2, |attempt| {
+      assert_eq!(attempt, &[miss.clone(), miss.clone()]);
+    });
+    let handle_key = DeadlineHandles::<Runtime>::hashed_key_for(actor);
+    for key in [&live_key, &process_key, &handle_key] {
+      replay_return(&expired, &check, key, 1, |operations| {
+        assert!(operations.is_empty())
+      });
+    }
+  }
 }
 
-fn replay_return(authored: &AuthoredBlock, live_key: Option<&[u8]>, check: impl Fn(u32, bool)) {
+fn replay_return(
+  authored: &AuthoredBlock,
+  check: &impl Fn(u32, bool),
+  key: &[u8],
+  repetitions: usize,
+  verify: impl Fn(&[(String, usize, bool)]),
+) {
   let [context, timestamp, prepass] = authored.block.extrinsics.as_slice() else {
     panic!("expected three inherents")
   };
@@ -264,30 +307,15 @@ fn replay_return(authored: &AuthoredBlock, live_key: Option<&[u8]>, check: impl 
   };
   ext.execute_with_recorder(recorder.clone(), || {
     let initialize = || Executive::initialize_block(&authored.block.header);
-    if !h1_storage_trace::enabled() {
-      initialize();
-    } else if let Some(key) = live_key {
-      let (_, operations) =
-        h1_storage_trace::key_operations("parent-live-initialize", key, initialize);
-      // Both singleton visits delete this node. The second reads the restored value.
-      assert_eq!(operations.len(), 20);
-      for attempt in operations.chunks_exact(10) {
-        for (method, bytes, missing) in &attempt[..9] {
-          assert_eq!((method.as_str(), *bytes, *missing), ("Get", 49, false));
-        }
-        assert_eq!(attempt[9], ("Put".into(), 0, true));
+    if h1_storage_trace::enabled() {
+      let (_, operations) = h1_storage_trace::key_operations("parent-initialize", key, initialize);
+      let width = operations.len() / repetitions;
+      assert_eq!(operations.len(), width * repetitions);
+      for i in 0..repetitions {
+        verify(&operations[i * width..(i + 1) * width]);
       }
     } else {
-      let key = DeadlineIndexPages::<Runtime>::hashed_key_for(WakeupClock::Block, 1);
-      let (_, operations) = h1_storage_trace::key_operations("parent-initialize", &key, initialize);
-      assert_eq!(operations.len(), 27);
-      for attempt in operations.chunks_exact(9) {
-        for (i, (method, bytes, missing)) in attempt.iter().enumerate() {
-          assert_eq!(method, if matches!(i, 2 | 7) { "Put" } else { "Get" });
-          assert_eq!(*bytes, if i < 2 { 11 } else { 6 });
-          assert!(!missing);
-        }
-      }
+      initialize();
     }
   });
   inspect(&mut ext, false);
