@@ -308,6 +308,68 @@ impl Counts {
   }
 }
 
+fn storage_owner() -> impl Fn(&[u8]) -> String {
+  let mut catalog = AllPalletsWithSystem::storage_info();
+  // System is included by PalletInfo; guard its familiar key before using the namespace map.
+  assert!(catalog.iter().any(|item| item.pallet_name == b"System"));
+  catalog.sort_by(|a, b| a.prefix.cmp(&b.prefix));
+  move |key: &[u8]| {
+    catalog
+      .iter()
+      .find(|entry| key.starts_with(&entry.prefix))
+      .map(|entry| {
+        format!(
+          "{}.{}",
+          String::from_utf8(entry.pallet_name.clone()).unwrap(),
+          String::from_utf8(entry.storage_name.clone()).unwrap()
+        )
+      })
+      .unwrap_or_else(|| {
+        format!(
+          "raw:{}",
+          polkadot_sdk::sp_core::hexdisplay::HexDisplay::from(&key)
+        )
+      })
+  }
+}
+
+// Keep diagnostic snapshots out of the replay's proof recorder.
+#[cfg(not(feature = "runtime-benchmarks"))]
+pub(super) fn logical_owners<R>(focus: &[Vec<u8>], run: impl FnOnce() -> R) -> (R, Value) {
+  let (result, operations) = capture_operations("complete-prepass", run);
+  let owner = storage_owner();
+  let mut owners = BTreeMap::<String, Counts>::new();
+  let mut selected = BTreeMap::<String, Counts>::new();
+  let mut total = Counts::default();
+  for op in &operations {
+    let name = owner(&op.key);
+    if focus.contains(&op.key) {
+      selected.entry(name.clone()).or_default().observe(op);
+    }
+    owners.entry(name).or_default().observe(op);
+    total.observe(op);
+  }
+  let mut ranked = owners
+    .iter()
+    .map(|(name, stats)| (stats.methods.values().sum::<u64>(), name.clone()))
+    .collect::<Vec<_>>();
+  ranked.sort_unstable_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+  assert_eq!(
+    ranked.iter().map(|(n, _)| n).sum::<u64>(),
+    operations.len() as u64
+  );
+  let rows = |counts: BTreeMap<String, Counts>| {
+    counts
+      .into_iter()
+      .map(|(name, stats)| (name, stats.json(false)))
+      .collect::<BTreeMap<_, _>>()
+  };
+  (
+    result,
+    json!({"total": total.json(false), "rank": ranked, "owners": rows(owners), "focus": rows(selected)}),
+  )
+}
+
 pub(super) struct Sample {
   before: Option<State>,
   phase_names: RefCell<BTreeSet<&'static str>>,
@@ -336,28 +398,7 @@ impl Sample {
   pub(super) fn finish(self) -> Option<Value> {
     let before = self.before?;
     let after = snapshot();
-    let mut catalog = AllPalletsWithSystem::storage_info();
-    // System is included by PalletInfo; guard its familiar key before using the namespace map.
-    assert!(catalog.iter().any(|item| item.pallet_name == b"System"));
-    catalog.sort_by(|a, b| a.prefix.cmp(&b.prefix));
-    let owner = |key: &[u8]| {
-      catalog
-        .iter()
-        .find(|entry| key.starts_with(&entry.prefix))
-        .map(|entry| {
-          format!(
-            "{}.{}",
-            String::from_utf8(entry.pallet_name.clone()).unwrap(),
-            String::from_utf8(entry.storage_name.clone()).unwrap()
-          )
-        })
-        .unwrap_or_else(|| {
-          format!(
-            "raw:{}",
-            polkadot_sdk::sp_core::hexdisplay::HexDisplay::from(&key)
-          )
-        })
-    };
+    let owner = storage_owner();
     let mut owners = BTreeMap::<String, Counts>::new();
     let mut phases = self
       .phase_names

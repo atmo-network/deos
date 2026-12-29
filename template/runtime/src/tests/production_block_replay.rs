@@ -16653,7 +16653,18 @@ fn replay_prepass_key(
   key: &[u8],
   check: impl FnOnce(Vec<(String, usize, bool)>),
 ) {
-  use super::h1_storage_trace::{key_operations, recorded};
+  replay_prepass(
+    base,
+    |xt| super::h1_storage_trace::key_operations("prepass", key, || Executive::apply_extrinsic(xt)),
+    check,
+  );
+}
+
+fn replay_prepass<R>(
+  base: &AuthoredBlock,
+  capture: impl FnOnce(crate::UncheckedExtrinsic) -> (polkadot_sdk::sp_runtime::ApplyExtrinsicResult, R),
+  check: impl FnOnce(R),
+) {
   let [context, timestamp, prepass] = base.block.extrinsics.as_slice() else {
     panic!("expected only the three inherents");
   };
@@ -16671,11 +16682,7 @@ fn replay_prepass_key(
     for xt in [context, timestamp] {
       Executive::apply_extrinsic(xt.clone()).unwrap().unwrap();
     }
-    let (result, operations) = recorded(|| {
-      key_operations("prepass", key, || {
-        Executive::apply_extrinsic(prepass.clone())
-      })
-    });
+    let (result, operations) = super::h1_storage_trace::recorded(|| capture(prepass.clone()));
     result.unwrap().unwrap();
     assert_eq!(Executive::finalize_block(), base.block.header);
     check(operations);

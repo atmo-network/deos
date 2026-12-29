@@ -4911,6 +4911,18 @@ At block 14 the Service cursor matches the unserved workload FIFO head and gener
 
 At block 3 all four branches commit the identical 40 Opening swaps in Prepass and none in Drain. The unserved FIFO head is Idle with a pending signal and no Run, eligible from 3 and last considered at 2. In the signed forks each opened Run committed at 3 and is not yet eligible again. Drain settles (1,186,541,000 ps, 15,750 B) of Control and zero effects, leaving (182,840,632,548 ps, 58,172 B) of frozen Control in every branch. The signed suffixes add 521, 778 and 1,110 recorder bytes respectively, with zero top-ups. The unsaturated control rules out signed competition as a necessary cause of zero Drain swaps. Neither the uncapped argument nor the final Control balance identifies the first failed admission check.
 
+**Manual Prepass logical storage baseline.** On the same Actor-only block 3, [`manual_router_prepass_logical_owners`](../../template/runtime/src/tests/production_block_replay/resource_frontier.rs) isolates the entire third inherent in one externality, including FRAME, the 40 swaps, ingress and the refused head. Context, timestamp, setup and finalization are outside the interval. Each replay verifies the authored header. The [SDK state-event collector](../../template/runtime/src/tests/h1_storage_trace.rs) partitions 15,200 events across 44 storage names or raw keys: 11,520 Gets, 1,151 Exists, 2,040 Puts, 7 deletes and 482 appends. It observes 591 keys and 2,788 absent reads. No diagnostic state snapshot enters the recorder.
+
+| Storage item by event count | Events | Gets | Distinct keys |
+| --- | ---: | ---: | ---: |
+| System.Account | 1,725 | 1,564 | 42 |
+| FRAME raw `:transaction_level:` | 1,675 | 941 | 1 |
+| Assets.Account | 1,483 | 1,323 | 122 |
+| Assets.Asset | 1,362 | 1,202 | 3 |
+| System.Number | 1,004 | 1,004 | 1 |
+
+Actors accounts for 5,324 events, including 2,498 absent reads. Its leading items are ActorProcesses (808), ServiceNodes (690), ActorSemanticStates (617), ActorControlLocators and ActorUnsignaledControlCells (530 each). Burn Actor keys alone account for 364 of 726 process Gets, 242 of 606 node Gets and 367 of 574 semantic Gets. These are subsets, not extra work. Counts include overlay accesses and provisional operations; they do not measure backend I/O, CPU, proof growth, price or throughput.
+
 **Successful Manual Openings.** [`manual_router_opening_prepass_settlement`](../../template/runtime/src/tests/production_block_replay/resource_frontier.rs) imports only the Actor-only block 3 from the same fixture. Each consecutive pair of Prepass head samples brackets one of 40 FIFO successes. The combined meter falls by Control plus SwapOut; caller Control alone falls by (2,773,182,321 ps, 57,345 B). This is settlement, not the next head's admission maximum.
 
 | Prepass Control owner | RefTime (ps) | ProofSize (B) | Count |

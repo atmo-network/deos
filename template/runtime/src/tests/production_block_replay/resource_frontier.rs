@@ -112,6 +112,43 @@ fn manual_router_opening_block() -> (AuthoredBlock, Workload, u32) {
 
 #[test]
 #[ignore = "isolated SDK state-event observation; run without concurrent subscribers"]
+fn manual_router_prepass_logical_owners() {
+  use pallet_deos_actors::{
+    ActorContractHeads, ActorControlLocators, ActorProcesses, ActorSemanticStates,
+    ActorUnsignaledControlCells, DeadlineHandles, PendingCheckOwners, ServiceNodes,
+  };
+  let (arm, _, _) = manual_router_opening_block();
+  assert_eq!(arm.metrics.prepass_steps, 40);
+  assert_eq!(arm.metrics.non_successful_steps, 0);
+  assert_complete_block_replays_natively(&arm, &[]);
+  let burn = primitives::ecosystem::actor_ids::BURN_ACTOR_ID;
+  let focus = [
+    ActorSemanticStates::<Runtime>::hashed_key_for(burn),
+    ActorProcesses::<Runtime>::hashed_key_for(burn),
+    ServiceNodes::<Runtime>::hashed_key_for(burn),
+    DeadlineHandles::<Runtime>::hashed_key_for(burn),
+    PendingCheckOwners::<Runtime>::hashed_key_for(burn),
+    ActorContractHeads::<Runtime>::hashed_key_for(burn),
+    ActorControlLocators::<Runtime>::hashed_key_for(burn),
+    ActorUnsignaledControlCells::<Runtime>::hashed_key_for(burn),
+  ];
+  replay_prepass(
+    &arm,
+    |xt| crate::tests::h1_storage_trace::logical_owners(&focus, || Executive::apply_extrinsic(xt)),
+    |trace| {
+      let selected = trace["focus"].as_object().unwrap();
+      assert_eq!(selected.len(), focus.len());
+      for (name, row) in selected {
+        assert_eq!(row["keys_or_prefixes"], 1);
+        assert!(trace["owners"][name]["keys_or_prefixes"].as_u64().unwrap() > 1);
+      }
+      eprintln!("MANUAL_PREPASS_OWNERS {trace}");
+    },
+  );
+}
+
+#[test]
+#[ignore = "isolated SDK state-event observation; run without concurrent subscribers"]
 fn manual_router_pending_promotion_trace() {
   use pallet_deos_actors::{ActorProcesses, ServiceNodes};
   let (arm, _, _) = manual_router_opening_block();
