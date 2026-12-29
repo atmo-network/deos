@@ -816,18 +816,7 @@ fn parent_full_claim_requires_backed_subminimum_remainder() {
         if touched {
           parent_processor_weight(true);
           check(1);
-          let events = xcm_events();
-          let [
-            XcmEvent::AssetsClaimed { assets: taken, .. },
-            XcmEvent::AssetsTrapped {
-              assets: returned, ..
-            },
-          ] = events.as_slice()
-          else {
-            panic!("expected full claim followed by residual trap");
-          };
-          assert_eq!(*taken, xcm::VersionedAssets::from(assets(100)));
-          assert_eq!(*returned, xcm::VersionedAssets::from(assets(99)));
+          assert_residual_trap();
         } else {
           check(0);
           assert!(System::events().is_empty());
@@ -844,6 +833,7 @@ fn parent_full_claim_requires_backed_subminimum_remainder() {
       serve();
       if !touched {
         assert_eq!(root(), original);
+        check_ordinary_residual_recovery(class, &wire);
         return;
       }
       let recovery =
@@ -863,6 +853,163 @@ fn parent_full_claim_requires_backed_subminimum_remainder() {
       });
     });
   }
+}
+
+fn assert_residual_trap() {
+  use pallet_xcm::Event as XcmEvent;
+  let events = xcm_events();
+  let [
+    XcmEvent::AssetsClaimed { assets: taken, .. },
+    XcmEvent::AssetsTrapped {
+      assets: returned, ..
+    },
+  ] = events.as_slice()
+  else {
+    panic!("expected full claim followed by residual trap");
+  };
+  assert_eq!(*taken, xcm::VersionedAssets::from(assets(100)));
+  assert_eq!(*returned, xcm::VersionedAssets::from(assets(99)));
+}
+
+fn trap_for_alice(amount: Balance, nonce: u8) {
+  process_parent(
+    Xcm(vec![
+      unpaid(),
+      ReserveAssetDeposited(assets(amount)),
+      SetHints {
+        hints: vec![xcm::latest::Hint::AssetClaimer {
+          location: local(ALICE),
+        }]
+        .try_into()
+        .unwrap(),
+      },
+      Trap(0),
+    ]),
+    nonce,
+    false,
+  );
+}
+
+// Start at the exact queued state after late terminal refusal. Direct processor
+// setup is independent of Parent FIFO service, not a bypass for later messages.
+fn check_ordinary_residual_recovery(class: u32, wire: &[u8]) {
+  use frame_support::{
+    storage::{TransactionOutcome, with_transaction},
+    traits::AccountTouch,
+  };
+  use pallet_xcm::Event as XcmEvent;
+  use sp_io::storage;
+
+  let account = crate::configs::fixture_trap_account();
+  let parent = AggregateMessageOrigin::Parent;
+  let page = || {
+    pallet_message_queue::Pages::<Runtime>::get(parent.clone(), 0)
+      .unwrap()
+      .encode()
+  };
+  let original_page = page();
+  let root = || storage::root(crate::VERSION.state_version());
+  let original = root();
+  assert_eq!(
+    <Assets as AccountTouch<_, _>>::touch(class, &account, &ALICE),
+    Err(pallet_assets::Error::<Runtime>::AlreadyExists.into())
+  );
+  assert_eq!(root(), original);
+
+  let check = |parent_right, alice_right, bob, alice, supply| {
+    assert_eq!(held(&Location::parent(), Location::parent()), parent_right);
+    assert_eq!(held(&local(ALICE), Location::parent()), alice_right);
+    assert_eq!(Assets::balance(class, &account), parent_right + alice_right);
+    assert_eq!(Assets::balance(class, &BOB), bob);
+    assert_eq!(Assets::balance(class, &ALICE), alice);
+    assert_eq!(Assets::total_issuance(class), supply);
+    assert_eq!(supply, parent_right + alice_right + bob + alice);
+  };
+  let retry = |extra| {
+    trap_for_alice(extra, 2);
+    check(100, extra, 100, 0, 200 + extra);
+    assert_eq!(page(), original_page);
+    System::reset_events();
+    service_queue();
+    parent_processor_weight(extra == 100);
+    assert!(!pallet_message_queue::Pages::<Runtime>::contains_key(
+      parent.clone(),
+      0
+    ));
+    let expected = sp_io::hashing::blake2_256(wire);
+    assert!(System::events().iter().any(|r| matches!(
+      &r.event,
+      RuntimeEvent::MessageQueue(pallet_message_queue::Event::Processed {id, ..})
+        if id.0 == expected
+    )));
+  };
+  // At 199 the requested 100 would sweep Alice's 99. The failed
+  // instruction retires this claim-only item, but consumes neither right.
+  let branch: Result<(), DispatchError> = with_transaction(|| {
+    retry(99);
+    check(100, 99, 100, 0, 299);
+    assert!(matches!(
+      xcm_events().as_slice(),
+      [XcmEvent::ProcessXcmError {
+        error: XcmError::UnknownClaim,
+        ..
+      }]
+    ));
+    TransactionOutcome::Rollback(Ok(()))
+  });
+  branch.unwrap();
+  assert_eq!(root(), original);
+
+  retry(100);
+  check(99, 100, 101, 0, 300);
+  assert_residual_trap();
+
+  let alice_claim = || {
+    PolkadotXcm::claim_assets(
+      RuntimeOrigin::signed(ALICE),
+      Box::new(xcm::VersionedAssets::from(assets(100))),
+      Box::new(xcm::VersionedLocation::from(local(ALICE))),
+    )
+  };
+  let refuse_alice = || {
+    let before = root();
+    assert_eq!(
+      alice_claim(),
+      Err(
+        pallet_xcm::Error::<Runtime>::LocalExecutionIncompleteWithError {
+          index: 0,
+          error: XcmError::UnknownClaim.into(),
+        }
+        .into()
+      )
+    );
+    assert_eq!(root(), before);
+  };
+  // Alice first now risks sweeping Parent's 99. Exact refusal leaves the
+  // same root for the reverse order; no second funding or queue repair.
+  refuse_alice();
+  check(99, 100, 101, 0, 300);
+  let parent_claim = || {
+    let body =
+      VersionedXcm::from(Xcm::<RuntimeCall>(vec![unpaid(), claim(99), deposit(BOB)])).encode();
+    MessageQueue::enqueue_message(body.as_slice().try_into().unwrap(), parent.clone());
+  };
+  parent_claim();
+  assert_processed_once(true, || check(0, 100, 200, 0, 300));
+  assert_ok!(alice_claim());
+  check(0, 0, 200, 100, 300);
+  refuse_alice();
+  parent_claim();
+  assert_processed_once(false, || {
+    check(0, 0, 200, 100, 300);
+    assert!(matches!(
+      xcm_events().as_slice(),
+      [XcmEvent::ProcessXcmError {
+        error: XcmError::UnknownClaim,
+        ..
+      }]
+    ));
+  });
 }
 
 #[test]
@@ -1861,22 +2008,7 @@ fn parent_claim_cannot_sweep_a_second_claimers_subminimum_backing() {
   new_test_ext().execute_with(|| {
     let id = register_relay_asset_with_minimum(100);
     trap(100, 1);
-    process_parent(
-      Xcm(vec![
-        unpaid(),
-        ReserveAssetDeposited(assets(1)),
-        SetHints {
-          hints: vec![xcm::latest::Hint::AssetClaimer {
-            location: local(ALICE),
-          }]
-          .try_into()
-          .unwrap(),
-        },
-        Trap(0),
-      ]),
-      2,
-      false,
-    );
+    trap_for_alice(1, 2);
     let account = crate::configs::fixture_trap_account();
     let check = || {
       assert_eq!(held(&Location::parent(), Location::parent()), 100);
@@ -1889,22 +2021,7 @@ fn parent_claim_cannot_sweep_a_second_claimers_subminimum_backing() {
     process_parent(Xcm(vec![unpaid(), claim(100), deposit(BOB)]), 3, false);
     check();
     // An independent credit makes both residual accounts viable.
-    process_parent(
-      Xcm(vec![
-        unpaid(),
-        ReserveAssetDeposited(assets(99)),
-        SetHints {
-          hints: vec![xcm::latest::Hint::AssetClaimer {
-            location: local(ALICE),
-          }]
-          .try_into()
-          .unwrap(),
-        },
-        Trap(0),
-      ]),
-      4,
-      false,
-    );
+    trap_for_alice(99, 4);
     process_parent(Xcm(vec![unpaid(), claim(100), deposit(BOB)]), 5, true);
     assert_eq!(held(&local(ALICE), Location::parent()), 100);
     assert_eq!(Assets::balance(id, &account), 100);
