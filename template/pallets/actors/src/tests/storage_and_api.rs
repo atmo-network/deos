@@ -10730,16 +10730,8 @@ fn semantic_contract_id_uses_fixed_domain_and_authored_field_order() {
 #[test]
 fn body_commitment_uses_fixed_domain_and_exact_ordered_indexes() {
   let steps = BoundedVec::try_from(vec![
-    make_step(Task::Transfer {
-      to: BOB,
-      asset: TestAsset::Native,
-      amount: AmountResolution::Fixed(1),
-    }),
-    make_step(Task::Transfer {
-      to: CHARLIE,
-      asset: TestAsset::Native,
-      amount: AmountResolution::Fixed(2),
-    }),
+    native_transfer_step(BOB, 1),
+    native_transfer_step(CHARLIE, 2),
   ])
   .expect("two Steps fit");
   let contract = system_active_contract(manual_schedule(), None, steps).expect("active Contract");
@@ -11754,16 +11746,8 @@ fn step_resource_envelope_keeps_control_and_effect_weight_separate() {
 fn user_pipeline_machine_envelope_prices_control_retries_without_destruction() {
   new_test_ext().execute_with(|| {
     let mut steps = BoundedVec::try_from(vec![
-      make_step(Task::Transfer {
-        to: BOB,
-        asset: TestAsset::Native,
-        amount: AmountResolution::Fixed(1),
-      }),
-      make_step(Task::Transfer {
-        to: CHARLIE,
-        asset: TestAsset::Native,
-        amount: AmountResolution::Fixed(1),
-      }),
+      native_transfer_step(BOB, 1),
+      native_transfer_step(CHARLIE, 1),
     ])
     .expect("two Steps fit");
     steps[1].on_error = StepErrorPolicy::RetryLater { max_attempts: 3 };
@@ -11933,15 +11917,8 @@ fn pipeline_repeat_cost_matches_independent_bounded_allocations() {
 #[test]
 fn pipeline_machine_envelope_checks_both_cumulative_weight_dimensions() {
   new_test_ext().execute_with(|| {
-    let steps = crate::ContractSteps::<Test>::try_from(vec![
-      make_step(Task::Transfer {
-        to: BOB,
-        asset: TestAsset::Native,
-        amount: AmountResolution::Fixed(1),
-      });
-      2
-    ])
-    .unwrap();
+    let steps =
+      crate::ContractSteps::<Test>::try_from(vec![native_transfer_step(BOB, 1); 2]).unwrap();
     let service = Actors::service_turn_control_weight_upper().unwrap();
     let maximum = Weight::from_parts(u64::MAX, u64::MAX);
     let twice_service = service.checked_add(&service).unwrap();
@@ -12017,11 +11994,7 @@ fn pipeline_machine_envelope_prices_only_reachable_stop_cycle_visits() {
       set_prepared_financial_wait_weights(true);
       set_prepared_financial_wait_due_weight(true);
       set_prepared_financial_wait_service_weight(true);
-      let mut action = make_step(Task::Transfer {
-        to: BOB,
-        asset: TestAsset::Native,
-        amount: AmountResolution::Fixed(1),
-      });
+      let mut action = native_transfer_step(BOB, 1);
       action.on_error = StepErrorPolicy::RetryLater { max_attempts: 3 };
       let mut stop = make_step(Task::StopCycle);
       stop.on_error = StepErrorPolicy::RetryLater { max_attempts: 3 };
@@ -12622,16 +12595,8 @@ fn admitted_contract_storage_fails_closed_before_mutation_on_stale_authority() {
 #[test]
 fn inline_first_head_and_lazy_tail_have_unique_ordered_ownership() {
   let steps = BoundedVec::try_from(vec![
-    make_step(Task::Transfer {
-      to: BOB,
-      asset: TestAsset::Native,
-      amount: AmountResolution::Fixed(1),
-    }),
-    make_step(Task::Transfer {
-      to: CHARLIE,
-      asset: TestAsset::Native,
-      amount: AmountResolution::Fixed(2),
-    }),
+    native_transfer_step(BOB, 1),
+    native_transfer_step(CHARLIE, 2),
   ])
   .expect("two Steps fit");
   let contract = system_active_contract(manual_schedule(), None, steps).expect("active Contract");

@@ -467,16 +467,8 @@ fn behavior_runtime_geometry_policy_authentication_preserves_source_and_prefix()
       set_missing_behavior_inspection_weight(false);
       set_missing_behavior_control_weight(false);
       set_missing_behavior_close_weight(false);
-      let steps: crate::ContractSteps<Test> = vec![
-        make_step(Task::Transfer {
-          to: BOB,
-          asset: TestAsset::Native,
-          amount: AmountResolution::Fixed(1),
-        });
-        5
-      ]
-      .try_into()
-      .unwrap();
+      let steps: crate::ContractSteps<Test> =
+        vec![native_transfer_step(BOB, 1); 5].try_into().unwrap();
       let slot = Actors::available_owner_slot(&ALICE, None).unwrap();
       let payer = Actors::sovereign_account_id(&ALICE, slot);
       assert_ok!(MockAssetOps::mint(
@@ -668,16 +660,8 @@ fn behavior_runtime_policy_only_cleanup_preserves_collateral_and_prefix() {
     set_missing_behavior_inspection_weight(false);
     set_missing_behavior_control_weight(false);
     set_missing_behavior_close_weight(false);
-    let steps: crate::ContractSteps<Test> = vec![
-      make_step(Task::Transfer {
-        to: BOB,
-        asset: TestAsset::Native,
-        amount: AmountResolution::Fixed(1),
-      });
-      5
-    ]
-    .try_into()
-    .unwrap();
+    let steps: crate::ContractSteps<Test> =
+      vec![native_transfer_step(BOB, 1); 5].try_into().unwrap();
     let (actor, contract) = if case == 0 {
       System::set_block_number(1);
       prefund_active_user_creation(ALICE, &steps);

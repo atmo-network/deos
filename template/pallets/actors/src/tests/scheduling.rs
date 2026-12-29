@@ -107,15 +107,7 @@ fn passive_window_placement_refusal_restores_paid_source_and_committed_prefix() 
         let steps = if zero_step {
           BoundedVec::default()
         } else {
-          BoundedVec::try_from(vec![
-            make_step(Task::Transfer {
-              to: BOB,
-              asset: TestAsset::Native,
-              amount: AmountResolution::Fixed(10),
-            });
-            2
-          ])
-          .unwrap()
+          BoundedVec::try_from(vec![native_transfer_step(BOB, 10); 2]).unwrap()
         };
         let window = Some(ScheduleWindow { start: 1, end: 101 });
         let id = if actor_type == ActorType::User {
@@ -399,11 +391,7 @@ fn terminal_service_reserves_cleanup_before_any_step_mutation() {
               step.on_error = StepErrorPolicy::AbortCycle;
               step
             } else {
-              make_step(Task::Transfer {
-                to: BOB,
-                asset: TestAsset::Native,
-                amount: AmountResolution::Fixed(10),
-              })
+              native_transfer_step(BOB, 10)
             };
             if reason == CloseReason::RetryAttemptsExhausted {
               step.on_error = StepErrorPolicy::RetryLater { max_attempts: 2 };
@@ -1991,11 +1979,7 @@ fn supplied_run_is_the_only_consumed_scheduling_authority() {
         create_suspended_system_retry(1)
       } else {
         let steps = BoundedVec::try_from(vec![
-          make_step(Task::Transfer {
-            to: BOB,
-            asset: TestAsset::Native,
-            amount: AmountResolution::Fixed(1),
-          }),
+          native_transfer_step(BOB, 1),
           make_step(Task::StopCycle),
         ])
         .expect("two steps fit");
@@ -3382,11 +3366,7 @@ fn mandatory_hook_preserves_canonical_running_successor_and_q1() {
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);
     let steps = BoundedVec::try_from(vec![
-      make_step(Task::Transfer {
-        to: BOB,
-        asset: TestAsset::Native,
-        amount: AmountResolution::Fixed(1),
-      }),
+      native_transfer_step(BOB, 1),
       make_step(Task::StopCycle),
     ])
     .expect("two Steps fit");
@@ -3482,15 +3462,8 @@ fn mandatory_hook_preserves_public_retry_prefix_and_canonical_residence() {
       amount: AmountResolution::Fixed(10),
     });
     retry.on_error = StepErrorPolicy::RetryLater { max_attempts: 3 };
-    let steps = BoundedVec::try_from(vec![
-      make_step(Task::Transfer {
-        to: BOB,
-        asset: TestAsset::Native,
-        amount: AmountResolution::Fixed(1),
-      }),
-      retry,
-    ])
-    .expect("prefix and retry Steps fit");
+    let steps = BoundedVec::try_from(vec![native_transfer_step(BOB, 1), retry])
+      .expect("prefix and retry Steps fit");
     let actor_id = create_user_with(
       ALICE,
       Mutability::Mutable,
@@ -3605,11 +3578,7 @@ fn public_user_v1_trace_preserves_prefix_retries_non_adjacent_and_recomputes() {
       slippage_tolerance: Perbill::one(),
     };
     let steps = BoundedVec::try_from(vec![
-      make_step(Task::Transfer {
-        to: BOB,
-        asset: TestAsset::Native,
-        amount: AmountResolution::Fixed(1),
-      }),
+      native_transfer_step(BOB, 1),
       StepOf::<Test> {
         precondition: None,
         task: retry_task.clone(),
@@ -4086,11 +4055,7 @@ fn manual_middle_step_preserves_canonical_control() {
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);
     let steps = BoundedVec::try_from(vec![
-      make_step(Task::Transfer {
-        to: BOB,
-        asset: TestAsset::Native,
-        amount: AmountResolution::Fixed(1),
-      }),
+      native_transfer_step(BOB, 1),
       make_step(Task::StopCycle),
     ])
     .expect("two Steps fit");
@@ -6770,13 +6735,7 @@ fn latched_at_time_replacement_does_not_retrigger_running_pipeline() {
     frame_system::Pallet::<Test>::set_block_number(1);
     let steps = BoundedVec::try_from(
       (0..6)
-        .map(|_| {
-          make_step(Task::Transfer {
-            to: BOB,
-            asset: TestAsset::Native,
-            amount: AmountResolution::Fixed(1),
-          })
-        })
+        .map(|_| native_transfer_step(BOB, 1))
         .collect::<Vec<_>>(),
     )
     .expect("six-Step Contract fits");
@@ -7458,11 +7417,7 @@ fn cadenced_rearm_uses_frozen_opening_authority() {
 
 fn prepare_park_review_source(actor_type: ActorType, trigger: crate::TriggerOf<Test>) -> ActorId {
   System::set_block_number(101);
-  let transfer = make_step(Task::Transfer {
-    to: BOB,
-    asset: TestAsset::Native,
-    amount: AmountResolution::Fixed(1),
-  });
+  let transfer = native_transfer_step(BOB, 1);
   let mut contract = system_active_contract(
     manual_schedule(),
     None,
@@ -8570,11 +8525,7 @@ fn prepare_effectful_placement_destination(
   park: bool,
 ) -> (ActorId, ActorId, WakeupKey<MockBlockNumber>) {
   System::set_block_number(101);
-  let transfer = make_step(Task::Transfer {
-    to: BOB,
-    asset: TestAsset::Native,
-    amount: AmountResolution::Fixed(1),
-  });
+  let transfer = native_transfer_step(BOB, 1);
   let second = if park {
     transfer.clone()
   } else {
@@ -8847,11 +8798,7 @@ fn prepare_cadenced_opening_destination(
   let steps = if zero_step {
     BoundedVec::default()
   } else {
-    contract_steps_with_step(make_step(Task::Transfer {
-      to: BOB,
-      asset: TestAsset::Native,
-      amount: AmountResolution::Fixed(1),
-    }))
+    contract_steps_with_step(native_transfer_step(BOB, 1))
   };
   let actor_id = match actor_type {
     ActorType::User => create_user_with(ALICE, Mutability::Mutable, timer_schedule(5), None, steps),
@@ -9481,13 +9428,7 @@ fn prepare_busy_cadenced_actor(actor_type: ActorType, failed_attempts: u32) -> A
   System::set_block_number(1);
   let mut steps = BoundedVec::try_from(
     (0..6)
-      .map(|_| {
-        make_step(Task::Transfer {
-          to: BOB,
-          asset: TestAsset::Native,
-          amount: AmountResolution::Fixed(1),
-        })
-      })
+      .map(|_| native_transfer_step(BOB, 1))
       .collect::<Vec<_>>(),
   )
   .expect("six-Step Contract fits");
@@ -9560,15 +9501,7 @@ fn pending_service_opening_promotes_in_place_and_rejects_stale_kind() {
     System::set_block_number(1);
     let mut actors = Vec::new();
     for actor_type in [ActorType::User, ActorType::System, ActorType::User] {
-      let steps = BoundedVec::try_from(vec![
-        make_step(Task::Transfer {
-          to: BOB,
-          asset: TestAsset::Native,
-          amount: AmountResolution::Fixed(1),
-        });
-        2
-      ])
-      .unwrap();
+      let steps = BoundedVec::try_from(vec![native_transfer_step(BOB, 1); 2]).unwrap();
       let actor_id = match actor_type {
         ActorType::User => {
           create_user_with(ALICE, Mutability::Mutable, manual_schedule(), None, steps)
@@ -9644,16 +9577,7 @@ fn pending_cadenced_opening_needs_no_new_owner_hold() {
       Mutability::Mutable,
       timer_schedule(1),
       None,
-      vec![
-        make_step(Task::Transfer {
-          to: BOB,
-          asset: TestAsset::Native,
-          amount: AmountResolution::Fixed(1),
-        });
-        2
-      ]
-      .try_into()
-      .unwrap(),
+      vec![native_transfer_step(BOB, 1); 2].try_into().unwrap(),
     );
     let installed_hold = Actors::actor_state_hold(actor_id).unwrap();
     fund_native(actor_id, 1_000_000);
@@ -9686,11 +9610,7 @@ fn original_park_tick_geometry_uses_public_guard_pause_without_identity_destruct
   use polkadot_sdk::frame_support::traits::Get;
   new_test_ext().execute_with(|| {
     System::set_block_number(101);
-    let transfer = make_step(Task::Transfer {
-      to: BOB,
-      asset: TestAsset::Native,
-      amount: AmountResolution::Fixed(1),
-    });
+    let transfer = native_transfer_step(BOB, 1);
     let step_count: u32 = <Test as crate::Config>::MaxContractSteps::get();
     let steps = BoundedVec::try_from(vec![transfer; usize::try_from(step_count).unwrap()]).unwrap();
     let mut contract = system_active_contract(manual_schedule(), None, steps).unwrap();
@@ -11099,11 +11019,7 @@ fn eligibility_projection_rejects_missing_canonical_contract_authority() {
 fn eligibility_projection_reports_canonical_service_residence() {
   new_test_ext().execute_with(|| {
     System::set_block_number(1);
-    let step = make_step(Task::Transfer {
-      to: BOB,
-      asset: TestAsset::Native,
-      amount: AmountResolution::Fixed(1),
-    });
+    let step = native_transfer_step(BOB, 1);
     let actor_id = create_system_with(
       ALICE,
       manual_schedule(),

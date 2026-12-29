@@ -336,11 +336,7 @@ fn machine_freeze_prepass_retains_due_frontiers_and_thaw_waits_for_next_block() 
 fn machine_freeze_after_prepass_preserves_committed_prefix_and_halts_drain_after_thaw() {
   new_test_ext().execute_with(|| {
     System::set_block_number(1);
-    let step = make_step(Task::Transfer {
-      to: BOB,
-      asset: TestAsset::Native,
-      amount: AmountResolution::Fixed(10),
-    });
+    let step = native_transfer_step(BOB, 10);
     let actor_id = create_user_with(
       ALICE,
       Mutability::Mutable,
@@ -709,11 +705,7 @@ fn user_pause_rejection_preserves_running_and_suspended_progress() {
       let steps = if suspended {
         temporary_retry_swap_plan()
       } else {
-        let step = make_step(Task::Transfer {
-          to: BOB,
-          asset: TestAsset::Native,
-          amount: AmountResolution::Fixed(10),
-        });
+        let step = native_transfer_step(BOB, 10);
         BoundedVec::try_from(vec![step.clone(), step]).expect("two economic Steps")
       };
       let actor_id = create_user_with(ALICE, Mutability::Mutable, manual_schedule(), None, steps);

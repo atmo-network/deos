@@ -1042,11 +1042,7 @@ fn matching_runtime_simulation_reports_stop_and_rolls_everything_back() {
     frame_system::Pallet::<Test>::set_block_number(1);
     let contract_steps = BoundedVec::try_from(vec![
       make_step(Task::StopCycle),
-      make_step(Task::Transfer {
-        to: BOB,
-        asset: TestAsset::Native,
-        amount: AmountResolution::Fixed(5),
-      }),
+      native_transfer_step(BOB, 5),
     ])
     .expect("two steps fit");
     let contract = system_active_contract(manual_schedule(), None, contract_steps.clone())
@@ -1190,11 +1186,7 @@ fn explicit_cancellation_preserves_committed_effects_and_emits_terminal_summary(
     frame_system::Pallet::<Test>::set_block_number(1);
     setup_temporary_retry_pool();
     let plan = BoundedVec::try_from(vec![
-      make_step(Task::Transfer {
-        to: BOB,
-        asset: TestAsset::Native,
-        amount: AmountResolution::Fixed(10),
-      }),
+      native_transfer_step(BOB, 10),
       StepOf::<Test> {
         precondition: None,
         task: Task::SwapIn {
@@ -1475,11 +1467,7 @@ fn any_verified_ingress_accepts_each_verified_context_field_but_not_all_none() {
       Mutability::Mutable,
       manual_schedule(),
       None,
-      contract_steps_with_step(make_step(Task::Transfer {
-        to: BOB,
-        asset: TestAsset::Native,
-        amount: AmountResolution::Fixed(1),
-      })),
+      contract_steps_with_step(native_transfer_step(BOB, 1)),
     );
     assert_ok!(update_contract_partial!(
       RuntimeOrigin::signed(ALICE),

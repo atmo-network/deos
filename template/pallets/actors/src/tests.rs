@@ -386,15 +386,19 @@ fn contract_steps_with_step(step: RuntimeStep) -> crate::ContractSteps<crate::mo
   BoundedVec::try_from(vec![step]).expect("contract_steps must fit")
 }
 
+fn native_transfer_step(to: AccountId, amount: Balance) -> RuntimeStep {
+  make_step(Task::Transfer {
+    to,
+    asset: TestAsset::Native,
+    amount: AmountResolution::Fixed(amount),
+  })
+}
+
 fn transfer_contract_steps(
   to: AccountId,
   amount: Balance,
 ) -> crate::ContractSteps<crate::mock::Test> {
-  contract_steps_with_step(make_step(Task::Transfer {
-    to,
-    asset: TestAsset::Native,
-    amount: AmountResolution::Fixed(amount),
-  }))
+  contract_steps_with_step(native_transfer_step(to, amount))
 }
 
 fn user_active_contract(

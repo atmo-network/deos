@@ -1140,11 +1140,7 @@ fn authored_abort_preserves_earlier_provisional_task_commit() {
     frame_system::Pallet::<Test>::set_block_number(1);
     setup_temporary_retry_pool();
     let plan = BoundedVec::try_from(vec![
-      make_step(Task::Transfer {
-        to: BOB,
-        asset: TestAsset::Native,
-        amount: AmountResolution::Fixed(10),
-      }),
+      native_transfer_step(BOB, 10),
       StepOf::<Test> {
         precondition: None,
         task: Task::SwapIn {
@@ -1282,11 +1278,7 @@ fn frame_only_running_abort_cycle_failure_never_materializes_scalar_hot() {
     frame_system::Pallet::<Test>::set_block_number(1);
     setup_temporary_retry_pool();
     let steps = BoundedVec::try_from(vec![
-      make_step(Task::Transfer {
-        to: BOB,
-        asset: TestAsset::Native,
-        amount: AmountResolution::Fixed(10),
-      }),
+      native_transfer_step(BOB, 10),
       StepOf::<Test> {
         precondition: None,
         task: Task::SwapIn {
@@ -1717,11 +1709,7 @@ fn retry_later_aborts_permanent_failure_without_executing_suffix() {
       },
       on_error: RETRY_LATER,
     };
-    let succeeding_step = make_step(Task::Transfer {
-      to: CHARLIE,
-      asset: TestAsset::Native,
-      amount: AmountResolution::Fixed(1),
-    });
+    let succeeding_step = native_transfer_step(CHARLIE, 1);
     let actor_id = create_system_with(
       ALICE,
       manual_schedule(),
@@ -1764,11 +1752,7 @@ fn frame_only_running_swap_retry_and_resume_never_materialize_scalar_hot() {
     setup_pool(TestAsset::Native, TestAsset::Local(77), 10_000, 10_000);
     set_asset_balance(&u64::MAX, TestAsset::Local(77), 10_000);
     let steps = BoundedVec::try_from(vec![
-      make_step(Task::Transfer {
-        to: BOB,
-        asset: TestAsset::Native,
-        amount: AmountResolution::Fixed(10),
-      }),
+      native_transfer_step(BOB, 10),
       StepOf::<Test> {
         precondition: None,
         task: Task::SwapIn {
@@ -2026,11 +2010,7 @@ fn frame_only_running_continue_next_step_failure_never_materializes_scalar_hot()
     setup_pool(TestAsset::Native, TestAsset::Local(77), 10_000, 10_000);
     set_asset_balance(&u64::MAX, TestAsset::Local(77), 10_000);
     let steps = BoundedVec::try_from(vec![
-      make_step(Task::Transfer {
-        to: BOB,
-        asset: TestAsset::Native,
-        amount: AmountResolution::Fixed(10),
-      }),
+      native_transfer_step(BOB, 10),
       StepOf::<Test> {
         precondition: None,
         task: Task::SwapIn {
@@ -2103,17 +2083,9 @@ fn retry_later_resumes_same_cursor_without_replaying_committed_prefix() {
       on_error: RETRY_LATER,
     };
     let contract_steps = BoundedVec::try_from(vec![
-      make_step(Task::Transfer {
-        to: BOB,
-        asset: TestAsset::Native,
-        amount: AmountResolution::Fixed(10),
-      }),
+      native_transfer_step(BOB, 10),
       retry_step,
-      make_step(Task::Transfer {
-        to: CHARLIE,
-        asset: TestAsset::Native,
-        amount: AmountResolution::Fixed(5),
-      }),
+      native_transfer_step(CHARLIE, 5),
     ])
     .expect("three steps fit");
     let actor_id = create_system_with(ALICE, manual_schedule(), None, contract_steps);
@@ -2328,11 +2300,7 @@ fn exercise_current_step_behavior_observations(has_tail: bool) {
           };
           let mut steps = vec![];
           if source == CycleState::Running {
-            steps.push(make_step(Task::Transfer {
-              to: CHARLIE,
-              asset: TestAsset::Native,
-              amount: AmountResolution::Fixed(1),
-            }));
+            steps.push(native_transfer_step(CHARLIE, 1));
           }
           steps.push(target);
           if has_tail {
@@ -2461,21 +2429,13 @@ fn stop_cycle_commits_prefix_and_completes_before_unreachable_suffix() {
     new_test_ext().execute_with(|| {
       frame_system::Pallet::<Test>::set_block_number(1);
       let contract_steps = BoundedVec::try_from(vec![
-        make_step(Task::Transfer {
-          to: BOB,
-          asset: TestAsset::Native,
-          amount: AmountResolution::Fixed(10),
-        }),
+        native_transfer_step(BOB, 10),
         StepOf::<Test> {
           precondition: None,
           task: Task::StopCycle,
           on_error: RETRY_LATER,
         },
-        make_step(Task::Transfer {
-          to: CHARLIE,
-          asset: TestAsset::Native,
-          amount: AmountResolution::Fixed(5),
-        }),
+        native_transfer_step(CHARLIE, 5),
       ])
       .expect("three steps fit");
       let actor_id = match actor_type {
@@ -2569,15 +2529,8 @@ fn skipped_stop_cycle_advances_to_the_suffix() {
       task: Task::StopCycle,
       on_error: StepErrorPolicy::AbortCycle,
     };
-    let contract_steps = BoundedVec::try_from(vec![
-      stop,
-      make_step(Task::Transfer {
-        to: BOB,
-        asset: TestAsset::Native,
-        amount: AmountResolution::Fixed(5),
-      }),
-    ])
-    .expect("two steps fit");
+    let contract_steps =
+      BoundedVec::try_from(vec![stop, native_transfer_step(BOB, 5)]).expect("two steps fit");
     let actor_id = create_system_with(ALICE, manual_schedule(), None, contract_steps);
     fund_native(actor_id, 100);
     let bob_before = native_balance(&BOB);
@@ -2690,11 +2643,7 @@ fn frame_only_productive_completion_closes_without_scalar_hot() {
       system_active_contract_with_close_when(
         manual_schedule(),
         None,
-        contract_steps_with_step(make_step(Task::Transfer {
-          to: BOB,
-          asset: TestAsset::Native,
-          amount: AmountResolution::Fixed(10),
-        })),
+        contract_steps_with_step(native_transfer_step(BOB, 10)),
         Some(crate::tests::close_when_action_and_normal_cycle()),
       ),
     ));
@@ -2726,11 +2675,7 @@ fn frame_only_effectful_auto_close_uses_terminal_nonce_without_scalar_hot() {
       ALICE,
       manual_schedule(),
       None,
-      contract_steps_with_step(make_step(Task::Transfer {
-        to: BOB,
-        asset: TestAsset::Native,
-        amount: AmountResolution::Fixed(10),
-      })),
+      contract_steps_with_step(native_transfer_step(BOB, 10)),
     );
     fund_native(actor_id, 100);
     assert_ok!(replace_auto_close(RuntimeOrigin::root(), actor_id, Some(1),));
@@ -2972,11 +2917,7 @@ fn continuation_can_complete_at_stop_cycle_without_replaying_prefix() {
     setup_pool(TestAsset::Native, TestAsset::Local(77), 10_000, 10_000);
     set_asset_balance(&u64::MAX, TestAsset::Local(77), 10_000);
     let contract_steps = BoundedVec::try_from(vec![
-      make_step(Task::Transfer {
-        to: BOB,
-        asset: TestAsset::Native,
-        amount: AmountResolution::Fixed(10),
-      }),
+      native_transfer_step(BOB, 10),
       StepOf::<Test> {
         precondition: None,
         task: Task::SwapIn {
@@ -2988,11 +2929,7 @@ fn continuation_can_complete_at_stop_cycle_without_replaying_prefix() {
         on_error: RETRY_LATER,
       },
       make_step(Task::StopCycle),
-      make_step(Task::Transfer {
-        to: CHARLIE,
-        asset: TestAsset::Native,
-        amount: AmountResolution::Fixed(5),
-      }),
+      native_transfer_step(CHARLIE, 5),
     ])
     .expect("four steps fit");
     let actor_id = create_system_with(ALICE, manual_schedule(), None, contract_steps);
@@ -3079,15 +3016,8 @@ fn temporary_failure_keeps_continue_next_step_semantics() {
       ALICE,
       manual_schedule(),
       None,
-      BoundedVec::try_from(vec![
-        failing_step,
-        make_step(Task::Transfer {
-          to: CHARLIE,
-          asset: TestAsset::Native,
-          amount: AmountResolution::Fixed(1),
-        }),
-      ])
-      .expect("two steps fit"),
+      BoundedVec::try_from(vec![failing_step, native_transfer_step(CHARLIE, 1)])
+        .expect("two steps fit"),
     );
     fund_native(actor_id, 100);
     let charlie_before = native_balance(&CHARLIE);
@@ -3138,15 +3068,7 @@ fn retry_later_local_attempt_cutoff_closes_without_prefix_replay() {
       ALICE,
       manual_schedule(),
       None,
-      BoundedVec::try_from(vec![
-        make_step(Task::Transfer {
-          to: BOB,
-          asset: TestAsset::Native,
-          amount: AmountResolution::Fixed(1),
-        }),
-        retry_step,
-      ])
-      .expect("two steps fit"),
+      BoundedVec::try_from(vec![native_transfer_step(BOB, 1), retry_step]).expect("two steps fit"),
     );
     fund_native(actor_id, 100);
     let bob_before = native_balance(&BOB);
@@ -3798,11 +3720,7 @@ fn user_retry_admits_and_charges_only_each_current_step() {
     frame_system::Pallet::<Test>::set_block_number(1);
     setup_temporary_retry_pool();
     let plan = BoundedVec::try_from(vec![
-      make_step(Task::Transfer {
-        to: BOB,
-        asset: TestAsset::Native,
-        amount: AmountResolution::Fixed(10),
-      }),
+      native_transfer_step(BOB, 10),
       StepOf::<Test> {
         precondition: None,
         task: Task::SwapIn {
@@ -3813,11 +3731,7 @@ fn user_retry_admits_and_charges_only_each_current_step() {
         },
         on_error: RETRY_LATER,
       },
-      make_step(Task::Transfer {
-        to: CHARLIE,
-        asset: TestAsset::Native,
-        amount: AmountResolution::Fixed(10),
-      }),
+      native_transfer_step(CHARLIE, 10),
     ])
     .expect("three-step User plan fits");
     let prefix_fee = user_step_fee(&plan[0]);
@@ -4579,11 +4493,7 @@ fn cycle_summary_tracks_step_outcomes() {
         asset: TestAsset::Native,
         amount: AmountResolution::Percent(Perbill::from_parts(1)),
       }),
-      make_step(Task::Transfer {
-        to: BOB,
-        asset: TestAsset::Native,
-        amount: AmountResolution::Fixed(10),
-      }),
+      native_transfer_step(BOB, 10),
       StepOf::<Test> {
         precondition: None,
         task: Task::SwapIn {
@@ -4804,11 +4714,7 @@ fn percentage_of_current_uses_each_steps_available_balance() {
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);
     let contract_steps = BoundedVec::try_from(vec![
-      make_step(Task::Transfer {
-        to: BOB,
-        asset: TestAsset::Native,
-        amount: AmountResolution::Fixed(50),
-      }),
+      native_transfer_step(BOB, 50),
       make_step(Task::Transfer {
         to: CHARLIE,
         asset: TestAsset::Native,
@@ -5084,11 +4990,7 @@ fn predicates_observe_current_step_state() {
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);
     let plan = BoundedVec::try_from(vec![
-      make_step(Task::Transfer {
-        to: BOB,
-        asset: TestAsset::Native,
-        amount: AmountResolution::Fixed(60),
-      }),
+      native_transfer_step(BOB, 60),
       StepOf::<Test> {
         precondition: all_conditions(vec![Predicate::BalanceAbove {
           asset: TestAsset::Native,
@@ -5339,11 +5241,7 @@ fn continue_next_step_error_policy_proceeds_after_failure() {
       },
       on_error: StepErrorPolicy::ContinueNextStep,
     };
-    let succeeding_step = make_step(Task::Transfer {
-      to: CHARLIE,
-      asset: TestAsset::Native,
-      amount: AmountResolution::Fixed(10),
-    });
+    let succeeding_step = native_transfer_step(CHARLIE, 10);
     let contract_steps = BoundedVec::try_from(vec![failing_step, succeeding_step]).unwrap();
     let actor_id = create_system_with(ALICE, manual_schedule(), None, contract_steps);
     fund_native(actor_id, 100);
@@ -5381,11 +5279,7 @@ fn staking_adapter_late_failure_rolls_back_partial_mutation() {
       },
       on_error: StepErrorPolicy::ContinueNextStep,
     };
-    let succeeding_step = make_step(Task::Transfer {
-      to: CHARLIE,
-      asset: TestAsset::Native,
-      amount: AmountResolution::Fixed(10),
-    });
+    let succeeding_step = native_transfer_step(CHARLIE, 10);
     let contract_steps = BoundedVec::try_from(vec![failing_step, succeeding_step]).unwrap();
     let actor_id = create_system_with(ALICE, manual_schedule(), None, contract_steps);
     let actor = sovereign_account(actor_id);
@@ -6182,21 +6076,9 @@ fn running_simulation_obeys_q1_and_returns_only_the_current_step() {
   new_test_ext().execute_with(|| {
     System::set_block_number(1);
     let steps = BoundedVec::try_from(vec![
-      make_step(Task::Transfer {
-        to: BOB,
-        asset: TestAsset::Native,
-        amount: AmountResolution::Fixed(2),
-      }),
-      make_step(Task::Transfer {
-        to: BOB,
-        asset: TestAsset::Native,
-        amount: AmountResolution::Fixed(5),
-      }),
-      make_step(Task::Transfer {
-        to: CHARLIE,
-        asset: TestAsset::Native,
-        amount: AmountResolution::Fixed(3),
-      }),
+      native_transfer_step(BOB, 2),
+      native_transfer_step(BOB, 5),
+      native_transfer_step(CHARLIE, 3),
     ])
     .expect("three Steps fit");
     let contract =

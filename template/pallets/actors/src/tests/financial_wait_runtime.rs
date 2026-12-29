@@ -101,11 +101,7 @@ fn prepared_source_with_length(
   let second = if matches!(source, Source::Suspended) {
     temporary_retry_swap_plan()[0].clone()
   } else if native_tail {
-    make_step(Task::Transfer {
-      to: BOB,
-      asset: TestAsset::Native,
-      amount: AmountResolution::Fixed(7),
-    })
+    native_transfer_step(BOB, 7)
   } else {
     first.clone()
   };
@@ -1133,11 +1129,7 @@ fn prepared_joint_source(clean: bool) -> ActorRef {
       threshold: 1,
     });
   }
-  let step = make_step(Task::Transfer {
-    to: BOB,
-    asset: TestAsset::Native,
-    amount: AmountResolution::Fixed(7),
-  });
+  let step = native_transfer_step(BOB, 7);
   prepared_joint_source_with_contract(
     vec![step.clone(), step].try_into().unwrap(),
     super::behavior_policy::expression(vec![atoms]),

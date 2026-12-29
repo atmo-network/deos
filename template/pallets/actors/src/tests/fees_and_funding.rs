@@ -161,13 +161,7 @@ fn actor_state_hold_prices_exact_contract_geometry_and_releases_on_close() {
     let one_step = create_manual_transfer_user(ALICE, BOB, 1);
     let five_steps = BoundedVec::try_from(
       (0..5)
-        .map(|_| {
-          make_step(Task::Transfer {
-            to: BOB,
-            asset: TestAsset::Native,
-            amount: AmountResolution::Fixed(1),
-          })
-        })
+        .map(|_| native_transfer_step(BOB, 1))
         .collect::<Vec<_>>(),
     )
     .expect("five Steps fit");
@@ -312,13 +306,7 @@ fn actor_state_hold_failure_and_lifecycle_deltas_are_atomic() {
     ));
     let five_steps = BoundedVec::try_from(
       (0..5)
-        .map(|_| {
-          make_step(Task::Transfer {
-            to: BOB,
-            asset: TestAsset::Native,
-            amount: AmountResolution::Fixed(1),
-          })
-        })
+        .map(|_| native_transfer_step(BOB, 1))
         .collect::<Vec<_>>(),
     )
     .expect("five Steps fit");
@@ -605,16 +593,8 @@ fn user_active_creation_requires_no_sovereign_activation_prefunding() {
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);
     let plan = BoundedVec::try_from(vec![
-      make_step(Task::Transfer {
-        to: BOB,
-        asset: TestAsset::Native,
-        amount: AmountResolution::Fixed(1),
-      }),
-      make_step(Task::Transfer {
-        to: CHARLIE,
-        asset: TestAsset::Native,
-        amount: AmountResolution::Fixed(1),
-      }),
+      native_transfer_step(BOB, 1),
+      native_transfer_step(CHARLIE, 1),
     ])
     .expect("two Steps fit");
     let sovereign = Actors::sovereign_account_id(&ALICE, 0);
@@ -1104,16 +1084,8 @@ fn busy_manual_occurrence_creates_no_future_cycle_latch_or_trigger_fee() {
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);
     let plan = BoundedVec::try_from(vec![
-      make_step(Task::Transfer {
-        to: BOB,
-        asset: TestAsset::Native,
-        amount: AmountResolution::Fixed(1),
-      }),
-      make_step(Task::Transfer {
-        to: CHARLIE,
-        asset: TestAsset::Native,
-        amount: AmountResolution::Fixed(1),
-      }),
+      native_transfer_step(BOB, 1),
+      native_transfer_step(CHARLIE, 1),
     ])
     .expect("two Steps fit");
     let actor_id = create_user_with(ALICE, Mutability::Mutable, manual_schedule(), None, plan);
@@ -1683,16 +1655,8 @@ fn busy_address_event_neither_charges_nor_latches_a_future_pipeline() {
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);
     let plan = BoundedVec::try_from(vec![
-      make_step(Task::Transfer {
-        to: BOB,
-        asset: TestAsset::Native,
-        amount: AmountResolution::Fixed(1),
-      }),
-      make_step(Task::Transfer {
-        to: CHARLIE,
-        asset: TestAsset::Native,
-        amount: AmountResolution::Fixed(1),
-      }),
+      native_transfer_step(BOB, 1),
+      native_transfer_step(CHARLIE, 1),
     ])
     .expect("two Steps fit");
     let actor_id = create_user_with(
@@ -1877,11 +1841,7 @@ fn create_system_does_not_charge_creation_fee() {
 fn attempt_fee_envelope_owns_step_and_suffix_bounds() {
   new_test_ext().execute_with(|| {
     let plan = BoundedVec::try_from(vec![
-      make_step(Task::Transfer {
-        to: BOB,
-        asset: TestAsset::Native,
-        amount: AmountResolution::Fixed(1),
-      }),
+      native_transfer_step(BOB, 1),
       make_step(Task::Burn {
         asset: TestAsset::Native,
         amount: AmountResolution::Fixed(1),
@@ -3284,16 +3244,8 @@ fn running_action_fee_failure_rolls_back_effect_and_preserves_retryable_frame() 
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);
     let contract_steps = BoundedVec::try_from(vec![
-      make_step(Task::Transfer {
-        to: BOB,
-        asset: TestAsset::Native,
-        amount: AmountResolution::Fixed(10),
-      }),
-      make_step(Task::Transfer {
-        to: CHARLIE,
-        asset: TestAsset::Native,
-        amount: AmountResolution::Fixed(20),
-      }),
+      native_transfer_step(BOB, 10),
+      native_transfer_step(CHARLIE, 20),
     ])
     .expect("two Steps fit");
     let actor_id = create_user_with(
@@ -4291,11 +4243,7 @@ fn percentage_of_current_reloads_after_prior_step_mutation() {
 fn paid_readiness_closes_only_when_pipeline_charge_cannot_fit_above_floor() {
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);
-    let contract_steps = contract_steps_with_step(make_step(Task::Transfer {
-      to: BOB,
-      asset: TestAsset::Native,
-      amount: AmountResolution::Fixed(250),
-    }));
+    let contract_steps = contract_steps_with_step(native_transfer_step(BOB, 250));
     let prefunded = user_prefunding_requirement(&contract_steps);
     let pipeline_fee = pipeline_opening_fee(&contract_steps);
     let actor_id = create_user_with(
@@ -4389,11 +4337,7 @@ fn trigger_source_is_evaluated_independently_of_credit_provenance() {
       Mutability::Mutable,
       on_address_event_schedule(SourceFilter::OwnerOnly, AssetFilter::Any),
       None,
-      contract_steps_with_step(make_step(Task::Transfer {
-        to: BOB,
-        asset: TestAsset::Native,
-        amount: AmountResolution::Fixed(1),
-      })),
+      contract_steps_with_step(native_transfer_step(BOB, 1)),
     );
     frame_system::Pallet::<Test>::reset_events();
     assert_ok!(Actors::notify_internal_address_event(
@@ -4420,11 +4364,7 @@ fn unrelated_asset_credit_can_trigger_address_event_schedule() {
       Mutability::Mutable,
       on_address_event_schedule(SourceFilter::Any, AssetFilter::Any),
       None,
-      contract_steps_with_step(make_step(Task::Transfer {
-        to: BOB,
-        asset: TestAsset::Native,
-        amount: AmountResolution::Fixed(1),
-      })),
+      contract_steps_with_step(native_transfer_step(BOB, 1)),
     );
     frame_system::Pallet::<Test>::reset_events();
 
@@ -4457,11 +4397,7 @@ fn one_ingress_matching_the_single_source_latches_one_ticket() {
         cooldown_blocks: 0,
       },
       None,
-      contract_steps_with_step(make_step(Task::Transfer {
-        to: BOB,
-        asset: TestAsset::Native,
-        amount: AmountResolution::Fixed(1),
-      })),
+      contract_steps_with_step(native_transfer_step(BOB, 1)),
     );
 
     assert_ok!(Actors::notify_address_event(
@@ -4495,11 +4431,7 @@ fn identical_authoritative_transfers_retain_one_latched_ticket() {
       Mutability::Mutable,
       on_address_event_schedule(SourceFilter::Any, AssetFilter::Any),
       None,
-      contract_steps_with_step(make_step(Task::Transfer {
-        to: BOB,
-        asset: TestAsset::Native,
-        amount: AmountResolution::Fixed(1),
-      })),
+      contract_steps_with_step(native_transfer_step(BOB, 1)),
     );
     assert_ok!(Actors::notify_address_event(
       actor_id,
@@ -4585,11 +4517,7 @@ fn funding_policy_replacement_preserves_placement_without_continuation() {
 fn overspend_resolves_to_funding_unavailable_for_system_without_pause() {
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);
-    let contract_steps = contract_steps_with_step(make_step(Task::Transfer {
-      to: BOB,
-      asset: TestAsset::Native,
-      amount: AmountResolution::Fixed(1_000_000),
-    }));
+    let contract_steps = contract_steps_with_step(native_transfer_step(BOB, 1_000_000));
     let actor_id = create_system_with(ALICE, manual_schedule(), None, contract_steps);
     fund_native_and_trigger(actor_id, 100, ALICE);
     run_idle(Weight::MAX);
@@ -4619,11 +4547,7 @@ fn overspend_resolves_to_funding_unavailable_for_system_without_pause() {
 fn overspend_resolves_to_funding_unavailable_for_user_without_closing() {
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);
-    let contract_steps = contract_steps_with_step(make_step(Task::Transfer {
-      to: BOB,
-      asset: TestAsset::Native,
-      amount: AmountResolution::Fixed(1_000_000),
-    }));
+    let contract_steps = contract_steps_with_step(native_transfer_step(BOB, 1_000_000));
     let prefunded = user_prefunding_requirement(&contract_steps);
     let pipeline_fee = pipeline_opening_fee(&contract_steps);
     let actor_id = create_user_with(
@@ -4744,16 +4668,8 @@ fn funding_unavailable_releases_action_fee_reservation_for_later_step_spend() {
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);
     let contract_steps = BoundedVec::try_from(vec![
-      make_step(Task::Transfer {
-        to: BOB,
-        asset: TestAsset::Native,
-        amount: AmountResolution::Fixed(1_000_000),
-      }),
-      make_step(Task::Transfer {
-        to: BOB,
-        asset: TestAsset::Native,
-        amount: AmountResolution::Fixed(650),
-      }),
+      native_transfer_step(BOB, 1_000_000),
+      native_transfer_step(BOB, 650),
     ])
     .expect("execution plan must fit");
     let prefunded = user_prefunding_requirement(&contract_steps);
@@ -4954,11 +4870,7 @@ fn preserve_spend_keeps_native_minimum_across_fixed_live_and_snapshot_transfers(
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);
     let contract_steps = BoundedVec::try_from(vec![
-      make_step(Task::Transfer {
-        to: BOB,
-        asset: TestAsset::Native,
-        amount: AmountResolution::Fixed(100),
-      }),
+      native_transfer_step(BOB, 100),
       make_step(Task::Transfer {
         to: BOB,
         asset: TestAsset::Native,
@@ -5102,11 +5014,7 @@ fn user_all_available_preserves_floor_and_underfunded_future_trigger_keeps_proce
 fn user_fee_admission_boundary_is_exact_floor_plus_envelope() {
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);
-    let contract_steps = contract_steps_with_step(make_step(Task::Transfer {
-      to: BOB,
-      asset: TestAsset::Native,
-      amount: AmountResolution::Fixed(10),
-    }));
+    let contract_steps = contract_steps_with_step(native_transfer_step(BOB, 10));
     let pipeline_fee = pipeline_opening_fee(&contract_steps);
     let floor = TestMinUserBalance::get();
 

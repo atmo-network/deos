@@ -884,11 +884,7 @@ fn dex_adapter_late_failure_rolls_back_input_transfer() {
       },
       on_error: StepErrorPolicy::ContinueNextStep,
     };
-    let succeeding_step = make_step(Task::Transfer {
-      to: CHARLIE,
-      asset: TestAsset::Native,
-      amount: AmountResolution::Fixed(10),
-    });
+    let succeeding_step = native_transfer_step(CHARLIE, 10);
     let contract_steps = BoundedVec::try_from(vec![failing_step, succeeding_step]).unwrap();
     let actor_id = create_system_with(ALICE, manual_schedule(), None, contract_steps);
     let actor = sovereign_account(actor_id);
@@ -1060,11 +1056,7 @@ fn stake_adapter_failure_can_continue_next_step() {
       },
       on_error: StepErrorPolicy::ContinueNextStep,
     };
-    let succeeding_step = make_step(Task::Transfer {
-      to: CHARLIE,
-      asset: TestAsset::Native,
-      amount: AmountResolution::Fixed(10),
-    });
+    let succeeding_step = native_transfer_step(CHARLIE, 10);
     let contract_steps = BoundedVec::try_from(vec![failing_step, succeeding_step]).unwrap();
     let actor_id = create_system_with(ALICE, manual_schedule(), None, contract_steps);
     let actor = sovereign_account(actor_id);
@@ -1111,11 +1103,7 @@ fn unstake_adapter_failure_aborts_cycle_without_partial_effects() {
       },
       on_error: StepErrorPolicy::AbortCycle,
     };
-    let skipped_step = make_step(Task::Transfer {
-      to: CHARLIE,
-      asset: TestAsset::Native,
-      amount: AmountResolution::Fixed(10),
-    });
+    let skipped_step = native_transfer_step(CHARLIE, 10);
     let contract_steps = BoundedVec::try_from(vec![failing_step, skipped_step]).unwrap();
     let actor_id = create_system_with(ALICE, manual_schedule(), None, contract_steps);
     let actor = sovereign_account(actor_id);
@@ -1160,11 +1148,7 @@ fn unstake_adapter_late_failure_rolls_back_partial_mutation() {
       },
       on_error: StepErrorPolicy::ContinueNextStep,
     };
-    let succeeding_step = make_step(Task::Transfer {
-      to: CHARLIE,
-      asset: TestAsset::Native,
-      amount: AmountResolution::Fixed(10),
-    });
+    let succeeding_step = native_transfer_step(CHARLIE, 10);
     let contract_steps = BoundedVec::try_from(vec![failing_step, succeeding_step]).unwrap();
     let actor_id = create_system_with(ALICE, manual_schedule(), None, contract_steps);
     let actor = sovereign_account(actor_id);
@@ -1326,11 +1310,7 @@ fn donate_liquidity_asset_b_cap_keeps_capped_task_continuing() {
       },
       on_error: StepErrorPolicy::ContinueNextStep,
     };
-    let succeeding_step = make_step(Task::Transfer {
-      to: CHARLIE,
-      asset: TestAsset::Native,
-      amount: AmountResolution::Fixed(10),
-    });
+    let succeeding_step = native_transfer_step(CHARLIE, 10);
     let contract_steps = BoundedVec::try_from(vec![failing_step, succeeding_step]).unwrap();
     let actor_id = create_system_with(ALICE, manual_schedule(), None, contract_steps);
     let actor = sovereign_account(actor_id);
@@ -1388,11 +1368,7 @@ fn add_liquidity_late_failure_rolls_back_partial_debit() {
       },
       on_error: StepErrorPolicy::ContinueNextStep,
     };
-    let succeeding_step = make_step(Task::Transfer {
-      to: CHARLIE,
-      asset: TestAsset::Native,
-      amount: AmountResolution::Fixed(10),
-    });
+    let succeeding_step = native_transfer_step(CHARLIE, 10);
     let actor_id = create_system_with(
       ALICE,
       manual_schedule(),
@@ -1442,11 +1418,7 @@ fn remove_liquidity_late_failure_rolls_back_partial_credit() {
       },
       on_error: StepErrorPolicy::ContinueNextStep,
     };
-    let succeeding_step = make_step(Task::Transfer {
-      to: CHARLIE,
-      asset: TestAsset::Native,
-      amount: AmountResolution::Fixed(10),
-    });
+    let succeeding_step = native_transfer_step(CHARLIE, 10);
     let actor_id = create_system_with(
       ALICE,
       manual_schedule(),
@@ -1493,11 +1465,7 @@ fn donate_liquidity_adapter_failure_aborts_cycle_without_partial_effects() {
       },
       on_error: StepErrorPolicy::AbortCycle,
     };
-    let skipped_step = make_step(Task::Transfer {
-      to: CHARLIE,
-      asset: TestAsset::Native,
-      amount: AmountResolution::Fixed(10),
-    });
+    let skipped_step = native_transfer_step(CHARLIE, 10);
     let contract_steps = BoundedVec::try_from(vec![failing_step, skipped_step]).unwrap();
     let actor_id = create_system_with(ALICE, manual_schedule(), None, contract_steps);
     let actor = sovereign_account(actor_id);
@@ -1547,11 +1515,7 @@ fn donate_liquidity_adapter_late_failure_rolls_back_partial_mutation() {
       },
       on_error: StepErrorPolicy::ContinueNextStep,
     };
-    let succeeding_step = make_step(Task::Transfer {
-      to: CHARLIE,
-      asset: TestAsset::Native,
-      amount: AmountResolution::Fixed(10),
-    });
+    let succeeding_step = native_transfer_step(CHARLIE, 10);
     let contract_steps = BoundedVec::try_from(vec![failing_step, succeeding_step]).unwrap();
     let actor_id = create_system_with(ALICE, manual_schedule(), None, contract_steps);
     let actor = sovereign_account(actor_id);
