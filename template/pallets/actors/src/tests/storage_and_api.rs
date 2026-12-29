@@ -2286,7 +2286,7 @@ fn parked_balance_activation_captures_one_atomic_host_owned_anchor_set() {
 fn parked_balance_episode_publishes_atomically_and_positive_review_reclaims_it() {
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);
-    let actor_id = create_system_with(ALICE, manual_schedule(), None, inert_contract_steps());
+    let actor_id = create_manual_system(ALICE, inert_contract_steps());
     set_asset_balance(&sovereign_account(actor_id), TestAsset::Local(9), 1_000);
     let mut contract =
       system_active_contract(manual_schedule(), None, inert_contract_steps()).unwrap();
@@ -2476,7 +2476,7 @@ fn parked_balance_episode_publishes_atomically_and_positive_review_reclaims_it()
 fn parked_balance_cleanup_covers_replacement_deactivation_and_close() {
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);
-    let actor_id = create_system_with(ALICE, manual_schedule(), None, inert_contract_steps());
+    let actor_id = create_manual_system(ALICE, inert_contract_steps());
     let ActorSemanticState::Active(before) = ActorSemanticStates::<Test>::get(actor_id).unwrap()
     else {
       panic!("created Actor is active");
@@ -2528,7 +2528,7 @@ fn parked_balance_cleanup_covers_replacement_deactivation_and_close() {
     );
 
     for deactivate in [true, false] {
-      let lifecycle_id = create_system_with(ALICE, manual_schedule(), None, inert_contract_steps());
+      let lifecycle_id = create_manual_system(ALICE, inert_contract_steps());
       let ActorSemanticState::Active(lifecycle_record) =
         ActorSemanticStates::<Test>::get(lifecycle_id).unwrap()
       else {
@@ -2717,7 +2717,7 @@ fn semantic_generation_is_nonzero_and_fails_closed_at_exhaustion() {
 fn semantic_storage_mutation_preserves_fresh_validation_and_rollback() {
   use polkadot_sdk::frame_support::storage::{TransactionOutcome, with_transaction_unchecked};
   new_test_ext().execute_with(|| {
-    let actor = create_system_with(ALICE, manual_schedule(), None, inert_contract_steps());
+    let actor = create_manual_system(ALICE, inert_contract_steps());
     let original = ActorSemanticStates::<Test>::get(actor).unwrap();
     let mut changed = original.clone();
     let ActorSemanticState::Active(record) = &mut changed else {
@@ -3250,7 +3250,7 @@ fn process_publication_is_transaction_local_single_authority_and_rollback_safe()
       Err(ProcessPublicationError::TransactionRequired)
     );
 
-    let actor_id = create_system_with(ALICE, manual_schedule(), None, inert_contract_steps());
+    let actor_id = create_manual_system(ALICE, inert_contract_steps());
     let dual_authority = polkadot_sdk::frame_support::storage::with_transaction_unchecked(|| {
       polkadot_sdk::frame_support::storage::TransactionOutcome::Commit(
         Actors::publish_legacy_process_transition(
@@ -3372,7 +3372,7 @@ fn service_publication_atomically_owns_process_and_ring_insertion() {
 fn canonical_service_semantics_load_and_mutate_without_legacy_authority() {
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);
-    let actor_id = create_system_with(ALICE, manual_schedule(), None, inert_contract_steps());
+    let actor_id = create_manual_system(ALICE, inert_contract_steps());
     let ActorSemanticState::Active(record) =
       ActorSemanticStates::<Test>::get(actor_id).expect("semantic owner exists")
     else {
@@ -3882,7 +3882,7 @@ fn positive_due_review_wakes_only_the_exact_current_park_episode() {
 fn canonical_service_semantics_reject_stale_generation_and_residence_without_mutation() {
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);
-    let actor_id = create_system_with(ALICE, manual_schedule(), None, inert_contract_steps());
+    let actor_id = create_manual_system(ALICE, inert_contract_steps());
     let ActorSemanticState::Active(record) =
       ActorSemanticStates::<Test>::get(actor_id).expect("semantic owner exists")
     else {
@@ -3918,7 +3918,7 @@ fn canonical_service_semantics_reject_stale_generation_and_residence_without_mut
 fn retained_service_attempt_commits_semantics_before_advance_and_preserves_refusals() {
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(2);
-    let actor_id = create_system_with(ALICE, manual_schedule(), None, inert_contract_steps());
+    let actor_id = create_manual_system(ALICE, inert_contract_steps());
     let ActorSemanticState::Active(record) =
       ActorSemanticStates::<Test>::get(actor_id).expect("semantic owner exists")
     else {
@@ -4047,7 +4047,7 @@ fn disabled_finish_distinguishes_unlink_refusal_from_late_generation_refusal() {
 
   new_test_ext().execute_with(|| {
     System::set_block_number(2);
-    let id = create_system_with(ALICE, manual_schedule(), None, Default::default());
+    let id = create_manual_system(ALICE, Default::default());
     let actor = Actors::load_actor_ref(id).unwrap();
     ActorControlLocators::<Test>::remove(id);
     ActorUnsignaledControlCells::<Test>::remove(id);
@@ -4102,7 +4102,7 @@ fn disabled_finish_distinguishes_unlink_refusal_from_late_generation_refusal() {
 fn canonical_zero_step_service_attempt_commits_before_passive_placement() {
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(2);
-    let actor_id = create_system_with(ALICE, manual_schedule(), None, Default::default());
+    let actor_id = create_manual_system(ALICE, Default::default());
     let state = Actors::active_actor_state(actor_id).expect("active zero-Step state");
     let ActorSemanticState::Active(record) =
       ActorSemanticStates::<Test>::get(actor_id).expect("semantic owner exists")
@@ -4144,10 +4144,8 @@ fn canonical_effectful_completion_commits_before_passive_placement() {
       asset: TestAsset::Local(1),
       amount: AmountResolution::Fixed(1),
     });
-    let actor_id = create_system_with(
+    let actor_id = create_manual_system(
       ALICE,
-      manual_schedule(),
-      None,
       BoundedVec::try_from(vec![step]).expect("one-Step Contract"),
     );
     let sovereign = Actors::actor_identity(actor_id)
@@ -4532,12 +4530,12 @@ fn try_state_carrier_service_ring_rejects_orphans_and_broken_topology() {
     assert_ok!(Actors::do_try_state()); // A paid empty round may retain its round marker.
     let actors: Vec<_> = (0..4)
       .map(|_| {
-        let id = create_system_with(ALICE, manual_schedule(), None, BoundedVec::default());
+        let id = create_manual_system(ALICE, BoundedVec::default());
         assert_ok!(Actors::manual_trigger(RuntimeOrigin::root(), id));
         Actors::load_actor_ref(id).unwrap()
       })
       .collect();
-    let dormant = create_system_with(ALICE, manual_schedule(), None, BoundedVec::default());
+    let dormant = create_manual_system(ALICE, BoundedVec::default());
     assert_ok!(Actors::deactivate_actor(RuntimeOrigin::root(), dormant));
     assert_eq!(ServiceHeader::<Test>::get().count, 4);
     assert_ok!(Actors::do_try_state());
@@ -4619,7 +4617,7 @@ fn prepare_carrier_deadlines() -> (u64, u64) {
 fn try_state_carrier_deadline_handles_require_exact_live_owners() {
   new_test_ext().execute_with(|| {
     let (sleeper, temporal) = prepare_carrier_deadlines();
-    let dormant = create_system_with(ALICE, manual_schedule(), None, BoundedVec::default());
+    let dormant = create_manual_system(ALICE, BoundedVec::default());
     assert_ok!(Actors::deactivate_actor(RuntimeOrigin::root(), dormant));
     for trigger in [false, true] {
       let handle = if trigger {
@@ -7816,16 +7814,6 @@ fn canonical_service_idle_no_work_head_advances_without_an_attempt() {
 }
 
 #[track_caller]
-fn create_manual_system_with_step(step: StepOf<Test>) -> u64 {
-  create_system_with(
-    ALICE,
-    manual_schedule(),
-    None,
-    BoundedVec::try_from(vec![step]).unwrap(),
-  )
-}
-
-#[track_caller]
 fn trigger_manual_and_read_active(actor_id: u64) -> crate::ActorSemanticRecordOf<Test> {
   assert_ok!(Actors::manual_trigger(
     RuntimeOrigin::signed(ALICE),
@@ -7842,7 +7830,7 @@ fn trigger_manual_and_read_active(actor_id: u64) -> crate::ActorSemanticRecordOf
 fn mandatory_service_frontier_dispatches_the_selected_zero_step_kind() {
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(4);
-    let actor_id = create_system_with(ALICE, manual_schedule(), None, Default::default());
+    let actor_id = create_manual_system(ALICE, Default::default());
     let record = trigger_manual_and_read_active(actor_id);
     let actor = actor_ref(actor_id, record.generation);
     ActorControlLocators::<Test>::remove(actor_id);
@@ -7906,7 +7894,7 @@ fn mandatory_service_frontier_pre_admits_and_executes_one_effectful_head() {
       asset: TestAsset::Local(1),
       amount: AmountResolution::Fixed(1),
     });
-    let actor_id = create_manual_system_with_step(step);
+    let actor_id = create_manual_system(ALICE, BoundedVec::try_from(vec![step]).unwrap());
     let sovereign = Actors::actor_identity(actor_id).unwrap().sovereign_account;
     set_asset_balance(&sovereign, TestAsset::Local(1), 10);
     let record = trigger_manual_and_read_active(actor_id);
@@ -8027,7 +8015,7 @@ fn mandatory_service_commits_abort_cycle_failure_and_passive_placement() {
       amount: AmountResolution::Fixed(1),
     });
     assert_eq!(step.on_error, StepErrorPolicy::AbortCycle);
-    let actor_id = create_manual_system_with_step(step);
+    let actor_id = create_manual_system(ALICE, BoundedVec::try_from(vec![step]).unwrap());
     let record = trigger_manual_and_read_active(actor_id);
     let actor = actor_ref(actor_id, record.generation);
     let resources = Actors::load_current_step_service_state(actor_id)
@@ -8102,7 +8090,7 @@ fn mandatory_service_commits_permanent_retry_failure_without_parking() {
       slippage_tolerance: Perbill::one(),
     });
     step.on_error = StepErrorPolicy::RetryLater { max_attempts: 3 };
-    let actor_id = create_manual_system_with_step(step);
+    let actor_id = create_manual_system(ALICE, BoundedVec::try_from(vec![step]).unwrap());
     fund_native(actor_id, 10);
     let record = trigger_manual_and_read_active(actor_id);
     let actor = actor_ref(actor_id, record.generation);
@@ -8187,7 +8175,7 @@ fn mandatory_service_closes_locally_exhausted_retry_and_removes_residence() {
       slippage_tolerance: Perbill::one(),
     });
     step.on_error = StepErrorPolicy::RetryLater { max_attempts: 2 };
-    let actor_id = create_manual_system_with_step(step);
+    let actor_id = create_manual_system(ALICE, BoundedVec::try_from(vec![step]).unwrap());
     fund_native(actor_id, 100);
     let record = trigger_manual_and_read_active(actor_id);
     let actor = actor_ref(actor_id, record.generation);
@@ -8362,7 +8350,7 @@ fn mandatory_service_closes_at_global_failure_limit_and_rolls_back_refusal() {
       slippage_tolerance: Perbill::one(),
     });
     step.on_error = StepErrorPolicy::RetryLater { max_attempts: 3 };
-    let actor_id = create_manual_system_with_step(step);
+    let actor_id = create_manual_system(ALICE, BoundedVec::try_from(vec![step]).unwrap());
     fund_native(actor_id, 100);
     let record = trigger_manual_and_read_active(actor_id);
     let actor = actor_ref(actor_id, record.generation);
@@ -8530,10 +8518,8 @@ fn mandatory_service_continues_after_failed_step_without_repeating_the_prefix() 
       asset: TestAsset::Local(2),
       amount: AmountResolution::Fixed(1),
     });
-    let actor_id = create_system_with(
+    let actor_id = create_manual_system(
       ALICE,
-      manual_schedule(),
-      None,
       BoundedVec::try_from(vec![failed, completed]).unwrap(),
     );
     let sovereign = Actors::actor_identity(actor_id).unwrap().sovereign_account;
@@ -10631,7 +10617,7 @@ fn actor_cost_quote_keeps_fee_boundaries_and_state_hold_provenance_separate() {
     assert_eq!(dormant.maximum_next_action_fee.maximum_effect_fee, 0);
     assert!(dormant.actor_state_hold.total > 0);
 
-    let system_id = create_system_with(ALICE, manual_schedule(), None, inert_contract_steps());
+    let system_id = create_manual_system(ALICE, inert_contract_steps());
     let system = Actors::actor_cost_quote(system_id).expect("System quote exists");
     assert_eq!(system.actor_type, ActorType::System);
     assert_eq!(system.creation_fee, 0);
@@ -10829,7 +10815,7 @@ fn current_step_service_state_does_not_load_unreached_tail_chunks() {
         .collect::<Vec<_>>(),
     )
     .expect("eight Steps fit");
-    let actor_id = create_system_with(ALICE, manual_schedule(), None, steps);
+    let actor_id = create_manual_system(ALICE, steps);
     assert_ok!(Actors::manual_trigger(
       RuntimeOrigin::signed(ALICE),
       actor_id
@@ -10886,7 +10872,7 @@ fn run_state_authority_remains_coherent_across_progress() {
     let step = inert_contract_steps()[0].clone();
     let steps =
       BoundedVec::try_from(vec![step.clone(), step.clone(), step]).expect("three Steps fit");
-    let actor_id = create_system_with(ALICE, manual_schedule(), None, steps);
+    let actor_id = create_manual_system(ALICE, steps);
     assert_ok!(Actors::manual_trigger(
       RuntimeOrigin::signed(ALICE),
       actor_id
@@ -10918,7 +10904,7 @@ fn run_state_authority_remains_coherent_across_progress() {
 #[test]
 fn current_fragment_resources_are_authoritative_without_certificate_duplication() {
   new_test_ext().execute_with(|| {
-    let actor_id = create_system_with(ALICE, manual_schedule(), None, inert_contract_steps());
+    let actor_id = create_manual_system(ALICE, inert_contract_steps());
     ActorContractHeads::<Test>::mutate(actor_id, |maybe| {
       let head = maybe.as_mut().expect("canonical head exists");
       let resources = head
@@ -10951,7 +10937,7 @@ fn running_execution_and_post_placement_ignore_unreached_tail_chunks() {
     let inert = inert_contract_steps()[0].clone();
     let steps = BoundedVec::try_from((0..8).map(|_| inert.clone()).collect::<Vec<_>>())
       .expect("eight Steps fit");
-    let actor_id = create_system_with(ALICE, manual_schedule(), None, steps);
+    let actor_id = create_manual_system(ALICE, steps);
     assert_ok!(Actors::manual_trigger(
       RuntimeOrigin::signed(ALICE),
       actor_id
@@ -11449,7 +11435,7 @@ fn production_contract_load_requires_its_certified_wake_qualification() {
       "a valid unwindowed certificate cannot authorize different schedule boundaries",
     );
 
-    let actor_id = create_system_with(ALICE, manual_schedule(), None, inert_contract_steps());
+    let actor_id = create_manual_system(ALICE, inert_contract_steps());
     crate::ActorSemanticStates::<Test>::mutate(actor_id, |stored| {
       let crate::ActorSemanticState::Active(record) = stored
         .as_mut()
@@ -12179,7 +12165,7 @@ fn pipeline_machine_envelope_absorbs_stop_cycle_control_effect() {
 #[test]
 fn try_state_rejects_pipeline_machine_envelope_drift() {
   new_test_ext().execute_with(|| {
-    let actor_id = create_manual_transfer_system(ALICE, BOB, 1);
+    let actor_id = create_manual_system(ALICE, transfer_contract_steps(BOB, 1));
     assert_ok!(crate::Pallet::<Test>::do_try_state());
     ActorContractHeads::<Test>::mutate(actor_id, |maybe| {
       maybe
@@ -12377,12 +12363,8 @@ fn contract_geometry_decomposition_is_gap_free_and_head_only_for_one_step() {
 fn contract_replacement_updates_frame_admission_and_current_step_resources_in_place() {
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);
-    let actor_id = create_system_with(
-      ALICE,
-      manual_schedule(),
-      None,
-      contract_steps_with_step(make_step(Task::StopCycle)),
-    );
+    let actor_id =
+      create_manual_system(ALICE, contract_steps_with_step(make_step(Task::StopCycle)));
     let crate::ActorSemanticState::Active(before_record) =
       crate::ActorSemanticStates::<Test>::get(actor_id).expect("initial semantic authority exists")
     else {
@@ -12496,7 +12478,7 @@ fn admitted_contract_storage_loads_one_current_fragment_and_replaces_exact_tail(
       .expect("eight Steps fit"),
     )
     .expect("active Contract");
-    let actor_id = create_system_with(ALICE, manual_schedule(), None, contract.steps.clone());
+    let actor_id = create_manual_system(ALICE, contract.steps.clone());
     let crate::ActorSemanticState::Active(record) =
       crate::ActorSemanticStates::<Test>::get(actor_id).expect("live semantic authority exists")
     else {
@@ -13154,7 +13136,7 @@ fn live_head_consume_rolls_back_on_occupancy_or_span_corruption() {
   for (tail, occupancy) in [(1u64, 0u32), (excessive_span, 1u32)] {
     new_test_ext().execute_with(|| {
       frame_system::Pallet::<Test>::set_block_number(1);
-      let actor_id = create_system_with(ALICE, manual_schedule(), None, inert_contract_steps());
+      let actor_id = create_manual_system(ALICE, inert_contract_steps());
       assert!(enqueue_latched_actor(actor_id));
       crate::ActorReadyTail::<Test>::put(tail);
       crate::ActorReadyOccupancy::<Test>::put(occupancy);
@@ -13185,8 +13167,8 @@ fn reverse_index_corruption_matrix_fails_closed_for_system_close() {
     for corruption in 0u8..5 {
       new_test_ext().execute_with(|| {
         frame_system::Pallet::<Test>::set_block_number(1);
-        let actor_id = create_system_with(ALICE, manual_schedule(), None, inert_contract_steps());
-        let other = create_system_with(BOB, manual_schedule(), None, inert_contract_steps());
+        let actor_id = create_manual_system(ALICE, inert_contract_steps());
+        let other = create_manual_system(BOB, inert_contract_steps());
         if dormant {
           assert_ok!(Actors::deactivate_actor(RuntimeOrigin::root(), actor_id));
           frame_system::Pallet::<Test>::set_block_number(2);
@@ -13261,7 +13243,7 @@ fn reverse_index_corruption_matrix_fails_closed_for_user_close() {
 fn system_locator_corruption_surfaces_one_invariant_error_on_close() {
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);
-    let actor_id = create_manual_transfer_system(ALICE, BOB, 10);
+    let actor_id = create_manual_system(ALICE, transfer_contract_steps(BOB, 10));
     // Corrupt the locator truth: the live actor's entry no longer points at it.
     crate::SystemSovereigns::<Test>::insert(actor_id, SystemSovereignState::Vacant);
     assert_noop!(
@@ -13311,7 +13293,7 @@ fn temporal_membership_try_state_rejects_terminal_at_drift() {
 fn canonical_loader_rejects_contract_admission_disagreement() {
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);
-    let actor_id = create_system_with(ALICE, manual_schedule(), None, inert_contract_steps());
+    let actor_id = create_manual_system(ALICE, inert_contract_steps());
     let crate::LoadedActorStateOf::Active(frame_state) =
       Actors::load_actor_state_for_frame_control(actor_id)
     else {
@@ -13374,7 +13356,7 @@ fn canonical_loader_distinguishes_absence_dormancy_active_and_corruption() {
       LoadedActorStateOf::Dormant(_)
     ));
 
-    let actor_id = create_system_with(ALICE, manual_schedule(), None, inert_contract_steps());
+    let actor_id = create_manual_system(ALICE, inert_contract_steps());
     assert!(matches!(
       Actors::load_actor_state(actor_id),
       LoadedActorStateOf::Active(_)
@@ -13408,7 +13390,7 @@ fn active_load_rechecks_residence_after_each_caller_boundary() {
   for pending in [false, true] {
     new_test_ext().execute_with(|| {
       System::set_block_number(1);
-      let id = create_system_with(ALICE, manual_schedule(), None, inert_contract_steps());
+      let id = create_manual_system(ALICE, inert_contract_steps());
       if pending {
         assert_ok!(Actors::manual_trigger(RuntimeOrigin::root(), id));
       }
@@ -13450,7 +13432,7 @@ fn canonical_loader_classifies_every_primary_partition_presence_mask() {
   for mask in 0u8..8 {
     new_test_ext().execute_with(|| {
       frame_system::Pallet::<Test>::set_block_number(1);
-      let actor_id = create_system_with(ALICE, manual_schedule(), None, inert_contract_steps());
+      let actor_id = create_manual_system(ALICE, inert_contract_steps());
       // The canonical partition presence domain is the semantic owner, the Contract geometry and
       // the generation-bound process/residence carrier; a fresh genesis never publishes a legacy
       // primary cell or locator.
@@ -13487,10 +13469,8 @@ fn try_state_rejects_contract_tail_keys_outside_the_admitted_geometry() {
     new_test_ext().execute_with(|| {
       frame_system::Pallet::<Test>::set_block_number(1);
       let step = transfer_contract_steps(BOB, 1)[0].clone();
-      let actor_id = create_system_with(
+      let actor_id = create_manual_system(
         ALICE,
-        manual_schedule(),
-        None,
         BoundedVec::try_from(vec![step.clone(), step]).expect("two Steps fit"),
       );
       assert_ok!(Actors::do_try_state());
@@ -13516,7 +13496,7 @@ fn try_state_rejects_contract_tail_keys_outside_the_admitted_geometry() {
 fn try_state_rejects_system_reverse_index_outside_derived_account() {
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);
-    let actor_id = create_system_with(ALICE, manual_schedule(), None, inert_contract_steps());
+    let actor_id = create_manual_system(ALICE, inert_contract_steps());
     let original = Actors::actor_identity(actor_id).expect("System identity fixture");
     let replacement_account = 999_998;
     crate::SovereignIndex::<Test>::remove(original.sovereign_account);
@@ -13538,7 +13518,7 @@ fn eligibility_projection_rejects_partial_active_partitions() {
     let plan = inert_contract_steps();
     let expected_contract =
       system_active_contract(manual_schedule(), None, plan.clone()).expect("direct Actor Contract");
-    let actor_id = create_system_with(ALICE, manual_schedule(), None, plan);
+    let actor_id = create_manual_system(ALICE, plan);
     ActorContractHeads::<Test>::remove(actor_id);
     assert_eq!(
       Actors::actor_eligibility(actor_id),

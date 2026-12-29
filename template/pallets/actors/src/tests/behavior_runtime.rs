@@ -2549,7 +2549,7 @@ fn behavior_runtime_service_loader_requires_policy_prices_and_preserves_absent_p
       BoundedVec::try_from(vec![transfer_step(None)]).unwrap(),
       single_metric(crate::BehaviorMetric::ActionSuccessTotal, 2),
     );
-    let none = create_system_with(ALICE, manual_schedule(), None, inert_contract_steps());
+    let none = create_manual_system(ALICE, inert_contract_steps());
     assert!(Actors::load_actor_service_state_with_authority(actor.actor_id).is_some());
     set_missing_behavior_control_weight(true);
     assert!(Actors::load_actor_service_state_with_authority(actor.actor_id).is_none());

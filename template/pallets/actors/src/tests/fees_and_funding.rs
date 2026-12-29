@@ -188,7 +188,7 @@ fn actor_state_hold_prices_exact_contract_geometry_and_releases_on_close() {
         > 0
     );
 
-    let system = create_manual_transfer_system(ALICE, BOB, 1);
+    let system = create_manual_system(ALICE, transfer_contract_steps(BOB, 1));
     assert!(Actors::actor_state_hold(system).is_none());
   });
 }
@@ -824,7 +824,7 @@ fn creation_payment_survives_activation_replacement_and_unfunded_removal() {
 fn manual_trigger_uses_canonical_pending_authority() {
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);
-    let actor_id = create_system_with(ALICE, manual_schedule(), None, inert_contract_steps());
+    let actor_id = create_manual_system(ALICE, inert_contract_steps());
     assert!(
       !Actors::actor_hot(actor_id)
         .expect("canonical hot")
@@ -861,7 +861,7 @@ fn manual_trigger_uses_canonical_pending_authority() {
 fn manual_trigger_fails_closed_without_canonical_authority() {
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);
-    let actor_id = create_system_with(ALICE, manual_schedule(), None, inert_contract_steps());
+    let actor_id = create_manual_system(ALICE, inert_contract_steps());
     fund_native(actor_id, 100);
     let sovereign = sovereign_account(actor_id);
     crate::ActorContractHeads::<Test>::remove(actor_id);
@@ -1820,7 +1820,7 @@ fn create_system_does_not_charge_creation_fee() {
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);
     let owner_before = native_balance(&ALICE);
-    let _ = create_manual_transfer_system(ALICE, BOB, 10);
+    let _ = create_manual_system(ALICE, transfer_contract_steps(BOB, 10));
     assert_eq!(native_balance(&ALICE), owner_before);
   });
 }
@@ -1998,7 +1998,7 @@ fn contract_admission_uses_class_neutral_canonical_step_resources() {
 fn system_sovereign_reattachment_creates_fresh_identity_with_same_custody() {
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);
-    let first_id = create_manual_transfer_system(ALICE, BOB, 1);
+    let first_id = create_manual_system(ALICE, transfer_contract_steps(BOB, 1));
     let original_sovereign = sovereign_account(first_id);
     let _ = Balances::deposit_creating(&original_sovereign, 777);
     assert_ok!(Actors::close_actor(RuntimeOrigin::root(), first_id));
@@ -2037,7 +2037,7 @@ fn system_sovereign_reattachment_creates_fresh_identity_with_same_custody() {
 fn system_sovereign_reattachment_accepts_dormant_contract_input() {
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);
-    let first_id = create_manual_transfer_system(ALICE, BOB, 1);
+    let first_id = create_manual_system(ALICE, transfer_contract_steps(BOB, 1));
     let sovereign = sovereign_account(first_id);
     assert_ok!(Actors::close_actor(RuntimeOrigin::root(), first_id));
     let fresh_id = Actors::next_actor_id();
@@ -2073,7 +2073,7 @@ fn system_sovereign_reattachment_requires_allocated_vacant_locator() {
       ),
       Error::<Test>::SystemSovereignUnknown
     );
-    let occupied_id = create_manual_transfer_system(ALICE, BOB, 1);
+    let occupied_id = create_manual_system(ALICE, transfer_contract_steps(BOB, 1));
     assert_noop!(
       Actors::create_system_actor_at_sovereign_id(
         RuntimeOrigin::root(),
@@ -2214,10 +2214,8 @@ fn creation_fee_route_failure_rolls_back_actor_creation() {
 fn failed_pre_opening_weight_admission_preserves_latch() {
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);
-    let actor_id = create_system_with(
+    let actor_id = create_manual_system(
       ALICE,
-      manual_schedule(),
-      None,
       contract_steps_with_step(make_step(Task::Transfer {
         to: BOB,
         asset: TestAsset::Native,
@@ -2254,10 +2252,8 @@ fn failed_pre_opening_weight_admission_preserves_latch() {
 fn non_invoked_task_releases_effect_weight_after_maximum_admission() {
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);
-    let actor_id = create_system_with(
+    let actor_id = create_manual_system(
       ALICE,
-      manual_schedule(),
-      None,
       contract_steps_with_step(StepOf::<Test> {
         precondition: all_conditions(vec![Predicate::BlockNumberBelow { threshold: 0 }]),
         task: Task::Transfer {
@@ -2337,10 +2333,8 @@ fn successful_actor_pass_separates_actual_effect_from_control() {
       asset: TestAsset::Native,
       amount: AmountResolution::Fixed(10),
     };
-    let actor_id = create_system_with(
+    let actor_id = create_manual_system(
       ALICE,
-      manual_schedule(),
-      None,
       contract_steps_with_step(StepOf::<Test> {
         precondition: all_conditions(vec![Predicate::BlockNumberAbove { threshold: 0 }]),
         task: task.clone(),
@@ -2386,11 +2380,7 @@ fn successful_actor_pass_separates_actual_effect_from_control() {
 fn valid_actual_control_replaces_the_maximum_in_pass_consumption() {
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);
-    let actor_id = create_system_with(
-      ALICE,
-      manual_schedule(),
-      None,
-      contract_steps_with_step(StepOf::<Test> {
+    let actor_id = create_manual_system(ALICE, contract_steps_with_step(StepOf::<Test> {
         precondition: all_conditions(vec![Predicate::BlockNumberBelow { threshold: 0 }]),
         task: Task::Transfer {
           to: BOB,
@@ -2631,7 +2621,7 @@ fn greater_than_reserved_actual_effect_weight_rolls_back_the_complete_attempt() 
   for excess in [Weight::from_parts(1, 0), Weight::from_parts(0, 1)] {
     new_test_ext().execute_with(|| {
       frame_system::Pallet::<Test>::set_block_number(1);
-      let actor_id = create_manual_transfer_system(ALICE, BOB, 10);
+      let actor_id = create_manual_system(ALICE, transfer_contract_steps(BOB, 10));
       fund_native(actor_id, 100);
       let reserved = Actors::load_current_step_from_storage(actor_id, 0)
         .expect("current Step resources exist")
@@ -2677,7 +2667,7 @@ fn greater_than_reserved_actual_control_weight_rolls_back_the_complete_attempt()
   for excess in [Weight::from_parts(1, 0), Weight::from_parts(0, 1)] {
     new_test_ext().execute_with(|| {
       frame_system::Pallet::<Test>::set_block_number(1);
-      let actor_id = create_manual_transfer_system(ALICE, BOB, 10);
+      let actor_id = create_manual_system(ALICE, transfer_contract_steps(BOB, 10));
       fund_native_and_trigger(actor_id, 100, ALICE);
       // Canonical occurrence publication admits the Pending Service at B+1.
       frame_system::Pallet::<Test>::set_block_number(2);
@@ -2720,7 +2710,7 @@ fn invalid_actual_domains_retain_admission_in_each_component() {
     for excess in [Weight::from_parts(1, 0), Weight::from_parts(0, 1)] {
       new_test_ext().execute_with(|| {
         System::set_block_number(1);
-        let id = create_manual_transfer_system(ALICE, BOB, 10);
+        let id = create_manual_system(ALICE, transfer_contract_steps(BOB, 10));
         fund_native(id, 100);
         assert_ok!(Actors::manual_trigger(RuntimeOrigin::signed(ALICE), id));
         System::set_block_number(2);
@@ -2775,10 +2765,8 @@ fn late_fee_rollback_retains_work_and_preserves_committed_prefixes() {
   for (pass_owned, terminal) in [(false, false), (true, false), (false, true), (true, true)] {
     new_test_ext().execute_with(|| {
       System::set_block_number(1);
-      let prefix = create_system_with(
+      let prefix = create_manual_system(
         ALICE,
-        manual_schedule(),
-        None,
         BoundedVec::try_from(vec![
           make_step(Task::Transfer {
             to: CHARLIE,
@@ -2807,7 +2795,7 @@ fn late_fee_rollback_retains_work_and_preserves_committed_prefixes() {
         Mutability::Mutable,
         Some(contract)
       ));
-      let tail = create_manual_transfer_system(ALICE, BOB, 100);
+      let tail = create_manual_system(ALICE, transfer_contract_steps(BOB, 100));
       for id in [prefix, failing, tail] {
         fund_native(id, 1_000);
       }
@@ -3459,7 +3447,7 @@ fn retry_later_funding_unavailable_resumes_without_new_logical_run() {
     frame_system::Pallet::<Test>::set_block_number(1);
     let mut contract_steps = transfer_contract_steps(BOB, 50);
     contract_steps[0].on_error = RETRY_LATER;
-    let actor_id = create_system_with(ALICE, manual_schedule(), None, contract_steps);
+    let actor_id = create_manual_system(ALICE, contract_steps);
     let actor = sovereign_account(actor_id);
     let bob_before = native_balance(&BOB);
 
@@ -3754,7 +3742,7 @@ fn balance_conditions_never_read_staking_share_surfaces() {
       task: Task::StopCycle,
       on_error: StepErrorPolicy::AbortCycle,
     });
-    let actor_id = create_system_with(ALICE, manual_schedule(), None, plan);
+    let actor_id = create_manual_system(ALICE, plan);
     fund_native(actor_id, 10);
 
     assert_eq!(staking_share_balance_reads(), 0);
@@ -3970,7 +3958,7 @@ fn percentage_of_current_reloads_available_at_each_cycle() {
       asset: TestAsset::Native,
       amount: AmountResolution::Percent(Perbill::from_percent(50)),
     }));
-    let actor_id = create_system_with(ALICE, manual_schedule(), None, contract_steps);
+    let actor_id = create_manual_system(ALICE, contract_steps);
     let bob_before = native_balance(&BOB);
     let actor = sovereign_account(actor_id);
     fund_native_raw(&actor, 100);
@@ -4141,7 +4129,7 @@ fn percentage_of_current_reloads_after_prior_step_mutation() {
     };
     let contract_steps = BoundedVec::try_from(vec![transfer_half(BOB), transfer_half(CHARLIE)])
       .expect("two Steps fit");
-    let actor_id = create_system_with(ALICE, manual_schedule(), None, contract_steps);
+    let actor_id = create_manual_system(ALICE, contract_steps);
     let actor = sovereign_account(actor_id);
     let bob_before = native_balance(&BOB);
     let charlie_before = native_balance(&CHARLIE);
@@ -4212,10 +4200,8 @@ fn swap_out_absolute_input_is_a_cap_not_a_balance_gate() {
     let asset_out = TestAsset::Local(2);
     set_pool_reserves(asset_in, asset_out, 10_000, 10_000);
     set_asset_balance(&u64::MAX, asset_out, 10_000);
-    let actor_id = create_system_with(
+    let actor_id = create_manual_system(
       ALICE,
-      manual_schedule(),
-      None,
       contract_steps_with_step(make_step(Task::SwapOut {
         asset_out,
         amount_out: AmountResolution::Fixed(100),
@@ -4432,7 +4418,7 @@ fn overspend_resolves_to_funding_unavailable_for_system_without_pause() {
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);
     let contract_steps = contract_steps_with_step(native_transfer_step(BOB, 1_000_000));
-    let actor_id = create_system_with(ALICE, manual_schedule(), None, contract_steps);
+    let actor_id = create_manual_system(ALICE, contract_steps);
     fund_native_and_trigger(actor_id, 100, ALICE);
     run_idle(Weight::MAX);
     assert!(has_actor_event(|event| {
@@ -4707,7 +4693,7 @@ fn condition_balance_above_skips_when_below() {
       on_error: StepErrorPolicy::AbortCycle,
     };
     let contract_steps = contract_steps_with_step(step);
-    let actor_id = create_system_with(ALICE, manual_schedule(), None, contract_steps);
+    let actor_id = create_manual_system(ALICE, contract_steps);
     fund_native_and_trigger(actor_id, 100, ALICE);
     run_idle(Weight::MAX);
     let actor = sovereign_account(actor_id);
@@ -4745,7 +4731,7 @@ fn condition_balance_above_executes_when_above() {
       on_error: StepErrorPolicy::AbortCycle,
     };
     let contract_steps = contract_steps_with_step(step);
-    let actor_id = create_system_with(ALICE, manual_schedule(), None, contract_steps);
+    let actor_id = create_manual_system(ALICE, contract_steps);
     fund_native(actor_id, 100);
     let bob_before = native_balance(&BOB);
     assert_ok!(Actors::manual_trigger(
@@ -4828,7 +4814,7 @@ fn percentage_of_current_uses_native_preservable_balance_as_its_base() {
       asset: TestAsset::Native,
       amount: AmountResolution::Percent(Perbill::one()),
     }));
-    let actor_id = create_system_with(ALICE, manual_schedule(), None, contract_steps);
+    let actor_id = create_manual_system(ALICE, contract_steps);
     fund_native(actor_id, 100);
     let actor = sovereign_account(actor_id);
     let bob_before = native_balance(&BOB);
@@ -5029,7 +5015,7 @@ fn percentage_of_current_uses_sufficient_asset_preservable_balance_as_its_base()
       asset,
       amount: AmountResolution::Percent(Perbill::one()),
     }));
-    let actor_id = create_system_with(ALICE, manual_schedule(), None, contract_steps);
+    let actor_id = create_manual_system(ALICE, contract_steps);
     let actor = sovereign_account(actor_id);
     set_asset_balance(&actor, asset, 10);
     assert_ok!(Actors::manual_trigger(
@@ -5050,7 +5036,7 @@ fn burn_all_balance_preserves_the_asset_minimum() {
       asset: TestAsset::Native,
       amount: AmountResolution::Percent(Perbill::one()),
     }));
-    let actor_id = create_system_with(ALICE, manual_schedule(), None, contract_steps);
+    let actor_id = create_manual_system(ALICE, contract_steps);
     fund_native(actor_id, 500);
     let actor = sovereign_account(actor_id);
     assert_eq!(native_balance(&actor), 500);
@@ -5077,7 +5063,7 @@ fn stake_preserve_spend_keeps_asset_minimum_balance() {
       asset,
       amount: AmountResolution::Fixed(99),
     }));
-    let actor_id = create_system_with(ALICE, manual_schedule(), None, contract_steps);
+    let actor_id = create_manual_system(ALICE, contract_steps);
     let actor = sovereign_account(actor_id);
     set_asset_balance(&actor, asset, 100);
     assert_ok!(Actors::manual_trigger(
@@ -5103,7 +5089,7 @@ fn add_liquidity_uses_funding_unavailable_precedence_across_amount_fields() {
       amount_b: AmountResolution::Fixed(50),
       min_lp_out: 1,
     }));
-    let actor_id = create_system_with(ALICE, manual_schedule(), None, contract_steps);
+    let actor_id = create_manual_system(ALICE, contract_steps);
     let actor = sovereign_account(actor_id);
     set_asset_balance(&actor, asset_a, 2);
     set_asset_balance(&actor, asset_b, 50);
@@ -5136,7 +5122,7 @@ fn unstake_all_balance_withdraws_all_staking_shares() {
       asset,
       shares: AmountResolution::Percent(Perbill::one()),
     }));
-    let actor_id = create_system_with(ALICE, manual_schedule(), None, contract_steps);
+    let actor_id = create_manual_system(ALICE, contract_steps);
     let actor = sovereign_account(actor_id);
     set_asset_balance(&actor, asset, 80);
     assert_ok!(Actors::manual_trigger(
@@ -5158,7 +5144,7 @@ fn unstake_percent_reads_the_current_transferable_share_surface() {
       asset,
       shares: AmountResolution::Percent(Perbill::from_percent(50)),
     }));
-    let actor_id = create_system_with(ALICE, manual_schedule(), None, contract_steps);
+    let actor_id = create_manual_system(ALICE, contract_steps);
     set_asset_balance(&ALICE, asset, 100);
     assert_ok!(ordinary_transfer_to_actor(
       RuntimeOrigin::signed(ALICE),
@@ -5246,7 +5232,7 @@ fn create_conditional_native_transfer(predicate: Predicate<TestAsset, Balance, u
     on_error: StepErrorPolicy::AbortCycle,
   };
   let contract_steps = contract_steps_with_step(step);
-  create_system_with(ALICE, manual_schedule(), None, contract_steps)
+  create_manual_system(ALICE, contract_steps)
 }
 
 #[test]
@@ -5410,7 +5396,7 @@ fn condition_sees_full_balance_for_system_actor() {
       on_error: StepErrorPolicy::AbortCycle,
     };
     let contract_steps = contract_steps_with_step(step);
-    let actor_id = create_system_with(ALICE, manual_schedule(), None, contract_steps);
+    let actor_id = create_manual_system(ALICE, contract_steps);
     fund_native(actor_id, 200);
     let bob_before = native_balance(&BOB);
     assert_ok!(Actors::manual_trigger(
@@ -5551,14 +5537,14 @@ fn user_portfolio_rebalancer_both_directions() {
 fn try_state_reconciles_system_sovereign_and_reverse_index_ownership() {
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);
-    let _ = create_system_with(ALICE, manual_schedule(), None, inert_contract_steps());
+    let _ = create_manual_system(ALICE, inert_contract_steps());
     assert_ok!(crate::Pallet::<Test>::do_try_state());
   });
 
   for corruption in 0u8..4 {
     new_test_ext().execute_with(|| {
       frame_system::Pallet::<Test>::set_block_number(1);
-      let actor_id = create_system_with(ALICE, manual_schedule(), None, inert_contract_steps());
+      let actor_id = create_manual_system(ALICE, inert_contract_steps());
       let identity = Actors::actor_identity(actor_id).expect("System identity fixture");
       let ActorClass::System { sovereign_id } = identity.actor_class else {
         panic!("fixture must create a System actor");

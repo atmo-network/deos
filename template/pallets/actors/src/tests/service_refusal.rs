@@ -20,7 +20,7 @@ fn serve(now: u64) -> Result<ServiceRoundEncounter, ServiceRoundError> {
 fn create(class: ActorType, steps: crate::ContractSteps<Test>) -> ActorRef {
   let id = match class {
     ActorType::User => create_manual_user(ALICE, steps),
-    ActorType::System => create_system_with(ALICE, manual_schedule(), None, steps),
+    ActorType::System => create_manual_system(ALICE, steps),
   };
   fund_native(id, 1_000_000_000_000);
   assert_ok!(Actors::manual_trigger(RuntimeOrigin::signed(ALICE), id));

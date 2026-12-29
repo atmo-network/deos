@@ -463,13 +463,8 @@ fn create_user_with_slot(
 }
 
 #[track_caller]
-fn create_manual_transfer_system(owner: AccountId, to: AccountId, amount: Balance) -> ActorId {
-  create_system_with(
-    owner,
-    manual_schedule(),
-    None,
-    transfer_contract_steps(to, amount),
-  )
+fn create_manual_system(owner: AccountId, steps: crate::ContractSteps<Test>) -> ActorId {
+  create_system_with(owner, manual_schedule(), None, steps)
 }
 
 fn create_system_with(
@@ -713,7 +708,7 @@ fn create_canonical_suspended_system_retry(block: u64) -> u64 {
 fn create_suspended_system_retry(block: u64) -> u64 {
   frame_system::Pallet::<Test>::set_block_number(block);
   setup_temporary_retry_pool();
-  let actor_id = create_system_with(ALICE, manual_schedule(), None, temporary_retry_swap_plan());
+  let actor_id = create_manual_system(ALICE, temporary_retry_swap_plan());
   fund_native(actor_id, 100);
   set_temporary_dex_failure(true);
   assert_ok!(Actors::manual_trigger(
@@ -987,10 +982,9 @@ fn has_actor_event(predicate: impl Fn(&Event<Test>) -> bool) -> bool {
 mod proptest_actor {
   use super::Schedule;
   use super::{
-    RETRY_LATER, all_conditions, asset_balance, create_system_with, fund_native, make_step,
-    manual_schedule, native_balance, prefund_active_user_creation, run_canonical_block_at,
-    run_idle, run_next_idle, run_prepass, set_asset_balance, setup_pool,
-    setup_temporary_retry_pool, sovereign_account,
+    RETRY_LATER, all_conditions, asset_balance, create_manual_system, fund_native, make_step,
+    native_balance, prefund_active_user_creation, run_canonical_block_at, run_idle, run_next_idle,
+    run_prepass, set_asset_balance, setup_pool, setup_temporary_retry_pool, sovereign_account,
   };
   use crate::{
     ActorControlLocators, ActorIdentities, ActorRunStateStore, AmountResolution, AssetFilter,
@@ -1083,7 +1077,7 @@ mod proptest_actor {
         }),
       ])
       .expect("three-step pipeline fits");
-      let actor_id = create_system_with(ALICE, manual_schedule(), None, plan);
+      let actor_id = create_manual_system(ALICE, plan);
       let actor = sovereign_account(actor_id);
       fund_native(actor_id, 100);
       set_asset_balance(&actor, TestAsset::Local(88), 100);
@@ -1181,7 +1175,7 @@ mod proptest_actor {
         },
       ])
       .expect("two-step pipeline fits");
-      let actor_id = create_system_with(ALICE, manual_schedule(), None, plan);
+      let actor_id = create_manual_system(ALICE, plan);
       let actor = sovereign_account(actor_id);
       fund_native(actor_id, 100);
       set_temporary_dex_failure(true);

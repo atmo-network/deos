@@ -420,8 +420,7 @@ fn frozen_creation_rejects_both_classes_before_contract_and_locator_validation()
     for active in [false, true] {
       new_test_ext().execute_with(|| {
         System::set_block_number(1);
-        let occupied_id =
-          create_system_with(ALICE, manual_schedule(), None, inert_contract_steps());
+        let occupied_id = create_manual_system(ALICE, inert_contract_steps());
         let contract = active.then(|| {
           let mut contract = user_active_contract(manual_schedule(), None, inert_contract_steps())
             .expect("Active Contract");

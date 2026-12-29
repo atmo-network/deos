@@ -30,7 +30,7 @@ fn stage_behavior_geometry_for_class(
   ActorAdmissionCertificateOf<Test>,
 ) {
   let actor_id = match actor_type {
-    ActorType::System => create_system_with(ALICE, manual_schedule(), None, inert_contract_steps()),
+    ActorType::System => create_manual_system(ALICE, inert_contract_steps()),
     ActorType::User => create_manual_user(ALICE, inert_contract_steps()),
   };
   let (mut contract, base) = Actors::load_admitted_contract_geometry(actor_id).unwrap();
@@ -201,7 +201,7 @@ fn behavior_eligibility_absent_policy_never_reads_optional_companions() {
   let mut ext = new_test_ext();
   let actor_id = ext.execute_with(|| {
     System::set_block_number(1);
-    create_system_with(ALICE, manual_schedule(), None, inert_contract_steps())
+    create_manual_system(ALICE, inert_contract_steps())
   });
   ext
     .commit_all()
@@ -475,7 +475,7 @@ fn behavior_policy_required_only_monitors_and_holds_use_actual_geometry() {
 fn behavior_policy_cold_geometry_authenticates_and_destroys_its_companion() {
   new_test_ext().execute_with(|| {
     System::set_block_number(1);
-    let actor_id = create_system_with(ALICE, manual_schedule(), None, inert_contract_steps());
+    let actor_id = create_manual_system(ALICE, inert_contract_steps());
     let (mut contract, base) = Actors::load_admitted_contract_geometry(actor_id).unwrap();
     Actors::remove_admitted_contract_geometry_with_admission(actor_id, &base).unwrap();
     contract.close_when = Some(close_when_action_and_normal_cycle());
@@ -569,7 +569,7 @@ fn behavior_policy_absent_cold_reconstruction_never_reads_optional_owner() {
   let mut ext = new_test_ext();
   let (actor_id, certificate, contract) = ext.execute_with(|| {
     System::set_block_number(1);
-    let actor_id = create_system_with(ALICE, manual_schedule(), None, inert_contract_steps());
+    let actor_id = create_manual_system(ALICE, inert_contract_steps());
     let (contract, certificate) = Actors::load_admitted_contract_geometry(actor_id).unwrap();
     (actor_id, certificate, contract)
   });
@@ -756,7 +756,7 @@ fn behavior_storage_geometry_companion_lookup_records_only_selected_keys() {
   let mut ext = new_test_ext();
   ext.execute_with(|| {
     System::set_block_number(1);
-    let actor_id = create_system_with(ALICE, manual_schedule(), None, inert_contract_steps());
+    let actor_id = create_manual_system(ALICE, inert_contract_steps());
     let head = crate::ActorContractHeads::<Test>::get(actor_id).unwrap();
     CompanionPolicyHeads::insert(
       100,

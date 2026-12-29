@@ -328,14 +328,14 @@ fn fresh_system_creation_cannot_capture_a_vacant_locator() {
     // A vacant locator exists after close. A fresh (non-reattachment) creation always
     // derives its own unregistered next id, so it can never capture the vacant locator's
     // registry entry; reattachment remains the only path authorized to regain control.
-    let first_id = create_manual_transfer_system(ALICE, BOB, 1);
+    let first_id = create_manual_system(ALICE, transfer_contract_steps(BOB, 1));
     assert_ok!(Actors::close_actor(RuntimeOrigin::root(), first_id));
     assert_eq!(
       Actors::system_sovereigns(first_id),
       Some(SystemSovereignState::Vacant)
     );
     let next_before = Actors::next_actor_id();
-    let fresh_id = create_manual_transfer_system(BOB, CHARLIE, 1);
+    let fresh_id = create_manual_system(BOB, transfer_contract_steps(CHARLIE, 1));
     assert_eq!(fresh_id, next_before);
     assert_ne!(fresh_id, first_id);
     assert_eq!(
@@ -694,7 +694,7 @@ fn address_event_cooldown_consumes_one_latch_without_duplicate_signal() {
 fn weight_deferral_is_silent_when_both_dimensions_are_exhausted() {
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);
-    let actor_id = create_manual_transfer_system(ALICE, BOB, 10);
+    let actor_id = create_manual_system(ALICE, transfer_contract_steps(BOB, 10));
     assert_ok!(Actors::manual_trigger(
       RuntimeOrigin::signed(ALICE),
       actor_id
@@ -723,7 +723,7 @@ fn live_head_consume_rolls_back_on_missing_or_malformed_head_page() {
   for malformed in [false, true] {
     new_test_ext().execute_with(|| {
       frame_system::Pallet::<Test>::set_block_number(1);
-      let actor_id = create_system_with(ALICE, manual_schedule(), None, inert_contract_steps());
+      let actor_id = create_manual_system(ALICE, inert_contract_steps());
       assert!(enqueue_latched_actor(actor_id));
       if malformed {
         crate::ActorReadyFrameChunks::<Test>::insert(0, BoundedVec::default());
@@ -793,11 +793,11 @@ fn strict_head_of_line_heavy_head_deferral_preserves_follower_order() {
       })
     };
     let heavy_plan = BoundedVec::try_from(vec![step(1), step(2), step(3)]).expect("plan fits");
-    let head = create_system_with(ALICE, manual_schedule(), None, heavy_plan);
+    let head = create_manual_system(ALICE, heavy_plan);
     fund_native(head, 10_000);
-    let light_a = create_manual_transfer_system(ALICE, BOB, 1);
+    let light_a = create_manual_system(ALICE, transfer_contract_steps(BOB, 1));
     fund_native(light_a, 10_000);
-    let light_b = create_manual_transfer_system(ALICE, BOB, 1);
+    let light_b = create_manual_system(ALICE, transfer_contract_steps(BOB, 1));
     fund_native(light_b, 10_000);
     for actor_id in [head, light_a, light_b] {
       assert_ok!(Actors::manual_trigger(
@@ -929,8 +929,8 @@ fn single_step_simulation_respects_both_resource_lanes_and_preserves_non_head_st
   new_test_ext().execute_with(|| {
     System::set_block_number(1);
     let steps = transfer_contract_steps(BOB, 10);
-    let head = create_system_with(ALICE, manual_schedule(), None, steps.clone());
-    let follower = create_system_with(ALICE, manual_schedule(), None, steps.clone());
+    let head = create_manual_system(ALICE, steps.clone());
+    let follower = create_manual_system(ALICE, steps.clone());
     for id in [head, follower] {
       fund_native(id, 100);
       assert_ok!(Actors::manual_trigger(RuntimeOrigin::signed(ALICE), id));
@@ -1047,7 +1047,7 @@ fn matching_runtime_simulation_reports_stop_and_rolls_everything_back() {
     .expect("two steps fit");
     let contract = system_active_contract(manual_schedule(), None, contract_steps.clone())
       .expect("direct Actor Contract");
-    let actor_id = create_system_with(ALICE, manual_schedule(), None, contract_steps);
+    let actor_id = create_manual_system(ALICE, contract_steps);
     assert_ok!(Actors::manual_trigger(
       RuntimeOrigin::signed(ALICE),
       actor_id
@@ -1088,7 +1088,7 @@ fn zero_step_simulation_completes_without_step_records_or_state_mutation() {
     frame_system::Pallet::<Test>::set_block_number(1);
     let contract = system_active_contract(manual_schedule(), None, BoundedVec::default())
       .expect("zero-Step Contract exists");
-    let actor_id = create_system_with(ALICE, manual_schedule(), None, BoundedVec::default());
+    let actor_id = create_manual_system(ALICE, BoundedVec::default());
     assert_ok!(Actors::manual_trigger(
       RuntimeOrigin::signed(ALICE),
       actor_id
@@ -1199,7 +1199,7 @@ fn explicit_cancellation_preserves_committed_effects_and_emits_terminal_summary(
       },
     ])
     .expect("two-step plan fits");
-    let actor_id = create_system_with(ALICE, manual_schedule(), None, plan);
+    let actor_id = create_manual_system(ALICE, plan);
     let actor = sovereign_account(actor_id);
     fund_native(actor_id, 100);
     assert_ok!(update_contract_partial!(
@@ -1314,7 +1314,7 @@ fn cancellation_fails_closed_when_the_run_outlives_its_process_residence() {
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);
     setup_temporary_retry_pool();
-    let actor_id = create_system_with(ALICE, manual_schedule(), None, temporary_retry_swap_plan());
+    let actor_id = create_manual_system(ALICE, temporary_retry_swap_plan());
     fund_native(actor_id, 100);
     set_temporary_dex_failure(true);
     assert_ok!(Actors::manual_trigger(
@@ -1397,7 +1397,7 @@ fn permissionless_sweep_many_ignores_missing_and_preserves_unfunded_idle_users()
 fn mandatory_prepass_executes_the_base_pass_without_legacy_cutoff_authority() {
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);
-    let actor_id = create_manual_transfer_system(ALICE, BOB, 10);
+    let actor_id = create_manual_system(ALICE, transfer_contract_steps(BOB, 10));
     fund_native_and_trigger(actor_id, 1_000, ALICE);
     frame_system::Pallet::<Test>::set_block_number(2);
     assert_eq!(Actors::on_initialize(2), Weight::zero());
@@ -1512,10 +1512,8 @@ fn any_verified_ingress_accepts_each_verified_context_field_but_not_all_none() {
 fn any_verified_ingress_third_party_credit_requires_real_delivered_value() {
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);
-    let actor_id = create_system_with(
+    let actor_id = create_manual_system(
       ALICE,
-      manual_schedule(),
-      None,
       contract_steps_with_step(make_step(Task::Transfer {
         to: BOB,
         asset: TestAsset::Native,
@@ -1791,7 +1789,7 @@ fn admission_canonicalizes_dnf_and_equivalent_update_is_exact_noop() {
         on_error: StepErrorPolicy::AbortCycle,
       })
     };
-    let actor_id = create_system_with(ALICE, manual_schedule(), None, raw_plan());
+    let actor_id = create_manual_system(ALICE, raw_plan());
     let stored = Actors::actor_contract(actor_id).expect("contract exists");
     assert_eq!(
       stored.steps[0]
@@ -1865,10 +1863,8 @@ fn admission_absorbs_exact_dnf_superset_clause() {
       ])
       .expect("clauses fit"),
     });
-    let actor_id = create_system_with(
+    let actor_id = create_manual_system(
       ALICE,
-      manual_schedule(),
-      None,
       contract_steps_with_step(StepOf::<Test> {
         precondition: absorbed,
         task: Task::StopCycle,
@@ -1948,7 +1944,7 @@ fn condition_block_number_above_skips_before_threshold() {
       on_error: StepErrorPolicy::AbortCycle,
     };
     let contract_steps = contract_steps_with_step(step);
-    let actor_id = create_system_with(ALICE, manual_schedule(), None, contract_steps);
+    let actor_id = create_manual_system(ALICE, contract_steps);
     fund_native_and_trigger(actor_id, 100, ALICE);
     run_idle(Weight::MAX);
     assert!(has_actor_event(|e| matches!(
@@ -1972,7 +1968,7 @@ fn condition_block_number_below_skips_after_threshold() {
       on_error: StepErrorPolicy::AbortCycle,
     };
     let contract_steps = contract_steps_with_step(step);
-    let actor_id = create_system_with(ALICE, manual_schedule(), None, contract_steps);
+    let actor_id = create_manual_system(ALICE, contract_steps);
     fund_native_and_trigger(actor_id, 100, ALICE);
     run_idle(Weight::MAX);
     assert!(has_actor_event(|e| matches!(
@@ -1990,7 +1986,7 @@ fn mint_on_unfunded_account_creates_tokens() {
       asset: TestAsset::Native,
       amount: AmountResolution::Fixed(1000),
     }));
-    let actor_id = create_system_with(ALICE, manual_schedule(), None, contract_steps);
+    let actor_id = create_manual_system(ALICE, contract_steps);
     let actor = sovereign_account(actor_id);
     assert_eq!(native_balance(&actor), 0);
     assert_ok!(Actors::manual_trigger(
@@ -2080,10 +2076,8 @@ fn user_copybook_savings() {
 fn percentage_modes_excluding_total_supply_remain_supported() {
   new_test_ext().execute_with(|| {
     let asset = TestAsset::Local(42);
-    let actor_id = create_system_with(
+    let actor_id = create_manual_system(
       ALICE,
-      manual_schedule(),
-      None,
       contract_steps_with_step(make_step(Task::Transfer {
         to: BOB,
         asset,
@@ -2212,7 +2206,7 @@ fn fresh_current_plan_simulation_returns_runtime_trace_and_rolls_back_every_writ
     let contract_steps = transfer_contract_steps(BOB, 10);
     let expected_contract = system_active_contract(manual_schedule(), None, contract_steps.clone())
       .expect("direct Actor Contract");
-    let actor_id = create_system_with(ALICE, manual_schedule(), None, contract_steps);
+    let actor_id = create_manual_system(ALICE, contract_steps);
     fund_native_and_trigger(actor_id, 100, ALICE);
     // Canonical publication serves the occurrence at B+1, so the simulated plan is admitted one
     // block after the trigger.

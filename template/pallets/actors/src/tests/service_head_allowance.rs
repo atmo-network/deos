@@ -10,7 +10,7 @@ fn prepare_head(class: ActorType, steps: crate::ContractSteps<Test>) -> (ActorRe
   System::set_block_number(1);
   let id = match class {
     ActorType::User => create_manual_user(ALICE, steps),
-    ActorType::System => create_system_with(ALICE, manual_schedule(), None, steps),
+    ActorType::System => create_manual_system(ALICE, steps),
   };
   fund_native(id, 1_000_000);
   assert_ok!(Actors::manual_trigger(RuntimeOrigin::signed(ALICE), id));
@@ -342,12 +342,8 @@ fn service_head_allowance_diagnostic_rejects_wait_before_optional_authentication
 fn service_head_allowance_diagnostic_tracks_cursor_and_reciprocal_peers() {
   new_test_ext().execute_with(|| {
     let (first, _) = prepare_head(ActorType::User, transfer_contract_steps(BOB, 1));
-    let second_id = create_system_with(
-      ALICE,
-      manual_schedule(),
-      None,
-      contract_steps_with_step(make_step(Task::StopCycle)),
-    );
+    let second_id =
+      create_manual_system(ALICE, contract_steps_with_step(make_step(Task::StopCycle)));
     assert_ok!(Actors::manual_trigger(
       RuntimeOrigin::signed(ALICE),
       second_id

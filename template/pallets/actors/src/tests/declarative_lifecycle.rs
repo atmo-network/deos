@@ -574,7 +574,7 @@ fn declarative_sidecar_round_trips_on_admitted_mutable_user_and_removes_cleanly(
 #[test]
 fn declarative_sidecar_refuses_system_and_immutable_owners() {
   new_test_ext().execute_with(|| {
-    let system_id = create_system_with(CHARLIE, manual_schedule(), None, inert_contract_steps());
+    let system_id = create_manual_system(CHARLIE, inert_contract_steps());
     assert_noop!(
       Actors::put_declarative_lifecycle_state(
         system_id,
@@ -679,7 +679,7 @@ mod try_state_ownership {
   #[test]
   fn try_state_rejects_sidecar_without_active_mutable_user_owner() {
     new_test_ext().execute_with(|| {
-      let system_id = create_system_with(CHARLIE, manual_schedule(), None, inert_contract_steps());
+      let system_id = create_manual_system(CHARLIE, inert_contract_steps());
       let user_id = create_manual_user(ALICE, inert_contract_steps());
       assert_ok!(Actors::do_try_state());
 
@@ -936,7 +936,7 @@ fn declarative_owner_refusal_is_atomic_including_the_hold() {
     set_declarative_lifecycle_gate(true);
 
     // A System Actor can never own the profile, and the refusal keeps the hold untouched.
-    let system_id = create_system_with(CHARLIE, manual_schedule(), None, inert_contract_steps());
+    let system_id = create_manual_system(CHARLIE, inert_contract_steps());
     let system_before = fixture_storage_root();
     assert_noop!(
       Actors::set_declarative_lifecycle(system_id, 0, declarative_policy()),

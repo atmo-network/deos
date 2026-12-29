@@ -5,7 +5,7 @@ use polkadot_sdk::sp_runtime::DispatchError;
 fn class_control_machine_flags_project_independently_without_writes() {
   new_test_ext().execute_with(|| {
     System::set_block_number(1);
-    let actor_id = create_system_with(ALICE, manual_schedule(), None, inert_contract_steps());
+    let actor_id = create_manual_system(ALICE, inert_contract_steps());
     assert_ok!(Actors::pause_actor(RuntimeOrigin::signed(ALICE), actor_id));
     let mut resource = crate::BlockResourceState::new(1);
     resource.halt_optional_actor_work();

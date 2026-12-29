@@ -201,7 +201,7 @@ fn dex_adapter_receives_authoritative_actor_type() {
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);
     setup_temporary_retry_pool();
-    let actor_id = create_system_with(ALICE, manual_schedule(), None, temporary_retry_swap_plan());
+    let actor_id = create_manual_system(ALICE, temporary_retry_swap_plan());
     fund_native_and_trigger(actor_id, 1_000_000_000_000, ALICE);
     frame_system::Pallet::<Test>::set_block_number(2);
     run_idle(Weight::MAX);
@@ -216,10 +216,8 @@ fn full_slippage_cannot_accept_zero_swap_output() {
     let asset_out = TestAsset::Local(91);
     setup_pool(TestAsset::Native, asset_out, 1_000_000, 1);
     set_asset_balance(&u64::MAX, asset_out, 1);
-    let actor_id = create_system_with(
+    let actor_id = create_manual_system(
       ALICE,
-      manual_schedule(),
-      None,
       contract_steps_with_step(make_step(Task::SwapIn {
         asset_in: TestAsset::Native,
         asset_out,
@@ -416,12 +414,7 @@ fn liquidity_tasks_reject_adapter_outcomes_outside_authored_bounds() {
       let base = 1 + index as u64 * 2;
       frame_system::Pallet::<Test>::set_block_number(base);
       Actors::on_initialize(base);
-      let actor_id = create_system_with(
-        ALICE,
-        manual_schedule(),
-        None,
-        contract_steps_with_step(make_step(task)),
-      );
+      let actor_id = create_manual_system(ALICE, contract_steps_with_step(make_step(task)));
       let actor = sovereign_account(actor_id);
       fund_native(actor_id, 1_000);
       for asset in [
@@ -495,7 +488,7 @@ fn market_tasks_dispatch_their_resolved_task_local_amounts_without_a_system_cap(
       }),
     ])
     .expect("four market tasks fit System plan");
-    let actor_id = create_system_with(ALICE, manual_schedule(), None, plan);
+    let actor_id = create_manual_system(ALICE, plan);
     let actor = sovereign_account(actor_id);
     fund_native(actor_id, 1_000);
     for asset in [
@@ -804,7 +797,7 @@ fn self_transfer_rejection_covers_create_update_and_activation_paths() {
     assert_eq!(fee_collections(), Vec::<Balance>::new());
     assert_eq!(Actors::owner_slot_bitmap(ALICE), [0; 32]);
 
-    let active_id = create_system_with(ALICE, manual_schedule(), None, inert_contract_steps());
+    let active_id = create_manual_system(ALICE, inert_contract_steps());
     let active_sovereign = sovereign_account(active_id);
     let before = Actors::active_actor_view(active_id).expect("active actor");
     assert_noop!(
@@ -865,7 +858,7 @@ fn dex_adapter_late_failure_rolls_back_input_transfer() {
     };
     let succeeding_step = native_transfer_step(CHARLIE, 10);
     let contract_steps = BoundedVec::try_from(vec![failing_step, succeeding_step]).unwrap();
-    let actor_id = create_system_with(ALICE, manual_schedule(), None, contract_steps);
+    let actor_id = create_manual_system(ALICE, contract_steps);
     let actor = sovereign_account(actor_id);
     fund_native(actor_id, 120);
     set_fail_dex_after_input_transfer(true);
@@ -917,7 +910,7 @@ fn preserve_spend_keeps_sufficient_asset_minimum() {
       }),
     ])
     .expect("system execution plan fits");
-    let actor_id = create_system_with(ALICE, manual_schedule(), None, contract_steps);
+    let actor_id = create_manual_system(ALICE, contract_steps);
     let actor = sovereign_account(actor_id);
     set_asset_balance(&actor, asset, 10);
     assert_ok!(Actors::manual_trigger(
@@ -942,7 +935,7 @@ fn stake_task_delegates_to_staking_adapter() {
       asset,
       amount: AmountResolution::Fixed(120),
     }));
-    let actor_id = create_system_with(ALICE, manual_schedule(), None, contract_steps);
+    let actor_id = create_manual_system(ALICE, contract_steps);
     let actor = sovereign_account(actor_id);
     set_asset_balance(&actor, asset, 200);
     assert_ok!(Actors::manual_trigger(
@@ -970,7 +963,7 @@ fn unstake_task_delegates_to_staking_adapter() {
       asset,
       shares: AmountResolution::Fixed(50),
     }));
-    let actor_id = create_system_with(ALICE, manual_schedule(), None, contract_steps);
+    let actor_id = create_manual_system(ALICE, contract_steps);
     let actor = sovereign_account(actor_id);
     set_asset_balance(&actor, asset, 75);
     assert_ok!(Actors::manual_trigger(
@@ -1037,7 +1030,7 @@ fn stake_adapter_failure_can_continue_next_step() {
     };
     let succeeding_step = native_transfer_step(CHARLIE, 10);
     let contract_steps = BoundedVec::try_from(vec![failing_step, succeeding_step]).unwrap();
-    let actor_id = create_system_with(ALICE, manual_schedule(), None, contract_steps);
+    let actor_id = create_manual_system(ALICE, contract_steps);
     let actor = sovereign_account(actor_id);
     set_asset_balance(&actor, asset, 100);
     fund_native(actor_id, 20);
@@ -1084,7 +1077,7 @@ fn unstake_adapter_failure_aborts_cycle_without_partial_effects() {
     };
     let skipped_step = native_transfer_step(CHARLIE, 10);
     let contract_steps = BoundedVec::try_from(vec![failing_step, skipped_step]).unwrap();
-    let actor_id = create_system_with(ALICE, manual_schedule(), None, contract_steps);
+    let actor_id = create_manual_system(ALICE, contract_steps);
     let actor = sovereign_account(actor_id);
     set_asset_balance(&actor, asset, 100);
     fund_native(actor_id, 20);
@@ -1129,7 +1122,7 @@ fn unstake_adapter_late_failure_rolls_back_partial_mutation() {
     };
     let succeeding_step = native_transfer_step(CHARLIE, 10);
     let contract_steps = BoundedVec::try_from(vec![failing_step, succeeding_step]).unwrap();
-    let actor_id = create_system_with(ALICE, manual_schedule(), None, contract_steps);
+    let actor_id = create_manual_system(ALICE, contract_steps);
     let actor = sovereign_account(actor_id);
     fund_native(actor_id, 120);
     set_fail_staking_after_burn(true);
@@ -1172,7 +1165,7 @@ fn donate_liquidity_task_delegates_to_liquidity_donation_adapter() {
       max_amount_a: AmountResolution::Fixed(40),
       max_ratio_error: Perbill::from_percent(1),
     }));
-    let actor_id = create_system_with(ALICE, manual_schedule(), None, contract_steps);
+    let actor_id = create_manual_system(ALICE, contract_steps);
     let actor = sovereign_account(actor_id);
     set_asset_balance(&actor, asset_a, 100);
     set_asset_balance(&actor, asset_b, 90);
@@ -1217,7 +1210,7 @@ fn donate_liquidity_percentage_resolves_only_against_asset_a() {
       max_amount_a: AmountResolution::Percent(Perbill::from_percent(50)),
       max_ratio_error: Perbill::from_percent(1),
     }));
-    let actor_id = create_system_with(ALICE, manual_schedule(), None, contract_steps);
+    let actor_id = create_manual_system(ALICE, contract_steps);
     let actor = sovereign_account(actor_id);
     set_asset_balance(&actor, asset_a, 101);
     set_asset_balance(&actor, asset_b, 100);
@@ -1248,7 +1241,7 @@ fn donate_liquidity_asset_b_debit_is_capped_at_preservable_capacity() {
       max_amount_a: AmountResolution::Percent(Perbill::from_percent(100)),
       max_ratio_error: Perbill::from_percent(1),
     }));
-    let actor_id = create_system_with(ALICE, manual_schedule(), None, contract_steps);
+    let actor_id = create_manual_system(ALICE, contract_steps);
     let actor = sovereign_account(actor_id);
     set_asset_balance(&actor, asset_a, 100);
     // Asset b holds less than the resolved a-side, and its protected floor keeps part reserved.
@@ -1291,7 +1284,7 @@ fn donate_liquidity_asset_b_cap_keeps_capped_task_continuing() {
     };
     let succeeding_step = native_transfer_step(CHARLIE, 10);
     let contract_steps = BoundedVec::try_from(vec![failing_step, succeeding_step]).unwrap();
-    let actor_id = create_system_with(ALICE, manual_schedule(), None, contract_steps);
+    let actor_id = create_manual_system(ALICE, contract_steps);
     let actor = sovereign_account(actor_id);
     set_asset_balance(&actor, asset_a, 100);
     set_asset_balance(&actor, asset_b, 10);
@@ -1348,10 +1341,8 @@ fn add_liquidity_late_failure_rolls_back_partial_debit() {
       on_error: StepErrorPolicy::ContinueNextStep,
     };
     let succeeding_step = native_transfer_step(CHARLIE, 10);
-    let actor_id = create_system_with(
+    let actor_id = create_manual_system(
       ALICE,
-      manual_schedule(),
-      None,
       BoundedVec::try_from(vec![failing_step, succeeding_step]).unwrap(),
     );
     let actor = sovereign_account(actor_id);
@@ -1398,10 +1389,8 @@ fn remove_liquidity_late_failure_rolls_back_partial_credit() {
       on_error: StepErrorPolicy::ContinueNextStep,
     };
     let succeeding_step = native_transfer_step(CHARLIE, 10);
-    let actor_id = create_system_with(
+    let actor_id = create_manual_system(
       ALICE,
-      manual_schedule(),
-      None,
       BoundedVec::try_from(vec![failing_step, succeeding_step]).unwrap(),
     );
     let actor = sovereign_account(actor_id);
@@ -1446,7 +1435,7 @@ fn donate_liquidity_adapter_failure_aborts_cycle_without_partial_effects() {
     };
     let skipped_step = native_transfer_step(CHARLIE, 10);
     let contract_steps = BoundedVec::try_from(vec![failing_step, skipped_step]).unwrap();
-    let actor_id = create_system_with(ALICE, manual_schedule(), None, contract_steps);
+    let actor_id = create_manual_system(ALICE, contract_steps);
     let actor = sovereign_account(actor_id);
     set_asset_balance(&actor, asset_a, 100);
     set_asset_balance(&actor, asset_b, 100);
@@ -1496,7 +1485,7 @@ fn donate_liquidity_adapter_late_failure_rolls_back_partial_mutation() {
     };
     let succeeding_step = native_transfer_step(CHARLIE, 10);
     let contract_steps = BoundedVec::try_from(vec![failing_step, succeeding_step]).unwrap();
-    let actor_id = create_system_with(ALICE, manual_schedule(), None, contract_steps);
+    let actor_id = create_manual_system(ALICE, contract_steps);
     let actor = sovereign_account(actor_id);
     set_asset_balance(&actor, asset_b, 100);
     fund_native(actor_id, 120);
@@ -1628,12 +1617,7 @@ fn cycle_balance_distribution_steps() -> crate::ContractSteps<Test> {
 fn cycle_balance_distribution_preserves_original_volume_across_ingress() {
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);
-    let id = create_system_with(
-      ALICE,
-      manual_schedule(),
-      None,
-      cycle_balance_distribution_steps(),
-    );
+    let id = create_manual_system(ALICE, cycle_balance_distribution_steps());
     fund_native(id, 1_002);
     let bob = native_balance(&BOB);
     let charlie = native_balance(&CHARLIE);
@@ -1676,7 +1660,7 @@ fn cycle_balance_skipped_capture_never_recaptures_later_ingress() {
       asset: TestAsset::Native,
       threshold: 2_000,
     }]);
-    let id = create_system_with(ALICE, manual_schedule(), None, steps);
+    let id = create_manual_system(ALICE, steps);
     fund_native(id, 1_001);
     let charlie = native_balance(&CHARLIE);
     assert_ok!(Actors::manual_trigger(RuntimeOrigin::signed(ALICE), id));
@@ -1698,12 +1682,7 @@ fn cycle_balance_skipped_capture_never_recaptures_later_ingress() {
 fn cycle_balance_late_failure_preserves_prefix_and_clears_snapshot_on_abort() {
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);
-    let id = create_system_with(
-      ALICE,
-      manual_schedule(),
-      None,
-      cycle_balance_distribution_steps(),
-    );
+    let id = create_manual_system(ALICE, cycle_balance_distribution_steps());
     fund_native(id, 1_001);
     let bob = native_balance(&BOB);
     let charlie = native_balance(&CHARLIE);
@@ -1766,12 +1745,7 @@ fn cycle_balance_contract_rejects_missing_duplicate_cross_asset_and_excess_captu
 fn cycle_balance_close_removes_snapshot_and_preserves_custody() {
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);
-    let id = create_system_with(
-      ALICE,
-      manual_schedule(),
-      None,
-      cycle_balance_distribution_steps(),
-    );
+    let id = create_manual_system(ALICE, cycle_balance_distribution_steps());
     fund_native(id, 1_001);
     assert_ok!(Actors::manual_trigger(RuntimeOrigin::signed(ALICE), id));
     run_cycle_balance_block(2);
@@ -1797,7 +1771,7 @@ fn cycle_balance_retry_keeps_snapshot_and_never_repeats_committed_prefix() {
     frame_system::Pallet::<Test>::set_block_number(1);
     let mut steps = cycle_balance_distribution_steps();
     steps[1].on_error = StepErrorPolicy::RetryLater { max_attempts: 3 };
-    let id = create_system_with(ALICE, manual_schedule(), None, steps);
+    let id = create_manual_system(ALICE, steps);
     fund_native(id, 1_001);
     let bob = native_balance(&BOB);
     let charlie = native_balance(&CHARLIE);
@@ -1826,7 +1800,7 @@ fn cycle_balance_capture_retry_preserves_the_first_attempt_volume() {
     frame_system::Pallet::<Test>::set_block_number(1);
     let mut steps = cycle_balance_distribution_steps();
     steps[0].on_error = StepErrorPolicy::RetryLater { max_attempts: 3 };
-    let id = create_system_with(ALICE, manual_schedule(), None, steps);
+    let id = create_manual_system(ALICE, steps);
     fund_native(id, 1_001);
     let bob = native_balance(&BOB);
     let charlie = native_balance(&CHARLIE);

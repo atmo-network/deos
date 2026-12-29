@@ -440,7 +440,7 @@ fn cancelled_continuation_exactly_invalidates_its_wakeup_before_reprime() {
 #[test]
 fn queue_saturation_at_block_max_cannot_create_same_block_wakeup() {
   new_test_ext().execute_with(|| {
-    let actor_id = create_system_with(ALICE, manual_schedule(), None, inert_contract_steps());
+    let actor_id = create_manual_system(ALICE, inert_contract_steps());
     frame_system::Pallet::<Test>::set_block_number(u64::MAX);
     seed_saturated_tombstone_queue();
     let before = polkadot_sdk::sp_io::storage::root(StateVersion::V1);

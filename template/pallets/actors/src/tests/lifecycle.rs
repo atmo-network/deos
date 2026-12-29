@@ -177,7 +177,7 @@ fn service_removal_committed_root_proof_has_exact_three_node_inventory() {
       let mut actors = Vec::new();
       for _ in 0..3 {
         let actor_id = if system {
-          create_system_with(ALICE, manual_schedule(), None, inert_contract_steps())
+          create_manual_system(ALICE, inert_contract_steps())
         } else {
           create_manual_user(ALICE, inert_contract_steps())
         };
@@ -336,7 +336,7 @@ fn unfunded_policy_is_authored_and_wait_admission_fails_before_effects() {
       assert_eq!(root(), before);
 
       let actor_id = if system {
-        create_system_with(ALICE, manual_schedule(), None, steps)
+        create_manual_system(ALICE, steps)
       } else {
         create_manual_user(ALICE, steps)
       };
@@ -417,7 +417,7 @@ fn close_when_contract_boundary_binds_authorship_and_refuses_unavailable_authori
       assert_eq!(result, Err(Error::<Test>::BehaviorPolicyUnavailable.into()));
       assert_eq!(root(), before);
       let actor_id = if system {
-        create_system_with(ALICE, manual_schedule(), None, steps)
+        create_manual_system(ALICE, steps)
       } else {
         create_manual_user(ALICE, steps)
       };
@@ -496,10 +496,8 @@ fn latched_contract_replacement_preserves_temporal_trigger_authority() {
   for zero_step in [false, true] {
     new_test_ext().execute_with(|| {
       frame_system::Pallet::<Test>::set_block_number(1);
-      let actor_id = create_system_with(
+      let actor_id = create_manual_system(
         ALICE,
-        manual_schedule(),
-        None,
         if zero_step {
           Default::default()
         } else {
@@ -901,7 +899,7 @@ fn deactivation_removes_active_epoch_and_all_contract_fragments_without_orphans(
     let inert_step = inert_contract_steps()[0].clone();
     let contract_steps = BoundedVec::try_from(vec![inert_step; 8]).expect("eight Steps fit");
     let user_id = create_manual_user(ALICE, contract_steps.clone());
-    let system_id = create_system_with(ALICE, manual_schedule(), None, contract_steps);
+    let system_id = create_manual_system(ALICE, contract_steps);
 
     for actor_id in [user_id, system_id] {
       assert!(Actors::actor_hot(actor_id).is_some());
@@ -941,7 +939,7 @@ fn deactivate_activate_preserves_nonce_but_resets_active_epoch_state_for_both_cl
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);
     let user_id = create_manual_user(ALICE, inert_contract_steps());
-    let system_id = create_system_with(ALICE, manual_schedule(), None, inert_contract_steps());
+    let system_id = create_manual_system(ALICE, inert_contract_steps());
     fund_native(user_id, 1_000_000_000_000);
     fund_native(system_id, 100);
     for actor_id in [user_id, system_id] {
@@ -1091,7 +1089,7 @@ fn active_actor_capacity_is_enforced() {
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);
     assert_ok!(Actors::set_active_actor_limit(RuntimeOrigin::root(), 1));
-    let _first = create_manual_transfer_system(ALICE, BOB, 1);
+    let _first = create_manual_system(ALICE, transfer_contract_steps(BOB, 1));
     assert_noop!(
       Actors::create_system_actor(
         RuntimeOrigin::root(),
@@ -1151,7 +1149,7 @@ fn system_actor_count_is_not_limited_by_owner_slots() {
     let attempts = <<Test as crate::Config>::MaxOwnerSlots as Get<u8>>::get() as u64 + 2;
     let mut sovereign_accounts: Vec<AccountId> = Vec::new();
     for _ in 0..attempts {
-      let actor_id = create_manual_transfer_system(ALICE, BOB, 1);
+      let actor_id = create_manual_system(ALICE, transfer_contract_steps(BOB, 1));
       let inst = Actors::active_actor_view(actor_id).expect("Actors exists");
       assert_eq!(
         inst.actor_class,
@@ -1182,7 +1180,7 @@ fn actor_class_separates_user_slots_from_system_actors() {
       ActorClass::User { owner_slot: 0 }
     );
     assert_eq!(OwnerSlotBitmaps::<Test>::get(ALICE)[0], 0b0000_0001);
-    let system_id = create_manual_transfer_system(ALICE, BOB, 1);
+    let system_id = create_manual_system(ALICE, transfer_contract_steps(BOB, 1));
     let system = Actors::active_actor_view(system_id).expect("system Actors exists");
     assert_eq!(
       system.actor_class,
@@ -1491,7 +1489,7 @@ fn on_address_event_without_source_is_ignored_for_owner_filter() {
 fn stable_hot_mutation_and_store_seams_update_primary_and_fail_closed_on_topology_fault() {
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);
-    let actor_id = create_system_with(ALICE, manual_schedule(), None, inert_contract_steps());
+    let actor_id = create_manual_system(ALICE, inert_contract_steps());
     assert_eq!(
       Actors::mutate_control_hot_or(actor_id, 99, |hot| {
         hot.unsuccessful_attempt_streak = 7;
@@ -1546,7 +1544,7 @@ fn stable_hot_mutation_and_store_seams_update_primary_and_fail_closed_on_topolog
 fn lifecycle_mutations_keep_frame_identity_and_hot_authority_in_lockstep() {
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);
-    let actor_id = create_system_with(ALICE, manual_schedule(), None, inert_contract_steps());
+    let actor_id = create_manual_system(ALICE, inert_contract_steps());
     assert_ok!(Actors::pause_actor(RuntimeOrigin::signed(ALICE), actor_id));
     let (frame_identity, frame_hot, _) = Actors::load_control_authority_with_authority(actor_id)
       .expect("paused frame authority exists");
@@ -1582,7 +1580,7 @@ fn schedule_replacement_preserves_late_conflict_refusal_order() {
     for locator in [false, true] {
       new_test_ext().execute_with(|| {
         System::set_block_number(1);
-        let id = create_system_with(ALICE, manual_schedule(), None, inert_contract_steps());
+        let id = create_manual_system(ALICE, inert_contract_steps());
         let mut contract = Actors::load_actor_contract(id).unwrap();
         if retained {
           System::set_block_number(2);
@@ -1727,7 +1725,7 @@ fn temporal_schedule_replacement_invalidates_loaded_frame_reference_with_canonic
 fn pause_and_resume_use_frame_authority_with_canonical_control() {
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);
-    let actor_id = create_system_with(ALICE, manual_schedule(), None, inert_contract_steps());
+    let actor_id = create_manual_system(ALICE, inert_contract_steps());
 
     assert_ok!(Actors::pause_actor(RuntimeOrigin::signed(ALICE), actor_id));
     let crate::LoadedActorStateOf::Active(paused) = Actors::load_actor_state(actor_id) else {
@@ -1757,7 +1755,7 @@ fn pause_and_resume_use_frame_authority_with_canonical_control() {
 fn pause_and_resume_fail_closed_without_canonical_authority() {
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);
-    let actor_id = create_system_with(ALICE, manual_schedule(), None, inert_contract_steps());
+    let actor_id = create_manual_system(ALICE, inert_contract_steps());
     ActorContractHeads::<Test>::remove(actor_id);
     let hot_before = Actors::actor_hot(actor_id);
     let events_before = System::events();
@@ -1771,7 +1769,7 @@ fn pause_and_resume_fail_closed_without_canonical_authority() {
 
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);
-    let actor_id = create_system_with(ALICE, manual_schedule(), None, inert_contract_steps());
+    let actor_id = create_manual_system(ALICE, inert_contract_steps());
     assert_ok!(Actors::pause_actor(RuntimeOrigin::signed(ALICE), actor_id));
     frame_system::Pallet::<Test>::set_block_number(2);
     ActorContractHeads::<Test>::remove(actor_id);
@@ -1791,7 +1789,7 @@ fn pause_and_resume_fail_closed_without_canonical_authority() {
 fn permissionless_sweep_fails_closed_without_canonical_authority() {
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);
-    let actor_id = create_system_with(ALICE, manual_schedule(), None, inert_contract_steps());
+    let actor_id = create_manual_system(ALICE, inert_contract_steps());
     ActorContractHeads::<Test>::remove(actor_id);
     let identity_before = Actors::actor_identity(actor_id);
     let hot_before = Actors::actor_hot(actor_id);
@@ -1817,9 +1815,9 @@ fn permissionless_sweep_fails_closed_without_canonical_authority() {
 fn permissionless_sweep_many_rolls_back_an_earlier_close_on_missing_canonical_authority() {
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);
-    let terminal = create_system_with(ALICE, manual_schedule(), None, inert_contract_steps());
+    let terminal = create_manual_system(ALICE, inert_contract_steps());
     set_actor_cycle_nonce_coherent(terminal, u64::MAX);
-    let corrupt = create_system_with(ALICE, manual_schedule(), None, inert_contract_steps());
+    let corrupt = create_manual_system(ALICE, inert_contract_steps());
     ActorContractHeads::<Test>::remove(corrupt);
     let corrupt_contract_before = ActorContractHeads::<Test>::get(corrupt);
     let corrupt_hot_before = Actors::actor_hot(corrupt);
@@ -1857,7 +1855,7 @@ fn permissionless_sweep_many_rolls_back_an_earlier_close_on_missing_canonical_au
 fn close_and_deactivate_fail_closed_without_canonical_authority() {
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);
-    let actor_id = create_system_with(ALICE, manual_schedule(), None, inert_contract_steps());
+    let actor_id = create_manual_system(ALICE, inert_contract_steps());
     ActorContractHeads::<Test>::remove(actor_id);
     let identity_before = Actors::actor_identity(actor_id);
     let hot_before = Actors::actor_hot(actor_id);
@@ -1873,7 +1871,7 @@ fn close_and_deactivate_fail_closed_without_canonical_authority() {
 
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);
-    let actor_id = create_system_with(ALICE, manual_schedule(), None, inert_contract_steps());
+    let actor_id = create_manual_system(ALICE, inert_contract_steps());
     ActorContractHeads::<Test>::remove(actor_id);
     let identity_before = Actors::actor_identity(actor_id);
     let hot_before = Actors::actor_hot(actor_id);
@@ -1893,7 +1891,7 @@ fn close_and_deactivate_fail_closed_without_canonical_authority() {
 fn active_reactivation_fails_closed_without_canonical_authority() {
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);
-    let actor_id = create_system_with(ALICE, manual_schedule(), None, inert_contract_steps());
+    let actor_id = create_manual_system(ALICE, inert_contract_steps());
     let contract = Actors::load_actor_contract(actor_id).expect("active Contract exists");
     ActorContractHeads::<Test>::remove(actor_id);
     let identity_before = Actors::actor_identity(actor_id);
@@ -1915,7 +1913,7 @@ fn active_reactivation_fails_closed_without_canonical_authority() {
 fn contract_update_fails_closed_without_canonical_authority() {
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);
-    let actor_id = create_system_with(ALICE, manual_schedule(), None, inert_contract_steps());
+    let actor_id = create_manual_system(ALICE, inert_contract_steps());
     let mut replacement = Actors::load_actor_contract(actor_id).expect("active Contract exists");
     replacement.steps = transfer_contract_steps(BOB, 1);
     replacement.close_when = None;
@@ -1944,7 +1942,7 @@ fn contract_update_fails_closed_without_canonical_authority() {
 fn manual_trigger_persists_across_pause_resume() {
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);
-    let actor_id = create_manual_transfer_system(ALICE, BOB, 10);
+    let actor_id = create_manual_system(ALICE, transfer_contract_steps(BOB, 10));
     fund_native(actor_id, 1_000);
     assert_ok!(Actors::manual_trigger(
       RuntimeOrigin::signed(ALICE),
@@ -1973,7 +1971,7 @@ fn manual_trigger_persists_across_pause_resume() {
 #[test]
 fn system_pause_resume_churn_is_limited_for_governance_and_owner_origins() {
   new_test_ext().execute_with(|| {
-    let actor_id = create_system_with(ALICE, manual_schedule(), None, inert_contract_steps());
+    let actor_id = create_manual_system(ALICE, inert_contract_steps());
     frame_system::Pallet::<Test>::set_block_number(1);
     assert_ok!(Actors::manual_trigger(
       RuntimeOrigin::signed(ALICE),
@@ -2010,7 +2008,7 @@ fn system_pause_resume_churn_is_limited_for_governance_and_owner_origins() {
 fn paused_head_uses_complete_loaded_state_admission() {
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);
-    let actor_id = create_system_with(ALICE, manual_schedule(), None, inert_contract_steps());
+    let actor_id = create_manual_system(ALICE, inert_contract_steps());
     assert_ok!(Actors::manual_trigger(
       RuntimeOrigin::signed(ALICE),
       actor_id
@@ -2153,7 +2151,7 @@ fn dormant_activation_anchors_first_eligibility_at_activation_time() {
 fn absent_schedule_window_never_expires() {
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);
-    let actor_id = create_manual_transfer_system(ALICE, BOB, 1);
+    let actor_id = create_manual_system(ALICE, transfer_contract_steps(BOB, 1));
     frame_system::Pallet::<Test>::set_block_number(u64::MAX);
     let instance = Actors::active_actor_view(actor_id).expect("actor remains live");
     assert!(!Actors::is_window_expired(&instance));
@@ -2281,7 +2279,7 @@ fn activation_and_deactivation_reject_each_legacy_key_before_transition() {
   for locator in [true, false] {
     new_test_ext().execute_with(|| {
       System::set_block_number(1);
-      let id = create_system_with(ALICE, manual_schedule(), None, inert_contract_steps());
+      let id = create_manual_system(ALICE, inert_contract_steps());
       let contract = Actors::load_actor_contract(id).unwrap();
       let inject = || inject_control_conflict(id, locator);
       let clear = || {
@@ -2391,12 +2389,8 @@ fn cadenced_waiting_deactivation_invalidates_frame_wakeup_with_canonical_control
 fn ready_deactivation_consumes_frame_ticket_with_canonical_control() {
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);
-    let actor_id = create_system_with(
-      ALICE,
-      manual_schedule(),
-      None,
-      contract_steps_with_step(make_step(Task::StopCycle)),
-    );
+    let actor_id =
+      create_manual_system(ALICE, contract_steps_with_step(make_step(Task::StopCycle)));
     assert_ok!(Actors::manual_trigger(
       RuntimeOrigin::signed(ALICE),
       actor_id
@@ -2666,7 +2660,7 @@ fn permissionless_sweep_many_closes_multiple_and_reports_counts() {
     let _ = (user_a_prefunded, user_b_prefunded);
     set_actor_cycle_nonce_coherent(user_a, u64::MAX);
     set_actor_cycle_nonce_coherent(user_b, u64::MAX);
-    let system_alive = create_manual_transfer_system(ALICE, BOB, 1);
+    let system_alive = create_manual_system(ALICE, transfer_contract_steps(BOB, 1));
     let sweep_ids: BoundedVec<u64, <Test as crate::Config>::MaxSweepBatch> =
       BoundedVec::try_from(vec![user_a, user_b, system_alive]).expect("batch fits");
     assert_ok!(Actors::permissionless_sweep_many(
@@ -2794,7 +2788,7 @@ fn actor_id_overflow_at_max() {
 fn actor_id_collision_check_uses_frame_authority_with_canonical_control() {
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);
-    let actor_id = create_system_with(ALICE, manual_schedule(), None, inert_contract_steps());
+    let actor_id = create_manual_system(ALICE, inert_contract_steps());
     assert!(Actors::active_actor_exists(actor_id));
 
     let next_actor_id = NextActorId::<Test>::get();
@@ -2887,7 +2881,7 @@ fn dormant_immutable_system_audit_requires_genesis_authority() {
 #[test]
 fn duplicate_dormant_and_active_identity_rejects_eligibility_and_close() {
   new_test_ext().execute_with(|| {
-    let actor_id = create_system_with(ALICE, manual_schedule(), None, inert_contract_steps());
+    let actor_id = create_manual_system(ALICE, inert_contract_steps());
     let identity = Actors::actor_identity(actor_id).expect("active identity");
     ActorIdentities::<Test>::insert(actor_id, identity);
     let before = polkadot_sdk::sp_io::storage::root(StateVersion::V1);
@@ -2926,10 +2920,7 @@ fn eligibility_rejects_foreign_run_state_in_nonrunning_states() {
           assert_eq!(eligibility(target), ActorEligibility::Dormant);
         }
         2 => {
-          assert_eq!(
-            create_system_with(BOB, manual_schedule(), None, inert_contract_steps()),
-            target
-          );
+          assert_eq!(create_manual_system(BOB, inert_contract_steps()), target);
           assert!(matches!(eligibility(target), ActorEligibility::Active(_)));
         }
         _ => unreachable!(),
@@ -3044,7 +3035,7 @@ fn not_governance_on_user_actor_via_root() {
 #[test]
 fn governance_can_manage_system_actor_control_surface() {
   new_test_ext().execute_with(|| {
-    let actor_id = create_system_with(ALICE, manual_schedule(), None, inert_contract_steps());
+    let actor_id = create_manual_system(ALICE, inert_contract_steps());
     assert_ok!(Actors::pause_actor(RuntimeOrigin::root(), actor_id));
     assert_eq!(
       Actors::active_actor_view(actor_id)
@@ -3116,7 +3107,7 @@ fn governance_can_manage_system_actor_control_surface() {
 #[test]
 fn resume_on_active_is_an_exact_noop() {
   new_test_ext().execute_with(|| {
-    let actor_id = create_manual_transfer_system(ALICE, BOB, 10);
+    let actor_id = create_manual_system(ALICE, transfer_contract_steps(BOB, 10));
     let before = Actors::active_actor_view(actor_id).expect("actor exists");
     System::reset_events();
     assert_ok!(Actors::resume_actor(RuntimeOrigin::signed(ALICE), actor_id));
@@ -3128,7 +3119,7 @@ fn resume_on_active_is_an_exact_noop() {
 #[test]
 fn pause_on_paused_is_an_exact_noop() {
   new_test_ext().execute_with(|| {
-    let actor_id = create_manual_transfer_system(ALICE, BOB, 10);
+    let actor_id = create_manual_system(ALICE, transfer_contract_steps(BOB, 10));
     assert_ok!(Actors::pause_actor(RuntimeOrigin::signed(ALICE), actor_id));
     frame_system::Pallet::<Test>::set_block_number(1);
     let before = Actors::active_actor_view(actor_id).expect("actor exists");
@@ -3142,7 +3133,7 @@ fn pause_on_paused_is_an_exact_noop() {
 #[test]
 fn already_paused_on_manual_trigger() {
   new_test_ext().execute_with(|| {
-    let actor_id = create_manual_transfer_system(ALICE, BOB, 10);
+    let actor_id = create_manual_system(ALICE, transfer_contract_steps(BOB, 10));
     assert_ok!(Actors::pause_actor(RuntimeOrigin::signed(ALICE), actor_id));
     assert_noop!(
       Actors::manual_trigger(RuntimeOrigin::signed(ALICE), actor_id),
@@ -3171,8 +3162,8 @@ fn governance_updates_active_actor_limit_and_creation_respects_it() {
     frame_system::Pallet::<Test>::reset_events();
     assert_ok!(Actors::set_active_actor_limit(RuntimeOrigin::root(), 2));
     assert!(frame_system::Pallet::<Test>::events().is_empty());
-    let _ = create_manual_transfer_system(ALICE, BOB, 1);
-    let _ = create_manual_transfer_system(ALICE, BOB, 1);
+    let _ = create_manual_system(ALICE, transfer_contract_steps(BOB, 1));
+    let _ = create_manual_system(ALICE, transfer_contract_steps(BOB, 1));
     assert_noop!(
       Actors::create_system_actor(
         RuntimeOrigin::root(),
@@ -3189,8 +3180,8 @@ fn governance_updates_active_actor_limit_and_creation_respects_it() {
 fn active_actor_limit_update_validates_bounds() {
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);
-    let _ = create_manual_transfer_system(ALICE, BOB, 1);
-    let _ = create_manual_transfer_system(ALICE, BOB, 1);
+    let _ = create_manual_system(ALICE, transfer_contract_steps(BOB, 1));
+    let _ = create_manual_system(ALICE, transfer_contract_steps(BOB, 1));
     assert_noop!(
       Actors::set_active_actor_limit(RuntimeOrigin::root(), 1),
       Error::<Test>::ActiveActorLimitBelowCurrent
@@ -3393,7 +3384,7 @@ fn mint_works_for_system_actor() {
       asset: TestAsset::Native,
       amount: AmountResolution::Fixed(500),
     }));
-    let actor_id = create_system_with(ALICE, manual_schedule(), None, contract_steps);
+    let actor_id = create_manual_system(ALICE, contract_steps);
     let actor = sovereign_account(actor_id);
     // Mint on empty account works — mint policy skips source-balance check
     let before = native_balance(&actor);
@@ -3416,7 +3407,7 @@ fn mint_percentage_of_current_uses_target_not_preservable_surface() {
       asset,
       amount: AmountResolution::Percent(Perbill::from_percent(50)),
     }));
-    let actor_id = create_system_with(ALICE, manual_schedule(), None, contract_steps);
+    let actor_id = create_manual_system(ALICE, contract_steps);
     let actor = sovereign_account(actor_id);
     set_asset_balance(&actor, asset, 100);
 
@@ -3460,7 +3451,7 @@ fn invalid_schedule_window_too_short() {
 fn manual_readiness_mutates_hot_state_without_rewriting_contract() {
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);
-    let actor_id = create_system_with(ALICE, manual_schedule(), None, inert_contract_steps());
+    let actor_id = create_manual_system(ALICE, inert_contract_steps());
     let contract_before = Actors::actor_contract(actor_id).expect("actor contract exists");
 
     assert_ok!(Actors::manual_trigger(
@@ -3520,7 +3511,7 @@ fn auto_close_configuration_enforces_origin_mutability_and_target_rules() {
       replace_auto_close(RuntimeOrigin::signed(ALICE), immutable_id, Some(2)),
       Error::<Test>::ImmutableActor
     );
-    let mutable_id = create_system_with(ALICE, manual_schedule(), None, inert_contract_steps());
+    let mutable_id = create_manual_system(ALICE, inert_contract_steps());
     assert_noop!(
       replace_auto_close(RuntimeOrigin::signed(BOB), mutable_id, Some(2)),
       Error::<Test>::NotOwner
@@ -3831,7 +3822,7 @@ fn classifier_projections_agree_on_breaker_terminal_and_paused_products() {
     let contract_steps = inert_contract_steps();
     let expected_contract = system_active_contract(manual_schedule(), None, contract_steps.clone())
       .expect("direct Actor Contract");
-    let actor_id = create_system_with(ALICE, manual_schedule(), None, contract_steps);
+    let actor_id = create_manual_system(ALICE, contract_steps);
     assert_ok!(Actors::pause_actor(RuntimeOrigin::root(), actor_id));
     let instance = Actors::active_actor_view(actor_id).expect("actor exists");
     assert_eq!(
@@ -3862,7 +3853,7 @@ fn classifier_projections_agree_on_breaker_terminal_and_paused_products() {
 fn eligibility_projection_ready_after_signal_and_waits_without_latch() {
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);
-    let actor_id = create_system_with(ALICE, manual_schedule(), None, inert_contract_steps());
+    let actor_id = create_manual_system(ALICE, inert_contract_steps());
     assert_eq!(
       active_eligibility(actor_id).execution_phase,
       ActorExecutionPhase::WaitingSignal
@@ -3949,7 +3940,7 @@ fn eligibility_projection_waits_for_schedule_window_until_gate() {
 fn eligibility_projection_reports_paused_breaker_and_window_expired() {
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);
-    let actor_id = create_manual_transfer_system(ALICE, BOB, 10);
+    let actor_id = create_manual_system(ALICE, transfer_contract_steps(BOB, 10));
     fund_native(actor_id, 1_000);
     assert_ok!(Actors::pause_actor(RuntimeOrigin::signed(ALICE), actor_id));
     assert_eq!(
@@ -3960,7 +3951,7 @@ fn eligibility_projection_reports_paused_breaker_and_window_expired() {
 
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);
-    let actor_id = create_system_with(ALICE, manual_schedule(), None, inert_contract_steps());
+    let actor_id = create_manual_system(ALICE, inert_contract_steps());
     assert_ok!(Actors::set_global_circuit_breaker(
       RuntimeOrigin::root(),
       true
@@ -3994,7 +3985,7 @@ fn eligibility_projection_reports_paused_breaker_and_window_expired() {
 fn eligibility_projection_reports_failure_limit_auto_close_and_nonce_exhaustion() {
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);
-    let actor_id = create_system_with(ALICE, manual_schedule(), None, inert_contract_steps());
+    let actor_id = create_manual_system(ALICE, inert_contract_steps());
     mutate_actor_hot_coherent(actor_id, |hot| {
       hot.unsuccessful_attempt_streak = <Test as crate::Config>::MaxConsecutiveFailures::get();
     });
@@ -4006,7 +3997,7 @@ fn eligibility_projection_reports_failure_limit_auto_close_and_nonce_exhaustion(
 
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);
-    let actor_id = create_system_with(ALICE, manual_schedule(), None, inert_contract_steps());
+    let actor_id = create_manual_system(ALICE, inert_contract_steps());
     assert_ok!(Actors::manual_trigger(
       RuntimeOrigin::signed(ALICE),
       actor_id
@@ -4042,7 +4033,7 @@ fn eligibility_projection_reports_failure_limit_auto_close_and_nonce_exhaustion(
 
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);
-    let actor_id = create_system_with(ALICE, manual_schedule(), None, inert_contract_steps());
+    let actor_id = create_manual_system(ALICE, inert_contract_steps());
     set_actor_cycle_nonce_coherent(actor_id, u64::MAX);
     assert_eq!(
       active_eligibility(actor_id).terminal_reason,
