@@ -284,6 +284,24 @@ fn check_leftmost_parent_expiry(tail: u32) {
   check_parent_policy_expiry(&original, &repaired);
 }
 
+#[test]
+#[ignore = "large prepared parent: 9,249 distinct Block deadlines per preset; run serially"]
+fn parent_deposit_repairs_max_write_geometry_during_initialization() {
+  // Swapping siblings preserves heap order but selects slot 8 over 7 at slot 3.
+  // The replacement then descends left to the last slot of page 287.
+  let mut original = (0..=9248).collect::<Vec<u32>>();
+  original.swap(7, 8);
+  let mut repaired = original[..9248].to_vec();
+  let path = [
+    0, 1, 3, 8, 17, 35, 71, 143, 287, 575, 1151, 2303, 4607, 9215,
+  ];
+  for pair in path.windows(2) {
+    repaired[pair[0]] = original[pair[1]];
+  }
+  repaired[9215] = original[9248];
+  check_parent_policy_expiry(&original, &repaired);
+}
+
 fn check_parent_policy_expiry(original: &[u32], repaired: &[u32]) {
   use crate::tests::common::policy_recipient_contract;
   use pallet_deos_actors::{
