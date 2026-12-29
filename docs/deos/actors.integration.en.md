@@ -566,11 +566,11 @@ P0-C uses complete enclosing FRAME/SDK owner composition, not compiler-level sem
 | Aura | DB `reads_writes(2,1)` | Registered Aura initialization return | Preserve admitted Digest/authority applicability; no callback-only physical maximum follows. |
 | AuraExt | DB `reads_writes(2,1)` | Initialization returns one read | Finalization reads Aura authorities and writes its cache; the one-read return does not prepay that tail. The configured DB pair is not a complete physical bound. |
 | Timestamp | `set() + on_finalize()` | Timestamp initialization returns `on_finalize()` Weight; inherent dispatch charges `set()` | The initialized prefix, not dispatch alone, prepays the finalizer. No second reservation or credit after complete-owner qualification. |
-| Parachain initialization/finalization | No separate named initialization summand | Initialization explicitly returns finalizer/announced-HRMP terms before context refresh | Retain named prepayments once; current DB accounting does not qualify complete UMP/HRMP growth, bytes, upgrade or fault-tail coverage. |
+| Parachain initialization/finalization | No separate named initialization summand | Parachain System 0.34.0 prepays finalizer DB work and announced HRMP geometry before context refresh | Retain named prepayments once; current DB accounting does not qualify complete UMP/HRMP growth, bytes, upgrade or fault-tail coverage. |
 | DMP context | `DmpFixedWeight` at the admitted 512-message bound | Validation-data registration | Full admitted context, traversal and handler composition remain qualification gates. |
-| XCM version discovery | [3100413000 ps,248490 bytes] | `pallet-xcm 31.1.0::on_initialize` | Queue discovery is initialization, not idle; upstream provisional DB charges do not prove complete coverage. |
+| XCM version discovery | [3100413000 ps,248490 bytes] | `pallet-xcm 33.0.0::on_initialize` | Initialization, not idle. The earlier 31.1.0 attribution, generated owner omitting the whitelisted queue, repaired rejection-only fixture and partial SDK DB charges do not establish a complete bound. |
 | XCM lazy migration | `max_block / 10`, declared but not a separate fixed summand | Same XCM initialization hook when active | Prove unreachable fresh-genesis topology or retain a sound admitted owner; absence is not an automatic credit. |
-| XCMP lazy migration | [717000000 ps,109281 bytes] | Separate `XcmpQueue::on_idle` | Genuine outstanding idle owner unless mechanically excluded. |
+| XCMP lazy migration | [717000000 ps,109281 bytes] | Separate `XcmpQueue::on_idle` when admitted | Genuine outstanding idle owner unless mechanically excluded. |
 | Authenticated Prepass entry/freeze | Normalize the one provisional dispatch declaration from the actual FRAME entry | Retain its base/full encoded length once; the body uses Actor Control/effects | Guard/registration/common coverage still needs a complete owner; do not reserve the provisional whole-block declaration in R. |
 | Remaining Executive/System/fixed finalizers | Complete enclosing base or explicit qualified earlier prepayment where established | Post-inherent/poll callbacks are source-bound; finalization/upgrade branches retain their actual owners | No blanket zero or base-coverage assumption. Preserve reachable late branches; Actor housekeeping remains Actor Control. |
 | Host root/import/commit/rollback and refusal tails | Existing complete caller plus separately captured SDK commit | Not inferred from runtime registration or settled by a reverted storage counter | Require a qualified complete enclosing host/model owner; reserve only work not already included elsewhere. |
@@ -4831,65 +4831,46 @@ The reference precondition limits are four clauses, four predicates per clause, 
 
 ## Runtime Bounds and Block Budget
 
+The [reference limits](../../template/runtime/src/configs/actor_config.rs) constrain different operations. None is a throughput guarantee.
+
 | Bound | DEOS value and role |
-
 | --- | --- |
+| `MaxActiveActors`, `MaxActorIdentities`, `MaxSystemSovereigns` | Separate 10,000 ceilings; Dormant identities need not be Active |
+| `ActiveActorLimit` | Root while unfrozen; positive, at least the Active count, at most min(MaxActiveActors, MaxQueueLength) = 10,000 |
+| Service and Deadline | One node per Service residence; 32 generation-bound slots per Deadline member page, separately 32 keys per index page |
+| `MaxQueueEntriesScannedPerBlock`, `MaxExecutionsPerBlock` | 10,000 counted encounters and 1,000 Eligible encounters **per pass** |
+| Deadline service | One pre-admitted Block-then-Tick quantum before dependency scan and Service in ordinary mandatory Prepass; none in Drain |
+| `MaxContractSteps` | Host bound 1..=255; DEOS selects 12, allowing 0..=12 authored Steps for either class |
+| `MaxRetryAttempts` | 10; RetryLater selects 2..=10 unsuccessful attempts at one cursor, including the first |
+| `MaxConsecutiveFailures` | 10; independent failure streak |
+| `MaxAutoCloseNonceHorizon` | Target 1..=10,000 cycles ahead, not an absolute nonce cap |
 
-| `MaxActiveActors` | 10,000 compile-time identities |
+Despite their names, both [encounter counters](../../template/pallets/actors/src/scheduler.rs) start at zero in each `execute_cycle_to_cutoff_inner`. Eligible increments both; ConsumedRefusal, NoWork and DeclarativeClosingCommitted increment only scanned. A terminal break is not another counted execution. The [mock saturation test](../../template/pallets/actors/src/tests/scheduling.rs) isolates two direct passes of three with Weight::MAX. Real Prepass and Drain still share the frozen ledger, FIFO and one Q1 round. See [physical input limits](#reference-caller-profile-and-physical-input-gate).
 
-| `ActiveActorLimit` | Governance operational cap, never above active or Service hard capacity |
+### Configured context and frozen allocation
 
-| Service ring | One actor-keyed persistent node per process residence |
+The [runtime binding](../../template/runtime/src/configs/mod.rs) uses the SDK 2612 Parachain System 0.34.0 downward enqueue declaration at 512, not the number processed in the [abridged benchmark](#benchmark-host). The [carried context coefficient](../../template/runtime/src/weights/pallet_deos_actors.rs) includes 13 reads and 23 writes. Componentwise saturation explains the installed values, not a physical maximum:
 
-| Deadline page size | 32 generation-bound temporal entries per retained page |
+| Declaration | RefTime (ps) | ProofSize (B) |
+| --- | ---: | ---: |
+| `MaximumContextMeasuredWeight` | 203,166,308,000 | 3,517 |
+| `DmpFixedWeight = ReservedDmpWeight` | 13,455,390,296 | 8,013 |
+| `ReservedXcmpWeight` = context minus DMP, floored at zero | 189,710,917,704 | 0 |
+| `XcmpRegisteredFixedWeight` = allowance plus two reads and three writes | 190,060,917,704 | 0 |
 
-| `MaxQueueEntriesScannedPerBlock` | 10,000 bounded Service inspections |
+Only the DMP and registered horizontal terms enter this context sum; the separate validation slot is zero. DMP’s larger proof estimate does not fund [XCMP bootstrap](#serial-xcmp-admission). Neither the residual nor containment of reported enqueue charges proves coverage of all [admitted operands](#consensus-context-admission-and-witness-boundaries).
 
-| `MaxExecutionsPerBlock` | 1,000 defense-in-depth attempt ceiling |
+[Configured arithmetic](#r2-resource-denominator-and-native-refusal-frontier) gives Control the floored third of schedulable Weight (303,230,282,388 ps / 2,499,209 B). Shared Economic gets the complement, split floor/remainder between Actor and User turns with borrowing of unused economic capacity only. The common FRAME ceiling does not resolve the [system-quarter and settled-prefix mismatch](actors-resource-policy.specification.en.md#1-resource-domain).
 
-| Deadline service | One pre-admitted Block-then-Tick quantum in mandatory Prepass, before the parked-balance dependency scan and Service; no repeated Drain quantum |
+[Prepass](../../template/pallets/actors/src/lib.rs) freezes the configured budget in `CurrentBlockResourceState`. Drain, external dispatch and finalized telemetry use that snapshot. In [prepare_uses_frozen_state_not_the_configured_budget](../../template/runtime/src/configs/resource_meter.rs), a remark fitting configuration returns ExhaustsResources against stored fail-closed limits without changing state. The provider override is test-only. Resource encoding still requires coordinated Weight, metadata and Wasm evidence.
 
-| `MaxContractSteps` | Configured maximum remains within `0..=255`; each User or System Contract admits `0..=12` Steps under the DEOS production binding, while independent hosts may select another bounded value |
+### Provisional registration and finalization
 
-| `MaxRetryAttempts` | 10 cursor-local unsuccessful attempts |
-
-| `MaxConsecutiveFailures` | 10 |
-
-| `MaxAutoCloseNonceHorizon` | 10,000 |
-
-The fixed context owner uses measured DMP plus the smallest component-wise XCMP residual and outer scheduler bookkeeping whose component-wise sum dominates the complete maximum-context benchmark.
-
-The current runtime composes `BlockResourceBudgetValue` from the global `MAXIMUM_BLOCK_WEIGHT` ceiling minus the fixed/context envelope, assigns Actor Control exactly one third of that schedulable remainder and assigns Shared Economic the complement. Shared Economic divides floor/remainder base turns between Actor effects and signed user dispatch. Either side may borrow unused capacity from the other, without consuming the other's guaranteed base under simultaneous saturation; both Weight dimensions fragment independently. The configured share now matches the resource-policy specification's **one-third** maximum. After the independent Governance pending pass is correctly added to its epoch envelope, the live reference cap is `303,230,282,388 RefTime / 2,499,209 ProofSize`; these are domain ceilings, not proof that a mandatory Prepass fits.
-
-The approved [resource policy](./actors-resource-policy.specification.en.md) requires one post-prefix budget integrated with the Economic Zipper. Prepass now freezes the configured budget in `CurrentBlockResourceState`; Drain and `configs/resource_meter.rs::BlockResourceMeterExtension` use that snapshot, and finalization cannot substitute another budget. The finalized projection retains the same allocation. `prepare_uses_frozen_state_not_the_configured_budget` rejects a call fitting configuration but not its stored budget. The common FRAME/economic ceiling is implemented by `configs/mod.rs::RuntimeBlockWeights` and `BlockResourceBudgetValue`. Production allocations remain conservative and static: complete settled-prefix credits and outstanding fixed-tail composition require physical owner closure; `BACKLOG.md` owns that gap. Resource-state encoding changed and requires coordinated Weight/metadata/Wasm evidence before release.
-
-`actor_prepass` now declares the configured maximum block Weight rather than the smaller static Control-plus-base allocation, covering future quiet-prefix budgets without granting extra execution authority. `tests/production_block_replay.rs::full_executive_prepass_prefix_excludes_its_provisional_reservation` witnesses empty/one-Actor dispatch with that maximum temporarily booked above FRAME's ceiling, plus base/encoded overhead. Subtracting only the declaration preserves overhead; actual settlement and repeated SDK reclaim match ordinary Executive application's complete storage root. The empty/one-Actor fixture passes default/all-features, retaining base/encoded charges, exact rollback/application roots and idempotent SDK reclaim. This certifies provisional accounting, not permission to execute beyond the frozen domains, a dynamic budget, a complete outstanding tail or production Wasm.
+The Mandatory, fee-free `actor_prepass` declares maximum block Weight, not Control plus base turn. In the [native Executive replay](../../template/runtime/src/tests/production_block_replay.rs) `full_executive_prepass_prefix_excludes_its_provisional_reservation`, zero and one Manual fixture Actors both produce provisional totals above the FRAME ceiling. Removing only the declaration retains base and encoded-length charges. Actual Control plus effects, idempotent reclaim, rollback and ordinary application roots reconcile. Recorded default/all-feature passes do not authorize dynamic allocation or extra execution.
 
 `full_executive_freeze_join_requires_authorship_finalize_owner` binds a [specific joined-freeze exclusion][repo-fixed-prefix-ownership] to one prepared native complete block. The author cache survives actual Prepass; a reversible real finalization probe deletes exactly that key without new FRAME registration, and independent ordinary Executive import matches the authored root/top-state. The callback-only benchmark does not certify that larger Authorship boundary. No dynamic provider was armed; the missing complete prepayment owner blocks this composition, not all possible compositions or numeric prices.
 
-The prefix counter is not by itself a complete physical-cost certificate. The following source owners constrain normalization and the outstanding fixed allowance; rows distinguish returned Weight from side-effect registration and existing measured replacements.
-
-| Fixed owner | Current accounting evidence | Unified-budget consequence |
-
-| --- | --- | --- |
-
-| Timestamp finalization | SDK `pallet-timestamp` `on_initialize` returns `WeightInfo::on_finalize` | Already prepaid in the prefix; no second tail reservation |
-
-| Parachain finalization | SDK `cumulus-pallet-parachain-system` `on_initialize` prepays finalization DB work and announced outbound geometry | Preserve that charge; do not reserve the same declared work twice |
-
-| Authorship hook/callback | SDK hook returns zero; `pallet-collator-selection::note_author` registers its callback quote, while Author caching/finalization sit outside that benchmark body | Prefix contains the callback registration, not a demonstrated complete hook prepayment; qualify the cache/finalization owner before dropping its tail |
-
-| Aura extension | SDK `cumulus-pallet-aura-ext` returns one read; finalization reads Aura authorities and writes its cache | Retain the not-yet-covered finalization owner |
-
-| Session rotation | The hook returns its complete generated owner; Executive registers it once, without nested reference-manager debits | Preserve callbacks/genesis/unrelated charges; unchanged R is not a new physical maximum or permission to release configured rotation reserve |
-
-| XCM version discovery | SDK returns partial DB charges; the retained generated profile omits its globally whitelisted queue and samples rejected routes only | Complete-owner certification remains open; neither the small SDK return nor the retained profile authorizes reserve release |
-
-| Parachain context | `set_validation_data` registers enqueue work internally; the complete measured owner includes validation/metadata traversal | Preserve a sound complete owner until registered-charge dominance is proved for the admitted geometry |
-
-| XCMP lazy migration | `XcmpQueue::on_idle` consumes its generated maximum even when the queue is empty | Still outstanding at freeze; preserve it independently of Message Queue service |
-
-| Post-inherent, post-transaction and poll hooks | The prefix-boundary fixture checks zero meter usage and unchanged storage for the current empty/one-Actor cases | No work is observed in those fixtures; changed bindings require renewed tail classification |
+The [fixed-owner ledger](#conservative-fixed-owner-composition) separates initialization prepayment, callback registration and outstanding tails. Preserve unrelated charges and complete context coverage until registration dominates the admitted work on both axes. In the same empty/one-Actor controls, direct PostInherents, PostTransactions and OnPoll calls leave the storage root unchanged and the poll meter at zero. This does not certify zero physical cost or other configurations. XCMP idle remains independent of Message Queue service: even with an empty queue it consumes its declaration **if admitted**, returning zero on insufficient allowance.
 
 Session-rotation benchmark setup matches production `TrustedSet`: it fills the invulnerable roster, active validators, old Aura authorities and queued keys to 20. Old and queued authorities differ only in the final byte of the last key, exercising the maximum shared comparison prefix and a real replacement. Verification checks exact replacement-key equality, not only counts. `session_rotation_benchmark_matches_trusted_production_topology` also proves reset from an explicitly selected LP-backed fixture. The former unconditional benchmark LP mode and 120-key queued geometry did not represent this production topology. The retained generated rotation Weight is unchanged; fixture correctness is not a smaller resource certificate.
 
