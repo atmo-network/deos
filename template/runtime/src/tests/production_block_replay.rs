@@ -1157,6 +1157,23 @@ fn authorship_rewards_preserve_construction_custody_on_declared_presets() {
   }
 }
 
+#[track_caller]
+fn local_parked_activation(
+  assets: &[u32],
+) -> pallet_deos_actors::ParkedBalanceActivationOf<Runtime> {
+  use pallet_deos_actors::{ParkedBalanceActivationOf, ParkedBalanceRule};
+  ParkedBalanceActivationOf::<Runtime>::try_from_rules(
+    assets
+      .iter()
+      .map(|asset| ParkedBalanceRule {
+        asset: primitives::AssetKind::Local(*asset),
+        authored_min_delta: 100,
+      })
+      .collect(),
+  )
+  .unwrap()
+}
+
 /// Negative review uses the fixed custody/watch episode across creator and body length.
 /// Read-only observers stay outside both native executions and their key recording.
 #[cfg(all(
@@ -1168,8 +1185,7 @@ fn parked_negative_reviews_preserve_creator_and_body_projection_in_complete_nati
   use pallet_deos_actors::{
     ActorContract, ActorContractTailChunks, ActorProcesses, BalanceDependencySources,
     DependencyRegistrationPositions, DependencyRegistrations, DependencyRevisions,
-    DependencyTimedReviews, FundingSourcePolicy, OnUnfunded, ParkedBalanceActivationOf,
-    ParkedBalanceEpisodes, ParkedBalanceRule, ServiceNodes,
+    DependencyTimedReviews, FundingSourcePolicy, OnUnfunded, ParkedBalanceEpisodes, ServiceNodes,
   };
   use primitives::AssetKind;
 
@@ -1295,18 +1311,7 @@ fn parked_negative_reviews_preserve_creator_and_body_projection_in_complete_nati
       .unwrap(),
       on_unfunded: OnUnfunded::Close,
       close_when: None,
-      parked_balance_activation: Some(
-        ParkedBalanceActivationOf::<Runtime>::try_from_rules(
-          assets
-            .iter()
-            .map(|asset| ParkedBalanceRule {
-              asset: AssetKind::Local(*asset),
-              authored_min_delta: 100,
-            })
-            .collect(),
-        )
-        .unwrap(),
-      ),
+      parked_balance_activation: Some(local_parked_activation(&assets)),
       funding: FundingSourcePolicy::OwnerOnly,
       auto_close_at_cycle_nonce: None,
     });
@@ -6612,8 +6617,8 @@ fn positive_parked_review_reclaims_interior_holes_through_complete_native_blocks
     DependencyRegistrationFreePositions, DependencyRegistrationHeaders,
     DependencyRegistrationPages, DependencyRegistrationPosition, DependencyRegistrationPositions,
     DependencySourceAllocatorState, DependencyTimedReviews, FundingSourcePolicy, OnUnfunded,
-    ParkedBalanceActivationOf, ParkedBalanceEpisodes, ParkedBalanceRule, PendingDependencyEvents,
-    ProcessStatus, ServiceNodes, ServiceResidenceKind,
+    ParkedBalanceEpisodes, PendingDependencyEvents, ProcessStatus, ServiceNodes,
+    ServiceResidenceKind,
   };
   #[cfg(feature = "try-runtime")]
   use polkadot_sdk::frame_support::traits::Hooks;
@@ -6655,18 +6660,7 @@ fn positive_parked_review_reclaims_interior_holes_through_complete_native_blocks
           funding: FundingSourcePolicy::RuntimePolicy,
           auto_close_at_cycle_nonce: None,
         };
-        contract.parked_balance_activation = Some(
-          ParkedBalanceActivationOf::<Runtime>::try_from_rules(
-            assets
-              .iter()
-              .map(|asset| ParkedBalanceRule {
-                asset: AssetKind::Local(*asset),
-                authored_min_delta: 100,
-              })
-              .collect(),
-          )
-          .unwrap(),
-        );
+        contract.parked_balance_activation = Some(local_parked_activation(&assets));
         let mut actors = Vec::new();
         for _ in 0..128 {
           let actor = Actors::next_actor_id();
@@ -6955,7 +6949,7 @@ fn cadenced_mint_keeps_parked_scans_active_through_complete_native_blocks() {
     ActorContract, AssetOps, BalanceDependencySources, DependencyRegistrationHeaders,
     DependencyRegistrationPosition, DependencyRegistrationPositions, DependencyRevisions,
     DependencyScanSourceListState, DependencyTimedReviews, FundingSourcePolicy, OnUnfunded,
-    ParkedBalanceActivationOf, ParkedBalanceEpisodes, ParkedBalanceRule,
+    ParkedBalanceEpisodes,
   };
   #[cfg(feature = "try-runtime")]
   use polkadot_sdk::frame_support::traits::Hooks;
@@ -7006,18 +7000,7 @@ fn cadenced_mint_keeps_parked_scans_active_through_complete_native_blocks() {
           .try_into()
           .unwrap(),
       );
-      parked_contract.parked_balance_activation = Some(
-        ParkedBalanceActivationOf::<Runtime>::try_from_rules(
-          assets
-            .iter()
-            .map(|asset| ParkedBalanceRule {
-              asset: AssetKind::Local(*asset),
-              authored_min_delta: 100,
-            })
-            .collect(),
-        )
-        .unwrap(),
-      );
+      parked_contract.parked_balance_activation = Some(local_parked_activation(&assets));
       assert_ok!(Actors::create_system_actor(
         RuntimeOrigin::root(),
         owner.clone(),
@@ -13531,7 +13514,7 @@ fn replay_signed_parked_user_epoch_churn_with_pvf(
     DependencyRegistrationFreeIndices, DependencyRegistrationFreePositions,
     DependencyRegistrationHeaders, DependencyRegistrationPages, DependencyRegistrationPosition,
     DependencyRegistrationPositions, DependencyRevisions, FundingSourcePolicy, OnUnfunded,
-    ParkedBalanceActivationOf, ParkedBalanceEpisodes, ParkedBalanceRule, TaskEffectWeightProvider,
+    ParkedBalanceEpisodes, TaskEffectWeightProvider,
   };
   use polkadot_sdk::frame_support::traits::Get;
   #[cfg(feature = "try-runtime")]
@@ -14307,18 +14290,7 @@ fn replay_signed_parked_user_epoch_churn_with_pvf(
       .unwrap(),
       on_unfunded: OnUnfunded::Close,
       close_when: None,
-      parked_balance_activation: Some(
-        ParkedBalanceActivationOf::<Runtime>::try_from_rules(
-          assets
-            .iter()
-            .map(|asset| ParkedBalanceRule {
-              asset: AssetKind::Local(*asset),
-              authored_min_delta: 100,
-            })
-            .collect(),
-        )
-        .unwrap(),
-      ),
+      parked_balance_activation: Some(local_parked_activation(assets)),
       funding: FundingSourcePolicy::OwnerOnly,
       auto_close_at_cycle_nonce: None,
     }
