@@ -964,17 +964,17 @@ fn check_ordinary_residual_recovery(class: u32, wire: &[u8]) {
   check(99, 100, 101, 0, 300);
   assert_residual_trap();
 
-  let alice_claim = || {
+  let alice_claim = |amount, beneficiary| {
     PolkadotXcm::claim_assets(
       RuntimeOrigin::signed(ALICE),
-      Box::new(xcm::VersionedAssets::from(assets(100))),
-      Box::new(xcm::VersionedLocation::from(local(ALICE))),
+      Box::new(xcm::VersionedAssets::from(assets(amount))),
+      Box::new(xcm::VersionedLocation::from(local(beneficiary))),
     )
   };
-  let refuse_alice = || {
+  let refuse_alice = |amount, beneficiary| {
     let before = root();
     assert_eq!(
-      alice_claim(),
+      alice_claim(amount, beneficiary),
       Err(
         pallet_xcm::Error::<Runtime>::LocalExecutionIncompleteWithError {
           index: 0,
@@ -987,29 +987,49 @@ fn check_ordinary_residual_recovery(class: u32, wire: &[u8]) {
   };
   // Alice first now risks sweeping Parent's 99. Exact refusal leaves the
   // same root for the reverse order; no second funding or queue repair.
-  refuse_alice();
+  refuse_alice(100, ALICE);
   check(99, 100, 101, 0, 300);
   let parent_claim = || {
     let body =
       VersionedXcm::from(Xcm::<RuntimeCall>(vec![unpaid(), claim(99), deposit(BOB)])).encode();
     MessageQueue::enqueue_message(body.as_slice().try_into().unwrap(), parent.clone());
   };
+  let refuse_parent = |parent_right, alice_right, alice| {
+    parent_claim();
+    assert_processed_once(false, || {
+      check(parent_right, alice_right, 200, alice, 300);
+      assert!(matches!(
+        xcm_events().as_slice(),
+        [XcmEvent::ProcessXcmError {
+          error: XcmError::UnknownClaim,
+          ..
+        }]
+      ));
+    });
+  };
+
+  // Same beneficiary for both signed amounts: Bob can accept even one unit.
+  // Taking the maximum exact partial debit leaves two rights sharing one minimum.
+  let shared = root();
+  let partial: Result<(), DispatchError> = with_transaction(|| {
+    refuse_alice(100, BOB);
+    assert_ok!(alice_claim(99, BOB));
+    check(99, 1, 200, 0, 300);
+    refuse_alice(1, BOB);
+    refuse_parent(99, 1, 0);
+    refuse_alice(1, BOB);
+    check(99, 1, 200, 0, 300);
+    TransactionOutcome::Rollback(Ok(()))
+  });
+  partial.unwrap();
+  assert_eq!(root(), shared);
+
   parent_claim();
   assert_processed_once(true, || check(0, 100, 200, 0, 300));
-  assert_ok!(alice_claim());
+  assert_ok!(alice_claim(100, ALICE));
   check(0, 0, 200, 100, 300);
-  refuse_alice();
-  parent_claim();
-  assert_processed_once(false, || {
-    check(0, 0, 200, 100, 300);
-    assert!(matches!(
-      xcm_events().as_slice(),
-      [XcmEvent::ProcessXcmError {
-        error: XcmError::UnknownClaim,
-        ..
-      }]
-    ));
-  });
+  refuse_alice(100, ALICE);
+  refuse_parent(0, 0, 100);
 }
 
 #[test]
