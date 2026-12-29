@@ -6260,6 +6260,26 @@ For `P = 2` and positive `F`, `S + 2F ≤ 99`. The 148 endpoint allows one singl
 
 The [injected counter fault](#address-and-funding-ingress) demonstrates repeated Deadline repair inside refused calls, not repeated completed destruction or a normal-state frequency. The one-Close-per-instruction screen excludes such internal attempts. Even a per-call cleanup allowance needs evidence for the applicable lifecycle paths, including cancellation, hold release and financial ingress, before it can stand for complete cost. No processor-wide price or choice between charging attempts and restricting admission follows.
 
+#### Local XCM ingress by instruction family
+
+The [runtime transactor](../../template/runtime/src/configs/xcm_config.rs) wraps deposits, not all balance increases. In `staging-xcm-executor 31.0.0::process_instruction`, count local calls before deciding whether the instruction commits. A remote instruction appended to an outgoing message is not another local execution.
+
+| Instruction | Local path | Multiplicity owner |
+| --- | --- | --- |
+| `DepositAsset` | Selected holding → beneficiary | One retry group |
+| `DepositReserveAsset` | Selected holding → destination via `do_reserve_deposit_assets` | One retry group before send |
+| v5 `InitiateTransfer` | Each `ReserveDeposit` filter → same destination | Optional remote fee group, then up to six asset groups |
+| `TransferAsset`, `TransferReserveAsset` | Origin → recipient via internal transfer | Explicit asset list, not holding |
+| `InitiateReserveWithdraw`, `InitiateTeleport` | Prepare outward withdrawal or teleport | No local beneficiary deposit group |
+
+**Reserve groups.** `staging-xcm 27.0.0::v5::MaxAssetTransferFilters` bounds only the principal vector. The executor checks the reanchored remote fee set for exactly one asset **after** the reserve deposit. Definite filters can split one credit repeatedly. With at most two entries per group and singleton returns, seven groups give a loose screen of 28 outer calls in one instruction, not seven fresh holdings, destinations or Closes. Each group consumes remaining value; an unresolved retry stops later groups. The [shared budget](#shared-deposit-instruction-budget) counts instruction slots, not these groups. Neither 28 calls nor an aggregate processor maximum has been demonstrated.
+
+**Route ordering.** `DenyReserveTransferToRelayChain` rejects Parent destinations for the two named reserve transfer/deposit instructions, not the v5 filter form. For `DepositReserveAsset` with empty fees and no just-in-time withdrawal, delivery-fee estimation validates the route before deposit. Otherwise that preliminary check is skipped. `InitiateTransfer` performs local reserve deposits before final send validation. A local AccountId32 alias can resolve for credit without being routable by the Parent/sibling router. A later send error restores storage, holding and fees, not the work. Barrier acceptance, convertible destination, actual notification and committed outbound delivery require separate evidence.
+
+**Internal transfer and fallback.** Wire asset lists decode at most 20 entries in v3–v5. Both configured adapters implement internal transfer; native Balances and [foreign Assets](../../template/vendor/pallet-assets/src/impl_fungibles.rs) move value without the XCM deposit callback. Account conversion and ledger refusals return `FailedToTransactAsset`. Only `AssetNotFound` or `Unimplemented` selects the SDK withdrawal/deposit fallback, with a best-effort return on deposit refusal. Under the same stable native/foreign matchers a tuple miss also misses withdrawal. Do not book a successful fallback deposit for every transfer or infer that internal transfers are free.
+
+**Fees and termination.** Local execution purchases use the native trader; its remaining credit goes through [RuntimeFeeCollector](../../template/runtime/src/configs/mod.rs) directly to the Fee Sink ledger. Delivery charges use `FeeManager = ()`, not a beneficiary callback. Neither is the remote fee reserve group above. After refund and trader drop, `post_process` traps nonempty holding and fees separately. `ExactClaims` delegates to `pallet-xcm 33.0.0::drop_assets`: one deposit per remaining singleton to the trap account without the VM retry loop. The [queue](../../template/runtime/src/configs/xcm_config/queue.rs) reserves up to three terminal legs, not coverage for preceding filter groups.
+
 #### Foreign holding capacity boundary
 
 On `staging-xcm-executor 31`, withdrawal and reserve deposit enter through the transactor inside instruction transactions. Current fungible claims withdraw from the SDK trap account. The legacy mint-based fallback has no fresh-genesis input. Teleporting is disabled. A terminal callback alone cannot account for every exit. For example, `BurnAsset` can empty holding without a transactor call or a subsequent `DropAssets`.
