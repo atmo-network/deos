@@ -57,7 +57,10 @@ fn sized_message(index: u8, bytes: usize) -> InboundDownwardMessage {
   InboundDownwardMessage { sent_at: 2, msg }
 }
 
-fn paid_transfer(amount: crate::Balance, bob: &crate::AccountId) -> ([u8; 32], Xcm<RuntimeCall>) {
+pub(crate) fn paid_transfer(
+  amount: crate::Balance,
+  bob: &crate::AccountId,
+) -> ([u8; 32], Xcm<RuntimeCall>) {
   let mut topic = [0; 32];
   topic[..4].copy_from_slice(&1000u32.to_le_bytes());
   topic[4] = 1;

@@ -891,12 +891,25 @@ fn parent_queue_expired_policy_overclaim_commits_only_without_skipped_reserve() 
   };
   use pallet_deos_actors::{CloseReason, DeadlineIndexPages, WakeupClock};
   use polkadot_sdk::{
-    pallet_message_queue::{Event as QueueEvent, Pages, WeightInfo},
+    cumulus_primitives_core::ParaId,
+    pallet_message_queue::{Event as QueueEvent, Pages, ServiceHead, WeightInfo},
+    polkadot_parachain_primitives::primitives::Sibling,
     sp_io::storage,
+    sp_runtime::traits::AccountIdConversion,
   };
   type W = <Runtime as pallet_message_queue::Config>::WeightInfo;
 
-  for skipped in [false, true] {
+  #[derive(Clone, Copy, PartialEq, Eq)]
+  enum Case {
+    Retire,
+    YieldAlone,
+    ParentFirst,
+    SiblingFirst,
+  }
+  use Case::*;
+  let mut matched = None;
+  for case in [Retire, YieldAlone, ParentFirst, SiblingFirst] {
+    let skipped = case != Retire;
     seeded_test_ext().execute_with(|| {
       let class = register_relay_asset();
       let end = <Runtime as pallet_deos_actors::Config>::MinWindowLength::get();
@@ -922,7 +935,43 @@ fn parent_queue_expired_policy_overclaim_commits_only_without_skipped_reserve() 
       }
       let wire = VersionedXcm::<RuntimeCall>::from(Xcm(steps)).encode();
       let origin = AggregateMessageOrigin::Parent;
-      MessageQueue::enqueue_message(wire.as_slice().try_into().unwrap(), origin.clone());
+      let enqueue_parent =
+        || MessageQueue::enqueue_message(wire.as_slice().try_into().unwrap(), origin.clone());
+      let peer = ParaId::from(1000u32);
+      let sibling = AggregateMessageOrigin::Sibling(peer);
+      let paid = if matches!(case, ParentFirst | SiblingFirst) {
+        let amount = 10_000 * crate::EXISTENTIAL_DEPOSIT;
+        let sovereign: AccountId = Sibling::from(peer).into_account_truncating();
+        assert_ok!(Balances::transfer_keep_alive(
+          RuntimeOrigin::signed(ALICE),
+          sovereign.into(),
+          2 * amount
+        ));
+        let (topic, program) =
+          crate::tests::production_block_replay::paid_sibling_transfer(amount, &BOB);
+        let body = VersionedXcm::from(program).encode();
+        if case == ParentFirst {
+          enqueue_parent();
+        }
+        MessageQueue::enqueue_message(body.as_slice().try_into().unwrap(), sibling.clone());
+        if case == SiblingFirst {
+          enqueue_parent();
+        }
+        assert_eq!(MessageQueue::footprint(sibling.clone()).storage.count, 1);
+        System::reset_events();
+        Some((topic, Balances::free_balance(&BOB)))
+      } else {
+        enqueue_parent();
+        None
+      };
+      assert_eq!(
+        ServiceHead::<Runtime>::get(),
+        Some(if case == SiblingFirst {
+          sibling.clone()
+        } else {
+          origin.clone()
+        })
+      );
       let page = || Pages::<Runtime>::get(origin.clone(), 0).map(|p| p.encode());
       let pending = page().unwrap();
       let footprint = MessageQueue::footprint(origin.clone());
@@ -1009,9 +1058,13 @@ fn parent_queue_expired_policy_overclaim_commits_only_without_skipped_reserve() 
       check(false);
 
       // Observe each page in a separate replay of the same queue item. No re-enqueue.
-      // A lone yielding queue points to itself. It is visited once more before
-      // the no-progress loop stops. Neither deposit itself needs an SDK retry.
-      let visits = if skipped { 2 } else { 1 };
+      // Draining the sibling resets the marker. Only Parent-first also gets
+      // a visit before that reset. No individual deposit needs an SDK retry.
+      let visits = match case {
+        Retire => 1,
+        YieldAlone | SiblingFirst => 2,
+        ParentFirst => 3,
+      };
       let mut observed = None;
       if h1_storage_trace::enabled() {
         for index in [0, 1] {
@@ -1027,30 +1080,65 @@ fn parent_queue_expired_policy_overclaim_commits_only_without_skipped_reserve() 
         }
       }
       let service = service_queue();
-      let first = crate::configs::parent_service::single_head_control::<W>() + spent;
-      // The retired queue still pays an empty queue probe; Yield revisits the page.
-      let second = if skipped {
-        first - W::bump_service_head()
+      let bump = W::bump_service_head();
+      let visit = crate::configs::parent_service::single_head_control::<W>() - bump;
+      let extra = if let Some((topic, balance)) = paid {
+        assert_eq!(MessageQueue::footprint(sibling.clone()), Default::default());
+        assert!(!Pages::<Runtime>::contains_key(sibling.clone(), 0));
+        assert!(Balances::free_balance(&BOB) > balance);
+        let receipts = System::events()
+          .into_iter()
+          .filter_map(|r| match r.event {
+            RuntimeEvent::MessageQueue(QueueEvent::Processed {
+              origin,
+              id,
+              success,
+              weight_used,
+            }) => {
+              assert_eq!(origin, sibling);
+              assert_eq!(id.0, topic);
+              assert!(success);
+              Some(weight_used)
+            }
+            RuntimeEvent::MessageQueue(
+              QueueEvent::ProcessingFailed { .. } | QueueEvent::OverweightEnqueued { .. },
+            ) => panic!("unexpected queue refusal"),
+            _ => None,
+          })
+          .collect::<Vec<_>>();
+        assert_eq!(receipts.len(), 1);
+        let outcome = (root(), receipts[0]);
+        assert_eq!(matched.get_or_insert(outcome.clone()), &outcome);
+        visit + receipts[0]
+      } else if skipped {
+        Weight::zero()
       } else {
+        // Retiring a singleton still leaves an empty queue probe.
         W::service_queue_base() + W::ready_ring_unknit()
       };
-      assert_eq!(service, first + second);
+      assert_eq!(service, bump + (visit + spent) * visits as u64 + extra);
       if let Some(outcome) = observed {
         assert_eq!((service, root()), outcome);
       }
       check(!skipped);
       if skipped {
-        assert_eq!(
-          root(),
-          before,
-          "Yield must restore the complete queued state"
-        );
+        if case == YieldAlone {
+          assert_eq!(
+            root(),
+            before,
+            "Yield must restore the complete queued state"
+          );
+        }
+        assert_eq!(ServiceHead::<Runtime>::get(), Some(origin.clone()));
         assert_eq!(page(), Some(pending));
         assert_eq!(MessageQueue::footprint(origin), footprint);
         assert!(!System::events().iter().any(|r| matches!(
           r.event,
           RuntimeEvent::MessageQueue(
-            QueueEvent::Processed { .. } | QueueEvent::ProcessingFailed { .. }
+            QueueEvent::Processed {
+              origin: AggregateMessageOrigin::Parent,
+              ..
+            } | QueueEvent::ProcessingFailed { .. }
           )
         )));
       } else {

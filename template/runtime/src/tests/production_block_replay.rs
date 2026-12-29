@@ -145,6 +145,8 @@ mod retained_seed;
 #[cfg(not(feature = "runtime-benchmarks"))]
 #[path = "production_block_replay/automatic_mq.rs"]
 mod automatic_mq;
+#[cfg(not(feature = "runtime-benchmarks"))]
+pub(crate) use automatic_mq::paid_transfer as paid_sibling_transfer;
 
 #[cfg(not(feature = "runtime-benchmarks"))]
 #[path = "production_block_replay/ordinary_reward_blocks.rs"]
