@@ -182,29 +182,51 @@ fn router_system_manual_wave_actors_first_drain() {
       });
     };
     if block == 14 {
-      // (Signer, recipient): change the second recipient before changing the signer.
-      let (charlie, dave) = (0, 1);
+      // (Signer, recipient). Charlie alone signs remarks. Separate recipients first,
+      // then move both swaps off Charlie and vary only the second payer.
+      let (charlie, dave, eve, ferdie, stash) = (0, 1, 2, 3, 4);
       let first = (charlie, charlie);
       let mut same_recipient = None;
+      let mut signed_control = None;
       for swaps in [
         &[][..],
         &[first, first],
         &[first, (charlie, dave)],
         &[first, (dave, dave)],
+        &[first, (dave, ferdie)],
+        &[(charlie, stash), (dave, ferdie)],
+        &[(eve, stash), (dave, ferdie)],
+        &[(eve, stash), (eve, ferdie)],
       ] {
         let signed = matched_router_demand(&authored, &parent, &actors.actor_profiles, swaps);
-        if let Some(&(payer, recipient)) = swaps.get(1) {
+        let control_left = crate::configs::BlockResourceBudgetValue::get()
+          .limits()
+          .actor_control()
+          .checked_sub(&signed.metrics.actor_control)
+          .unwrap();
+        assert_eq!(*signed_control.get_or_insert(control_left), control_left);
+        if let [(_, _), (_, recipient)] = swaps {
           let bytes = signed.block.encoded_size();
           let m = &signed.metrics;
-          if recipient == charlie {
-            same_recipient = Some((m.user_calls, bytes, m.user_dispatch, m.pre_idle_remaining));
+          let suffix =
+            &signed.block.extrinsics[signed.block.extrinsics.len() - m.user_calls as usize..];
+          let overhead = suffix.iter().fold(Weight::zero(), |total, xt| {
+            use polkadot_sdk::frame_support::dispatch::DispatchClass;
+            total
+              .checked_add(&frame_overhead(DispatchClass::Normal, xt.encoded_size()))
+              .unwrap()
+          });
+          let dispatch_net = m.user_dispatch.checked_sub(&overhead).unwrap();
+          if *recipient == charlie {
+            same_recipient = Some((m.user_calls, bytes, dispatch_net, m.pre_idle_remaining));
           } else {
             let (calls, original_bytes, dispatch, room) = same_recipient.unwrap();
             assert_eq!(m.user_calls, calls);
-            // Dave signing leaves one more Charlie remark nonce below 64.
-            assert_eq!(bytes + usize::from(payer == dave), original_bytes);
-            if payer == charlie {
-              assert_eq!(m.user_dispatch, dispatch);
+            // Each swap moved off Charlie leaves another remark nonce below 64.
+            let moved = swaps.iter().filter(|(payer, _)| *payer != charlie).count();
+            assert_eq!(bytes + moved, original_bytes);
+            assert_eq!(dispatch_net, dispatch);
+            if moved == 0 {
               assert!(m.pre_idle_remaining.proof_size() < room.proof_size());
             }
           }
@@ -231,10 +253,11 @@ fn matched_router_demand(
   profiles: &BTreeMap<ActorId, WorkloadActorProfile>,
   routes: &[(usize, usize)],
 ) -> AuthoredBlock {
-  use polkadot_sdk::sp_keyring::Sr25519Keyring::{Charlie, Dave};
+  use polkadot_sdk::sp_keyring::Sr25519Keyring::{AliceStash, Charlie, Dave, Eve, Ferdie};
   use primitives::AssetKind::{Foreign, Native};
-  let signers = [Charlie.pair(), Dave.pair()];
-  let payers = [Charlie.to_account_id(), Dave.to_account_id()];
+  let participants = [Charlie, Dave, Eve, Ferdie, AliceStash];
+  let signers = participants.map(|who| who.pair());
+  let payers = participants.map(|who| who.to_account_id());
   let funding = 1u128 << 60;
   TestExternalities::new(base.pre_state.clone()).execute_with(|| {
     for payer in &payers {
@@ -255,7 +278,7 @@ fn matched_router_demand(
     })
   });
   let mut prefix = Vec::new();
-  let mut swap_counts = [0u32; 2];
+  let mut swap_counts = [0u32; 5];
   for &(payer, recipient) in routes {
     prefix.push((&signers[payer], swap_counts[payer], &calls[recipient]));
     swap_counts[payer] += 1;
@@ -316,9 +339,9 @@ fn matched_router_demand(
   assert_eq!(charged.ref_time(), m.user_dispatch.ref_time());
   TestExternalities::new(signed.post_state.clone()).execute_with(|| {
     let remarks = m.user_calls - swaps;
-    let mut fees = [0u128; 2];
-    let mut receipts = [0u32; 2];
-    let mut received = [0u128; 2];
+    let mut fees = [0u128; 5];
+    let mut receipts = [0u32; 5];
+    let mut received = [0u128; 5];
     let mut expected = routes.iter();
     for event in System::events() {
       match event.event {
@@ -360,7 +383,9 @@ fn matched_router_demand(
       }
     }
     assert_eq!(expected.next(), None);
-    assert_eq!(receipts, [swap_counts[0] + remarks, swap_counts[1]]);
+    let mut expected_receipts = swap_counts;
+    expected_receipts[0] += remarks;
+    assert_eq!(receipts, expected_receipts);
     for (i, payer) in payers.iter().enumerate() {
       assert_eq!(System::account_nonce(payer), receipts[i]);
       assert_eq!(fees[i] > 0, receipts[i] > 0);
@@ -441,8 +466,11 @@ fn assert_router_settlement(authored: &AuthoredBlock, control: Weight, actors_fi
   );
   assert_eq!(effects, unit.saturating_mul(idle_swaps.into()));
   eprintln!(
-    "Router settlement: block={} calls={} prepass={} drain={idle_swaps} control={settled:?} effects={effects:?}",
-    authored.block.header.number, m.user_calls, m.prepass_steps
+    "Router settlement: block={} calls={} prepass={} drain={idle_swaps} control={settled:?} effects={effects:?} remaining_control={:?}",
+    authored.block.header.number,
+    m.user_calls,
+    m.prepass_steps,
+    control.checked_sub(&m.actor_control).unwrap()
   );
   let drain = settled.checked_add(&effects).unwrap();
   assert!(drain.all_lte(available));
