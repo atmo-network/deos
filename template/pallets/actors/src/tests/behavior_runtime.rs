@@ -201,6 +201,42 @@ fn retained_replacement_late_conflict_preserves_the_committed_prefix() {
         let update = || Actors::update_contract(RuntimeOrigin::root(), id, replacement.clone());
         let inject = move || inject_control_conflict(id, locator);
         let fees = fee_collections();
+        // A busy Run cannot legitimately latch. Corrupt only that bit before classification,
+        // then inject the same late orphan as below. The counter sees attempts across rollback.
+        if !locator {
+          #[cfg(feature = "try-runtime")]
+          assert_ok!(Actors::do_try_state());
+          with_transaction_unchecked(|| {
+            crate::ActorSemanticStates::<Test>::mutate(id, |slot| {
+              let Some(crate::ActorSemanticState::Active(record)) = slot else {
+                panic!("expected Active source");
+              };
+              record.hot.pending_signal = true;
+            });
+            assert!(Actors::active_actor_state(id).unwrap().hot.pending_signal);
+            #[cfg(feature = "try-runtime")]
+            assert_eq!(
+              Actors::do_try_state(),
+              Err(polkadot_sdk::sp_runtime::TryRuntimeError::Other(
+                "Open Cycle retains a pending Trigger signal"
+              ))
+            );
+            Actors::test_reset_queue_append_commits();
+            crate::mock::set_system_validation_hook(inject);
+            assert_noop!(update(), Error::<Test>::ActorInvariant);
+            assert_eq!(Actors::test_queue_append_commits(), 1);
+
+            // Exhausted empty queue: preflight must refuse before append or the schedule guard.
+            crate::ActorReadyHead::<Test>::put(u64::MAX);
+            crate::ActorReadyTail::<Test>::put(u64::MAX);
+            Actors::test_reset_queue_append_commits();
+            crate::mock::set_system_validation_hook(inject);
+            assert_noop!(update(), Error::<Test>::QueueTicketExhausted);
+            assert_eq!(Actors::test_queue_append_commits(), 0);
+            TransactionOutcome::Rollback(())
+          });
+        }
+        Actors::test_reset_queue_append_commits();
         // Observe the provisional cancellation separately: a failed public call alone cannot
         // distinguish an unreachable writer from a publication rolled back by the schedule guard.
         with_transaction_unchecked(|| {
@@ -236,6 +272,7 @@ fn retained_replacement_late_conflict_preserves_the_committed_prefix() {
           }
         };
         assert_noop!(update(), expected());
+        assert_eq!(Actors::test_queue_append_commits(), 0);
         let mut policy_only = Actors::load_actor_contract(id).unwrap();
         policy_only.close_when = Some(single_metric(crate::BehaviorMetric::CycleCleanTotal, 3));
         crate::mock::set_system_validation_hook(inject);

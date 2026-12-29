@@ -18308,6 +18308,11 @@ pub mod pallet {
           ));
         }
         let hot = state.hot;
+        if hot.cycle_state != CycleState::Idle && hot.pending_signal {
+          return Err(TryRuntimeError::Other(
+            "Open Cycle retains a pending Trigger signal",
+          ));
+        }
         let contract = state.contract;
         let head = ActorContractHeads::<T>::get(actor_id).ok_or(TryRuntimeError::Other(
           "Active actor has no C6 Contract head",
