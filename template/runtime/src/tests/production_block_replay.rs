@@ -2526,6 +2526,21 @@ fn signed_pool_deposit_payers_preserve_fee_sink_free_anchor() {
   }
 }
 
+#[cfg(not(feature = "runtime-benchmarks"))]
+#[track_caller]
+fn weighed_parent_payload(
+  mut program: polkadot_sdk::staging_xcm::latest::Xcm<RuntimeCall>,
+) -> Vec<u8> {
+  use polkadot_sdk::{staging_xcm::VersionedXcm, staging_xcm_executor::traits::WeightBounds};
+  assert_ok!(
+    <Runtime as polkadot_sdk::pallet_xcm::Config>::Weigher::weight(
+      &mut program,
+      crate::configs::MessageQueueServiceWeight::get(),
+    )
+  );
+  VersionedXcm::from(program).encode()
+}
+
 // Benchmark builds replace the production MessageQueue processor with a no-op.
 #[test]
 #[cfg(not(feature = "runtime-benchmarks"))]
@@ -2534,10 +2549,8 @@ fn parent_dmp_partial_withdrawal_preserves_native_issuance() {
   use cumulus_primitives_parachain_inherent::MessageQueueChain;
   use polkadot_sdk::{
     cumulus_pallet_parachain_system as parachain_system,
-    cumulus_primitives_core::{AggregateMessageOrigin, InboundDownwardMessage},
-    frame_support::traits::OriginTrait,
-    staging_xcm::{VersionedXcm, latest::prelude::*},
-    staging_xcm_executor::traits::{ConvertOrigin, WeightBounds},
+    cumulus_primitives_core::AggregateMessageOrigin, frame_support::traits::OriginTrait,
+    staging_xcm::latest::prelude::*, staging_xcm_executor::traits::ConvertOrigin,
   };
 
   let signer = sr25519::Pair::from_string("//Alice", None).unwrap();
@@ -2577,13 +2590,10 @@ fn parent_dmp_partial_withdrawal_preserves_native_issuance() {
     });
     let mut dmq = MessageQueueChain::default();
     for number in 1..=3 {
-      let mut data = inherent_data_for(&parent, number);
-      if number >= 2 {
-        let mut context = data
-          .get_data::<ParachainInherentData>(&INHERENT_IDENTIFIER)
-          .unwrap()
-          .unwrap();
-        if number == 2 {
+      let data = if number == 1 {
+        inherent_data_for(&parent, number)
+      } else {
+        let queued = (number == 2).then(|| {
           let assets: polkadot_sdk::staging_xcm::latest::Assets = vec![
             Asset {
               id: AssetId(NativeLocation::get()),
@@ -2596,38 +2606,16 @@ fn parent_dmp_partial_withdrawal_preserves_native_issuance() {
           ]
           .into();
           assert_eq!(assets.get(0).unwrap().id, AssetId(NativeLocation::get()));
-          let mut program = Xcm::<RuntimeCall>(vec![
+          weighed_parent_payload(Xcm(vec![
             UnpaidExecution {
               weight_limit: Unlimited,
               check_origin: None,
             },
             WithdrawAsset(assets),
-          ]);
-          assert_ok!(
-            <Runtime as polkadot_sdk::pallet_xcm::Config>::Weigher::weight(
-              &mut program,
-              crate::configs::MessageQueueServiceWeight::get(),
-            )
-          );
-          let message = InboundDownwardMessage {
-            sent_at: number,
-            msg: VersionedXcm::from(program).encode(),
-          };
-          dmq.extend_downward(&message);
-          context.downward_messages = vec![message];
-        }
-        let proof_builder = RelayStateSproofBuilder {
-          para_id: crate::PARACHAIN_ID.into(),
-          current_slot: u64::from(number).into(),
-          included_para_head: Some(context.validation_data.parent_head.clone()),
-          dmq_mqc_head: Some(dmq.head()),
-          ..Default::default()
-        };
-        let (root, proof) = proof_builder.into_state_root_and_proof();
-        context.validation_data.relay_parent_storage_root = root;
-        context.relay_chain_state = proof;
-        data.replace_data(INHERENT_IDENTIFIER, &context);
-      }
+          ]))
+        });
+        parent_dmp::inherent(&parent, number, &mut dmq, queued.as_deref())
+      };
       let calls = if number == 1 {
         vec![(&signer, 0, &funding)]
       } else {
@@ -3126,7 +3114,7 @@ fn check_subscription_history(route: SubscriptionRoute) {
     cumulus_pallet_parachain_system as parachain_system,
     cumulus_primitives_core::{AggregateMessageOrigin, InboundDownwardMessage},
     staging_xcm::{VersionedXcm, latest::prelude::*},
-    staging_xcm_executor::traits::{VersionChangeNotifier, WeightBounds},
+    staging_xcm_executor::traits::VersionChangeNotifier,
   };
 
   let host = RelayStateSproofBuilder::default().host_config;
@@ -3176,16 +3164,9 @@ fn check_subscription_history(route: SubscriptionRoute) {
       if route != SubscriptionRoute::Plain {
         instructions.push(SetTopic([number as u8; 32]));
       }
-      let mut program = Xcm::<RuntimeCall>(instructions);
-      assert_ok!(
-        <Runtime as polkadot_sdk::pallet_xcm::Config>::Weigher::weight(
-          &mut program,
-          crate::configs::MessageQueueServiceWeight::get(),
-        )
-      );
       let message = InboundDownwardMessage {
         sent_at: number,
-        msg: VersionedXcm::from(program).encode(),
+        msg: weighed_parent_payload(Xcm(instructions)),
       };
       dmq.extend_downward(&message);
       context.downward_messages = vec![message];
@@ -3390,13 +3371,13 @@ fn parent_dmp_origin_rewrites_cannot_withdraw_fee_sink_anchor() {
   use cumulus_primitives_parachain_inherent::MessageQueueChain;
   use polkadot_sdk::{
     cumulus_pallet_parachain_system as parachain_system,
-    cumulus_primitives_core::{AggregateMessageOrigin, InboundDownwardMessage},
+    cumulus_primitives_core::AggregateMessageOrigin,
     frame_support::traits::{
       Get, OriginTrait,
       fungible::{Inspect, Mutate},
     },
-    staging_xcm::{VersionedXcm, latest::prelude::*},
-    staging_xcm_executor::traits::{ConvertOrigin, WeightBounds},
+    staging_xcm::latest::prelude::*,
+    staging_xcm_executor::traits::ConvertOrigin,
   };
 
   let ledger_identity = |location: Location| {
@@ -3518,12 +3499,7 @@ fn parent_dmp_origin_rewrites_cannot_withdraw_fee_sink_anchor() {
     let mut dmq = MessageQueueChain::default();
     for index in 0..=rewrites.len() {
       let number = index as u32 + 1;
-      let mut data = inherent_data_for(&parent, number);
-      let mut context = data
-        .get_data::<ParachainInherentData>(&INHERENT_IDENTIFIER)
-        .expect("fixture context decodes")
-        .expect("fixture supplies context");
-      if let Some((_, rewrite)) = rewrites.get(index) {
+      let queued = rewrites.get(index).map(|(_, rewrite)| {
         let mut instructions = vec![UnpaidExecution {
           weight_limit: Unlimited,
           check_origin: None,
@@ -3540,31 +3516,9 @@ fn parent_dmp_origin_rewrites_cannot_withdraw_fee_sink_anchor() {
           assets: All.into(),
           beneficiary: beneficiary.clone(),
         });
-        let mut program = Xcm::<RuntimeCall>(instructions);
-        assert_ok!(
-          <Runtime as polkadot_sdk::pallet_xcm::Config>::Weigher::weight(
-            &mut program,
-            crate::configs::MessageQueueServiceWeight::get()
-          )
-        );
-        let message = InboundDownwardMessage {
-          sent_at: number,
-          msg: VersionedXcm::from(program).encode(),
-        };
-        dmq.extend_downward(&message);
-        context.downward_messages = vec![message];
-      }
-      let proof_builder = RelayStateSproofBuilder {
-        para_id: crate::PARACHAIN_ID.into(),
-        current_slot: u64::from(number).into(),
-        included_para_head: Some(context.validation_data.parent_head.clone()),
-        dmq_mqc_head: Some(dmq.head()),
-        ..Default::default()
-      };
-      let (root, proof) = proof_builder.into_state_root_and_proof();
-      context.validation_data.relay_parent_storage_root = root;
-      context.relay_chain_state = proof;
-      data.replace_data(INHERENT_IDENTIFIER, &context);
+        weighed_parent_payload(Xcm(instructions))
+      });
+      let data = parent_dmp::inherent(&parent, number, &mut dmq, queued.as_deref());
       let authored = author_complete_block_after_with_context(
         storage,
         &[],
