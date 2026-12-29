@@ -45,6 +45,17 @@ Detailed evidence lives in its owners: [framework distribution](docs/deos/framew
 - [ ] `Drying/Repository`: Reduce duplicated implementations, obsolete adapters, unused fixtures and repeated documentation across the monorepo. Verify callers, supported configurations and evidence consumers before removal. Use the Docs/Current separation card for prose. Validate each slice through its owning checks and report net lines and edit sites saved, including new helpers. Preserve independent package use, reproducible inputs and release safeguards.
 - [ ] `Drying/Outcome`: Demonstrate a substantial net reduction against `v0.7.30` by release review. Compare tracked text lines with `git grep -I -c '^' REF --` summed by path (900,966 at baseline; 137,566 Rust lines under `template/runtime/src/tests/`). Report repository totals and maintained-source deltas separately from vendor imports, generated files, locks and evidence data. Separate migration growth from consolidation savings; moves, minification, disabled checks and discarded coverage are not savings. If safe cuts fall short, report the gap rather than weakening guarantees.
 
+**Drying/Outcome checkpoint — still short.** Recount at selection. From `v0.7.30` to `10865954`, tracked text grew 900,966 → 901,893 (+927; Git +21,160/−20,233). Maintained remainder grew 549,765 → 550,717 (+952): template Rust +2,589 and other maintained text −1,637. First-match path buckets below are accounting conventions, not claims about authorship or runtime exposure.
+
+| Excluded from maintained remainder, in order | Baseline | Checkpoint | Delta |
+| --- | ---: | ---: | ---: |
+| Cargo.lock and package-lock.json anywhere | 60,917 | 60,387 | −530 |
+| template/vendor and wiki/site/theme/{katex,mermaid} | 159,630 | 159,857 | +227 |
+| template/runtime/src/weights and *.generated.* | 7,230 | 7,233 | +3 |
+| fixtures, proptest-regressions, ledgers, research/, architecture-experiments/tracks, release-assurance/{config,evidence}, .agents and scripts/inputs JSON | 123,424 | 123,699 | +275 |
+
+The SDK/custody interval to `6971a2b5` netted −3,882 total, then correctness, assurance and other work to `1e8d8f99` added 5,011 net. Neither interval isolates migration from cleanup. The final six replay consolidations removed 201 net Rust lines plus one backlog line; those 201 are already in the 638-line series, not additional savings. Runtime tests alone fell 137,566 → 136,519 but config-local XCM tests grew 1,708 → 4,792, including extraction from mixed modules. Together +2,037, not a pure addition count. Next inspect the five repeated native/local pool preparations in `actors_integration_tests.rs` while keeping original-state proof and account-absence assertions independent.
+
 ### Implementation priorities
 
 **Retained optimization basis.** Keep the installed Actors Service ring and writer; the [bounded comparison](.agents/skills/architecture-experiments/tracks/actors/experiments.md#0729-bounded-architecture-decision) did not establish a replacement, and a scheduler rewrite is not a release requirement. State evidence at its real strength: the retained logical-write reduction is a **structural** result; recorded timing and architecture comparisons are **inconclusive** within their declared scopes; a booked Control ProofSize admission frontier is not proof of the dominant physical CPU cost; and this branch establishes no general mixed-load throughput uplift. Reopen a comparison only on a complete-path bottleneck, a material discriminating change and an applicable success metric.
