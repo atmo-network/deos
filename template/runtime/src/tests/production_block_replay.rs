@@ -22686,8 +22686,35 @@ fn mandatory_proof_coverage_before_first_signed_remark() {
   }
 }
 
-// Reapply only included extrinsics on a disposable recorder. No diagnostic
-// storage reads between signed calls: they would change the next proof delta.
+// Group each new encoded node once by its complete set of recorded key paths at the cut.
+// Empty sets remain unattributed; do not infer a key from finalization order.
+#[cfg(not(feature = "runtime-benchmarks"))]
+fn drain_edge_paths(
+  previous: &StorageProof,
+  recorder: &Recorder<polkadot_sdk::sp_core::Blake2Hasher>,
+  increment: usize,
+) -> BTreeMap<BTreeSet<Vec<u8>>, usize> {
+  let proof = recorder.to_storage_proof();
+  let old = previous.iter_nodes().collect::<BTreeSet<_>>();
+  let current = proof.iter_nodes().collect::<BTreeSet<_>>();
+  assert!(old.is_subset(&current));
+  let overlap = super::wasm_replay::key_proof_overlap(recorder).unwrap();
+  assert_eq!(recorder.recorded_keys().len(), 1);
+  let mut groups = BTreeMap::new();
+  for &node in current.difference(&old) {
+    let keys = overlap
+      .paths
+      .iter()
+      .filter(|(_, path)| path.iter_nodes().any(|n| n == node))
+      .map(|((_, key), _)| key.clone())
+      .collect::<BTreeSet<_>>();
+    *groups.entry(keys).or_insert(0usize) += node.encoded_size();
+  }
+  assert_eq!(groups.values().sum::<usize>(), increment);
+  assert_eq!(recorder.to_storage_proof(), proof);
+  groups
+}
+
 // Observe only the Recorder shared with this replay, never the extension's sample stream.
 #[cfg(not(feature = "runtime-benchmarks"))]
 fn finalize_matched_drain(
@@ -22699,26 +22726,28 @@ fn finalize_matched_drain(
     WeightInfo as _,
     benchmark_observation::{self, Phase},
   };
+  use polkadot_sdk::frame_support::storage::storage_prefix;
   use std::cell::{Cell, RefCell};
   type W = <Runtime as pallet_deos_actors::Config>::WeightInfo;
   thread_local! {
     static SOURCE: RefCell<Option<Recorder<polkadot_sdk::sp_core::Blake2Hasher>>> =
       const { RefCell::new(None) };
     static ENTRY: Cell<Option<(Weight, usize)>> = const { Cell::new(None) };
-    static EXIT: Cell<Option<usize>> = const { Cell::new(None) };
+    static EDGE: Cell<Option<(StorageProof, usize)>> = const { Cell::new(None) };
   }
   struct Reset;
   impl Drop for Reset {
     fn drop(&mut self) {
       SOURCE.take();
+      EDGE.take();
       ENTRY.take();
-      EXIT.take();
     }
   }
   assert!(SOURCE.replace(Some(recorder.clone())).is_none());
   let _reset = Reset;
   let samples = provider.recorded_estimations();
   let before = recorder.estimate_encoded_size();
+  EDGE.set(Some((recorder.to_storage_proof(), before)));
   if authored.metrics.user_calls != 0 {
     let count = authored.metrics.user_calls as usize;
     let signed = &samples[samples.len() - 2 * count..];
@@ -22730,16 +22759,26 @@ fn finalize_matched_drain(
   let header = benchmark_observation::with_observer(
     |phase, entering| {
       if let Phase::DrainBody { argument: [t, p] } = phase {
-        let size = SOURCE.with_borrow(|r| r.as_ref().unwrap().estimate_encoded_size());
-        if entering {
-          assert!(
-            ENTRY
-              .replace(Some((Weight::from_parts(t, p), size)))
-              .is_none()
-          );
-        } else {
-          assert!(ENTRY.get().is_some() && EXIT.replace(Some(size)).is_none());
-        }
+        SOURCE.with_borrow(|source| {
+          let r = source.as_ref().unwrap();
+          let size = r.estimate_encoded_size();
+          if entering {
+            let (proof, start) = EDGE.take().unwrap();
+            let xcmp = storage_prefix(b"XcmpQueue", b"InboundXcmpStatus").to_vec();
+            assert_eq!(
+              drain_edge_paths(&proof, r, size - start),
+              [([xcmp].into(), 36)].into()
+            );
+            assert!(
+              ENTRY
+                .replace(Some((Weight::from_parts(t, p), size)))
+                .is_none()
+            );
+          } else {
+            assert!(ENTRY.get().is_some());
+            assert!(EDGE.replace(Some((r.to_storage_proof(), size))).is_none());
+          }
+        });
       }
     },
     Executive::finalize_block,
@@ -22747,7 +22786,13 @@ fn finalize_matched_drain(
   let after = recorder.estimate_encoded_size();
   assert_eq!(provider.recorded_estimations(), samples);
   let (argument, entry) = ENTRY.get().unwrap();
-  let exit = EXIT.get().unwrap();
+  let (proof, exit) = EDGE.take().unwrap();
+  let upgrade = storage_prefix(b"System", b"BlocksTillUpgrade").to_vec();
+  let multiplier = storage_prefix(b"TransactionPayment", b"NextFeeMultiplier").to_vec();
+  let credit = storage_prefix(b"TransactionPayment", b"TxPaymentCredit").to_vec();
+  let tail = drain_edge_paths(&proof, recorder, after - exit);
+  let root = *parent_header_for(authored.pre_state.clone(), &[], 1).state_root();
+  assert!(recorder.recorded_keys().contains_key(&root));
   let parts = [
     entry.checked_sub(before).unwrap(),
     exit.checked_sub(entry).unwrap(),
@@ -22773,9 +22818,23 @@ fn finalize_matched_drain(
   assert!(drain.all_gt(floor));
   if m.user_calls == 0 {
     assert_eq!(parts, [36, 17_219, 1_350]);
+    assert_eq!(
+      tail,
+      [
+        ([upgrade].into(), 120),
+        ([multiplier.clone()].into(), 90),
+        ([multiplier, credit].into(), 74),
+        (BTreeSet::new(), 1_066),
+      ]
+      .into()
+    );
     assert!(m.actor_steps > m.prepass_steps);
   } else {
     assert_eq!(parts, [36, 0, 952]);
+    assert_eq!(
+      tail,
+      [([upgrade].into(), 120), (BTreeSet::new(), 832)].into()
+    );
     assert_eq!(m.actor_steps, m.prepass_steps);
   }
   println!(
@@ -22789,6 +22848,8 @@ fn check_signed_proof_corrections(authored: &AuthoredBlock, split: usize, charge
   check_proof_replay(authored, split, charged, |_, _| Executive::finalize_block());
 }
 
+// Reapply only included extrinsics on a disposable recorder. No diagnostic
+// storage reads between signed calls: they would change the next proof delta.
 fn check_proof_replay(
   authored: &AuthoredBlock,
   split: usize,
