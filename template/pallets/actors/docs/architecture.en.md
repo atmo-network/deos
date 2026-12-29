@@ -1098,6 +1098,14 @@ Explicit `cancel_run` uses `cancel_run_internal` with a strict reload. `Closing`
 
 Only pallet tests and `runtime-benchmarks` compile the crate-private `publish_service_member` → `publish_legacy_process_transition` chain. The wrapper supplies `LegacyProcessPlacement::Ready` (Live or Pending) to the planner. Benchmarks use it in retry and Park fixtures and measure it in `service_member_publish_empty/populated`. The Waiting and Unsignaled compiler arms have test coverage, not live publisher callers. The public Rust planner and `compile_legacy_process` remain available through `types` independently of the fixture writers. No old-state decoder is installed.
 
+Direct mutation helpers compiled only under `cfg(test)` let pallet tests isolate a transition or inject a refusal. They are not benchmark prerequisites. The corresponding runtime paths keep their own validation, transaction and Weight boundaries.
+
+| Domain | Test-only helpers | Live examples |
+| --- | --- | --- |
+| Service | `converge_attempted_service_head`, `try_store_service_control_hot` | `service_canonical_round_head_inner`, `try_store_service_control_state` |
+| Deadline | `move_deadline_member`, `return_next_due_block_deadline_to_service` | `process_next_due_block_deadline`, `return_due_deadline_member_to_service` |
+| Dependencies | `revise_dependency_source`, `begin_dependency_scan`, `commit_negative_dependency_evaluation` | `publish_dependency_event_with_source_retention`, `process_next_dependency_scan_unit`, `commit_negative_dependency_plan` |
+
 | Live source | Publication or observation |
 | --- | --- |
 | Active genesis, creation, activation | `insert_active_actor` → `insert_active_actor_with_admission` → `publish_actor_publication`; `commit_actor_publication` inserts Service only for that destination |

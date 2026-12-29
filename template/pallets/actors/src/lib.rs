@@ -2191,10 +2191,6 @@ pub mod pallet {
 
     /// Captures one complete fixed-anchor episode from authoritative host total ownership. The
     /// authored plan is already canonical and bounded; failure returns no partial certificate.
-    #[allow(
-      dead_code,
-      reason = "parked-balance certification is staged behind Actor Contract admission"
-    )]
     pub(crate) fn certify_parked_balance_activation(
       sovereign_account: &T::AccountId,
       activation: &ParkedBalanceActivationOf<T>,
@@ -4975,10 +4971,7 @@ pub mod pallet {
     }
 
     /// Advances one already-attempted defensive encounter without admitting another attempt.
-    #[allow(
-      dead_code,
-      reason = "retained for direct canonical Service topology and rollback regressions"
-    )]
+    #[cfg(test)]
     pub(crate) fn converge_attempted_service_head(
       actor: ActorRef,
       now: BlockNumberFor<T>,
@@ -5101,10 +5094,7 @@ pub mod pallet {
     }
 
     /// Advances one event-complete dependency source without wrapping its causal identity.
-    #[allow(
-      dead_code,
-      reason = "dependency revisions remain inert until parking authority cutover"
-    )]
+    #[cfg(test)]
     pub(crate) fn revise_dependency_source(
       source: DependencySourceId,
     ) -> Result<DependencyRevisionMutation, DependencyRevisionError> {
@@ -5136,10 +5126,6 @@ pub mod pallet {
     }
 
     /// Publishes one event-complete revision and retains exactly one fixed-target scan.
-    #[allow(
-      dead_code,
-      reason = "dependency publication remains inert until parking authority cutover"
-    )]
     pub(crate) fn publish_dependency_event(
       source: DependencySourceId,
     ) -> Result<DependencyPublicationMutation, DependencyRevisionError> {
@@ -5192,10 +5178,6 @@ pub mod pallet {
     }
 
     /// Inserts one active source into the exact fair scan selector.
-    #[allow(
-      dead_code,
-      reason = "dependency scan carrier remains inert until weighted cutover"
-    )]
     pub(crate) fn insert_dependency_scan_source(
       source: DependencySourceId,
     ) -> Result<DependencyScanSourceMutation, DependencyScanSourceError> {
@@ -5266,10 +5248,6 @@ pub mod pallet {
     }
 
     /// Removes one completed source while preserving a fair successor cursor.
-    #[allow(
-      dead_code,
-      reason = "dependency scan carrier remains inert until weighted cutover"
-    )]
     pub(crate) fn remove_dependency_scan_source(
       source: DependencySourceId,
     ) -> Result<DependencyScanSourceMutation, DependencyScanSourceError> {
@@ -5336,10 +5314,7 @@ pub mod pallet {
     }
 
     /// Starts one fixed-revision source scan without disturbing an already-active target.
-    #[allow(
-      dead_code,
-      reason = "dependency scans remain inert until parking authority cutover"
-    )]
+    #[cfg(test)]
     pub(crate) fn begin_dependency_scan(
       source: DependencySourceId,
     ) -> Result<DependencyScanMutation, DependencyScanError> {
@@ -5363,10 +5338,6 @@ pub mod pallet {
     }
 
     /// Processes one cursor-derived registration before advancing the fixed scan frontier.
-    #[allow(
-      dead_code,
-      reason = "dependency scans remain inert until parking authority cutover"
-    )]
     pub(crate) fn process_dependency_scan_member(
       source: DependencySourceId,
       expected_target: DependencyRevision,
@@ -5496,10 +5467,6 @@ pub mod pallet {
     }
 
     /// Completes only the fixed target and immediately retains the newest revision as successor.
-    #[allow(
-      dead_code,
-      reason = "dependency scans remain inert until parking authority cutover"
-    )]
     pub(crate) fn complete_dependency_scan(
       source: DependencySourceId,
       expected_target: DependencyRevision,
@@ -5560,10 +5527,6 @@ pub mod pallet {
     /// Resource-admits one fair dependency-source unit: one retained registration position or one
     /// exact scan completion/handoff. Refusal performs no selector read; admitted failure rolls
     /// back registration, Pending, cursor, revision, and source-carrier mutation together.
-    #[allow(
-      dead_code,
-      reason = "dependency scan worker awaits prepass resource-composition cutover"
-    )]
     pub(crate) fn process_next_dependency_scan_unit(
       meter: &mut WeightMeter,
     ) -> Result<Option<DependencyScanMutation>, DependencyScanWorkerError> {
@@ -5682,10 +5645,7 @@ pub mod pallet {
     }
 
     /// Commits one negative evaluation only while its exact owner and observed source remain current.
-    #[allow(
-      dead_code,
-      reason = "negative evaluation remains inert until parking authority cutover"
-    )]
+    #[cfg(test)]
     pub(crate) fn commit_negative_dependency_evaluation(
       source: DependencySourceId,
       owner: PendingCheckOwner,
@@ -5710,10 +5670,6 @@ pub mod pallet {
     }
 
     /// Replaces one explicitly complete dependency plan after validating every old and new source.
-    #[allow(
-      dead_code,
-      reason = "complete dependency plans remain inert until parking authority cutover"
-    )]
     pub(crate) fn commit_negative_dependency_plan(
       owner: PendingCheckOwner,
       desired: &[DependencyPlanSource],
@@ -5880,10 +5836,6 @@ pub mod pallet {
     }
 
     /// Consumes one exact Pending event only after its complete successor plan is durable.
-    #[allow(
-      dead_code,
-      reason = "Pending-event consumption remains inert until parking authority cutover"
-    )]
     pub(crate) fn consume_pending_dependency_event(
       expected: PendingDependencyEvent,
       desired: &[DependencyPlanSource],
@@ -5928,10 +5880,6 @@ pub mod pallet {
     }
 
     /// Consumes one exact Pending review only after its complete successor plan is durable.
-    #[allow(
-      dead_code,
-      reason = "Pending-review consumption remains inert until parking authority cutover"
-    )]
     pub(crate) fn consume_pending_dependency_review(
       expected: DependencyTimedReview<BlockNumberFor<T>>,
       desired: &[DependencyPlanSource],
@@ -5957,10 +5905,6 @@ pub mod pallet {
     }
 
     /// Publishes one exact due review into durable Pending authority before releasing its deadline.
-    #[allow(
-      dead_code,
-      reason = "due-review publication remains inert until deadline traversal cutover"
-    )]
     pub(crate) fn publish_due_dependency_review(
       expected: DependencyTimedReview<BlockNumberFor<T>>,
     ) -> Result<DependencyDueReviewMutation, DependencyDueReviewError> {
@@ -6011,10 +5955,6 @@ pub mod pallet {
     }
 
     /// Installs or validates one exact dependency registration without releasing old authority.
-    #[allow(
-      dead_code,
-      reason = "dependency registrations remain inert until parking authority cutover"
-    )]
     pub(crate) fn install_dependency_registration(
       source: DependencySourceId,
       owner: PendingCheckOwner,
@@ -6121,10 +6061,6 @@ pub mod pallet {
     }
 
     /// Replaces one exact registration only after its successor is fully validated.
-    #[allow(
-      dead_code,
-      reason = "dependency registrations remain inert until parking authority cutover"
-    )]
     pub(crate) fn replace_dependency_registration(
       source: DependencySourceId,
       current: DependencyRegistrationHandle,
@@ -6308,10 +6244,6 @@ pub mod pallet {
     }
 
     /// Removes only the exact registration named by its generation/plan/revision handle.
-    #[allow(
-      dead_code,
-      reason = "dependency registrations remain inert until parking authority cutover"
-    )]
     pub(crate) fn remove_dependency_registration(
       source: DependencySourceId,
       expected: DependencyRegistrationHandle,
@@ -6351,10 +6283,6 @@ pub mod pallet {
     }
 
     /// Removes exactly one generation-bound member from the inert service ring.
-    #[allow(
-      dead_code,
-      reason = "service-ring mutation remains unreachable until the complete carrier cutover"
-    )]
     pub(crate) fn remove_service_member(
       actor: ActorRef,
     ) -> Result<ServiceNode<BlockNumberFor<T>>, ServiceRingMutationError> {
@@ -6470,10 +6398,6 @@ pub mod pallet {
     }
 
     /// Inserts one generation-bound process obligation into an exact retained deadline slot.
-    #[allow(
-      dead_code,
-      reason = "deadline carrier remains unreachable until atomic cutover"
-    )]
     pub(crate) fn insert_deadline_member(
       handle: DeadlineHandleOf<T>,
     ) -> Result<(), DeadlineMutationError> {
@@ -6481,10 +6405,6 @@ pub mod pallet {
     }
 
     /// Inserts one independent temporal Trigger obligation into the shared deadline carrier.
-    #[allow(
-      dead_code,
-      reason = "temporal Trigger carrier remains unreachable until atomic cutover"
-    )]
     pub(crate) fn insert_trigger_deadline_member(
       handle: DeadlineHandleOf<T>,
     ) -> Result<(), DeadlineMutationError> {
@@ -6689,10 +6609,6 @@ pub mod pallet {
     }
 
     /// Removes exactly one generation-bound process deadline and unlinks an empty retained page.
-    #[allow(
-      dead_code,
-      reason = "deadline carrier remains unreachable until atomic cutover"
-    )]
     pub(crate) fn remove_deadline_member(
       actor: ActorRef,
     ) -> Result<DeadlineHandleOf<T>, DeadlineMutationError> {
@@ -6700,10 +6616,6 @@ pub mod pallet {
     }
 
     /// Removes the independent temporal Trigger deadline without changing process residence.
-    #[allow(
-      dead_code,
-      reason = "temporal Trigger carrier remains unreachable until atomic cutover"
-    )]
     pub(crate) fn remove_trigger_deadline_member(
       actor: ActorRef,
     ) -> Result<DeadlineHandleOf<T>, DeadlineMutationError> {
@@ -6885,10 +6797,7 @@ pub mod pallet {
     }
 
     /// Moves one deadline member atomically after preflighting the exact destination slot.
-    #[allow(
-      dead_code,
-      reason = "deadline carrier remains unreachable until atomic cutover"
-    )]
+    #[cfg(test)]
     pub(crate) fn move_deadline_member(
       actor: ActorRef,
       destination: DeadlineHandleOf<T>,
@@ -7010,10 +6919,6 @@ pub mod pallet {
     }
 
     /// Inserts one nonempty canonical deadline bucket into its clock-local inert min-heap.
-    #[allow(
-      dead_code,
-      reason = "deadline index remains unreachable until atomic cutover"
-    )]
     pub(crate) fn insert_deadline_index(
       key: WakeupKey<BlockNumberFor<T>>,
     ) -> Result<(), DeadlineIndexMutationError> {
@@ -7065,10 +6970,6 @@ pub mod pallet {
     }
 
     /// Revalidates and repairs one indexed nonempty bucket within the bounded heap height.
-    #[allow(
-      dead_code,
-      reason = "deadline index remains unreachable until atomic cutover"
-    )]
     pub(crate) fn update_deadline_index(
       key: WakeupKey<BlockNumberFor<T>>,
     ) -> Result<(), DeadlineIndexMutationError> {
@@ -7105,10 +7006,6 @@ pub mod pallet {
     }
 
     /// Removes one exact bucket only after its canonical deadline header has been deleted.
-    #[allow(
-      dead_code,
-      reason = "deadline index remains unreachable until atomic cutover"
-    )]
     pub(crate) fn remove_deadline_index(
       key: WakeupKey<BlockNumberFor<T>>,
     ) -> Result<(), DeadlineIndexMutationError> {
@@ -7957,10 +7854,6 @@ pub mod pallet {
     /// Captures and publishes one fixed-anchor parked-balance episode with a mandatory bounded
     /// block review. The complete destination is installed before Service membership is released;
     /// any certification, capacity, or publication refusal rolls back the anchor set as well.
-    #[allow(
-      dead_code,
-      reason = "parked-balance publication is staged behind Actor Contract admission"
-    )]
     pub(crate) fn transfer_service_member_to_parked_balance(
       actor: ActorRef,
       kind: ServiceResidenceKind,
@@ -8012,10 +7905,6 @@ pub mod pallet {
     /// Consumes one exact negative dependency result only after its complete successor plan is
     /// durable for the same generation/plan-bound Park resident. Refusal preserves the Pending
     /// result, registrations, and Park residence.
-    #[allow(
-      dead_code,
-      reason = "negative dependency continuation remains staged behind the weighted consumer cutover"
-    )]
     pub(crate) fn consume_negative_dependency_event_and_rearm(
       expected: PendingDependencyEvent,
       evidence: ParkEvidence<BlockNumberFor<T>>,
@@ -8063,10 +7952,6 @@ pub mod pallet {
     /// Consumes one exact due-review negative result only after its complete successor plan is
     /// durable for the same generation/plan-bound Park resident. Refusal preserves the Pending
     /// review, registrations, and Park residence.
-    #[allow(
-      dead_code,
-      reason = "negative dependency review continuation remains staged behind the weighted consumer cutover"
-    )]
     pub(crate) fn consume_negative_dependency_review_and_rearm(
       expected: DependencyTimedReview<BlockNumberFor<T>>,
       evidence: ParkEvidence<BlockNumberFor<T>>,
@@ -8112,10 +7997,6 @@ pub mod pallet {
     }
 
     /// Resource-admits one complete causal parked-balance Pending interpretation.
-    #[allow(
-      dead_code,
-      reason = "causal parked-balance worker awaits the Pending selector cutover"
-    )]
     pub(crate) fn process_pending_parked_balance_event(
       meter: &mut WeightMeter,
       expected: PendingDependencyEvent,
@@ -8138,10 +8019,6 @@ pub mod pallet {
     /// retaining fixed anchors and the mandatory review; a qualified result wakes B+1 Service.
     /// Only the due traversal supplies a successor after detaching the old deadline; ordinary
     /// causal service retains its existing future review.
-    #[allow(
-      dead_code,
-      reason = "causal parked-balance interpretation is staged behind the weighted Pending consumer"
-    )]
     pub(crate) fn interpret_pending_parked_balance_event(
       expected: PendingDependencyEvent,
       kind: ServiceResidenceKind,
@@ -8225,10 +8102,6 @@ pub mod pallet {
 
     /// Consumes one exact positive dependency result and wakes its generation/plan-bound Park
     /// resident only after revalidating the current Pending and registration authority.
-    #[allow(
-      dead_code,
-      reason = "positive dependency wake remains staged behind the weighted consumer cutover"
-    )]
     pub(crate) fn consume_positive_dependency_event_and_wake(
       expected: PendingDependencyEvent,
       _kind: ServiceResidenceKind,
@@ -8280,10 +8153,6 @@ pub mod pallet {
     /// Consumes one exact positive due review and wakes its generation/plan-bound Park resident
     /// only while every retained source still has the interpreted revision. Refusal preserves the
     /// Pending review, registrations, and Park residence.
-    #[allow(
-      dead_code,
-      reason = "positive dependency review wake remains staged behind the weighted consumer cutover"
-    )]
     pub(crate) fn consume_positive_dependency_review_and_wake(
       expected: DependencyTimedReview<BlockNumberFor<T>>,
       evidence: ParkEvidence<BlockNumberFor<T>>,
@@ -8345,10 +8214,6 @@ pub mod pallet {
     /// Interprets one exact Pending due review from one bounded current-source snapshot, then
     /// atomically selects either canonical wake or complete-plan re-arm. Any ambiguous
     /// interpretation or authority race preserves the Pending review and Park residence.
-    #[allow(
-      dead_code,
-      reason = "due-review interpretation remains staged behind the weighted consumer cutover"
-    )]
     pub(crate) fn interpret_pending_dependency_review<F>(
       expected: DependencyTimedReview<BlockNumberFor<T>>,
       evidence: ParkEvidence<BlockNumberFor<T>>,
@@ -8438,10 +8303,6 @@ pub mod pallet {
     /// Interprets one due fixed-anchor balance review from current host total ownership. A
     /// negative result re-arms the deadline without replacing any anchor; a positive result wakes
     /// Service and reclaims the episode through the common generation-bound transition.
-    #[allow(
-      dead_code,
-      reason = "parked-balance review is staged behind Actor Contract admission"
-    )]
     pub(crate) fn interpret_pending_parked_balance_review(
       expected: DependencyTimedReview<BlockNumberFor<T>>,
       evidence: ParkEvidence<BlockNumberFor<T>>,
@@ -8525,10 +8386,6 @@ pub mod pallet {
 
     /// Resource-admits one complete fixed-anchor balance review. Classification and either
     /// same-anchor rearm or Service wake commit atomically with Pending publication.
-    #[allow(
-      dead_code,
-      reason = "bounded parked-balance review is staged behind Actor Contract admission"
-    )]
     pub(crate) fn process_due_parked_balance_review(
       meter: &mut WeightMeter,
       expected: DependencyTimedReview<BlockNumberFor<T>>,
@@ -8589,10 +8446,6 @@ pub mod pallet {
     /// Traverses the earliest due block deadline and carries one indexed review through its
     /// family-specific complete-attempt owner. Insufficient Weight performs no reads or mutation;
     /// every admitted refusal restores the exact deadline, Pending, Park, and Service topology.
-    #[allow(
-      dead_code,
-      reason = "bounded due-review traversal remains staged behind the mandatory service cutover"
-    )]
     pub(crate) fn process_next_due_block_dependency_review(
       meter: &mut WeightMeter,
       kind: ServiceResidenceKind,
@@ -8763,10 +8616,6 @@ pub mod pallet {
     /// retries return directly to Service; Parked members alone enter the timed-review worker.
     /// Classification and the selected complete branch each have an independent generated Weight
     /// owner, so refusal cannot inspect state or consume a member under the wrong branch envelope.
-    #[allow(
-      dead_code,
-      reason = "mixed deadline traversal remains staged behind the mandatory service cutover"
-    )]
     pub(crate) fn process_next_due_block_deadline(
       meter: &mut WeightMeter,
       _kind: ServiceResidenceKind,
@@ -11000,10 +10849,6 @@ pub mod pallet {
     }
 
     /// Returns one genuinely due deadline member to canonical Service exactly once.
-    #[allow(
-      dead_code,
-      reason = "canonical deadline extraction remains staged behind the atomic service cutover"
-    )]
     pub(crate) fn return_due_deadline_member_to_service(
       actor: ActorRef,
       kind: ServiceResidenceKind,
@@ -11047,10 +10892,7 @@ pub mod pallet {
     }
 
     /// Extracts the canonical head member of the earliest due block bucket.
-    #[allow(
-      dead_code,
-      reason = "canonical deadline traversal remains staged behind the atomic service cutover"
-    )]
+    #[cfg(test)]
     pub(crate) fn return_next_due_block_deadline_to_service(
       kind: ServiceResidenceKind,
       now: BlockNumberFor<T>,
@@ -11155,10 +10997,7 @@ pub mod pallet {
       })
     }
 
-    #[allow(
-      dead_code,
-      reason = "Hot-only canonical mutation remains a focused seam for carrier validation"
-    )]
+    #[cfg(test)]
     pub(crate) fn try_store_service_control_hot(
       actor: ActorRef,
       kind: ServiceResidenceKind,
