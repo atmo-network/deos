@@ -15215,34 +15215,6 @@ pub mod pallet {
       })
     }
 
-    #[allow(
-      dead_code,
-      reason = "legacy control-reference profiles retain prechecked Trigger collection"
-    )]
-    pub(crate) fn try_charge_prechecked_automatic_trigger_occurrence(
-      actor_type: ActorType,
-      sovereign_account: &T::AccountId,
-      breakdown: TriggerFeeBreakdown<T::Balance>,
-    ) -> Result<bool, DispatchError> {
-      polkadot_sdk::frame_support::storage::with_transaction(|| {
-        if actor_type == ActorType::System || breakdown.trigger_fee.is_zero() {
-          return polkadot_sdk::frame_support::storage::TransactionOutcome::Commit(Ok(true));
-        }
-        let result = T::FeeCollector::collect_fee(
-          sovereign_account,
-          &T::FeeSink::get(),
-          T::FeeNativeAssetId::get(),
-          breakdown.trigger_fee,
-        );
-        match result {
-          Ok(()) => polkadot_sdk::frame_support::storage::TransactionOutcome::Commit(Ok(true)),
-          Err(_) => polkadot_sdk::frame_support::storage::TransactionOutcome::Rollback(Err(
-            Error::<T>::TriggerFeeCollectionFailed.into(),
-          )),
-        }
-      })
-    }
-
     pub(crate) fn pipeline_fee_for_actor(
       actor_id: ActorId,
       actor_type: ActorType,
