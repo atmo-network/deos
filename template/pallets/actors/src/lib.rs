@@ -16250,92 +16250,69 @@ pub mod pallet {
         // transitions inside this transaction and reject the second against provisional state.
         let canonical = !ActorControlLocators::<T>::contains_key(actor_id)
           && !ActorUnsignaledControlCells::<T>::contains_key(actor_id);
-        if !canonical {
-          if let Err(error) = Self::record_control_mutation_with_authority(actor_id, now) {
-            return polkadot_sdk::frame_support::storage::TransactionOutcome::Rollback(Err(error));
-          }
-          if let Err(error) =
-            Self::cancel_run_internal(actor_id, CancellationReason::Deactivated, None)
-          {
-            return polkadot_sdk::frame_support::storage::TransactionOutcome::Rollback(Err(error));
-          }
+        if !canonical
+          && let Err(error) = Self::record_control_mutation_with_authority(actor_id, now)
+        {
+          return polkadot_sdk::frame_support::storage::TransactionOutcome::Rollback(Err(error));
         }
-        let Some((mut state, admission, _)) = Self::load_frame_actor_service_state(actor_id) else {
+        // A late conflict survives the semantic clock update. The strict reload was also
+        // cancellation's first check: it must refuse before any queue or wakeup mutation.
+        let (true, Some((mut state, admission, _))) =
+          (canonical, Self::load_frame_actor_service_state(actor_id))
+        else {
+          let error = if canonical {
+            Error::<T>::ActorInvariant
+          } else {
+            Error::<T>::ActorRunInvariant
+          };
+          return polkadot_sdk::frame_support::storage::TransactionOutcome::Rollback(Err(
+            error.into(),
+          ));
+        };
+        let Some(ActorSemanticState::Active(record)) = ActorSemanticStates::<T>::get(actor_id)
+        else {
           return polkadot_sdk::frame_support::storage::TransactionOutcome::Rollback(Err(
             Error::<T>::ActorInvariant.into(),
           ));
         };
-        if canonical {
-          let Some(ActorSemanticState::Active(record)) = ActorSemanticStates::<T>::get(actor_id)
-          else {
+        state.contract = match Self::load_actor_contract(actor_id) {
+          Some(contract) => contract,
+          None => {
             return polkadot_sdk::frame_support::storage::TransactionOutcome::Rollback(Err(
               Error::<T>::ActorInvariant.into(),
             ));
-          };
-          state.contract = match Self::load_actor_contract(actor_id) {
-            Some(contract) => contract,
-            None => {
-              return polkadot_sdk::frame_support::storage::TransactionOutcome::Rollback(Err(
-                Error::<T>::ActorInvariant.into(),
-              ));
-            }
-          };
-          let supplied_run = state.run_state.clone();
-          state = match Self::detach_actor_publication(
-            ActorRef {
-              actor_id,
-              generation: record.generation,
-            },
-            state,
-            supplied_run.as_ref(),
-          ) {
-            Ok(detached) => detached,
-            Err(error) => {
-              return polkadot_sdk::frame_support::storage::TransactionOutcome::Rollback(Err(
-                error,
-              ));
-            }
-          };
-          // Keep stored Run/Hot authority coherent until geometry re-authentication. Only the
-          // local Dormant successor advances here; retirement removes the stored Run atomically.
-          if let Some(run) = supplied_run {
-            state.run_state = None;
-            state.hot.cycle_state = CycleState::Idle;
-            state.hot.queue_ticket = None;
-            state.hot.wakeup_pointer = None;
-            state.identity.cycle_nonce = run.cycle_nonce;
-            Self::emit_cancelled_cycle(
-              actor_id,
-              run.cycle_nonce,
-              CancellationReason::Deactivated,
-              run.cumulative_outcomes,
-            );
           }
-          state.identity.last_control_mutation_block = now;
-        } else {
-          if let Err(error) = Self::remove_actor_from_queues_with_authority(actor_id) {
+        };
+        let supplied_run = state.run_state.clone();
+        state = match Self::detach_actor_publication(
+          ActorRef {
+            actor_id,
+            generation: record.generation,
+          },
+          state,
+          supplied_run.as_ref(),
+        ) {
+          Ok(detached) => detached,
+          Err(error) => {
             return polkadot_sdk::frame_support::storage::TransactionOutcome::Rollback(Err(error));
           }
-          if state.hot.wakeup_pointer.is_some() {
-            let invalidated =
-              Self::wakeup_substrate_invalidate_loaded(actor_id, state.clone(), &admission).is_ok();
-            if !invalidated {
-              return polkadot_sdk::frame_support::storage::TransactionOutcome::Rollback(Err(
-                Error::<T>::ActorNotFound.into(),
-              ));
-            }
-          }
-          if state.hot.trigger_wakeup_pointer.is_some() {
-            let invalidated =
-              Self::trigger_wakeup_substrate_invalidate_loaded(actor_id, state.clone(), &admission)
-                .is_ok();
-            if !invalidated {
-              return polkadot_sdk::frame_support::storage::TransactionOutcome::Rollback(Err(
-                Error::<T>::ActorNotFound.into(),
-              ));
-            }
-          }
+        };
+        // Keep stored Run/Hot authority coherent until geometry re-authentication. Only the
+        // local Dormant successor advances here; retirement removes the stored Run atomically.
+        if let Some(run) = supplied_run {
+          state.run_state = None;
+          state.hot.cycle_state = CycleState::Idle;
+          state.hot.queue_ticket = None;
+          state.hot.wakeup_pointer = None;
+          state.identity.cycle_nonce = run.cycle_nonce;
+          Self::emit_cancelled_cycle(
+            actor_id,
+            run.cycle_nonce,
+            CancellationReason::Deactivated,
+            run.cumulative_outcomes,
+          );
         }
+        state.identity.last_control_mutation_block = now;
         if let Err(error) = Self::remove_active_actor_with_admission(actor_id, Some(&admission)) {
           return polkadot_sdk::frame_support::storage::TransactionOutcome::Rollback(Err(error));
         }
@@ -17453,18 +17430,6 @@ pub mod pallet {
 
     pub(crate) fn active_instance_count() -> u32 {
       ActiveActorCount::<T>::get()
-    }
-
-    pub(crate) fn remove_actor_from_queues_with_authority(actor_id: ActorId) -> DispatchResult {
-      match ActorControlLocators::<T>::get(actor_id) {
-        Some(ActorControlLocation::Unsignaled | ActorControlLocation::Waiting { .. }) => Ok(()),
-        Some(ActorControlLocation::Ready { .. }) => {
-          Self::remove_primary_control_cell_inner(actor_id)
-            .map(|_| ())
-            .map_err(|_| Error::<T>::ActorInvariant.into())
-        }
-        None => Err(Error::<T>::ActorInvariant.into()),
-      }
     }
 
     /// Rejects every declarative lifecycle path while the host has not admitted the profile.

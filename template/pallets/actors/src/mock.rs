@@ -200,6 +200,8 @@ thread_local! {
   static FEE_COLLECTIONS: RefCell<alloc::vec::Vec<Balance>> = RefCell::new(alloc::vec::Vec::new());
   static FEE_COLLECTION_HOOK: RefCell<Option<alloc::boxed::Box<dyn FnOnce()>>> =
     const { RefCell::new(None) };
+  static BALANCE_READ_HOOK: RefCell<Option<alloc::boxed::Box<dyn FnOnce()>>> =
+    const { RefCell::new(None) };
   static FAIL_CREATE_CHECKPOINT: RefCell<bool> = RefCell::new(false);
   static FAIL_FEE_SINK_TRANSFER: RefCell<bool> = RefCell::new(false);
   static FAIL_FEE_SINK_TRANSFER_FROM: RefCell<Option<AccountId>> = RefCell::new(None);
@@ -321,6 +323,7 @@ pub fn reset_mock_adapters() {
   MISSING_TASK_EFFECT_ACTUAL_WEIGHT.with(|v| *v.borrow_mut() = false);
   FEE_COLLECTIONS.with(|v| v.borrow_mut().clear());
   FEE_COLLECTION_HOOK.with(|v| *v.borrow_mut() = None);
+  BALANCE_READ_HOOK.with(|v| *v.borrow_mut() = None);
   FAIL_CREATE_CHECKPOINT.with(|v| *v.borrow_mut() = false);
   FAIL_FEE_SINK_TRANSFER.with(|v| *v.borrow_mut() = false);
   FAIL_FEE_SINK_TRANSFER_FROM.with(|v| *v.borrow_mut() = None);
@@ -665,6 +668,10 @@ impl AssetOps<AccountId, TestAsset, Balance> for MockAssetOps {
   }
 
   fn balance(who: &AccountId, asset: TestAsset) -> Balance {
+    let hook = BALANCE_READ_HOOK.with(|value| value.borrow_mut().take());
+    if let Some(hook) = hook {
+      hook();
+    }
     #[cfg(feature = "runtime-benchmarks")]
     ASSET_BALANCE_READ_TRACE.with(|trace| {
       if let Some(reads) = trace.borrow_mut().as_mut() {
@@ -2281,6 +2288,10 @@ pub fn fee_collections() -> alloc::vec::Vec<Balance> {
 
 pub fn clear_fee_collections() {
   FEE_COLLECTIONS.with(|collections| collections.borrow_mut().clear());
+}
+
+pub fn set_balance_read_hook(hook: impl FnOnce() + 'static) {
+  BALANCE_READ_HOOK.with(|value| *value.borrow_mut() = Some(alloc::boxed::Box::new(hook)));
 }
 
 pub fn set_fee_collection_hook(hook: impl FnOnce() + 'static) {
