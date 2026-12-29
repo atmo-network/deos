@@ -5700,26 +5700,13 @@ fn observe_authored_proof_prefix(
   let mut keys = Vec::new();
   for (root, entries) in recorded_keys {
     for (key, _) in entries {
-      let mut matching = storage_info
-        .iter()
-        .filter(|info| key.starts_with(&info.prefix));
-      let owner = matching
-        .next()
-        .map(|info| {
-          format!(
-            "{}.{}",
-            String::from_utf8_lossy(&info.pallet_name),
-            String::from_utf8_lossy(&info.storage_name),
-          )
-        })
-        .unwrap_or_else(|| {
-          assert!(
-            key.starts_with(b":"),
-            "every ordinary key has a typed owner"
-          );
-          "WellKnownTop".to_owned()
-        });
-      assert!(matching.next().is_none(), "one owner per storage prefix");
+      let owner = diagnostic_storage_owner(&storage_info, &key).unwrap_or_else(|| {
+        assert!(
+          key.starts_with(b":"),
+          "every ordinary key has a typed owner"
+        );
+        "WellKnownTop".to_owned()
+      });
       keys.push(serde_json::json!({
         "root": format!("{root:?}"),
         "key": key.iter().map(|byte| format!("{byte:02x}")).collect::<String>(),
@@ -12242,20 +12229,8 @@ fn clock_prepared_signed_parked_setup_with_pvf(
     let mut owners = BTreeMap::<String, [usize; 8]>::new();
     let mut changes = Vec::new();
     for key in keys {
-      let mut matching = storage_info
-        .iter()
-        .filter(|info| key.starts_with(&info.prefix));
-      let owner = matching
-        .next()
-        .map(|info| {
-          format!(
-            "{}.{}",
-            String::from_utf8_lossy(&info.pallet_name),
-            String::from_utf8_lossy(&info.storage_name)
-          )
-        })
+      let owner = diagnostic_storage_owner(&storage_info, key)
         .unwrap_or_else(|| format!("UnmappedTop.{}", HexDisplay::from(key)));
-      assert!(matching.next().is_none(), "one owner per storage prefix");
       let old = before.top.get(key);
       let new = after.top.get(key);
       let row = owners.entry(owner.clone()).or_default();
@@ -13489,15 +13464,7 @@ fn replay_signed_parked_user_epoch_churn_with_pvf(
       .top
       .iter()
       .map(|(key, value)| {
-        let mut matching = info.iter().filter(|item| key.starts_with(&item.prefix));
-        let owner = matching.next().map(|item| {
-          format!(
-            "{}.{}",
-            String::from_utf8_lossy(&item.pallet_name),
-            String::from_utf8_lossy(&item.storage_name)
-          )
-        });
-        assert!(matching.next().is_none(), "one owner per storage prefix");
+        let owner = diagnostic_storage_owner(&info, key);
         serde_json::json!({
           "key": format!("{}", HexDisplay::from(key)),
           // Debug preserves every byte; Display abbreviates large values.
@@ -15851,6 +15818,30 @@ struct StorageOwnerProof {
   shared_node_bytes: usize,
 }
 
+// Display only. The proof ledger independently requires strict UTF-8 and classifies child roots.
+#[track_caller]
+fn diagnostic_storage_owner(info: &[StorageInfo], key: &[u8]) -> Option<String> {
+  let mut matching = info.iter().filter(|item| key.starts_with(&item.prefix));
+  let item = matching.next()?;
+  assert!(matching.next().is_none(), "one owner per storage prefix");
+  Some(format!(
+    "{}.{}",
+    String::from_utf8_lossy(&item.pallet_name),
+    String::from_utf8_lossy(&item.storage_name),
+  ))
+}
+
+#[test]
+#[should_panic(expected = "one owner per storage prefix")]
+fn diagnostic_storage_owner_rejects_overlapping_prefixes() {
+  let mut info = runtime_proof_storage_info();
+  let mut nested = info.last().unwrap().clone();
+  nested.prefix.push(0);
+  let key = nested.prefix.clone();
+  info.push(nested);
+  let _ = diagnostic_storage_owner(&info, &key);
+}
+
 pub(super) fn runtime_proof_storage_info() -> Vec<StorageInfo> {
   let mut info = crate::AllPalletsWithSystem::storage_info();
   // The SDK XCMP on_idle path still probes this private migration alias, absent from metadata.
@@ -16014,6 +16005,11 @@ fn runtime_proof_storage_info_covers_upstream_idle_probe() {
     .collect::<Vec<_>>();
   assert_eq!(matching.len(), 1);
   assert_eq!(matching[0].storage_name, b"InboundXcmpStatus");
+  assert_eq!(
+    diagnostic_storage_owner(&info, &key).as_deref(),
+    Some("XcmpQueue.InboundXcmpStatus")
+  );
+  assert_eq!(diagnostic_storage_owner(&info, b":code"), None);
   assert!(
     !reference_genesis_storage(&[])
       .top
@@ -22002,28 +21998,14 @@ fn full_executive_control_frontier_separates_capacity_from_service_eligibility()
 fn full_executive_w0_read_write_key_owners_are_observed_before_diagnostic_state_scan() {
   let storage_info = runtime_proof_storage_info();
   let owner_for_key = |key: &[u8]| {
-    let mut matching = storage_info
-      .iter()
-      .filter(|info| key.starts_with(&info.prefix));
-    let owner = matching
-      .next()
-      .map(|info| {
-        format!(
-          "{}.{}",
-          String::from_utf8_lossy(&info.pallet_name),
-          String::from_utf8_lossy(&info.storage_name),
-        )
-      })
-      .unwrap_or_else(|| {
-        if key.starts_with(b":") {
-          "WellKnownTop"
-        } else {
-          "UnmappedTop"
-        }
-        .to_owned()
-      });
-    assert!(matching.next().is_none(), "one owner per storage prefix");
-    owner
+    diagnostic_storage_owner(&storage_info, key).unwrap_or_else(|| {
+      if key.starts_with(b":") {
+        "WellKnownTop"
+      } else {
+        "UnmappedTop"
+      }
+      .to_owned()
+    })
   };
   for actors in [0, 1] {
     let fixture = prepare_actor_fixture(&[], actors, WorkloadSchedule::ManualOnly);
