@@ -10136,6 +10136,144 @@ fn canonical_deadline_index_mixed_clock_insert_checks_reverse_before_setter_and_
 }
 
 #[test]
+fn canonical_deadline_index_removal_restores_late_child_and_parent_faults_on_both_clocks() {
+  use polkadot_sdk::frame_support::storage::{TransactionOutcome, with_transaction_unchecked};
+
+  for clock in [WakeupClock::Block, WakeupClock::Tick] {
+    new_test_ext().execute_with(|| {
+      // Already heap ordered. Tail 9 descends from the root via 2 and 5,
+      // but rises from interior slot 7 (children 15 and 16) via 3.
+      let heap = [
+        1, 10, 2, 20, 11, 3, 4, 30, 21, 12, 13, 5, 6, 7, 8, 31, 32, 22, 23, 14, 15, 16, 17, 9,
+      ]
+      .map(|due| match clock {
+        WakeupClock::Block => WakeupKey::Block(due),
+        WakeupClock::Tick => WakeupKey::Tick(due),
+      });
+      let handles = heap
+        .iter()
+        .enumerate()
+        .map(|(i, &key)| install_indexed_deadline_bucket(key, 5_000 + i as u64))
+        .collect::<Vec<_>>();
+      let page = || DeadlineIndexPages::<Test>::get(clock, 0).unwrap();
+      assert_eq!(page().as_slice(), heap);
+      let before = storage_root();
+
+      for path in [&[0usize, 2, 5, 11][..], &[7, 3, 1]] {
+        let handle = handles[path[0]];
+        let last = *path.last().unwrap();
+        let fault = heap[last];
+        with_transaction_unchecked(|| {
+          // Alias the final swap partner to the other end of that edge.
+          let alias = path[path.len() - 2] as u32;
+          DeadlineIndexPositions::<Test>::insert(fault, alias);
+          assert_eq!(
+            Actors::remove_deadline_member(handle.actor),
+            Err(DeadlineMutationError::CorruptCarrier)
+          );
+          // Member deletion belongs to the outer caller. Only the index pop,
+          // replacement and preceding swaps have been rolled back so far.
+          assert!(!DeadlineHandles::<Test>::contains_key(
+            handle.actor.actor_id
+          ));
+          assert!(!DeadlinePages::<Test>::contains_key(handle.key, 0));
+          assert!(!DeadlineHeaders::<Test>::contains_key(handle.key));
+          assert_eq!(DeadlineIndexLen::<Test>::get(clock), heap.len() as u32);
+          assert_eq!(page().as_slice(), heap);
+          for (slot, &key) in heap.iter().enumerate() {
+            let expected = if slot == last { alias } else { slot as u32 };
+            assert_eq!(DeadlineIndexPositions::<Test>::get(key), Some(expected));
+          }
+
+          for position in [Some(alias), None] {
+            DeadlineIndexPositions::<Test>::set(fault, position);
+            let pending = storage_root();
+            assert_eq!(
+              Actors::remove_deadline_index(handle.key),
+              Err(DeadlineIndexMutationError::StaleIndex)
+            );
+            assert_eq!(storage_root(), pending);
+          }
+
+          DeadlineIndexPositions::<Test>::insert(fault, last as u32);
+          assert_eq!(Actors::remove_deadline_index(handle.key), Ok(()));
+          let mut expected = heap.to_vec();
+          expected.swap_remove(path[0]);
+          for edge in path.windows(2) {
+            expected.swap(edge[0], edge[1]);
+          }
+          assert_eq!(page().as_slice(), expected);
+          assert_eq!(DeadlineIndexLen::<Test>::get(clock), expected.len() as u32);
+          assert!(!DeadlineIndexPositions::<Test>::contains_key(handle.key));
+          for (slot, &key) in expected.iter().enumerate() {
+            assert_eq!(DeadlineIndexPositions::<Test>::get(key), Some(slot as u32));
+            assert_eq!(Actors::update_deadline_index(key), Ok(()));
+          }
+          TransactionOutcome::Rollback(())
+        });
+        assert_eq!(storage_root(), before);
+      }
+    });
+  }
+}
+
+#[test]
+fn canonical_deadline_index_missing_child_rolls_back_tail_page_removal() {
+  use polkadot_sdk::frame_support::storage::{TransactionOutcome, with_transaction_unchecked};
+
+  for clock in [WakeupClock::Block, WakeupClock::Tick] {
+    new_test_ext().execute_with(|| {
+      let key = |n| match clock {
+        WakeupClock::Block => WakeupKey::Block(n),
+        WakeupClock::Tick => WakeupKey::Tick(n),
+      };
+      let root = install_indexed_deadline_bucket(key(1), 6_001);
+      for n in 2..=33 {
+        install_indexed_deadline_bucket(key(n), 6_000 + n);
+      }
+      let before = storage_root();
+      with_transaction_unchecked(|| {
+        // Keep the tail independently readable. The first swap fits, but
+        // descent from slot 1 cannot read its left child on the short page.
+        DeadlineIndexPages::<Test>::mutate(clock, 0, |p| p.as_mut().unwrap().truncate(3));
+        assert_eq!(
+          Actors::remove_deadline_member(root.actor),
+          Err(DeadlineMutationError::CorruptCarrier)
+        );
+        assert!(!DeadlineHeaders::<Test>::contains_key(root.key));
+        assert_eq!(DeadlineIndexLen::<Test>::get(clock), 33);
+        assert_eq!(
+          DeadlineIndexPages::<Test>::get(clock, 0)
+            .unwrap()
+            .as_slice(),
+          &[key(1), key(2), key(3)]
+        );
+        assert_eq!(
+          DeadlineIndexPages::<Test>::get(clock, 1)
+            .unwrap()
+            .as_slice(),
+          &[key(33)]
+        );
+        for n in 1..=33 {
+          assert_eq!(
+            DeadlineIndexPositions::<Test>::get(key(n)),
+            Some(n as u32 - 1)
+          );
+        }
+        let pending = storage_root();
+        assert_eq!(
+          Actors::remove_deadline_index(root.key),
+          Err(DeadlineIndexMutationError::CorruptHeap)
+        );
+        assert_eq!(storage_root(), pending);
+        TransactionOutcome::Rollback(())
+      });
+      assert_eq!(storage_root(), before);
+    });
+  }
+}
+
+#[test]
 fn canonical_deadline_index_covers_order_pages_stale_state_and_rollback() {
   new_test_ext().execute_with(|| {
     let mut handles = BTreeMap::new();
