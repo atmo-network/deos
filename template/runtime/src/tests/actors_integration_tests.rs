@@ -23836,6 +23836,87 @@ fn actor_prepass_requires_timestamp_and_parachain_context_before_mutation() {
 }
 
 #[test]
+fn manual_transfer_same_step_envelope_covers_disabled_and_window_deadline() {
+  use pallet_deos_actors::{
+    ActorContractHeads, BalanceDependencySources, ProcessDisableCause, ProcessResidence,
+    ProcessStatus,
+  };
+  let mut reference = None;
+  for windowed in [false, true] {
+    for refuse in [false, true] {
+      seeded_test_ext().execute_with(|| {
+        System::set_block_number(1);
+        let amount = crate::EXISTENTIAL_DEPOSIT;
+        let id = create_system(
+          ALICE,
+          manual_schedule(),
+          windowed.then_some(ScheduleWindow { start: 1, end: 101 }),
+          transfer_contract_steps(BOB, AssetKind::Native, amount),
+        );
+        fund_native(id, 1_000 * amount);
+        assert_ok!(Actors::manual_trigger(RuntimeOrigin::root(), id));
+        let head = ActorContractHeads::<Runtime>::get(id).unwrap();
+        let envelope = head.first_step_resources.unwrap();
+        assert_eq!(*reference.get_or_insert(envelope), envelope);
+        assert_eq!(head.header.window.is_some(), windowed);
+        let before = native_balance(&BOB);
+        if refuse {
+          // Inject the late dependency publication failure, not a retry or funding refusal.
+          BalanceDependencySources::<Runtime>::insert(AssetKind::Native, 999_006);
+        }
+        advance_idle_block();
+        ensure_actor_prepass_context();
+        assert_ok!(Actors::actor_prepass(RuntimeOrigin::none()));
+        let state = Actors::active_actor_state(id).unwrap();
+        assert_eq!(state.identity.cycle_nonce, 1);
+        assert!(!state.hot.pending_signal && state.run_state.is_none());
+        assert_eq!(state.hot.cycle_state, pallet_deos_actors::CycleState::Idle);
+        assert_eq!(
+          native_balance(&BOB),
+          before + if refuse { 0 } else { amount }
+        );
+        let result = if refuse {
+          CycleResult::Failed
+        } else {
+          CycleResult::Completed
+        };
+        assert!(has_actor_event(|e| matches!(e, Event::CycleSummary {
+          actor_id, cycle_nonce: 1, result: actual, ..
+        } if *actor_id == id && *actual == result)));
+        assert!(Actors::service_nodes(id).is_none());
+        let process = Actors::actor_processes(id).unwrap();
+        if windowed {
+          assert_eq!(process.status, ProcessStatus::Serving);
+          let handle = Actors::deadline_handles(id).unwrap();
+          assert_eq!(handle.key, WakeupKey::Block(102));
+          assert_eq!(handle.actor.generation, process.generation);
+          assert_eq!(
+            process.residence,
+            Some(ProcessResidence::Deadline {
+              key: handle.key,
+              page: handle.page,
+              slot: handle.slot,
+            })
+          );
+        } else {
+          assert!(Actors::deadline_handles(id).is_none());
+          assert!(process.residence.is_none());
+          assert!(matches!(process.status, ProcessStatus::Disabled(reason)
+            if reason.cause == ProcessDisableCause::Protocol));
+        }
+        let ledger = Actors::block_resource_state().unwrap();
+        assert_eq!(ledger.outstanding_reservations(), 0);
+        assert_eq!(ledger.usage().actor_effect_used(), envelope.effect);
+        eprintln!(
+          "Manual Transfer window={windowed} refusal={refuse} envelope={envelope:?} control={:?}",
+          ledger.usage().actor_control_used()
+        );
+      });
+    }
+  }
+}
+
+#[test]
 fn actor_prepass_executes_mandatory_base_work_without_legacy_cutoff() {
   seeded_test_ext().execute_with(|| {
     System::set_block_number(1);
