@@ -10926,6 +10926,122 @@ fn scheduler_ignores_sparse_id_gaps() {
 }
 
 #[test]
+fn mandatory_prepass_stops_after_apoptosis_before_a_fitting_transfer() {
+  use crate::{BlockResourcePhase, ServiceHeader, ServiceResidenceKind, WeightInfo};
+  use polkadot_sdk::frame_support::traits::Get;
+
+  new_test_ext().execute_with(|| {
+    System::set_block_number(1);
+    let create = || {
+      create_user_with(
+        ALICE,
+        Mutability::Mutable,
+        manual_schedule(),
+        None,
+        transfer_contract_steps(BOB, 10),
+      )
+    };
+    let head = create();
+    let next = create();
+    fund_native(next, 1_000_000);
+    clear_fee_collections();
+    for id in [head, next] {
+      assert_ok!(Actors::manual_trigger(RuntimeOrigin::signed(ALICE), id));
+      assert!(Actors::pending_signal(id));
+    }
+    let paid = fee_collections();
+    assert_eq!(paid, vec![manual_trigger_fee(); 2]);
+    let sovereign = sovereign_account(head);
+    let floor = TestMinUserBalance::get();
+    deplete_user_sovereign(head, native_balance(&sovereign).checked_sub(floor).unwrap());
+    let before = native_balance(&BOB);
+    let ring = ServiceHeader::<Test>::get();
+    assert_eq!(ring.count, 2);
+    assert_eq!(ring.cursor.unwrap().actor_id, head);
+    let successor = Actors::service_nodes(head).unwrap().next;
+    assert_eq!(successor.actor_id, next);
+
+    System::set_block_number(2);
+    Actors::on_initialize(2);
+    run_prepass();
+    let state = Actors::block_resource_state().unwrap();
+    assert_eq!(state.phase(), BlockResourcePhase::ExternalPhase);
+    assert!(!state.optional_actor_work_halted());
+    assert_eq!(state.outstanding_reservations(), 0);
+    assert!(Actors::actor_identity(head).is_none());
+    assert!(has_actor_event(|e| matches!(
+      e,
+      Event::ActorClosed { actor_id, reason: CloseReason::CycleAdmissionInsufficient }
+        if *actor_id == head
+    )));
+    assert_eq!(native_balance(&sovereign), floor);
+    assert_eq!(fee_collections(), paid);
+    let ring = ServiceHeader::<Test>::get();
+    assert_eq!(
+      (ring.round_block, ring.count, ring.cursor),
+      (Some(2), 1, Some(successor))
+    );
+    let node = Actors::service_nodes(next).unwrap();
+    assert_eq!(node.kind, ServiceResidenceKind::Pending);
+    assert_eq!(node.eligible_from, 2);
+    assert!(node.last_considered < 2);
+    assert!(Actors::pending_signal(next));
+    assert_eq!(native_balance(&BOB), before);
+
+    // Price the survivor independently after removal. The diagnostic never grants a turn.
+    assert!(<Test as crate::Config>::MaxQueueEntriesScannedPerBlock::get() >= 2);
+    let cap: u32 = <Test as crate::Config>::MaxExecutionsPerBlock::get();
+    assert!(cap >= 2);
+    let required = Actors::service_head_allowance_diagnostic(2).unwrap();
+    let frozen = state.budget().unwrap();
+    let limits = frozen.limits();
+    let housekeeping = TestWeightInfo::scheduler_on_idle_base()
+      .checked_add(&TestWeightInfo::block_resource_finalize())
+      .unwrap();
+    let control = limits
+      .actor_control()
+      .checked_sub(&state.usage().actor_control_used())
+      .unwrap()
+      .checked_sub(&housekeeping)
+      .unwrap();
+    assert_eq!(state.usage().actor_effect_used(), Weight::zero());
+    assert_eq!(state.usage().user_dispatch_used(), Weight::zero());
+    let effects = limits.actor_base_turn();
+    assert!(required.control.all_gt(Weight::zero()));
+    assert!(required.effect.all_gt(Weight::zero()));
+    assert!(required.control.all_lte(control));
+    assert!(required.effect.all_lte(effects));
+    assert!(required.effect.all_lte(limits.shared_economic()));
+    assert!(
+      required
+        .control
+        .checked_add(&required.effect)
+        .unwrap()
+        .all_lte(control.checked_add(&effects).unwrap())
+    );
+
+    // No dispatch, funding, ledger substitution or block advance between passes.
+    Actors::on_idle(2, TestActorOnIdleReserve::get());
+    let after = Actors::block_resource_state().unwrap();
+    assert_eq!(after.phase(), BlockResourcePhase::Finalizable);
+    assert_eq!(after.budget(), Ok(frozen));
+    assert_eq!(after.outstanding_reservations(), 0);
+    assert_eq!(System::block_number(), 2);
+    assert_eq!(native_balance(&BOB), before + 10);
+    assert_eq!(Actors::active_actor_view(next).unwrap().cycle_nonce, 1);
+    assert!(!Actors::pending_signal(next));
+    assert_eq!(
+      actor_event_count(|e| matches!(
+        e, Event::ActionFeeCharged { actor_id, .. } if *actor_id == next
+      )),
+      1
+    );
+    assert_eq!(after.usage().actor_effect_used(), required.effect);
+    Actors::on_finalize(2);
+  });
+}
+
+#[test]
 fn scheduler_continues_after_in_loop_close_and_executes_following_ready_actors() {
   new_test_ext().execute_with(|| {
     System::set_block_number(1);
