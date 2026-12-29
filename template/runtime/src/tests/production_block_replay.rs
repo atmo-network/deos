@@ -525,6 +525,17 @@ struct WorkloadActorProfile {
   task: Option<WorkloadTask>,
 }
 
+impl WorkloadActorProfile {
+  // Expected shape, independent of observed receipts and runtime Contract storage.
+  fn one_step(task: WorkloadTask) -> Self {
+    Self {
+      step_count: 1,
+      opening_predicates_per_step: 0,
+      task: Some(task),
+    }
+  }
+}
+
 struct PreparedActorFixture {
   storage: Storage,
   actor_ids: Vec<ActorId>,
@@ -4273,11 +4284,7 @@ fn prepare_actor_fixture(
       actor_ids.push(actor_id);
       actor_profiles.insert(
         actor_id,
-        WorkloadActorProfile {
-          step_count: 1,
-          opening_predicates_per_step: 0,
-          task: Some(WorkloadTask::Transfer),
-        },
+        WorkloadActorProfile::one_step(WorkloadTask::Transfer),
       );
     }
     assert_eq!(
@@ -4509,14 +4516,7 @@ fn prepare_w4_fixture(wasm: &[u8]) -> PreparedActorFixture {
           })
           .or_default() += 1;
         actor_ids.push(actor_id);
-        actor_profiles.insert(
-          actor_id,
-          WorkloadActorProfile {
-            step_count: 1,
-            opening_predicates_per_step: 0,
-            task: Some(task),
-          },
-        );
+        actor_profiles.insert(actor_id, WorkloadActorProfile::one_step(task));
       }
       assert_eq!(task_counts.get("transfer"), Some(&W4_TRANSFER_ACTORS));
       assert_eq!(task_counts.get("swap-out"), Some(&W4_SWAP_OUT_ACTORS));
@@ -4712,19 +4712,11 @@ fn prepare_w5_fixture(wasm: &[u8]) -> PreparedW5Fixture {
       ),
       (
         productive_cleanup,
-        WorkloadActorProfile {
-          step_count: 1,
-          opening_predicates_per_step: 0,
-          task: Some(WorkloadTask::Transfer),
-        },
+        WorkloadActorProfile::one_step(WorkloadTask::Transfer),
       ),
       (
         apoptosis,
-        WorkloadActorProfile {
-          step_count: 1,
-          opening_predicates_per_step: 0,
-          task: Some(WorkloadTask::Transfer),
-        },
+        WorkloadActorProfile::one_step(WorkloadTask::Transfer),
       ),
     ]);
     (
@@ -4860,11 +4852,7 @@ fn prepare_w6_fixture(wasm: &[u8]) -> PreparedW6Fixture {
       actor_ids.push(actor_id);
       actor_profiles.insert(
         actor_id,
-        WorkloadActorProfile {
-          step_count: 1,
-          opening_predicates_per_step: 0,
-          task: Some(WorkloadTask::Transfer),
-        },
+        WorkloadActorProfile::one_step(WorkloadTask::Transfer),
       );
       actor_id
     };
@@ -5044,11 +5032,7 @@ fn prepare_w7_fixture(wasm: &[u8], maximum_population: bool) -> PreparedW7Fixtur
         actor_ids.push(actor_id);
         actor_profiles.insert(
           actor_id,
-          WorkloadActorProfile {
-            step_count: 1,
-            opening_predicates_per_step: 0,
-            task: Some(WorkloadTask::Transfer),
-          },
+          WorkloadActorProfile::one_step(WorkloadTask::Transfer),
         );
         actor_id
       };
@@ -5177,11 +5161,7 @@ fn prepare_w8_fixture(wasm: &[u8], tombstone_prefix: u32) -> PreparedW8Fixture {
         assert_ok!(Actors::manual_trigger(RuntimeOrigin::root(), actor_id));
         actor_profiles.insert(
           actor_id,
-          WorkloadActorProfile {
-            step_count: 1,
-            opening_predicates_per_step: 0,
-            task: Some(WorkloadTask::Transfer),
-          },
+          WorkloadActorProfile::one_step(WorkloadTask::Transfer),
         );
         actor_id
       })
@@ -17984,16 +17964,7 @@ fn check_current_w7_paid_retry(signal_block: u32) {
       );
       let after = Balances::free_balance(&account);
       assert_eq!(before - after, quote.prospective_trigger_fee.unwrap().fee);
-      let profiles = [(
-        id,
-        WorkloadActorProfile {
-          step_count: 1,
-          opening_predicates_per_step: 0,
-          task: Some(WorkloadTask::Transfer),
-        },
-      )]
-      .into_iter()
-      .collect();
+      let profiles = BTreeMap::from([(id, WorkloadActorProfile::one_step(WorkloadTask::Transfer))]);
       (
         id,
         account,
@@ -18197,11 +18168,7 @@ fn prepare_retry_deadline_fixture(
         actor_ids.push(actor_id);
         actor_profiles.insert(
           actor_id,
-          WorkloadActorProfile {
-            step_count: 1,
-            opening_predicates_per_step: 0,
-            task: Some(WorkloadTask::Transfer),
-          },
+          WorkloadActorProfile::one_step(WorkloadTask::Transfer),
         );
       }
       (
@@ -18897,11 +18864,7 @@ fn assert_funded_pipeline_collection(actor_type: ActorType) {
   let storage = ext.execute_with(current_top_storage);
   let profiles = BTreeMap::from([(
     actor_id,
-    WorkloadActorProfile {
-      step_count: 1,
-      opening_predicates_per_step: 0,
-      task: Some(WorkloadTask::StopCycle),
-    },
+    WorkloadActorProfile::one_step(WorkloadTask::StopCycle),
   )]);
   let authored = author_complete_block(storage, &[], 2, UserDemand::ActorOnly, &signer, &profiles);
   assert_eq!(authored.metrics.stop_cycle_steps, 1);
@@ -19048,11 +19011,7 @@ fn run_funded_action_collection_witness(wasm: &[u8], replay_wasm: bool) {
   let storage = ext.execute_with(current_top_storage);
   let profiles = BTreeMap::from([(
     actor_id,
-    WorkloadActorProfile {
-      step_count: 1,
-      opening_predicates_per_step: 0,
-      task: Some(WorkloadTask::Transfer),
-    },
+    WorkloadActorProfile::one_step(WorkloadTask::Transfer),
   )]);
   let authored = author_complete_block(storage, wasm, 2, UserDemand::ActorOnly, &signer, &profiles);
   assert_eq!(authored.metrics.transfer_steps, 1);
@@ -19655,11 +19614,7 @@ fn full_executive_user_completion_header_domain_witness() {
     let storage = ext.execute_with(current_top_storage);
     let profiles = BTreeMap::from([(
       actor_id,
-      WorkloadActorProfile {
-        step_count: 1,
-        opening_predicates_per_step: 0,
-        task: Some(WorkloadTask::StopCycle),
-      },
+      WorkloadActorProfile::one_step(WorkloadTask::StopCycle),
     )]);
     let authored =
       author_complete_block(storage, &[], 2, UserDemand::ActorOnly, &signer, &profiles);
@@ -21693,11 +21648,7 @@ fn full_executive_step_observations_preserve_ticket_order_not_actor_id_order() {
       .map(|actor_id| {
         (
           *actor_id,
-          WorkloadActorProfile {
-            step_count: 1,
-            opening_predicates_per_step: 0,
-            task: Some(WorkloadTask::Transfer),
-          },
+          WorkloadActorProfile::one_step(WorkloadTask::Transfer),
         )
       })
       .collect();

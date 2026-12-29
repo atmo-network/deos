@@ -111,14 +111,7 @@ fn parked_intake_then_native_delivery_reparks_without_repeat() {
   });
   prepared.commit_all().unwrap();
   let mut storage = prepared.execute_with(current_top_storage);
-  let profiles = BTreeMap::from([(
-    id,
-    WorkloadActorProfile {
-      step_count: 1,
-      opening_predicates_per_step: 0,
-      task: Some(WorkloadTask::Transfer),
-    },
-  )]);
+  let profiles = BTreeMap::from([(id, WorkloadActorProfile::one_step(WorkloadTask::Transfer))]);
   let effect_hint = member.quote.maximum_next_action_fee.maximum_effect_weight;
   let control_hint =
     Actors::contract_steps_admission_weight_upper(ActorType::User, &contract.steps)
