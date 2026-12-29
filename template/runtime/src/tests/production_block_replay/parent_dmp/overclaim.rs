@@ -288,6 +288,34 @@ fn one_unit_claim(destination: Option<&crate::AccountId>, topic: Option<[u8; 32]
   VersionedXcm::from(Xcm::<RuntimeCall>(steps)).encode()
 }
 
+// Prepared native parent: no attribution of this initial entitlement to relay traffic.
+pub(in crate::tests::production_block_replay) fn prepare_claim_pair(
+  class: u32,
+  destinations: &[crate::AccountId; 2],
+  topic: [u8; 32],
+) -> Vec<InboundDownwardMessage> {
+  use crate::configs::assets_config::AssetRegistryAccount;
+  use polkadot_sdk::frame_support::traits::AccountTouch;
+  let blocked = &destinations[0];
+  assert_ok!(<Assets as AccountTouch<_, _>>::touch(
+    class, blocked, blocked
+  ));
+  assert_ok!(Assets::block(
+    RuntimeOrigin::signed(AssetRegistryAccount::get()),
+    class,
+    blocked.clone().into()
+  ));
+  independent_trap(&trap_wire(1, false));
+  assert_parent_backing(class, 1);
+  destinations
+    .iter()
+    .map(|who| InboundDownwardMessage {
+      sent_at: 1,
+      msg: one_unit_claim(Some(who), Some(topic)),
+    })
+    .collect()
+}
+
 #[test]
 fn retired_parent_claim_distinguishes_blocked_destinations_only_in_receipts() {
   use crate::{configs::assets_config::AssetRegistryAccount, tests::common::held};

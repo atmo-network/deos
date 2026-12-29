@@ -18,7 +18,7 @@ use polkadot_sdk::{
   staging_xcm::{VersionedAssets, VersionedXcm, latest::prelude::*},
 };
 
-mod overclaim;
+pub(super) mod overclaim;
 mod relay_wire;
 pub(crate) use relay_wire::{RELAY_SPLIT_PAYLOAD, ROOT_FEE_RETRY_PAYLOAD};
 
@@ -1179,7 +1179,7 @@ fn assert_transport(
   assert_pending(page_index, queued);
 }
 
-fn assert_pending(page_index: u32, queued: &[&[u8]]) {
+pub(super) fn assert_pending(page_index: u32, queued: &[&[u8]]) {
   use polkadot_sdk::pallet_message_queue::Pages;
   let count = u32::try_from(queued.len()).unwrap();
   let mut heap = Vec::new();

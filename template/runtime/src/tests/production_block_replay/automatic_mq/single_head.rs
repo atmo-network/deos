@@ -344,10 +344,6 @@ fn single_head_author_check_dispatch_and_reoffer() {
 #[test]
 fn equal_parent_splits_keep_mqc_positions_across_cursor_reoffer() {
   use crate::tests::asset_registry_integration_tests::assert_preset_assets;
-  use parachain_system::{
-    LastDmqMqcHead, LastProcessedDownwardMessage, ProcessedDownwardMessages,
-    RelevantMessagingState, UnincludedSegment,
-  };
   let pair = vec![
     InboundDownwardMessage {
       sent_at: 1,
@@ -355,74 +351,212 @@ fn equal_parent_splits_keep_mqc_positions_across_cursor_reoffer() {
     };
     2
   ];
+  for preset in crate::genesis_config_presets::preset_names() {
+    let genesis = preset_genesis_storage(&[], &preset);
+    let id = TestExternalities::new(genesis.clone()).execute_with(|| assert_preset_assets(&preset));
+    reoffer_pair(genesis, &pair, |_, _, links| {
+      let queue = crate::MessageQueue::footprint(AggregateMessageOrigin::Parent);
+      // A fee refusal stops at the original split. Cursor reoffer must
+      // append only new links, including when both bodies are identical.
+      assert_eq!(queue.storage.count, links.len() as u64);
+      assert_eq!(queue.storage.size, (links.len() * pair[0].msg.len()) as u64);
+      parent_dmp::assert_fee_custody(id, 0, 0);
+    });
+  }
+}
+
+#[test]
+fn shared_topic_claims_retire_in_original_order_across_reoffer() {
+  use crate::{
+    Assets,
+    tests::{
+      asset_registry_integration_tests::assert_preset_assets, common::assert_parent_backing,
+    },
+  };
+  use polkadot_sdk::{
+    frame_support::traits::fungibles::Inspect, frame_system::Phase,
+    pallet_message_queue::Event as QueueEvent, pallet_xcm::Event as XcmEvent,
+    sp_keyring::Sr25519Keyring,
+  };
+  let destinations = [Sr25519Keyring::Bob, Sr25519Keyring::Charlie].map(|key| key.to_account_id());
+  let topic = [42; 32];
+  let unit = polkadot_sdk::staging_xcm::VersionedAssets::from(
+    polkadot_sdk::staging_xcm::latest::Assets::from((Location::parent(), 1u128)),
+  );
+  for preset in crate::genesis_config_presets::preset_names() {
+    let mut ext = TestExternalities::new(preset_genesis_storage(&[], &preset));
+    let (state, class, pair) = ext.execute_with(|| {
+      let class = assert_preset_assets(&preset);
+      let pair = parent_dmp::overclaim::prepare_claim_pair(class, &destinations, topic);
+      (current_top_storage(), class, pair)
+    });
+    assert_ne!(pair[0].msg, pair[1].msg);
+    let mut retired = Vec::new();
+    reoffer_pair(state, &pair, |at, prior, links| {
+      if at == 1 {
+        retired.clear();
+      }
+      // Only a previously queued body can retire in Initialization. The preceding
+      // block's exact page is checked below, before any subsequent service.
+      let before = retired.len();
+      let mut order = Vec::new();
+      for record in System::events() {
+        let label = match record.event {
+          RuntimeEvent::MessageQueue(QueueEvent::Processed {
+            origin,
+            id,
+            success,
+            ..
+          }) => {
+            assert_eq!(origin, AggregateMessageOrigin::Parent);
+            assert_eq!(id.0, topic);
+            // The outcomes distinguish these two prepared recipients, not arbitrary traffic.
+            let position = usize::from(success);
+            assert!(position < prior);
+            retired.push(links[position]);
+            if success { "delivered" } else { "incomplete" }
+          }
+          RuntimeEvent::PolkadotXcm(XcmEvent::ProcessXcmError {
+            origin,
+            message_id,
+            error: XcmError::FailedToTransactAsset(_),
+          }) => {
+            assert_eq!(origin, Location::parent());
+            assert_eq!(message_id, topic);
+            "refused"
+          }
+          RuntimeEvent::PolkadotXcm(XcmEvent::AssetsClaimed { origin, assets, .. }) => {
+            assert_eq!(origin, Location::parent());
+            assert_eq!(assets, unit);
+            "claim"
+          }
+          RuntimeEvent::PolkadotXcm(XcmEvent::AssetsTrapped { origin, assets, .. }) => {
+            assert_eq!(origin, Location::parent());
+            assert_eq!(assets, unit);
+            "restored"
+          }
+          RuntimeEvent::Assets(polkadot_sdk::pallet_assets::Event::Deposited {
+            asset_id,
+            who,
+            amount,
+          }) if asset_id == class && destinations.contains(&who) => {
+            assert_eq!(who, destinations[1]);
+            assert_eq!(amount, 1);
+            "credit"
+          }
+          RuntimeEvent::MessageQueue(_) | RuntimeEvent::PolkadotXcm(_) => {
+            panic!("unexpected queue or XCM event")
+          }
+          _ => continue,
+        };
+        assert_eq!(record.phase, Phase::Initialization);
+        order.push(label);
+      }
+      let mut expected = Vec::new();
+      if at == 2 {
+        expected.extend(["claim", "refused", "restored", "incomplete"]);
+      }
+      if prior == 2 && before < 2 {
+        expected.extend(["claim", "credit", "delivered"]);
+      }
+      assert_eq!(order, expected);
+      assert_eq!(retired, links[..prior]);
+      let queued = pair[prior..links.len()]
+        .iter()
+        .map(|m| m.msg.as_slice())
+        .collect::<Vec<_>>();
+      parent_dmp::assert_pending(u32::from(prior == 1), &queued);
+      // The cut arm drains page zero before the second body enters page one.
+      let origin = AggregateMessageOrigin::Parent;
+      if prior > 0 {
+        assert!(!polkadot_sdk::pallet_message_queue::Pages::<Runtime>::contains_key(&origin, 0));
+      }
+      if at == 3 {
+        assert!(!polkadot_sdk::pallet_message_queue::Pages::<Runtime>::contains_key(&origin, 1));
+      }
+      assert_eq!(Assets::balance(class, &destinations[0]), 0);
+      assert_eq!(
+        Assets::balance(class, &destinations[1]),
+        u128::from(prior == 2)
+      );
+      assert_eq!(Assets::total_issuance(class), 1);
+      assert_parent_backing(class, u128::from(prior < 2));
+    });
+  }
+}
+
+fn reoffer_pair(
+  genesis: Storage,
+  pair: &[InboundDownwardMessage],
+  mut inspect: impl FnMut(u32, usize, &[H256]),
+) {
+  use parachain_system::{
+    LastDmqMqcHead, LastProcessedDownwardMessage, ProcessedDownwardMessages,
+    RelevantMessagingState, UnincludedSegment,
+  };
+
   let mut relay = MessageQueueChain::default();
   let first = relay.extend_downward(&pair[0]).head();
   let end = relay.extend_downward(&pair[1]).head();
   assert_ne!(first, end);
-  for preset in crate::genesis_config_presets::preset_names() {
-    let genesis = preset_genesis_storage(&[], &preset);
-    let ancestor = parent_header_for(genesis.clone(), &[], 0);
-    let id = TestExternalities::new(genesis.clone()).execute_with(|| assert_preset_assets(&preset));
-    for schedule in [[2usize, 0, 0], [1, 1, 0]] {
-      let mut state = genesis.clone();
-      let mut parent = ancestor.clone();
-      let mut links = Vec::new();
-      for (index, keep) in schedule.into_iter().enumerate() {
-        let at = index as u32 + 1;
-        // Genesis remains included. Re-offer both bodies, not a manually sliced tail.
-        let mut data = context(&ancestor, at, pair.clone(), None, end);
-        let mut input = data
-          .get_data::<ParachainInherentData>(&INHERENT_IDENTIFIER)
-          .unwrap()
-          .unwrap();
-        input.validation_data.parent_head = HeadData(parent.encode());
-        data.replace_data(INHERENT_IDENTIFIER, &input);
-        let build = || author(state, &parent, at, data);
-        let cut = at == 1 && keep == 1;
-        let block = if cut {
-          let shortened = with_single_head(build);
-          // Stock import of the exact cut is separate from stock authorship.
-          assert!(!SingleHead::get());
-          let mut stock = replay_and_regenerate(&shortened);
-          assert_eq!(inbound(&mut stock).downward_messages, split(&pair, 2));
-          shortened
-        } else {
-          build()
-        };
-        let mut xt = block.block.extrinsics[0].clone();
-        let actual = &inbound(&mut xt).downward_messages;
-        assert_eq!(*actual, split(&pair[links.len()..], keep));
-        let (full, hashes) = actual.messages();
-        let mut chain =
-          TestExternalities::new(block.pre_state).execute_with(LastDmqMqcHead::<Runtime>::get);
-        for message in full {
-          links.push(chain.extend_downward(message).head());
-        }
-        let prefix = chain.head();
-        for hash in hashes {
-          chain.extend_with_hashed_msg(hash);
-        }
-        assert_eq!(chain.head(), end);
-        state = block.post_state;
-        parent = block.block.header;
-        TestExternalities::new(state.clone()).execute_with(|| {
-          assert_eq!(UnincludedSegment::<Runtime>::get().len(), index + 1);
-          let snapshot = RelevantMessagingState::<Runtime>::get().unwrap();
-          assert_eq!(snapshot.dmq_mqc_head, end);
-          assert_eq!(LastDmqMqcHead::<Runtime>::get().head(), prefix);
-          let cursor = LastProcessedDownwardMessage::<Runtime>::get().unwrap();
-          assert_eq!((cursor.sent_at, cursor.reverse_idx), (1, u32::from(cut)));
-          assert_eq!(ProcessedDownwardMessages::<Runtime>::get(), keep as u32);
-          let queue = crate::MessageQueue::footprint(AggregateMessageOrigin::Parent);
-          // A fee refusal stops at the original split. Cursor reoffer must
-          // append only new links, including when both bodies are identical.
-          assert_eq!(queue.storage.count, links.len() as u64);
-          assert_eq!(queue.storage.size, (links.len() * pair[0].msg.len()) as u64);
-          parent_dmp::assert_fee_custody(id, 0, 0);
-        });
+
+  let ancestor = parent_header_for(genesis.clone(), &[], 0);
+  for schedule in [[2usize, 0, 0], [1, 1, 0]] {
+    let mut state = genesis.clone();
+    let mut parent = ancestor.clone();
+    let mut links = Vec::new();
+    for (index, keep) in schedule.into_iter().enumerate() {
+      let at = index as u32 + 1;
+      // Genesis remains included. Re-offer both bodies, not a manually sliced tail.
+      let mut data = context(&ancestor, at, pair.to_vec(), None, end);
+      let mut input = data
+        .get_data::<ParachainInherentData>(&INHERENT_IDENTIFIER)
+        .unwrap()
+        .unwrap();
+      input.validation_data.parent_head = HeadData(parent.encode());
+      data.replace_data(INHERENT_IDENTIFIER, &input);
+      let build = || author(state, &parent, at, data);
+      let cut = at == 1 && keep == 1;
+      let block = if cut {
+        let shortened = with_single_head(build);
+        // Stock import of the exact cut is separate from stock authorship.
+        assert!(!SingleHead::get());
+        let mut stock = replay_and_regenerate(&shortened);
+        assert_eq!(inbound(&mut stock).downward_messages, split(pair, 2));
+        shortened
+      } else {
+        build()
+      };
+      let mut xt = block.block.extrinsics[0].clone();
+      let actual = &inbound(&mut xt).downward_messages;
+      assert_eq!(*actual, split(&pair[links.len()..], keep));
+      let (full, hashes) = actual.messages();
+      let mut chain =
+        TestExternalities::new(block.pre_state).execute_with(LastDmqMqcHead::<Runtime>::get);
+      let prior = links.len();
+      for message in full {
+        links.push(chain.extend_downward(message).head());
       }
-      assert_eq!(links, [first, end]);
+      let prefix = chain.head();
+      for hash in hashes {
+        chain.extend_with_hashed_msg(hash);
+      }
+      assert_eq!(chain.head(), end);
+      state = block.post_state;
+      parent = block.block.header;
+      TestExternalities::new(state.clone()).execute_with(|| {
+        assert_eq!(UnincludedSegment::<Runtime>::get().len(), index + 1);
+        let snapshot = RelevantMessagingState::<Runtime>::get().unwrap();
+        assert_eq!(snapshot.dmq_mqc_head, end);
+        assert_eq!(LastDmqMqcHead::<Runtime>::get().head(), prefix);
+        let cursor = LastProcessedDownwardMessage::<Runtime>::get().unwrap();
+        assert_eq!((cursor.sent_at, cursor.reverse_idx), (1, u32::from(cut)));
+        assert_eq!(ProcessedDownwardMessages::<Runtime>::get(), keep as u32);
+
+        inspect(at, prior, &links);
+      });
     }
+    assert_eq!(links, [first, end]);
   }
 }
 
