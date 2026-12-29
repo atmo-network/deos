@@ -10274,6 +10274,53 @@ fn canonical_deadline_index_missing_child_rolls_back_tail_page_removal() {
 }
 
 #[test]
+fn canonical_deadline_index_update_checks_each_neighbor_on_the_current_page_image() {
+  use polkadot_sdk::frame_support::storage::{TransactionOutcome, with_transaction_unchecked};
+
+  for clock in [WakeupClock::Block, WakeupClock::Tick] {
+    new_test_ext().execute_with(|| {
+      let key = |slot: u32| match clock {
+        WakeupClock::Block => WakeupKey::Block(u64::from(slot) + 1),
+        WakeupClock::Tick => WakeupKey::Tick(u64::from(slot) + 1),
+      };
+      for slot in 0..67 {
+        install_indexed_deadline_bucket(key(slot), 7_000 + u64::from(slot));
+      }
+      let before = storage_root();
+      // One page, split children, then distinct self/parent and a shared child page.
+      for index in [1, 31, 32] {
+        let parent = (index - 1) / 2;
+        let left = 2 * index + 1;
+        for fault in [parent, left, left + 1] {
+          with_transaction_unchecked(|| {
+            let entered = storage_root();
+            let update = || Actors::update_deadline_index(key(index));
+            assert_ok!(update());
+            let replace = |slot: u32, value| {
+              DeadlineIndexPages::<Test>::mutate(clock, u64::from(slot / 32), |page| {
+                page.as_mut().unwrap()[(slot % 32) as usize] = value;
+              });
+            };
+            replace(fault, if fault == parent { key(67) } else { key(0) });
+            let corrupt = storage_root();
+            assert_eq!(update(), Err(DeadlineIndexMutationError::CorruptHeap));
+            assert_eq!(storage_root(), corrupt);
+            replace(index, key(0));
+            assert_eq!(update(), Err(DeadlineIndexMutationError::StaleIndex));
+            replace(index, key(index));
+            replace(fault, key(fault));
+            assert_ok!(update());
+            assert_eq!(storage_root(), entered);
+            TransactionOutcome::Rollback(())
+          });
+          assert_eq!(storage_root(), before);
+        }
+      }
+    });
+  }
+}
+
+#[test]
 fn canonical_deadline_index_covers_order_pages_stale_state_and_rollback() {
   new_test_ext().execute_with(|| {
     let mut handles = BTreeMap::new();
