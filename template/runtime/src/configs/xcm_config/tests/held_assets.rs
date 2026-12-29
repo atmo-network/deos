@@ -807,18 +807,30 @@ fn replay_parent_after_outer_rollback(
 
 #[test]
 fn parent_queue_single_deposit_meter_does_not_distinguish_policy_expiry() {
-  check_parent_policy_deposit(1);
+  check_parent_policy_deposit(&[0]);
 }
 
 #[test]
 fn parent_queue_policy_expiry_repairs_the_first_multi_page_deadline_index() {
-  check_parent_policy_deposit(32);
-  check_parent_policy_deposit(33);
+  let offsets = (0..33).collect::<Vec<_>>();
+  check_parent_policy_deposit(&offsets[..32]);
+  check_parent_policy_deposit(&offsets);
+}
+
+#[test]
+fn parent_queue_policy_expiry_swaps_across_surviving_deadline_pages() {
+  // After popping slot 33, both children of slot 15 remain on opposite pages.
+  let mut offsets = (0..34).collect::<Vec<_>>();
+  let (left_root, left) = check_parent_policy_deposit(&offsets);
+  offsets.swap(31, 32);
+  let (right_root, right) = check_parent_policy_deposit(&offsets);
+  assert_ne!(left_root, right_root);
+  assert_eq!(left, right);
 }
 
 fn check_parent_deadline_repair(
   end: u32,
-  width: u32,
+  offsets: &[u32],
   destroyed: bool,
   check_original: impl Fn(Vec<u8>, Vec<u8>, bool),
 ) {
@@ -827,9 +839,11 @@ fn check_parent_deadline_repair(
     DeadlineIndexPages, DeadlineIndexPositions, WakeupClock::Block, WakeupKey,
   };
 
-  // Ascending insertion makes the replacement descend the left spine.
-  let original = (1..=width)
-    .map(|i| WakeupKey::Block(end + i))
+  // Both orders are already heaps. At width 34 the smaller sibling (end + 32)
+  // can be on either page. At 32 the same key is popped before the descent.
+  let original = offsets
+    .iter()
+    .map(|i| WakeupKey::Block(end + 1 + i))
     .collect::<Vec<_>>();
   for (page, chunk) in original.chunks(32).enumerate() {
     check_original(
@@ -838,8 +852,10 @@ fn check_parent_deadline_repair(
       true,
     );
   }
+  let last_child = offsets.iter().position(|&offset| offset == 31).unwrap();
+  let path = [1, 3, 7, 15, last_child];
   for (slot, deadline) in original.iter().enumerate() {
-    let visited = (slot + 1).is_power_of_two() || slot + 1 == original.len();
+    let visited = slot == 0 || path.contains(&slot) || slot + 1 == original.len();
     check_original(
       DeadlineIndexPositions::<Runtime>::hashed_key_for(deadline),
       (slot as u32).encode(),
@@ -850,7 +866,7 @@ fn check_parent_deadline_repair(
   let mut heap = original;
   if destroyed {
     heap.swap_remove(0);
-    for child in [1, 3, 7, 15, 31] {
+    for child in path {
       if child < heap.len() {
         heap.swap((child - 1) / 2, child);
       }
@@ -878,7 +894,7 @@ fn check_parent_deadline_repair(
   }
 }
 
-fn check_parent_policy_deposit(width: u32) {
+fn check_parent_policy_deposit(offsets: &[u32]) -> (sp_core::H256, (Vec<u8>, Weight, Weight)) {
   use crate::{
     Actors,
     tests::common::{policy_recipient, seeded_test_ext},
@@ -899,6 +915,8 @@ fn check_parent_policy_deposit(width: u32) {
   }
   use Case::*;
 
+  let width = offsets.len();
+  assert_eq!(offsets[0], 0);
   let deliver = |case: Case| {
     let expired = case != Live;
     let refused = case == OverlayRefusal;
@@ -907,7 +925,7 @@ fn check_parent_policy_deposit(width: u32) {
     let (class, actor, recipient, count, wire) = ext.execute_with(|| {
       let class = register_relay_asset();
       let (actor, recipient) = policy_recipient(end);
-      for offset in 1..width {
+      for offset in &offsets[1..] {
         policy_recipient(end + offset);
       }
       let count = Actors::active_actor_count();
@@ -958,20 +976,23 @@ fn check_parent_policy_deposit(width: u32) {
       (1, Expired) => (38, 60, 7127),
       (1, OverlaySuccess) => (37, 60, 7127),
       (1, OverlayRefusal) => (38, 60, 6907),
-      (32 | 33, Live) => (27, 61, 10362),
+      (32..=34, Live) => (27, 61, 10362),
       (32, Expired) => (43, 78, 13019),
       (32, OverlaySuccess) => (42, 78, 13019),
       (32, OverlayRefusal) => (43, 77, 12498),
       (33, Expired) => (45, 81, 13185),
       (33, OverlaySuccess) => (44, 81, 13185),
       (33, OverlayRefusal) => (45, 80, 12664),
-      _ => unreachable!("only singleton and first page boundary"),
+      (34, Expired) => (45, 81, 13195),
+      (34, OverlaySuccess) => (44, 81, 13195),
+      (34, OverlayRefusal) => (45, 80, 12674),
+      _ => unreachable!("only singleton and first two pages"),
     };
     assert_eq!(observed, expected, "{width} {case:?}");
     if width > 1 {
       let db = proof.to_memory_db::<Blake2Hasher>();
       ext.execute_with(|| {
-        check_parent_deadline_repair(end, width, expired && !refused, |key, value, visited| {
+        check_parent_deadline_repair(end, offsets, expired && !refused, |key, value, visited| {
           assert_eq!(keys.contains_key(key.as_slice()), expired && visited);
           if expired && visited {
             assert_eq!(
@@ -1043,7 +1064,10 @@ fn check_parent_policy_deposit(width: u32) {
   let (root, wire, service, processor) = success;
   let (failure, failure_keys, failure_proof) = deliver(OverlayRefusal);
   let trap = trap_weight(1);
-  assert_eq!(failure, (root, wire, service + trap, processor + trap));
+  assert_eq!(failure.0, root);
+  assert_eq!(failure.1, wire);
+  assert_eq!(failure.2, service + trap);
+  assert_eq!(failure.3, processor + trap);
   let counter = ActiveActorCount::<Runtime>::hashed_key();
   let mut original = expired_keys[&root].clone();
   assert!(original.remove(counter.as_slice()).is_some());
@@ -1051,7 +1075,7 @@ fn check_parent_policy_deposit(width: u32) {
   assert!(!failure_keys[&root].contains_key(counter.as_slice()));
   assert_eq!(success_proof, expired_proof);
   if width > 1 {
-    return;
+    return (root, (wire, service, processor));
   }
 
   // Runtime rollback restores storage, not this backend recorder. Compare actual
@@ -1140,6 +1164,7 @@ fn check_parent_policy_deposit(width: u32) {
       ("TriggerDeadlineHandles", None),
     ]
   );
+  (root, (wire, service, processor))
 }
 
 #[test]
