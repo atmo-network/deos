@@ -5652,7 +5652,7 @@ fn auto_close_threshold_reached_closes_actor_after_successful_cycle() {
     assert!(Actors::active_actor_view(actor_id).is_some());
     #[cfg(not(feature = "runtime-benchmarks"))]
     assert!(matches!(
-      Actors::load_frame_actor_state(actor_id),
+      Actors::load_actor_state(actor_id),
       crate::LoadedActorStateOf::Active(_)
     ));
     frame_system::Pallet::<Test>::set_block_number(2);

@@ -1318,7 +1318,7 @@ fn explicit_cancellation_preserves_committed_effects_and_emits_terminal_summary(
     let actor_state = Actors::active_actor_view(actor_id).expect("cancelled actor remains");
     #[cfg(not(feature = "runtime-benchmarks"))]
     assert!(matches!(
-      Actors::load_frame_actor_state(actor_id),
+      Actors::load_actor_state(actor_id),
       crate::LoadedActorStateOf::Active(_)
     ));
     assert_eq!(actor_state.cycle_state, CycleState::Idle);

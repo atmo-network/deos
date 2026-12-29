@@ -12303,7 +12303,7 @@ fn dormant_activation_and_trigger_replacements_preserve_strict_frame_loading() {
         .expect("Manual Contract"),
     ));
     assert!(matches!(
-      Actors::load_frame_actor_state(actor_id),
+      Actors::load_actor_state(actor_id),
       crate::LoadedActorStateOf::Active(_)
     ));
 
@@ -12315,14 +12315,14 @@ fn dormant_activation_and_trigger_replacements_preserve_strict_frame_loading() {
       None,
     ));
     assert!(matches!(
-      Actors::load_frame_actor_state(actor_id),
+      Actors::load_actor_state(actor_id),
       crate::LoadedActorStateOf::Active(_)
     ));
 
     frame_system::Pallet::<Test>::set_block_number(4);
     assert_ok!(Actors::pause_actor(RuntimeOrigin::root(), actor_id));
     assert!(matches!(
-      Actors::load_frame_actor_state(actor_id),
+      Actors::load_actor_state(actor_id),
       crate::LoadedActorStateOf::Active(_)
     ));
 
@@ -12338,7 +12338,7 @@ fn dormant_activation_and_trigger_replacements_preserve_strict_frame_loading() {
       None,
     ));
     assert!(matches!(
-      Actors::load_frame_actor_state(actor_id),
+      Actors::load_actor_state(actor_id),
       crate::LoadedActorStateOf::Active(_)
     ));
   });
@@ -13240,7 +13240,7 @@ fn canonical_loader_rejects_contract_admission_disagreement() {
         .body_commitment[0] ^= 1;
     });
     assert!(matches!(
-      Actors::load_frame_actor_state(actor_id),
+      Actors::load_actor_state(actor_id),
       crate::LoadedActorStateOf::Corrupt
     ));
     assert!(Actors::active_actor_state(actor_id).is_none());

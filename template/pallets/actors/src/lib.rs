@@ -7325,8 +7325,7 @@ pub mod pallet {
       ActorHotStateOf<T>,
       ActorAdmissionCertificateOf<T>,
     )> {
-      let (ActorSemanticState::Active(record), _) =
-        Self::load_actor_semantic_state(actor_id).ok()??
+      let ActorSemanticState::Active(record) = Self::load_actor_semantic_state(actor_id).ok()??
       else {
         return None;
       };
@@ -11534,16 +11533,11 @@ pub mod pallet {
       Ok(replacement)
     }
 
-    /// Loads the canonical semantic owner together with its independently derived placement.
+    /// Classify canonical semantics only. A legacy locator or orphan cell is conflicting
+    /// authority, never a successful placement result.
     pub(crate) fn load_actor_semantic_state(
       actor_id: ActorId,
-    ) -> Result<
-      Option<(
-        ActorSemanticStateOf<T>,
-        Option<ActorControlLocation<BlockNumberFor<T>>>,
-      )>,
-      ActorSemanticLoadError,
-    > {
+    ) -> Result<Option<ActorSemanticStateOf<T>>, ActorSemanticLoadError> {
       let state = ActorSemanticStates::<T>::get(actor_id);
       let location = ActorControlLocators::<T>::get(actor_id);
       let dormant_identity = ActorIdentities::<T>::get(actor_id);
@@ -11571,7 +11565,7 @@ pub mod pallet {
             && !ActorProcesses::<T>::contains_key(actor_id) => {}
         _ => return Err(ActorSemanticLoadError::Corrupt),
       }
-      Ok(state.map(|state| (state, None)))
+      Ok(state)
     }
 
     pub(crate) fn load_actor_state_with_admission(
@@ -11582,10 +11576,10 @@ pub mod pallet {
     ) {
       match Self::load_actor_semantic_state(actor_id) {
         Ok(None) => (LoadedActorStateOf::NotRegistered, None),
-        Ok(Some((ActorSemanticState::Dormant(record), None))) => {
+        Ok(Some(ActorSemanticState::Dormant(record))) => {
           (LoadedActorStateOf::Dormant(record.identity), None)
         }
-        Ok(Some((ActorSemanticState::Active(record), None))) => {
+        Ok(Some(ActorSemanticState::Active(record))) => {
           let admission = record.admission.clone();
           let state = Self::load_active_actor_state(actor_id, record);
           match state {
@@ -11593,21 +11587,12 @@ pub mod pallet {
             _ => (state, None),
           }
         }
-        Ok(Some(_)) | Err(_) => (LoadedActorStateOf::Corrupt, None),
+        Err(_) => (LoadedActorStateOf::Corrupt, None),
       }
     }
 
     pub(crate) fn load_actor_state(actor_id: ActorId) -> LoadedActorStateOf<T> {
       Self::load_actor_state_with_admission(actor_id).0
-    }
-
-    /// Strict active-state loader; malformed primary authority never falls back to dormancy.
-    #[allow(
-      dead_code,
-      reason = "current-state consumer cutover is staged behind the atomic service writer"
-    )]
-    pub(crate) fn load_frame_actor_state(actor_id: ActorId) -> LoadedActorStateOf<T> {
-      Self::load_actor_state(actor_id)
     }
 
     fn load_active_actor_state(
@@ -11885,8 +11870,7 @@ pub mod pallet {
       ActorAdmissionCertificateOf<T>,
       Option<LoadedActorStepOf<T>>,
     )> {
-      let (ActorSemanticState::Active(record), _) =
-        Self::load_actor_semantic_state(actor_id).ok()??
+      let ActorSemanticState::Active(record) = Self::load_actor_semantic_state(actor_id).ok()??
       else {
         return None;
       };
@@ -11933,13 +11917,9 @@ pub mod pallet {
       ))
     }
 
-    pub(crate) fn load_actor_state_with_authority(actor_id: ActorId) -> LoadedActorStateOf<T> {
-      Self::load_actor_state(actor_id)
-    }
-
     /// Lifecycle classification shares one strict canonical state boundary.
     pub(crate) fn load_actor_state_for_frame_control(actor_id: ActorId) -> LoadedActorStateOf<T> {
-      Self::load_actor_state_with_authority(actor_id)
+      Self::load_actor_state(actor_id)
     }
 
     pub(crate) fn active_actor_state_for_frame_control(

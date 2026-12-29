@@ -1650,7 +1650,7 @@ fn lifecycle_mutations_keep_frame_identity_and_hot_authority_in_lockstep() {
 fn policy_only_contract_replacement_uses_frame_authority_with_canonical_control() {
   new_test_ext().execute_with(|| {
     let actor_id = create_suspended_system_retry(1);
-    let crate::LoadedActorStateOf::Active(state) = Actors::load_frame_actor_state(actor_id) else {
+    let crate::LoadedActorStateOf::Active(state) = Actors::load_actor_state(actor_id) else {
       panic!("active frame state");
     };
     let mut replacement = state.contract;
@@ -1661,8 +1661,7 @@ fn policy_only_contract_replacement_uses_frame_authority_with_canonical_control(
       actor_id,
       replacement.clone(),
     ));
-    let crate::LoadedActorStateOf::Active(updated) = Actors::load_frame_actor_state(actor_id)
-    else {
+    let crate::LoadedActorStateOf::Active(updated) = Actors::load_actor_state(actor_id) else {
       panic!("updated frame state");
     };
     let (_, _, admission) = Actors::load_control_authority_with_authority(actor_id)
@@ -1690,7 +1689,7 @@ fn user_contract_replacement_reconciles_state_hold_from_frame_authority() {
       inert_contract_steps(),
     );
     let hold_before = crate::ActorStateHolds::<Test>::get(actor_id).expect("User hold exists");
-    let crate::LoadedActorStateOf::Active(state) = Actors::load_frame_actor_state(actor_id) else {
+    let crate::LoadedActorStateOf::Active(state) = Actors::load_actor_state(actor_id) else {
       panic!("active User frame state");
     };
     let mut replacement = state.contract;
@@ -1735,7 +1734,7 @@ fn temporal_schedule_replacement_invalidates_loaded_frame_reference_with_canonic
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(1);
     let actor_id = create_system_with(ALICE, timer_schedule(5), None, inert_contract_steps());
-    let crate::LoadedActorStateOf::Active(state) = Actors::load_frame_actor_state(actor_id) else {
+    let crate::LoadedActorStateOf::Active(state) = Actors::load_actor_state(actor_id) else {
       panic!("active temporal frame state");
     };
     assert!(state.hot.trigger_wakeup_pointer.is_some());
@@ -1748,7 +1747,7 @@ fn temporal_schedule_replacement_invalidates_loaded_frame_reference_with_canonic
       actor_id,
       replacement,
     ));
-    let crate::LoadedActorStateOf::Active(state) = Actors::load_frame_actor_state(actor_id) else {
+    let crate::LoadedActorStateOf::Active(state) = Actors::load_actor_state(actor_id) else {
       panic!("updated frame authority exists");
     };
     assert!(state.hot.trigger_wakeup_pointer.is_none());
@@ -1770,7 +1769,7 @@ fn pause_and_resume_use_frame_authority_with_canonical_control() {
     let actor_id = create_system_with(ALICE, manual_schedule(), None, inert_contract_steps());
 
     assert_ok!(Actors::pause_actor(RuntimeOrigin::signed(ALICE), actor_id));
-    let crate::LoadedActorStateOf::Active(paused) = Actors::load_frame_actor_state(actor_id) else {
+    let crate::LoadedActorStateOf::Active(paused) = Actors::load_actor_state(actor_id) else {
       panic!("paused frame authority exists");
     };
     assert!(paused.hot.lifecycle.is_paused());
@@ -1781,8 +1780,7 @@ fn pause_and_resume_use_frame_authority_with_canonical_control() {
 
     frame_system::Pallet::<Test>::set_block_number(2);
     assert_ok!(Actors::resume_actor(RuntimeOrigin::signed(ALICE), actor_id));
-    let crate::LoadedActorStateOf::Active(resumed) = Actors::load_frame_actor_state(actor_id)
-    else {
+    let crate::LoadedActorStateOf::Active(resumed) = Actors::load_actor_state(actor_id) else {
       panic!("resumed frame authority exists");
     };
     assert_eq!(resumed.hot.lifecycle, ActiveLifecycle::Active);
@@ -2317,13 +2315,58 @@ fn authored_cancellation_restores_frame_authority_with_canonical_control() {
     assert!(Actors::actor_hot(actor_id).is_some());
     assert!(ActorProcesses::<Test>::contains_key(actor_id));
     assert!(!ActorControlLocators::<Test>::contains_key(actor_id));
-    let crate::LoadedActorStateOf::Active(state) = Actors::load_frame_actor_state(actor_id) else {
+    let crate::LoadedActorStateOf::Active(state) = Actors::load_actor_state(actor_id) else {
       panic!("frame authority is restored");
     };
     assert_eq!(state.hot.cycle_state, CycleState::Idle);
     assert!(state.hot.wakeup_pointer.is_none());
     assert!(state.hot.queue_ticket.is_none());
   });
+}
+
+#[cfg(not(feature = "runtime-benchmarks"))]
+#[test]
+fn activation_and_deactivation_reject_each_legacy_key_before_transition() {
+  for locator in [true, false] {
+    new_test_ext().execute_with(|| {
+      System::set_block_number(1);
+      let id = create_system_with(ALICE, manual_schedule(), None, inert_contract_steps());
+      let contract = Actors::load_actor_contract(id).unwrap();
+      let inject = || {
+        if locator {
+          ActorControlLocators::<Test>::insert(id, crate::ActorControlLocation::Unsignaled);
+        } else {
+          // Presence alone must block the transition, even without a decodable primary.
+          polkadot_sdk::sp_io::storage::set(
+            &ActorUnsignaledControlCells::<Test>::hashed_key_for(id),
+            &[0],
+          );
+        }
+      };
+      let clear = || {
+        ActorControlLocators::<Test>::remove(id);
+        ActorUnsignaledControlCells::<Test>::remove(id);
+      };
+      System::set_block_number(2);
+      inject();
+      assert!(Actors::load_frame_actor_service_state(id).is_none());
+      assert_noop!(
+        Actors::deactivate_actor(RuntimeOrigin::root(), id),
+        Error::<Test>::ActorInvariant
+      );
+      clear();
+      assert_ok!(Actors::deactivate_actor(RuntimeOrigin::root(), id));
+      System::set_block_number(3);
+      inject();
+      assert_noop!(
+        Actors::activate_actor(RuntimeOrigin::root(), id, contract.clone()),
+        Error::<Test>::ActorInvariant
+      );
+      clear();
+      assert_ok!(Actors::activate_actor(RuntimeOrigin::root(), id, contract));
+      assert!(Actors::load_frame_actor_service_state(id).is_some());
+    });
+  }
 }
 
 #[cfg(not(feature = "runtime-benchmarks"))]
