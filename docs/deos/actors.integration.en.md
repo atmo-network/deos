@@ -6223,6 +6223,28 @@ The [restored-failure ceiling](#two-asset-deposit-retry-accounting) does not cou
 
 Both admit at four instruction units plus `trap_bound(1)` (8,016,475,000 ps, 30,290 B). One unit short on either axis refuses before processor mutation. Both settle four units (6,233,180,000 ps, 24,232 B) with equal inclusive queue Weight. Each arm checks a single successful receipt, zero held balance, unchanged root after empty service, exact queued-root rollback and identical replay without resubmission. This is native prepared-state evidence, not a physical price or proof of the 98-placement ceiling's attainability.
 
+#### Shared deposit instruction budget
+
+**One processor execution.** Let `P` count mandatory prefix instructions, `S` successful nonempty beneficiary deposit instructions and `F` failed mixed deposits restoring their selected credits. Count instructions, not assets. Each failure ends its fragment; at most one occurs in the initial body. Every additional failure needs a separate executed local fragment and hence a distinct setter. Consequently:
+
+`P + S + F + max(0, F − 1) ≤ 100`
+
+This is necessary, not sufficient. A successful deposit after the last failure requires another setter because the failing fragment cannot continue. Empty deposits, additional funding instructions, skipped suffixes, unused handlers and any other instructions also consume the shared decode/weigh budget; surplus refunds do not restore slots. Apply the [version and depth limits](#two-asset-deposit-retry-accounting) independently for the matched beneficiary shape.
+
+**Mixed prefix.** With unpaid execution, native withdrawal and Parent reserve issue (`P = 3`), at most 97 successful instructions fit without failure. For positive `F`, `S + 2F ≤ 98`. The two-instruction Parent-only prefix permits 98 flat deposits, but supplies no native credit for the mixed failure. It cannot be combined with the 49-failure ceiling as if the two programs had independent budgets.
+
+| Restored failures F | Maximum S by slots alone | S + F | S + 3F |
+| ---: | ---: | ---: | ---: |
+| 0 | 97 | 97 | 97 |
+| 1 | 96 | 97 | 99 |
+| 3 | 92 | 95 | 101 |
+| 45 | 8 | 53 | 143 |
+| 49 (v3 only) | 0 | 49 | 147 |
+
+**Different accounting units.** The last column assumes one successful singleton call per success and the matched native success plus two blocked foreign calls per failure. Under these assumptions at most 147 beneficiary calls fit across versions. For two-asset successes or other failure paths, count the actual legs and retries instead: the generic envelope is four calls per two-singleton instruction, not three. One native ED or a finite reserve may further restrict successful splits. No row asserts joint reachability.
+
+**Cleanup and settlement.** In the matched paths with no additional cleanup inside a refused adapter, at most one expiry Close per successful instruction survives at instruction exit and one per restored failure is provisional. That gives at most `S + F ≤ 97` such Closes for this mixed prefix, not 97 committed plus 49 provisional. A repeated successful destination can lower the count. Later whole-item rollback can still erase the successful prefix. Terminal calls are separate: with no fee register and only the two original fungibles, at most two final trap deposits occur, not two per failure. [Queue preparation](../../template/runtime/src/configs/xcm_config/queue.rs) can reserve three terminal legs for nested programs; settlement charges actual trapping once. Neither operation counts queue revisits or proves physical Weight coverage.
+
 #### Foreign holding capacity boundary
 
 On `staging-xcm-executor 31`, withdrawal and reserve deposit enter through the transactor inside instruction transactions. Current fungible claims withdraw from the SDK trap account. The legacy mint-based fallback has no fresh-genesis input. Teleporting is disabled. A terminal callback alone cannot account for every exit. For example, `BurnAsset` can empty holding without a transactor call or a subsequent `DropAssets`.
