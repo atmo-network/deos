@@ -288,10 +288,19 @@ fn assert_manual_drain_argument(authored: &AuthoredBlock, actors_first: bool) {
   type W = <Runtime as pallet_deos_actors::Config>::WeightInfo;
   thread_local! {
     static ARGUMENT: Cell<Option<Weight>> = const { Cell::new(None) };
+    static HEAD: Cell<Option<Phase>> = const { Cell::new(None) };
   }
   ARGUMENT.set(None);
+  HEAD.set(None);
   benchmark_observation::with_observer(
     |phase, entering| {
+      if entering
+        && ARGUMENT.get().is_some()
+        && HEAD.get().is_none()
+        && matches!(phase, Phase::HeadAdmission { .. })
+      {
+        HEAD.set(Some(phase));
+      }
       if let (
         Phase::DrainBody {
           argument: [time, proof],
@@ -325,6 +334,59 @@ fn assert_manual_drain_argument(authored: &AuthoredBlock, actors_first: bool) {
     }
   );
   assert!(floor.all_lte(argument));
+  if authored.block.header.number == 3 && authored.metrics.user_calls == 0 {
+    let Some(Phase::HeadAdmission {
+      actor,
+      meter_remaining,
+      caller_control: Some(caller),
+      required_control,
+      required_effect,
+    }) = HEAD.take()
+    else {
+      panic!("expected an effectful Drain head after inspection");
+    };
+    let weight = |[time, proof]: [u64; 2]| Weight::from_parts(time, proof);
+    let meter = weight(meter_remaining);
+    let control = weight(caller);
+    let required = weight(required_control);
+    let effect = weight(required_effect);
+    eprintln!(
+      "Opening Drain head={actor} meter={meter:?} control={control:?} required={required:?} effect={effect:?}"
+    );
+    let m = &authored.metrics;
+    let limits = crate::configs::BlockResourceBudgetValue::get().limits();
+    let cap = <Runtime as pallet_deos_actors::Config>::ActorOnIdleReserve::get();
+    assert_eq!(meter, argument.min(cap).checked_sub(&floor).unwrap());
+    assert_eq!(
+      control,
+      limits
+        .actor_control()
+        .checked_sub(&m.prepass_actor_control)
+        .unwrap()
+        .checked_sub(&floor)
+        .unwrap()
+    );
+    assert_eq!(
+      effect,
+      crate::configs::actor_config::TmctolTaskEffectWeight::swap_out()
+    );
+    assert!(required.checked_add(&effect).unwrap().all_lte(meter));
+    assert!(
+      effect.all_lte(
+        limits
+          .shared_economic()
+          .checked_sub(&m.prepass_actor_effect)
+          .unwrap()
+      )
+    );
+    assert!(required.ref_time() <= control.ref_time());
+    assert!(required.proof_size() > control.proof_size());
+    TestExternalities::new(authored.post_state.clone()).execute_with(|| {
+      assert_eq!(Actors::service_header().cursor.unwrap().actor_id, actor);
+      assert!(Actors::actor_hot(actor).unwrap().pending_signal);
+      assert!(Actors::actor_run_state(actor).is_none());
+    });
+  }
   eprintln!(
     "Manual Drain import: block={} calls={} joint={joint:?} surplus={surplus:?} argument={argument:?}",
     authored.block.header.number, authored.metrics.user_calls

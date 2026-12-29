@@ -10117,7 +10117,10 @@ pub mod pallet {
                 .checked_add(&refusal_control)
                 .and_then(|control| control.checked_add(&boundary_control))
                 .ok_or(ServiceRoundError::ResourceUnavailable)?;
-              #[cfg(all(feature = "runtime-benchmarks", feature = "std"))]
+              #[cfg(all(
+                feature = "std",
+                any(feature = "runtime-benchmarks", feature = "native-observation")
+              ))]
               let observation_head = crate::benchmark_observation::enter(
                 crate::benchmark_observation::Phase::HeadAdmission {
                   actor: actor.actor_id,
@@ -10141,7 +10144,10 @@ pub mod pallet {
               if !can_consume(complete_control, resources.effect) {
                 return Err(ServiceRoundError::InsufficientWeight);
               }
-              #[cfg(all(feature = "runtime-benchmarks", feature = "std"))]
+              #[cfg(all(
+                feature = "std",
+                any(feature = "runtime-benchmarks", feature = "native-observation")
+              ))]
               drop(observation_head);
               #[cfg(all(feature = "runtime-benchmarks", feature = "std"))]
               let observation_preflight =

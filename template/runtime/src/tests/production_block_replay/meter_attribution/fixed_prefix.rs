@@ -157,6 +157,11 @@ fn notice(phase: Phase, entering: bool) {
     (Phase::PrepassBody, false) => "prepass_body_exit",
     (Phase::DrainBody { .. }, true) => "drain_body_enter",
     (Phase::DrainBody { .. }, false) => "drain_body_exit",
+    // Head checks are nested work, not fixed-owner boundaries.
+    (Phase::HeadAdmission { .. }, _) => {
+      assert!(CAPTURE.with_borrow(|capture| capture.as_ref().unwrap().active.is_some()));
+      return;
+    }
     _ => panic!("unexpected phase in the default-profile caller"),
   };
   CAPTURE.with_borrow_mut(|capture| {
