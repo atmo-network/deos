@@ -22688,7 +22688,116 @@ fn mandatory_proof_coverage_before_first_signed_remark() {
 
 // Reapply only included extrinsics on a disposable recorder. No diagnostic
 // storage reads between signed calls: they would change the next proof delta.
+// Observe only the Recorder shared with this replay, never the extension's sample stream.
+#[cfg(not(feature = "runtime-benchmarks"))]
+fn finalize_matched_drain(
+  authored: &AuthoredBlock,
+  recorder: &Recorder<polkadot_sdk::sp_core::Blake2Hasher>,
+  provider: &RecordingProofSizeProvider,
+) -> Header {
+  use pallet_deos_actors::{
+    WeightInfo as _,
+    benchmark_observation::{self, Phase},
+  };
+  use std::cell::{Cell, RefCell};
+  type W = <Runtime as pallet_deos_actors::Config>::WeightInfo;
+  thread_local! {
+    static SOURCE: RefCell<Option<Recorder<polkadot_sdk::sp_core::Blake2Hasher>>> =
+      const { RefCell::new(None) };
+    static ENTRY: Cell<Option<(Weight, usize)>> = const { Cell::new(None) };
+    static EXIT: Cell<Option<usize>> = const { Cell::new(None) };
+  }
+  struct Reset;
+  impl Drop for Reset {
+    fn drop(&mut self) {
+      SOURCE.take();
+      ENTRY.take();
+      EXIT.take();
+    }
+  }
+  assert!(SOURCE.replace(Some(recorder.clone())).is_none());
+  let _reset = Reset;
+  let samples = provider.recorded_estimations();
+  let before = recorder.estimate_encoded_size();
+  if authored.metrics.user_calls != 0 {
+    let count = authored.metrics.user_calls as usize;
+    let signed = &samples[samples.len() - 2 * count..];
+    assert_eq!(signed.last(), Some(&before));
+    for gap in signed[1..].chunks_exact(2) {
+      assert_eq!(gap[0], gap[1], "unexpected inter-call growth");
+    }
+  }
+  let header = benchmark_observation::with_observer(
+    |phase, entering| {
+      if let Phase::DrainBody { argument: [t, p] } = phase {
+        let size = SOURCE.with_borrow(|r| r.as_ref().unwrap().estimate_encoded_size());
+        if entering {
+          assert!(
+            ENTRY
+              .replace(Some((Weight::from_parts(t, p), size)))
+              .is_none()
+          );
+        } else {
+          assert!(ENTRY.get().is_some() && EXIT.replace(Some(size)).is_none());
+        }
+      }
+    },
+    Executive::finalize_block,
+  );
+  let after = recorder.estimate_encoded_size();
+  assert_eq!(provider.recorded_estimations(), samples);
+  let (argument, entry) = ENTRY.get().unwrap();
+  let exit = EXIT.get().unwrap();
+  let parts = [
+    entry.checked_sub(before).unwrap(),
+    exit.checked_sub(entry).unwrap(),
+    after.checked_sub(exit).unwrap(),
+  ];
+  assert_eq!(parts.iter().sum::<usize>(), after - before);
+  let m = &authored.metrics;
+  assert_eq!(header.number, 2);
+  assert_eq!(
+    argument + crate::XcmpQueue::on_idle_weight(),
+    m.pre_idle_remaining
+  );
+  let floor = W::scheduler_on_idle_base() + W::block_resource_finalize();
+  assert!(floor.all_lte(argument));
+  let drain = m
+    .actor_control
+    .checked_sub(&m.prepass_actor_control)
+    .unwrap()
+    + m.actor_effect.checked_sub(&m.prepass_actor_effect).unwrap();
+  assert!(drain.all_lte(argument));
+  // These are matched fixture observations, not proof bounds. In particular, inspection
+  // still consumes Control in both signed arms even when it introduces no new witness.
+  assert!(drain.all_gt(floor));
+  if m.user_calls == 0 {
+    assert_eq!(parts, [36, 17_219, 1_350]);
+    assert!(m.actor_steps > m.prepass_steps);
+  } else {
+    assert_eq!(parts, [36, 0, 952]);
+    assert_eq!(m.actor_steps, m.prepass_steps);
+  }
+  println!(
+    "Drain witness: calls={} before={before} entry={entry} exit={exit} after={after} parts={parts:?} argument={argument:?} drain={drain:?}",
+    m.user_calls
+  );
+  header
+}
+
 fn check_signed_proof_corrections(authored: &AuthoredBlock, split: usize, charged: Weight) {
+  check_proof_replay(authored, split, charged, |_, _| Executive::finalize_block());
+}
+
+fn check_proof_replay(
+  authored: &AuthoredBlock,
+  split: usize,
+  charged: Weight,
+  finalize: impl FnOnce(
+    &Recorder<polkadot_sdk::sp_core::Blake2Hasher>,
+    &RecordingProofSizeProvider,
+  ) -> Header,
+) {
   use polkadot_sdk::frame_system;
   let mut ext = TestExternalities::new_with_code_and_state(
     &[],
@@ -22754,10 +22863,6 @@ fn check_signed_proof_corrections(authored: &AuthoredBlock, split: usize, charge
     "Signed proof corrections: calls={} increments={increments} topups={topups} finalize_growth={final_growth}",
     prefixes.len()
   );
-  if prefixes.is_empty() {
-    return;
-  }
-
   // Check each reconstructed prefix on a second replay. Reject observer interference
   // by comparing the complete provider stream against the unobserved signed suffix.
   let mut observed = TestExternalities::new_with_code_and_state(
@@ -22800,13 +22905,17 @@ fn check_signed_proof_corrections(authored: &AuthoredBlock, split: usize, charge
         .checked_sub(&System::block_weight().total()),
       Some(authored.metrics.pre_idle_remaining)
     );
-    assert_eq!(Executive::finalize_block(), authored.block.header);
+    assert_eq!(recorder.estimate_encoded_size(), pre_idle);
+    assert_eq!(finalize(&recorder, &provider), authored.block.header);
+    assert_eq!(recorder.estimate_encoded_size(), pre_idle + final_growth);
     assert_eq!(provider.recorded_estimations(), final_samples);
     assert_eq!(recorder.to_storage_proof(), final_proof);
-    println!(
-      "Signed prefix coverage: calls={} minimum={minimum} index={minimum_index}",
-      signed.len()
-    );
+    if !signed.is_empty() {
+      println!(
+        "Signed prefix coverage: calls={} minimum={minimum} index={minimum_index}",
+        signed.len()
+      );
+    }
   });
 }
 
@@ -23963,6 +24072,11 @@ fn full_executive_matched_demand_isolates_busy_drain_control() {
     assert_eq!(charged.ref_time(), m.user_dispatch.ref_time());
     let frame_residual = charged.proof_size().checked_sub(bytes).unwrap();
     let economic_residual = m.user_dispatch.proof_size().checked_sub(bytes).unwrap();
+    #[cfg(not(feature = "runtime-benchmarks"))]
+    check_proof_replay(&authored, split, charged, |recorder, provider| {
+      finalize_matched_drain(&authored, recorder, provider)
+    });
+    #[cfg(feature = "runtime-benchmarks")]
     check_signed_proof_corrections(&authored, split, charged);
     if demand == UserDemand::ContinuousShared {
       check_rejected_remark(&authored, &fixture.signer);

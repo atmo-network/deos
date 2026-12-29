@@ -5184,7 +5184,15 @@ For each signed arm, `check_signed_proof_corrections` replays every reconstructe
 | Ready MQ, no new DMP | 563 | 1,551,582 | 439 | 924 |
 | Ready MQ, 105,467 B DMP | 563 | 1,551,582 | 439 | 924 |
 
-The busy Actor-only control added 18,605 B from pre-idle through finalization. These are recorder estimates, not compact witness sizes. Coverage of prior work is not remaining capacity, a bound on a new call or credit against later work. The matched signed replays exclude rejected attempts.
+**Post-suffix witness split.** In [the matched block-2 replay](../../template/runtime/src/tests/production_block_replay.rs), `finalize_matched_drain` reads the real Recorder directly at native Actor idle entry and exit. The second execution must reproduce the plain header, provider stream, pre-idle and final estimates and complete storage proof. All three arms retained the same 54 Prepass Transfers. The observed uncapped argument equals the FRAME remainder less XCMP once on both axes. The interval before entry includes Executive and preceding idle work, not necessarily XCMP alone. The tail includes the rest of the tuple and finalization through header return.
+
+| Demand | Pre-idle estimate (B) | Before Actors (B) | In Drain (B) | After Actors (B) | Final estimate (B) | Drain argument (ps / B) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Actor-only | 73,578 | 36 | 17,219 | 1,350 | 92,183 | 1,546,296,471,074 / 7,366,493 |
+| 428 remarks | 74,190 | 36 | 0 | 952 | 75,178 | 1,273,639,500,814 / 7,315,987 |
+| 19 swaps | 77,923 | 36 | 0 | 952 | 78,911 | 1,245,467,813,989 / 7,358,827 |
+
+The middle three increments partition 18,605 / 988 / 988 B; do not add them to those totals. Actor-only Drain executed 22 more Transfers. Both signed arms still paid 15,750 B of Control for housekeeping and inspection without a new Drain witness. The last signed estimate equals pre-idle; finalization takes no further provider samples. Signed FRAME proof charges are encoded bytes plus pair increments plus zero top-ups here: 50,012 + 494 and 3,439 + 4,227 B. Neither the 118 B before the first sample nor the later 988 B is another measured signed increment. These are Recorder estimates, not compact proof sizes, refunds or a general floor. The matched suffixes exclude rejected attempts.
 
 **Between provider samples.** In a separate block-2 replay, `check_alternating_signers` applies two immortal remarks each from Charlie, Dave, Eve and Ferdie after the same mandatory prefix. Each first call adds its previously unread account key. Provider pair increments were 494, 83, 83 and 83 B on first use and zero on each repeat. These are whole-call increments, not account tariffs. Only the first baseline advanced beyond the previous endpoint (118 B from the post-inherent estimate). Coverage at every pair end was 2,935,208 B.
 
