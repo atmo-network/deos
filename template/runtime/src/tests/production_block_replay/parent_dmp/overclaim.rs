@@ -271,7 +271,7 @@ fn overclaim_wire(recipient: &crate::AccountId) -> Vec<u8> {
   .encode()
 }
 
-fn one_unit_claim(destination: Option<&crate::AccountId>) -> Vec<u8> {
+fn one_unit_claim(destination: Option<&crate::AccountId>, topic: Option<[u8; 32]>) -> Vec<u8> {
   let mut steps = vec![
     unpaid(),
     ClaimAsset {
@@ -281,6 +281,9 @@ fn one_unit_claim(destination: Option<&crate::AccountId>) -> Vec<u8> {
   ];
   if let Some(who) = destination {
     steps.push(deposit(who));
+  }
+  if let Some(id) = topic {
+    steps.push(SetTopic(id));
   }
   VersionedXcm::from(Xcm::<RuntimeCall>(steps)).encode()
 }
@@ -318,48 +321,63 @@ fn retired_parent_claim_distinguishes_blocked_destinations_only_in_receipts() {
       (current_top_storage(), class)
     });
 
-    let [left, right] = destinations.each_ref().map(|who| {
-      let mut fork = externalities_with_bound_code(state.clone());
-      fork.execute_with(|| {
-        let wire = one_unit_claim(Some(who));
-        let id = blake2_256(&wire);
-        MessageQueue::enqueue_message(
-          wire.as_slice().try_into().unwrap(),
-          AggregateMessageOrigin::Parent,
-        );
-        assert_pending(0, &[&wire]);
-        MessageQueue::service_queues(crate::configs::MessageQueueServiceWeight::get());
-        assert_pending(0, &[]);
-        assert_eq!(ServiceHead::<Runtime>::get(), None);
-        assert_eq!(Assets::total_issuance(class), 1);
-        assert_parent_backing(class, 1);
-        for account in &destinations {
-          assert_eq!(Assets::balance(class, account), 0);
-          let local = Location::new(
-            0,
-            [AccountId32 {
-              network: None,
-              id: account.clone().into(),
-            }],
+    let shared = [42; 32];
+    let mut hashes = BTreeSet::new();
+    let cases = [None, Some(shared)].map(|topic| {
+      destinations.each_ref().map(|who| {
+        let mut fork = externalities_with_bound_code(state.clone());
+        fork.execute_with(|| {
+          let wire = one_unit_claim(Some(who), topic);
+          let hash = blake2_256(&wire);
+          assert!(hashes.insert(hash));
+          assert_ne!(hash, shared);
+          MessageQueue::enqueue_message(
+            wire.as_slice().try_into().unwrap(),
+            AggregateMessageOrigin::Parent,
           );
-          assert_eq!(held(&local, relay.clone()), 0);
-        }
-        (id, current_top_storage().top, System::events())
+          assert_pending(0, &[&wire]);
+          MessageQueue::service_queues(crate::configs::MessageQueueServiceWeight::get());
+          assert_pending(0, &[]);
+          assert_eq!(ServiceHead::<Runtime>::get(), None);
+          assert_eq!(Assets::total_issuance(class), 1);
+          assert_parent_backing(class, 1);
+          for account in &destinations {
+            assert_eq!(Assets::balance(class, account), 0);
+            let local = Location::new(
+              0,
+              [AccountId32 {
+                network: None,
+                id: account.clone().into(),
+              }],
+            );
+            assert_eq!(held(&local, relay.clone()), 0);
+          }
+          (
+            topic.unwrap_or(hash),
+            current_top_storage().top,
+            System::events(),
+          )
+        })
       })
     });
-    let (left_id, a, left_events) = left;
-    let (right_id, b, right_events) = right;
-    assert_ne!(left_id, right_id);
     // Compare the entire union first, including absent keys and raw event storage.
-    let changed = a
-      .keys()
-      .chain(b.keys())
-      .filter(|k| a.get(*k) != b.get(*k))
-      .cloned()
-      .collect::<BTreeSet<_>>();
-    assert_eq!(changed, BTreeSet::from([events_key.clone()]));
-    let mut normalized = Vec::new();
-    for (id, top, mut records) in [(left_id, a, left_events), (right_id, b, right_events)] {
+    let changed = |a: &BTreeMap<Vec<u8>, Vec<u8>>, b: &BTreeMap<Vec<u8>, Vec<u8>>| {
+      a.keys()
+        .chain(b.keys())
+        .filter(|k| a.get(*k) != b.get(*k))
+        .cloned()
+        .collect::<BTreeSet<_>>()
+    };
+    let [[(_, a, _), (_, b, _)], [(_, tagged_a, _), (_, tagged_b, _)]] = &cases;
+    assert!(
+      tagged_a == tagged_b,
+      "tagged TOP must match before normalization"
+    );
+    for (left, right) in [(a, b), (a, tagged_a), (b, tagged_b)] {
+      assert_eq!(changed(left, right), BTreeSet::from([events_key.clone()]));
+    }
+    let mut normalized = BTreeSet::new();
+    for (id, top, mut records) in cases.into_iter().flatten() {
       assert_eq!(top[&events_key], records.encode());
       let mut order = Vec::new();
       for record in &mut records {
@@ -403,9 +421,9 @@ fn retired_parent_claim_distinguishes_blocked_destinations_only_in_receipts() {
         }
       }
       assert_eq!(order, ["claim", "refused", "restored", "retired"]);
-      normalized.push(records.encode());
+      normalized.insert(records.encode());
     }
-    assert_eq!(normalized[0], normalized[1]);
+    assert_eq!(normalized.len(), 1);
   }
 }
 
@@ -454,7 +472,7 @@ fn parent_claim_snapshot_does_not_reserve_the_following_entitlement() {
             ));
           }
         }
-        let prefix = one_unit_claim((!matches!(case, NoDeposit)).then_some(&first));
+        let prefix = one_unit_claim((!matches!(case, NoDeposit)).then_some(&first), None);
         for body in [&prefix, &wire] {
           MessageQueue::enqueue_message(body.as_slice().try_into().unwrap(), parent.clone());
         }

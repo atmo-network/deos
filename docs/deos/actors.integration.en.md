@@ -6195,7 +6195,15 @@ In the first arm the following item's provisional deposit rolls back, not the ea
 
 **Isolated destination comparison.** [retired_parent_claim_distinguishes_blocked_destinations_only_in_receipts](../../template/runtime/src/tests/production_block_replay/parent_dmp/overclaim.rs) forks each preset with one backed Parent unit and two blocked zero-balance accounts. Only the destination of the single untagged claim differs. There is no follower. Both runs claim one, refuse the deposit, restore the same Parent ticket and retire the item with `success=false`. Page zero and the service head disappear. Parent still holds one backed unit, issuance remains one, and neither destination gains a balance or a local claim.
 
-Before filtering, the union of complete post-service TOP keys differs in exactly `System.Events` on each preset. Both raw values match the re-encoded event vectors. Only after verifying the distinct body hashes and matching each to `ProcessXcmError.message_id` and `Processed.id` does the test normalize those two fields in copies. The encoded vectors then match exactly. Thus these direct queue runs retain a wire discriminator in events, not in current custody. This does not compare transport commitments, archived bodies or tagged messages.
+The same control repeats both destinations with a shared trailing `SetTopic([42; 32])`. Per preset all four wire hashes differ from one another and from the topic. [The barrier](../../template/runtime/src/configs/xcm_config.rs) uses `TrailingSetTopicAsId` before execution, so the shared ID applies even though the failed deposit prevents execution of the trailing instruction. Custody and retirement are unchanged.
+
+| Direct queue comparison | Error and processing receipt IDs | Complete raw post-service TOP differences |
+| --- | --- | --- |
+| Untagged, different destinations | Each pair matches its own body hash | Only `System.Events` |
+| Shared topic, different destinations | Both pairs match the topic | None, including events |
+| Same destination, with versus without topic | Topic versus body hash | Only `System.Events` |
+
+The test compares TOP before filtering, verifies the original SCALE event vectors against storage and checks both `ProcessXcmError.message_id` and `Processed.id`. Normalizing just those two fields in copies gives identical encoded vectors across all four runs. These are local queue receipts, not [transport positions](#parent-dmp-receipt-boundary). The comparison does not include DMP intake, relay commitments or archived bodies.
 
 The result establishes no general right to redirect a beneficiary-specific obligation. Conversely, an attempted destination alone does not establish a separate accepted entitlement for that account. The installed aggregate cannot by itself prove a continuing destination constraint or a per-occurrence disposition. The [deferred split](#deferred-parent-delivery) has a distinct contract to retain the whole program.
 
