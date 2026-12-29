@@ -86,7 +86,8 @@ Options:
   --skip-occupancy-profile   Skip current 10k native safety/censoring acceptance
   --quick                    Run only fast checks (Clippy + light tests)
   --package-only             Check nonempty surface, build/verify the local Cargo
-                             archive and run its distributed semantic oracle offline.
+                             archive, check gzip integrity and run its oracle offline.
+                             Preserve prior .crate output under package/previous.*.
                              No publication, npm, metadata, production Wasm or
                              runtime tests; output stays under template/target.
   --embedding-only           Run independent consumer default/DEX/try-runtime/
@@ -602,11 +603,16 @@ EOF
                 printf '%s\n' Cargo.toml src/lib.rs tests/current_state_semantic_oracle.rs tests/fixtures/current_state_round_trace_v1.tsv README.md docs/embedding.md docs/specification.en.md docs/architecture.en.md
             fi
         }
+        local TEMPLATE_DIR="$fixture/package-test" old
+        old="$TEMPLATE_DIR/target/package/pallet-deos-actors-0.7.27.crate"
+        mkdir -p "${old%/*}"
+        printf 'previous longer archive' > "$old"
         run_shell_step() {
-            [[ "$3" == *'cargo package '* && "$3" != *'--no-verify'* && "$3" == *'--test current_state_semantic_oracle'* ]] || exit 1
+            [[ ! -e "$old" && "$3" == *'cargo package '* && "$3" != *'--no-verify'* && "$3" == *'gzip -t '*'--test current_state_semantic_oracle'* ]] || exit 1
             printf 'archive-verification-selected'
         }
         [[ "$(run_package_archive_gate)" == *archive-verification-selected* ]] || exit 1
+        grep -Fxq 'previous longer archive' "${old%/*}"/previous.*/"${old##*/}" || exit 1
         [[ "$(run_package_archive_gate list-only)" != *archive-verification-selected* ]] || exit 1
         cargo() { printf '%s\n' Cargo.toml src/lib.rs; }
         if run_package_archive_gate >/dev/null 2>&1; then
@@ -1095,8 +1101,16 @@ run_package_archive_gate() {
     version="${package_id##*@}"
     [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.+-]+)?$ ]] || { log_error 'Invalid package version'; return 1; }
     archive="$TEMPLATE_DIR/target/package/pallet-deos-actors-$version"
+    require_commands gzip mktemp mv
+    # Cargo 1.94.1 can leave the old suffix when a replacement archive is shorter.
+    if [[ -e "$archive.crate" || -L "$archive.crate" ]]; then
+        [[ -f "$archive.crate" && ! -L "$archive.crate" ]] || { log_error 'Not a regular package archive'; return 1; }
+        local previous
+        previous="$(mktemp -d "${archive%/*}/previous.XXXXXXXX")" || return 1
+        mv -- "$archive.crate" "$previous/" || return 1
+    fi
     run_shell_step "Actors gate: pallet package archive and distributed oracle" "15" \
-        "cd \"$TEMPLATE_DIR\" && cargo package -p pallet-deos-actors --allow-dirty --locked --target-dir \"$TEMPLATE_DIR/target\" && test -s \"$archive.crate\" && cargo test --locked --manifest-path \"$archive/Cargo.toml\" --target-dir \"$TEMPLATE_DIR/target\" --test current_state_semantic_oracle && sha256sum \"$archive.crate\""
+        "cd \"$TEMPLATE_DIR\" && cargo package -p pallet-deos-actors --allow-dirty --locked --target-dir \"$TEMPLATE_DIR/target\" && test -s \"$archive.crate\" && gzip -t \"$archive.crate\" && cargo test --locked --manifest-path \"$archive/Cargo.toml\" --target-dir \"$TEMPLATE_DIR/target\" --test current_state_semantic_oracle && sha256sum \"$archive.crate\""
 }
 
 run_package_only() {
