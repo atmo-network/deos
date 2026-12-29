@@ -4041,6 +4041,64 @@ fn assert_passive_manual_semantics(
 }
 
 #[test]
+fn disabled_finish_distinguishes_unlink_refusal_from_late_generation_refusal() {
+  use crate::scheduler::{AttemptTransactionError, PreparedIdleServicePlacement};
+  use polkadot_sdk::frame_support::storage::{TransactionOutcome, with_transaction_unchecked};
+
+  new_test_ext().execute_with(|| {
+    System::set_block_number(2);
+    let id = create_system_with(ALICE, manual_schedule(), None, Default::default());
+    let actor = Actors::load_actor_ref(id).unwrap();
+    ActorControlLocators::<Test>::remove(id);
+    ActorUnsignaledControlCells::<Test>::remove(id);
+    publish_test_service_member(actor, ServiceResidenceKind::Live, 1).unwrap();
+    let state = Actors::active_actor_state(id).unwrap();
+    let PreparedIdleServicePlacement::Disabled {
+      mut process,
+      disablement,
+    } = Actors::prepare_idle_service_placement(actor, &state, 2).unwrap()
+    else {
+      panic!("unlatched Manual source must disable");
+    };
+    let root = || polkadot_sdk::sp_io::storage::root(polkadot_sdk::sp_runtime::StateVersion::V1);
+    let original = root();
+    with_transaction_unchecked(|| {
+      ActorProcesses::<Test>::remove(id);
+      let broken = root();
+      assert_eq!(
+        Actors::finish_idle_service_placement(actor, 2, Some((process, disablement))),
+        Err(AttemptTransactionError::Invariant)
+      );
+      assert_eq!(
+        root(),
+        broken,
+        "failed unlink must not publish the descriptor"
+      );
+      TransactionOutcome::Rollback(())
+    });
+    assert_eq!(root(), original);
+
+    // Fault injected after preparation, not a reachable authored transition. Inspect the error
+    // image before the caller rolls it back: a stale successor must not acquire this turn's stamp.
+    process.generation += 1;
+    process.last_attempted = Some(1);
+    with_transaction_unchecked(|| {
+      assert_eq!(
+        Actors::finish_idle_service_placement(actor, 2, Some((process, disablement))),
+        Err(AttemptTransactionError::Invariant)
+      );
+      assert!(!ServiceNodes::<Test>::contains_key(id));
+      assert_eq!(ServiceHeader::<Test>::get().count, 0);
+      process.status = ProcessStatus::Disabled(disablement);
+      process.residence = None;
+      assert_eq!(ActorProcesses::<Test>::get(id), Some(process));
+      TransactionOutcome::Rollback(())
+    });
+    assert_eq!(root(), original);
+  });
+}
+
+#[test]
 fn canonical_zero_step_service_attempt_commits_before_passive_placement() {
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(2);
