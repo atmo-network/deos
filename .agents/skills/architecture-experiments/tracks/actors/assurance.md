@@ -320,6 +320,26 @@ The [recurring Router control](../../../../../template/runtime/src/tests/product
 
 Zero-Step and effectful nonterminal Idle publication share this finish; a settled terminal instead enters Closing and advances Service. No host callback intervenes between Disabled insert and readback. Nevertheless the fresh Get checks the **published** generation before granting the stamp. Checking only the descriptor or old Service record is not equivalent. Park/Deadline stamp their transferred successor. The extra `zero_step_policy_placement_finish` benchmark measures caller transaction plus finish after setup (Disabled still owns unlink); the split test invokes Process only after unlink. Neither establishes complete Prepass cost. Preserve both writes. Reopen only for a separately admitted design preserving late authority and refusal images, with matched W0 and broader physical evidence; no evidence here excludes all conditional designs or yields pricing credit.
 
+## Exact Block range screen
+
+**Hypothesis only.** Keep the [C32 heap](../../../../../template/pallets/actors/src/lib.rs) (source blob `f4b0c976289099f2face3a64585c63edf41e373f`) and Tick unchanged in algorithm; replace each Block index key with a range quotient and inline occupancy mask. Preserve exact member buckets. Compare the same 32 entries per index page and tagged u32 Block representation, adding u16/u16/u32/u64 for widths 10/16/32/64. This isolates grouping, not a proposed ABI or optimal packing.
+
+For the [quiet sweep](#p28-22-quiet-retry-deadline-full-sweep), insert 66..97 ascending once per exact key, then exhaust in order with no other churn. Model one reverse position per range. With G occupied ranges and S descending swaps, position mutations including deletions are G inserts + G removals + G−1 tail replacements + 2S. Index page mutations are the same count under existing two-setter swaps, plus 2(32−G) in-place mask updates on first/last exact occupancy inside surviving ranges. First and final bits fold into range creation and deletion. This counts logical publications, not distinct writes at commit.
+
+| Width | G at 66 / across all start offsets | S | Position mutations | Index page mutations | Peak encoded index page, dense / sparse B |
+| ---: | --- | ---: | ---: | ---: | ---: |
+| 1 | 32 / 32 | 81 | 257 | 257 | 161 / 161 |
+| 10 | 4 / 4–5 | 1 | 13 | 69 | 29 / 225 |
+| 16 | 3 / 2–3 | 1 | 10 | 68 | 22 / 225 |
+| 32 | 2 / 1–2 | 0 | 5 | 65 | 19 / 289 |
+| 64 | 1 / 1–2 | 0 | 2 | 64 | 14 / 417 |
+
+**Sparse control.** Set exact keys to 66 + 64i, i=0..31. Every width retains 32 positions, 81 swaps and 257 page mutations. All cases above still occupy one index page; serialized size is 1 + G × (5 + mask bytes). Width 64 saves just one modeled page mutation over 32 in the dense trajectory but adds 128 bytes on a full sparse page. At 10,000 distinct ranges, possible even with u32 heights, grouping does not lower worst-case heap depth. No general reservation relief follows.
+
+**Parent contrast.** For N consecutive heights from 101, G = floor((100+N)/width) − floor(101/width) + 1. At width 16 the [retained Parent cases](../../../../../docs/deos/actors.integration.en.md#address-and-funding-ingress) with N = 34, 8,193, 8,225 and 9,249 occupy 3, 513, 515 and 579 range keys (1, 17, 17 and 19 index pages). Removing 101 alone leaves 102 in its range: update the mask rather than pop the heap. This counts total occupancy, not pages touched. Prior sibling permutations and repair extrema do not qualify the grouped representation.
+
+**Decision — no selection.** The 1,024 handles and 32 exact member pages remain. The 992 non-final member removals still require validation; unchanged member joins likewise do not become free. Charge range/bit authentication, page decoding and reverse checks, exact minimum lookup, handle cancellation, stale bits and rollback in the complete caller. Eight existing native selector, shared-key, index and vacancy controls passed only on the installed heap. Require representative dense versus sparse churn and complete-path evidence before implementation. No grouped execution, physical measurement or deadline relaxation.
+
 ## Ingress responsiveness and deferred destruction
 
 **Boundary screen.** Actors package tree `04bcdb363c5663fec78afbdcf19dab5218b495ff`. Compare the [ordinary expiry owner](../../../../../template/pallets/actors/src/scheduler.rs) with the [declarative mechanism](../../../../../template/pallets/actors/src/lib.rs) for attribution only. The runtime binds `DeclarativeLifecycleGate = ()`. The latter is not an enabled alternative to ordinary ingress, nor a drop-in transition for arbitrary contracts or Running sources.
