@@ -273,8 +273,9 @@ fn overclaim_wire(recipient: &crate::AccountId) -> Vec<u8> {
 
 #[test]
 fn parent_claim_snapshot_does_not_reserve_the_following_entitlement() {
+  use crate::configs::assets_config::AssetRegistryAccount;
   use polkadot_sdk::{
-    frame_support::traits::ServiceQueues,
+    frame_support::traits::{AccountTouch, ServiceQueues},
     pallet_message_queue::Pages,
     sp_io::{hashing::blake2_256, storage},
   };
@@ -292,9 +293,29 @@ fn parent_claim_snapshot_does_not_reserve_the_following_entitlement() {
       (current_top_storage(), class, recipient)
     });
     let wire = overclaim_wire(&recipient);
-    for deliver in [true, false] {
+    enum Prefix {
+      Fresh,
+      NoDeposit,
+      Liquid,
+      Blocked,
+    }
+    use Prefix::*;
+    let mut liquid = None;
+    for case in [Fresh, NoDeposit, Liquid, Blocked] {
+      let blocked = matches!(case, Blocked);
+      let deliver = matches!(case, Fresh | Liquid);
       let mut fork = externalities_with_bound_code(state.clone());
       fork.execute_with(|| {
+        if matches!(case, Liquid | Blocked) {
+          assert_ok!(<Assets as AccountTouch<_, _>>::touch(class, &first, &first));
+          if blocked {
+            assert_ok!(Assets::block(
+              RuntimeOrigin::signed(AssetRegistryAccount::get()),
+              class,
+              first.clone().into()
+            ));
+          }
+        }
         let mut steps = vec![
           unpaid(),
           ClaimAsset {
@@ -302,7 +323,7 @@ fn parent_claim_snapshot_does_not_reserve_the_following_entitlement() {
             ticket: Location::here(),
           },
         ];
-        if deliver {
+        if !matches!(case, NoDeposit) {
           steps.push(deposit(&first));
         }
         let prefix = VersionedXcm::from(Xcm::<RuntimeCall>(steps)).encode();
@@ -311,6 +332,19 @@ fn parent_claim_snapshot_does_not_reserve_the_following_entitlement() {
         }
         System::reset_events();
         assert_pending(0, &[&prefix, &wire]);
+        if matches!(case, Liquid | Blocked) {
+          // Include both queue bodies and all custody state in the comparison.
+          let mut top = current_top_storage().top;
+          let key = polkadot_sdk::pallet_assets::Account::<Runtime>::hashed_key_for(class, &first);
+          let account = top.remove(&key).unwrap();
+          if blocked {
+            let (original, rest) = liquid.take().unwrap();
+            assert_ne!(original, account);
+            assert!(rest == top, "only the recipient account may differ");
+          } else {
+            liquid = Some((account, top));
+          }
+        }
         assert_parent_backing(class, 101);
         assert_eq!(Assets::total_issuance(class), 101);
         assert_eq!(Assets::balance(class, &first), 0);
@@ -334,8 +368,15 @@ fn parent_claim_snapshot_does_not_reserve_the_following_entitlement() {
               ..
             }) => {
               assert_eq!(origin, parent);
-              assert!(success);
-              events.push(("processed", id));
+              events.push((if success { "processed" } else { "incomplete" }, id));
+            }
+            RuntimeEvent::PolkadotXcm(XcmEvent::ProcessXcmError {
+              origin,
+              error: XcmError::FailedToTransactAsset(_),
+              message_id,
+            }) => {
+              assert_eq!(origin, Location::parent());
+              events.push(("refused", H256::from(message_id)));
             }
             RuntimeEvent::MessageQueue(
               QueueEvent::ProcessingFailed { .. } | QueueEvent::OverweightEnqueued { .. },
@@ -365,17 +406,19 @@ fn parent_claim_snapshot_does_not_reserve_the_following_entitlement() {
           assert_eq!((footprint.count, footprint.size), (1, u64::from(size)));
           assert_eq!(ServiceHead::<Runtime>::get(), Some(parent.clone()));
         } else {
-          assert_eq!(
-            events,
-            [
-              ("claim", ticket(1)),
-              ("trap", ticket(1)),
-              processed(&prefix),
-              ("claim", ticket(101)),
-              ("trap", ticket(201)),
-              processed(&wire),
-            ]
-          );
+          let mut expected = vec![("claim", ticket(1))];
+          let prefix_id = H256::from(blake2_256(&prefix));
+          if blocked {
+            expected.push(("refused", prefix_id));
+          }
+          expected.extend([
+            ("trap", ticket(1)),
+            (if blocked { "incomplete" } else { "processed" }, prefix_id),
+            ("claim", ticket(101)),
+            ("trap", ticket(201)),
+            processed(&wire),
+          ]);
+          assert_eq!(events, expected);
           assert_pending(0, &[]);
           assert_eq!(ServiceHead::<Runtime>::get(), None);
         }
