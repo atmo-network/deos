@@ -383,6 +383,7 @@ fn assert_manual_drain_argument(authored: &AuthoredBlock, actors_first: bool) {
     assert!(required.proof_size() > control.proof_size());
     TestExternalities::new(authored.post_state.clone()).execute_with(|| {
       assert_eq!(Actors::service_header().cursor.unwrap().actor_id, actor);
+      assert_manual_opening_owners(actor, required, control);
       assert!(Actors::actor_hot(actor).unwrap().pending_signal);
       assert!(Actors::actor_run_state(actor).is_none());
     });
@@ -391,6 +392,56 @@ fn assert_manual_drain_argument(authored: &AuthoredBlock, actors_first: bool) {
     "Manual Drain import: block={} calls={} joint={joint:?} surplus={surplus:?} argument={argument:?}",
     authored.block.header.number, authored.metrics.user_calls
   );
+}
+
+// Reconcile the observed refusal against the retained certificate's winning generated
+// terms. These are admission maxima, not a claim that one execution takes every branch.
+fn assert_manual_opening_owners(actor: ActorId, required: Weight, available: Weight) {
+  use pallet_deos_actors::{ActorContractHeads, OnUnfunded, WeightInfo as _};
+  type W = <Runtime as pallet_deos_actors::Config>::WeightInfo;
+  let head = ActorContractHeads::<Runtime>::get(actor).unwrap();
+  assert_eq!(head.header.trigger, Trigger::manual());
+  assert_eq!(head.header.step_count, 12);
+  assert_eq!(head.header.window, None);
+  assert_eq!(head.header.on_unfunded, OnUnfunded::Close);
+  assert!(!head.header.has_close_when);
+  assert!(head.header.auto_close_at_cycle_nonce.is_none());
+  assert!(head.header.parked_balance_activation.is_none());
+  let workload = Workload::RouterFourPredicates;
+  // Contract admission sorts this single, duplicate-free clause by SCALE bytes.
+  let mut expected = workload.steps()[0].clone();
+  let clauses = &mut expected.precondition.as_mut().unwrap().clauses;
+  assert_eq!(clauses.len(), 1);
+  clauses[0].sort_by_key(Encode::encode);
+  assert_eq!(head.first_step, Some(expected));
+  let chunks = (head.header.step_count - 1).div_ceil(pallet_deos_actors::MAX_STEPS_PER_TAIL_CHUNK);
+  let tail = W::contract_geometry_reconstruct(chunks)
+    .checked_sub(&W::contract_geometry_reconstruct(0))
+    .unwrap();
+  let p = workload.predicates();
+  let predicates = W::predicate_set_evaluation(p)
+    .max(W::predicate_asset_evaluation(p))
+    .max(W::predicate_observation_heavy_evaluation(p - 1));
+  let placement = W::service_member_to_deadline_new_key();
+  let inspection = W::service_round_begin_populated()
+    + W::service_round_probe_eligible()
+    + W::scheduler_actor_state_probe();
+  let step = W::current_step_plan_suspended_head()
+    + tail
+    + predicates
+    + W::run_progress()
+    + placement
+    + W::action_invocation_receipt()
+    + W::fee_collection();
+  assert_eq!(head.first_step_resources.unwrap().control, step);
+  assert_eq!(
+    required,
+    inspection + step + W::service_member_retire_interior()
+  );
+
+  // With the prefix fixed, even dropping every other term cannot bridge this gap.
+  // Removing the outer retirement alone is therefore not a capacity solution.
+  assert!((inspection + placement).proof_size() > available.proof_size());
 }
 
 fn matched_router_demand(

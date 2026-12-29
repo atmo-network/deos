@@ -4913,6 +4913,21 @@ At block 3 all four branches commit the identical 40 Opening swaps in Prepass an
 
 **Opening Control refusal.** On the block-3 Actor-only import, the first Drain `HeadAdmission` names Actor 55, the same latched Idle head retained after settlement. In [`service_canonical_round_head_inner`](../../template/pallets/actors/src/lib.rs), `can_consume` first fits complete Control plus SwapOut effect (15,033,675,321 ps, 157,445 B) in the capped meter after housekeeping (999,395,667,000 ps, 5,239,662 B). The separate caller Control check fails: (7,478,822,321 ps, 122,160 B) required versus (183,422,840,548 ps, 70,704 B) available. Only ProofSize is short, by 51,456 B. The effect (7,554,853,000 ps, 35,285 B) fits unused Shared Economic, but booking is not reached. The later 58,172 B balance excludes another 12,532 B of inspection; it is not the admission input. This is a declared capacity deficit, not measured witness growth or permission to reprice.
 
+[`assert_manual_opening_owners`](../../template/runtime/src/tests/production_block_replay/resource_frontier.rs) reconciles that admission with the retained first Step and [generated weights](../../template/runtime/src/weights/pallet_deos_actors.rs), including database terms. The 12-Step Manual Contract has no window, Park, financial wait or authored Close. Its first SwapOut uses one SCALE-sorted clause of four balance predicates and `AbortCycle`. The table lists winning declared terms, not work performed by the refused head.
+
+| Control owner | RefTime (ps) | ProofSize (B) |
+| --- | ---: | ---: |
+| Service begin + eligible probe + Actor state probe | 582,208,000 | 12,532 |
+| Head plan maximum (Suspended) | 123,611,000 | 5,253 |
+| Geometry reconstruction difference, three tail chunks versus zero | 92,314,500 | 8,019 |
+| Four predicate units (set wins time, asset wins proof) | 251,559,821 | 12,697 |
+| Run maximum (progress; completion ties on proof) | 613,285,000 | 6,995 |
+| Placement maximum (new Deadline key) | 4,791,109,000 | 61,834 |
+| Invocation receipt + collection allowance | 305,804,000 | 6,196 |
+| Outer Service maximum (interior retirement) | 718,931,000 | 8,634 |
+
+The six middle rows are the stored Step Control (6,177,683,321 ps, 100,994 B). [The provider](../../template/runtime/src/configs/actor_config.rs) shares this maximum across phases and does not receive the window or Actor class. It is not evidence that the Idle System head is Suspended, pays an Action fee or writes a Deadline. [Service](../../template/pallets/actors/src/scheduler.rs) advances an ordinary continued Run; an unlatched Idle completion without a window or Park selects Disabled, while a window can require a Deadline independently of retry. Inspection plus placement alone is 74,366 B, already 3,662 B above the observed allowance. With that prefix and those two terms fixed, trimming other terms cannot admit this head.
+
 At block 13 the signed branches preserve the same 40 Prepass swaps as their control but add zero instead of 12 Drain swaps. Their eligible Running head was last considered at 11 and eligible from 12; remaining frozen Control after settlement is (170,543,292,108 ps, 606,372 B). The five-account split records 1,357 B rather than block 14’s 1,498 B. Each rotation has its own parent: these differences do not isolate rotation cost. No complete import here reaches J exactly, forces XCMP refusal or establishes a universal floor. The below-J reversal remains a prepared tuple result.
 
 **Matched signed Router wave (block 14).** On SDK 2612, [`matched_router_demand`](../../template/runtime/src/tests/production_block_replay/resource_frontier.rs) forks block 14 from the control’s parent, pre-state and inherent data. [Development preset](../../template/runtime/src/genesis_config_presets.rs) accounts Charlie, Dave, Eve, Ferdie and AliceStash each start with `2^60` free, nonce zero and no foreign holding. Charlie signs all remarks. The two direct XYK swaps vary one payer or recipient at a time, ending with both swap recipients and the remark signer distinct from the swap payers. The test reconciles each signer’s nonce, fee receipts and Native debit (20,000 ED per swap plus transaction fees) separately from each recipient’s foreign credit. No branch adds funding.
