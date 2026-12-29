@@ -1431,13 +1431,21 @@ async function selfTestRootCaller(directory, proofPath) {
   const candidate = (await readJson(resolve(dirname(process.argv[1]),
     '../config/dependency-provenance-exceptions.json'))).exceptions.find(e => e.sourceCallerRoot).sourceCallerRoot;
   validateRootCallerProof(candidate, false);
-  const outside = candidate.outsideTraversal;
+  // Only the synthetic coverage cases run in the developer's home. Never rebase a proof.
+  const outside = candidate.outsideTraversal.map(p => {
+    assert.ok(p.manifest.startsWith('/root/.cargo/'), 'unexpected fixture registry home');
+    return { ...p, manifest: join(nativeHome, p.manifest.slice('/root/'.length)) };
+  });
   const raw = new Set(outside.map(p => p.id));
   const empty = { packages: [], resolve: { nodes: [] } };
   const command = '5cxxbridge-cmd v1.0.206|\n';
   assert.deepEqual([...rootCallerSelection(empty, { all: command })], [rootTreeOnly]);
   assertRootOutside(outside, raw, new Set());
   positives += 3;
+  const substituted = [{ ...outside[0], manifest: join(directory, 'Cargo.toml') }, ...outside.slice(1)];
+  assert.throws(() => assertRootOutside(substituted, raw, new Set()), /Root outside manifest substitution/); negatives++;
+  assert.throws(() => validateRootCallerProof({ ...candidate, outsideTraversal: substituted }, false),
+    /unreviewed Root caller proof identity/); negatives++;
   for (const changed of [outside.slice(1), [...outside, outside[0]], [...outside, candidate.packages[0]]]) {
     assert.throws(() => assertRootOutside(changed, raw, new Set()), /coverage drift/); negatives++;
   }

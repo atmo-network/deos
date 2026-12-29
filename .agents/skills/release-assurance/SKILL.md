@@ -49,7 +49,7 @@ This Skill may read project truth and invoke public project operations. Its priv
 ./.agents/skills/release-assurance/scripts/prepare-tools.sh
 ```
 
-4. Review dependency and bootstrap provenance:
+4. Review dependency and bootstrap provenance. For a local fixture check, run `./.agents/skills/release-assurance/scripts/dependency-provenance.sh --self-test`. Only synthetic Root coverage rows use the developer’s registry home. A pass neither relocates a reviewed proof nor validates the current Root selection.
 
 ```bash
 ./.agents/skills/release-assurance/scripts/dependency-provenance.sh --framework
