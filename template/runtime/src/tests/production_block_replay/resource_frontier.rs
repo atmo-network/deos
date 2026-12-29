@@ -93,15 +93,7 @@ fn manual_router_fixture() -> (BaselineFixture, Workload, u32) {
   (fixture, profile.workload, length)
 }
 
-#[test]
-fn manual_router_opening_prepass_settlement() {
-  use pallet_deos_actors::{
-    ProcessResidence, ServiceResidenceKind, WeightInfo as _,
-    benchmark_observation::{self, Phase},
-  };
-  use std::cell::RefCell;
-  type W = <Runtime as pallet_deos_actors::Config>::WeightInfo;
-  type P = <Runtime as pallet_deos_actors::Config>::StepControlWeight;
+fn manual_router_opening_block() -> (AuthoredBlock, Workload, u32) {
   let (fixture, workload, length) = manual_router_fixture();
   let actors = fixture.actors;
   let parent = parent_header_for(actors.storage.clone(), &[], 2);
@@ -115,6 +107,95 @@ fn manual_router_opening_prepass_settlement() {
     0,
     &actors.actor_profiles,
   );
+  (arm, workload, length)
+}
+
+#[test]
+#[ignore = "isolated SDK state-event observation; run without concurrent subscribers"]
+fn manual_router_pending_promotion_trace() {
+  use pallet_deos_actors::{ActorProcesses, ServiceNodes};
+  let (arm, _, _) = manual_router_opening_block();
+  assert_eq!(arm.metrics.prepass_steps, 40);
+  assert_eq!(arm.metrics.actor_steps, 40);
+  assert_complete_block_replays_natively(&arm, &[]);
+  let first = arm.metrics.progressed_steps[0].0;
+  let last = arm.metrics.progressed_steps[39].0;
+  let burn = primitives::ecosystem::actor_ids::BURN_ACTOR_ID;
+  // Workload metrics exclude reference Actors. Check the actual callback order.
+  TestExternalities::new(arm.post_state.clone()).execute_with(|| {
+    let events = System::events();
+    let ingress = events
+      .iter()
+      .position(|e| {
+        matches!(e.event,
+          RuntimeEvent::Actors(Event::TriggerOccurrenceProcessed {
+            actor_id, trigger_family: TriggerFamily::AddressEvent, ..
+          }) if actor_id == burn
+        )
+      })
+      .unwrap();
+    let swap = events
+      .iter()
+      .position(|e| {
+        matches!(
+          e.event,
+          RuntimeEvent::DeosRouter(pallet_deos_router::Event::SwapExecuted { .. })
+        )
+      })
+      .unwrap();
+    assert!(ingress < swap);
+  });
+  TestExternalities::new(arm.pre_state.clone()).execute_with(|| {
+    assert_eq!(Actors::service_header().cursor.unwrap().actor_id, first);
+    assert_ne!(
+      Actors::service_nodes(first).unwrap().previous.actor_id,
+      burn
+    );
+    assert!(Actors::service_nodes(burn).is_none());
+  });
+  for actor in [first, last] {
+    for (key, width, stamped) in [
+      (ActorProcesses::<Runtime>::hashed_key_for(actor), 13, 17),
+      (ServiceNodes::<Runtime>::hashed_key_for(actor), 49, 49),
+    ] {
+      replay_prepass_key(&arm, &key, |operations| {
+        // The first swap's Burn Actor ingress also rewrites the head's previous link.
+        let rewired = actor == first && key == ServiceNodes::<Runtime>::hashed_key_for(first);
+        assert_eq!(
+          Actors::service_nodes(first).unwrap().previous.actor_id,
+          burn
+        );
+        assert_eq!(Actors::service_nodes(burn).unwrap().next.actor_id, first);
+        let writes = operations
+          .iter()
+          .filter(|(method, _, _)| method == "Put")
+          .count();
+        assert_eq!(writes, 2 + usize::from(rewired), "{operations:?}");
+        assert!(
+          operations.ends_with(&[
+            ("Put".into(), width, false),
+            ("Get".into(), width, false),
+            ("Get".into(), width, false),
+            ("Get".into(), width, false),
+            ("Put".into(), stamped, false),
+          ]),
+          "{operations:?}"
+        );
+      });
+    }
+  }
+}
+
+#[test]
+fn manual_router_opening_prepass_settlement() {
+  use pallet_deos_actors::{
+    ProcessResidence, ServiceResidenceKind, WeightInfo as _,
+    benchmark_observation::{self, Phase},
+  };
+  use std::cell::RefCell;
+  type W = <Runtime as pallet_deos_actors::Config>::WeightInfo;
+  type P = <Runtime as pallet_deos_actors::Config>::StepControlWeight;
+  let (arm, workload, length) = manual_router_opening_block();
   let m = &arm.metrics;
   assert_eq!(m.prepass_steps, 40);
   assert_eq!(m.opening_steps, m.prepass_steps);

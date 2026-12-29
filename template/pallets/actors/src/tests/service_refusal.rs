@@ -681,6 +681,50 @@ fn fresh_cycle_authority_rejects_opening_and_late_action_callbacks() {
 }
 
 #[test]
+fn pending_promotion_and_advance_roll_back_after_the_action_callback() {
+  use crate::{ProcessResidence, ServiceResidenceKind};
+  new_test_ext().execute_with(|| {
+    let actor = prepare(1);
+    let id = actor.actor_id;
+    let before = root();
+    let changed = changed_authority();
+    set_fee_collection_hook(move || {
+      let node = ServiceNodes::<Test>::get(id).unwrap();
+      assert_eq!(node.kind, ServiceResidenceKind::Pending);
+      assert!(node.last_considered < 2);
+      assert_eq!(
+        ActorProcesses::<Test>::get(id).unwrap().last_attempted,
+        None
+      );
+      set_fee_collection_hook(move || {
+        let process = ActorProcesses::<Test>::get(id).unwrap();
+        let node = ServiceNodes::<Test>::get(id).unwrap();
+        assert_eq!(
+          process.residence,
+          Some(ProcessResidence::Service(ServiceResidenceKind::Live))
+        );
+        assert_eq!(node.kind, ServiceResidenceKind::Live);
+        assert_eq!(process.last_attempted, Some(2));
+        assert_eq!(node.last_considered, 2);
+        assert_eq!(Actors::actor_run_state(id).unwrap().cursor, 1);
+        set_admission_authority_override(Some(changed));
+      });
+    });
+    assert_eq!(serve(2), Err(ServiceRoundError::ProcessResidenceMismatch));
+    assert_eq!(fee_collections().len(), 2);
+    assert_eq!(root(), before);
+    assert_eq!(
+      ServiceNodes::<Test>::get(id).unwrap().kind,
+      ServiceResidenceKind::Pending
+    );
+    assert!(Actors::actor_run_state(id).is_none());
+    set_admission_authority_override(None);
+    assert_eq!(serve(2), Ok(ServiceRoundEncounter::Eligible(actor)));
+    assert_eq!(Actors::actor_run_state(id).unwrap().cursor, 1);
+  });
+}
+
+#[test]
 fn fresh_cycle_authority_preserves_paid_running_and_suspended_prefixes() {
   for source in [2, 3] {
     new_test_ext().execute_with(|| {
