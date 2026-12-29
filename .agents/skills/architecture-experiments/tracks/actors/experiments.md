@@ -65,6 +65,7 @@ These native/benchmark-Wasm counterfactuals are not capacity records, promoted p
 
 | Coordinate | Measured result | Evidence / status | Limit |
 | --- | --- | --- | --- |
+| SDK 2612 native Manual System Router, 128 prepared, block 3, 40 Prepass swaps | Third inherent 15,200 → 14,353 logical operations; separate full-import repeat reads 4,259 → 3,763, unchanged 79,550-byte proof | [Ordinary Active load A/B and import controls](assurance.md#sdk-2612-actors-optimization-screen); isolated research only | Overlapping counters, not additive. No CPU or capacity gain established; current exact-Wasm throughput not verified |
 | Native H1 A4/B4 Pipeline collection; seven User workflows plus eight refusal/recovery controls | 23 logical Head Gets omitted; 4585 value / 1288 key bytes; roots, fees and both Weight axes unchanged | EXP-003 O4/O5; `template/target/actors-pipeline-fee-read/comparison.json` `6430dd80…`; finite native qualification | B4 unretained after O6 rejection; no CPU/I/O/PoV/throughput inference |
 | Benchmark-Wasm zero-Step User Service, five matched scalar pairs | Primary lower in 1/5; median paired B4-minus-A4 +3352.5 ns versus A4 range 5098 ns; protected Running threshold crossed | EXP-003 O6; `template/target/actors-pipeline-fee-read/timing/summary.json` `368ae029…`; A4/B4 `e21a9baf…` / `290e6be5…` | Rejected under frozen rule; RefTime cause Inconclusive; A4 restored, no repricing |
 
