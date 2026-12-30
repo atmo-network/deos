@@ -1,7 +1,10 @@
 //! Test-only comparison with the isolated Rococo fixed allocation, not grant admission.
 use super::*;
 use polkadot_sdk::{
-  cumulus_pallet_parachain_system::{Call, RelayChainStateProof},
+  cumulus_pallet_parachain_system::{
+    Call, RelayChainStateProof,
+    relay_state_snapshot::{Error as ProofError, ReadEntryErr},
+  },
   frame_support::storage::storage_prefix,
 };
 
@@ -27,14 +30,29 @@ fn parent_intake_distinguishes_intermediate_link_from_grant_authority() {
   let para = crate::PARACHAIN_ID.into();
   let key = storage_prefix(b"Dmp", b"SplitUse");
   for preset in crate::genesis_config_presets::preset_names() {
-    let mut chain = ParentChain::new(&preset, preset_genesis_storage(&[], &preset), &[]);
-    chain.advance(&signer, "empty before grant", [], |_, _| {});
-    chain.advance(
-      &signer,
-      "intermediate grant link",
-      batch.iter().copied(),
-      |block, previous| {
-        assert_eq!(previous, H256::zero());
+    let mut base = ParentChain::new(&preset, preset_genesis_storage(&[], &preset), &[]);
+    base.advance(&signer, "empty before grant", [], |_, _| {});
+    let previous = base.dmq.head();
+    assert_eq!(previous, H256::zero());
+    let mut roots = Vec::new();
+    for (record, expected) in [
+      (None, None),
+      (Some(None), None),
+      (Some(Some(links[32])), None),
+      (Some(Some(links[31])), Some(31)),
+    ] {
+      let mut chain = ParentChain {
+        parent: base.parent.clone(),
+        storage: base.storage.clone(),
+        dmq: base.dmq.clone(),
+        ..base
+      };
+      let entries = record
+        .into_iter()
+        .map(|value| (key.to_vec(), value.encode()))
+        .collect();
+      let authored = chain.author_with_entries(&signer, batch.iter().copied(), entries);
+      chain.accept(authored, "intermediate grant link", |block| {
         assert_transport(block, previous, &batch, 2, 0);
         let RuntimeCall::ParachainSystem(Call::set_validation_data {
           data,
@@ -50,55 +68,55 @@ fn parent_intake_distinguishes_intermediate_link_from_grant_authority() {
           .map(|message| prefix.extend_downward(message).head())
           .collect();
         assert_eq!(observed, links);
-        let proven_head = |proof: &RelayChainStateProof| {
-          proof
-            .read_messaging_state_snapshot(&proof.read_abridged_host_configuration().unwrap())
-            .unwrap()
-            .dmq_mqc_head
-        };
-        let transport = RelayChainStateProof::new(
-          para,
-          data.validation_data.relay_parent_storage_root,
-          data.relay_chain_state.clone(),
-        )
-        .unwrap();
-        assert_eq!(proven_head(&transport), observed[32]);
+        let root = data.validation_data.relay_parent_storage_root;
+        let proof = &data.relay_chain_state;
+        for &other in &roots {
+          assert_ne!(root, other);
+          assert!(matches!(
+            RelayChainStateProof::new(para, other, proof.clone()),
+            Err(ProofError::RootMismatch)
+          ));
+        }
+        roots.push(root);
+        let relay = RelayChainStateProof::new(para, root, proof.clone()).unwrap();
+        let snapshot = relay
+          .read_messaging_state_snapshot(&relay.read_abridged_host_configuration().unwrap())
+          .unwrap();
+        assert_eq!(snapshot.dmq_mqc_head, observed[32]);
         assert_ne!(observed[31], observed[32]);
-        assert!(transport.read_entry::<Option<H256>>(&key, None).is_err());
+
+        // Missing key and pending value are distinct; a missing proof is an error.
+        let used: Option<Option<H256>> = relay.read_optional_entry(&key).unwrap();
+        assert_eq!(used, record);
+        let selected = observed
+          .iter()
+          .zip(full)
+          .position(|(link, msg)| Some(*link) == used.flatten() && msg.msg == bodies[31]);
+        assert_eq!(selected, expected);
+        if expected.is_some() {
+          // Remove only the external V1 value node, without changing the root.
+          let mut nodes = proof.clone().into_nodes();
+          assert!(nodes.remove(&Some(links[31]).encode()));
+          let partial = RelayChainStateProof::new(para, root, StorageProof::new(nodes)).unwrap();
+          let host = partial.read_abridged_host_configuration().unwrap();
+          assert_eq!(
+            partial
+              .read_messaging_state_snapshot(&host)
+              .unwrap()
+              .dmq_mqc_head,
+            observed[32]
+          );
+          assert!(matches!(
+            partial.read_optional_entry::<Option<H256>>(&key),
+            Err(ProofError::ReadOptionalEntry(ReadEntryErr::Proof))
+          ));
+        }
         assert_fee_custody(
           AssetRegistry::location_to_asset(Location::parent()).unwrap(),
           0,
           0,
         );
-
-        // Separate synthetic proof controls: same transport head, different use values.
-        // Only a matching link AND the authorized body can select an occurrence.
-        let mut roots = Vec::new();
-        for (record, expected) in [
-          (None, None),
-          (Some(links[31]), Some(31)),
-          (Some(links[32]), None),
-        ] {
-          let (root, proof) = RelayStateSproofBuilder {
-            para_id: para,
-            dmq_mqc_head: Some(links[32]),
-            additional_key_values: vec![(key.to_vec(), record.encode())],
-            ..Default::default()
-          }
-          .into_state_root_and_proof();
-          assert!(!roots.contains(&root));
-          roots.push(root);
-          let relay = RelayChainStateProof::new(para, root, proof).unwrap();
-          assert_eq!(proven_head(&relay), proven_head(&transport));
-          let used: Option<H256> = relay.read_entry(&key, None).unwrap();
-          assert_eq!(used, record);
-          let selected = observed
-            .iter()
-            .zip(full)
-            .position(|(link, msg)| Some(*link) == used && msg.msg == bodies[31]);
-          assert_eq!(selected, expected);
-        }
-      },
-    );
+      });
+    }
   }
 }

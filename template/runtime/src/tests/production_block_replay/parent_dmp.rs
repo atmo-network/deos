@@ -33,6 +33,16 @@ pub(super) fn inherent<'a>(
   dmq: &mut MessageQueueChain,
   payloads: impl IntoIterator<Item = &'a [u8]>,
 ) -> InherentData {
+  inherent_with_entries(parent, number, dmq, payloads, vec![])
+}
+
+fn inherent_with_entries<'a>(
+  parent: &Header,
+  number: u32,
+  dmq: &mut MessageQueueChain,
+  payloads: impl IntoIterator<Item = &'a [u8]>,
+  additional_key_values: Vec<(Vec<u8>, Vec<u8>)>,
+) -> InherentData {
   let mut data = inherent_data_for(parent, number);
   let mut context = data
     .get_data::<ParachainInherentData>(&INHERENT_IDENTIFIER)
@@ -51,6 +61,7 @@ pub(super) fn inherent<'a>(
     current_slot: u64::from(number).into(),
     included_para_head: Some(context.validation_data.parent_head.clone()),
     dmq_mqc_head: Some(dmq.head()),
+    additional_key_values,
     ..Default::default()
   }
   .into_state_root_and_proof();
@@ -128,8 +139,17 @@ impl<'a> ParentChain<'a> {
     signer: &sr25519::Pair,
     bodies: impl IntoIterator<Item = &'b [u8]>,
   ) -> AuthoredBlock {
+    self.author_with_entries(signer, bodies, vec![])
+  }
+
+  fn author_with_entries<'b>(
+    &mut self,
+    signer: &sr25519::Pair,
+    bodies: impl IntoIterator<Item = &'b [u8]>,
+    entries: Vec<(Vec<u8>, Vec<u8>)>,
+  ) -> AuthoredBlock {
     let number = *self.parent.number() + 1;
-    let data = inherent(&self.parent, number, &mut self.dmq, bodies);
+    let data = inherent_with_entries(&self.parent, number, &mut self.dmq, bodies, entries);
     author_complete_block_after_with_context(
       core::mem::take(&mut self.storage),
       self.wasm,
