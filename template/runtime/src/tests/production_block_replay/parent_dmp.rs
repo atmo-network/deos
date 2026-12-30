@@ -73,8 +73,12 @@ fn unpaid() -> Instruction<RuntimeCall> {
 }
 
 fn deposit(who: &crate::AccountId) -> Instruction<RuntimeCall> {
+  deposit_count(who, 1)
+}
+
+fn deposit_count(who: &crate::AccountId, count: u32) -> Instruction<RuntimeCall> {
   DepositAsset {
-    assets: AllCounted(1).into(),
+    assets: AllCounted(count).into(),
     beneficiary: Location::new(
       0,
       [AccountId32 {
@@ -224,19 +228,118 @@ fn replay_skipped_reserve(preset: &str, storage: Storage, wasm: &[u8]) {
   }
 }
 
-fn replay_mixed_reserve(preset: &str, storage: Storage, wasm: &[u8]) {
-  // The named presets bind Parent only. The second mint must undo the first.
+fn mixed_reserve(recipient: &crate::AccountId, count: u32) -> (Location, Vec<u8>) {
+  let other = Location::new(1, [Parachain(2000)]);
   let assets = vec![
     Asset::from((Location::parent(), 100u128)),
-    Asset::from((Location::new(1, [Parachain(2000)]), 7u128)),
+    Asset::from((other.clone(), 7u128)),
   ];
-  let payload = VersionedXcm::from(Xcm::<RuntimeCall>(vec![
+  let wire = VersionedXcm::from(Xcm::<RuntimeCall>(vec![
     unpaid(),
     ReserveAssetDeposited(assets.into()),
-    deposit(&crate::AccountId::new([9; 32])),
+    deposit_count(recipient, count),
   ]))
   .encode();
+  (other, wire)
+}
+
+fn replay_mixed_reserve(preset: &str, storage: Storage, wasm: &[u8]) {
+  // The named presets bind Parent only. The second mint must undo the first.
+  let (_, payload) = mixed_reserve(&crate::AccountId::new([9; 32]), 1);
   replay_pending(preset, storage, wasm, &[&payload], "mixed reserve");
+}
+
+#[test]
+fn signed_issuer_can_consume_linked_capacity_but_not_preset_parent_room() {
+  use crate::tests::common::{create_test_asset, mint_tokens};
+  use polkadot_sdk::{frame_support::assert_ok, pallet_assets, sp_keyring::Sr25519Keyring};
+  let signer = Sr25519Keyring::Alice.pair();
+  let alice = crate::AccountId::from(signer.public());
+  let recipient = crate::AccountId::new([9; 32]);
+  let linked = primitives::assets::TYPE_FOREIGN | 125;
+  let funding = u128::MAX - 7;
+  let (other, wire) = mixed_reserve(&recipient, 2);
+  for preset in crate::genesis_config_presets::preset_names() {
+    let mut ext = externalities_with_bound_code(preset_genesis_storage(&[], &preset));
+    let (storage, relay) = ext.execute_with(|| {
+      let relay = assert_preset_assets(&preset);
+      // Direct setup only. The signed call below must pass actual block admission.
+      assert_ok!(create_test_asset(linked, &alice));
+      assert_ok!(mint_tokens(linked, &alice, &alice, funding));
+      assert_ok!(AssetRegistry::link_existing_asset(
+        RuntimeOrigin::root(),
+        other.clone(),
+        linked
+      ));
+      (current_top_storage(), relay)
+    });
+    for id in [relay, linked] {
+      let competes = id == linked;
+      let mut chain = ParentChain::new(&preset, storage.clone(), &[]);
+      let call = RuntimeCall::Assets(pallet_assets::Call::mint {
+        id,
+        beneficiary: alice.clone().into(),
+        amount: 1,
+      });
+      let expected = if competes {
+        Ok(())
+      } else {
+        Err(pallet_assets::Error::<Runtime>::NoPermission.into())
+      };
+      let data = inherent(&chain.parent, 1, &mut chain.dmq, [&wire[..]]);
+      let authored = author_complete_block_after_with_expected_dispatch(
+        chain.storage,
+        &[],
+        &chain.parent,
+        1,
+        UserDemand::ActorOnly,
+        &signer,
+        0,
+        &BTreeMap::new(),
+        &[(&signer, 0, &call)],
+        data,
+        Some(&[expected]),
+      );
+      check_custody_block(&authored, &[], &chain.parent, &preset, "linked issuer");
+      let index = authored.block.extrinsics.len() - 1;
+      let issued = funding + u128::from(competes);
+      let check = |paid: bool| {
+        assert_eq!(
+          AssetRegistry::location_to_asset(other.clone()),
+          Some(linked)
+        );
+        assert_eq!(
+          AssetRegistry::location_to_asset(Location::parent()),
+          Some(relay)
+        );
+        assert_eq!(Assets::balance(linked, &alice), issued);
+        assert_eq!(Assets::balance(relay, &alice), 0);
+        assert_eq!(Assets::balance(relay, &recipient), 100 * u128::from(paid));
+        assert_eq!(Assets::balance(linked, &recipient), 7 * u128::from(paid));
+        assert_eq!(Assets::total_issuance(relay), 100 * u128::from(paid));
+        assert_eq!(
+          Assets::total_issuance(linked),
+          issued + 7 * u128::from(paid)
+        );
+        assert_parent_backing(relay, 0);
+        if paid {
+          assert_pending(0, &[]);
+        } else {
+          assert_pending(0, &[&wire]);
+        }
+      };
+      chain.storage = authored.post_state;
+      chain.parent = authored.block.header;
+      externalities_with_bound_code(chain.storage.clone()).execute_with(|| {
+        signed_assets::signed_receipt(&System::events(), index, &alice, &expected);
+        assert_eq!(System::account_nonce(&alice), 1);
+        check(false);
+      });
+      for _ in 0..2 {
+        chain.advance(&signer, "linked capacity", None, |_, _| check(!competes));
+      }
+    }
+  }
 }
 
 #[test]
