@@ -114,6 +114,10 @@ pub(in crate::configs) fn process_deferred(
     return retry;
   };
   let head = crate::Hash::from_slice(stamp);
+  // Inject a retry at one Parent position, not a grant check or a wakeup rule.
+  if crate::configs::close_binding::DeferHead::get() == Some(head) {
+    return retry;
+  }
   let Some((offer, principal, who)) = parent_split::split(body) else {
     return if stored.is_some() { retry } else { None };
   };

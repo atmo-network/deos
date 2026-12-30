@@ -267,11 +267,24 @@ fn stock_parent_reoffer_matches_only_the_full_granted_occurrence() {
 
 #[test]
 fn deferred_split_receipts_distinguish_position_not_grant_authority() {
-  crate::configs::with_split_cover(|| compare_service(false));
-  with_batch(|| compare_service(true));
+  crate::configs::with_split_cover(|| compare_service(Service::Plain));
+  with_batch(|| compare_service(Service::Stamped));
 }
 
-fn compare_service(stamped: bool) {
+#[test]
+fn deferred_split_mismatch_stalls_only_the_unprocessed_fifo_suffix() {
+  with_batch(|| compare_service(Service::YieldMismatch));
+}
+
+enum Service {
+  Plain,
+  Stamped,
+  YieldMismatch,
+}
+
+fn compare_service(service: Service) {
+  use crate::configs::close_binding::DeferHead;
+  let stamped = !matches!(service, Service::Plain);
   let signer = sr25519::Pair::from_seed(&[0; 32]);
   let split = fixed_split();
   let mut relay = MessageQueueChain::default();
@@ -291,6 +304,7 @@ fn compare_service(stamped: bool) {
   const PRINCIPAL: u128 = 3_000_000_000_000;
   for preset in crate::genesis_config_presets::preset_names() {
     for authorized in links {
+      assert_eq!(DeferHead::get(), None);
       let mut chain = ParentChain::new(&preset, preset_genesis_storage(&[], &preset), &[]);
       chain.advance(&signer, "empty before pair", [], |_, _| {});
       let pair = [split.clone(), split.clone()];
@@ -338,10 +352,18 @@ fn compare_service(stamped: bool) {
           0,
         );
       });
-      // No new bodies or evidence. Neither trial consults the use value.
+      // Model refusal only after verifying the intake proof. No service-time
+      // authentication: the harness suppresses the other stamp in this pair.
+      let limit = if matches!(service, Service::YieldMismatch) {
+        let mismatch = usize::from(authorized == links[0]);
+        DeferHead::set(Some(links[mismatch]));
+        mismatch
+      } else {
+        2
+      };
       for n in 3..=5 {
         chain.advance(&signer, "service identical copies", [], |_, _| {
-          let count = (n - 2).min(2);
+          let count = (n - 2).min(limit as u32);
           let class = AssetRegistry::location_to_asset(Location::parent()).unwrap();
           let paid = u128::from(count);
           assert_eq!(Assets::balance(class, &recipient), paid * PRINCIPAL);
@@ -351,15 +373,20 @@ fn compare_service(stamped: bool) {
             paid * (PRINCIPAL + SPLIT_FEE)
           );
           assert_parent_backing(class, 0);
-          if n == 3 {
-            assert_eq!(
+          assert_eq!(crate::configs::retained_parent(), None);
+          assert_eq!(
+            MessageQueue::footprint(AggregateMessageOrigin::Here),
+            Default::default()
+          );
+          match count {
+            0 => assert_pending(0, &bodies),
+            1 => assert_eq!(
               assert_parent_page(0, &bodies, 1),
               (1, bodies[1].len() as u32)
-            );
-          } else {
-            assert_pending(0, &[]);
+            ),
+            _ => assert_pending(0, &[]),
           }
-          let receipt = links.get((n - 3) as usize).map(|link| {
+          let receipt = links[..limit].get((n - 3) as usize).map(|link| {
             if stamped {
               *link
             } else {
@@ -369,6 +396,7 @@ fn compare_service(stamped: bool) {
           assert_parent_receipt(receipt, &preset, 0, n);
         });
       }
+      DeferHead::reset();
     }
   }
 }

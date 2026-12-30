@@ -1676,9 +1676,11 @@ pub(super) fn with_batch(run: impl FnOnce()) {
   struct Reset;
   impl Drop for Reset {
     fn drop(&mut self) {
+      crate::configs::close_binding::DeferHead::reset();
       BatchSplits::reset();
     }
   }
+  assert!(crate::configs::close_binding::DeferHead::get().is_none());
   assert!(!BatchSplits::get());
   BatchSplits::set(true);
   let _reset = Reset;
