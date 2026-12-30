@@ -71,6 +71,38 @@
 +					);
 +				}
 +
+@@ -1041 +1059,2 @@
+-			Self::note_new_head(para, new_head, now);
++			Self::close_split(para);
++			Self::note_new_head(para, new_head, now);
+@@ -1503,0 +1523,6 @@
++	pub(crate) fn close_split(para: ParaId) {
++		if u32::from(para) == crate::dmp::BOUNDED_DMP_DESTINATION && SplitAvailable::<T>::get() {
++			SplitAvailable::<T>::put(false);
++		}
++	}
++
+@@ -1506 +1531,2 @@
+-		Heads::<T>::insert(&para, new_head);
++		Self::close_split(para);
++		Heads::<T>::insert(&para, new_head);
+--- a/formation_checks.rs
++++ b/formation_checks.rs
+@@ -51,2 +51,2 @@
+-            genesis_head: HeadData(vec![1]),
+-            validation_code: ValidationCode(vec![1]),
++            genesis_head: HeadData(if n == DEST { b"fixture-head".to_vec() } else { vec![1] }),
++            validation_code: ValidationCode(if n == DEST { b"fixture-code".to_vec() } else { vec![1] }),
+@@ -424 +424,3 @@
+-    assert_eq!(paras::Heads::<Runtime>::get(para), Some(HeadData(vec![1])));
++    assert_eq!(paras::Heads::<Runtime>::get(para), Some(HeadData(b"fixture-head".to_vec())));
++    assert!(rococo_runtime::Paras::split_available());
++    assert_eq!(Dmp::split_use(), None);
+@@ -436 +438,3 @@
+-    assert_eq!(paras::Heads::<Runtime>::get(para), Some(new_head.clone()));
++    assert_eq!(paras::Heads::<Runtime>::get(para), Some(new_head.clone()));
++    assert!(rococo_runtime::Paras::split_available());
++    assert_eq!(Dmp::split_use(), None);
 --- a/rococo-runtime-43.0.0/src/lib.rs
 +++ b/rococo-runtime-43.0.0/src/lib.rs
 @@ -1122 +1122,3 @@

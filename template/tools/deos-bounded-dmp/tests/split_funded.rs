@@ -195,6 +195,9 @@ fn signed_split_distinguishes_routability_from_installation() {
     WrongHead,
     WrongCode,
     Rebuilt,
+    ForceSet,
+    ForceNote,
+    Registrar,
     RolledBack,
     Genesis,
   }
@@ -207,6 +210,9 @@ fn signed_split_distinguishes_routability_from_installation() {
     Setup::WrongHead,
     Setup::WrongCode,
     Setup::Rebuilt,
+    Setup::ForceSet,
+    Setup::ForceNote,
+    Setup::Registrar,
     Setup::RolledBack,
   ] {
     sp_io::TestExternalities::default().execute_with(|| {
@@ -250,6 +256,56 @@ fn signed_split_distinguishes_routability_from_installation() {
         }
         _ => install_fixture(&expected_head.0, &expected_code.0),
       });
+      // The isolated host defaults to zero head bytes. A rejected update must
+      // not consume eligibility; then admit the same header size as formation.
+      if setup == Setup::Registrar {
+        assert_eq!(
+          configuration::ActiveConfig::<Runtime>::get().max_head_data_size,
+          0
+        );
+        assert!(
+          rococo_runtime::Registrar::set_current_head(
+            RuntimeOrigin::root(),
+            para,
+            HeadData(vec![9, 8, 7])
+          )
+          .is_err()
+        );
+        assert_eq!(
+          paras::Heads::<Runtime>::get(para),
+          Some(expected_head.clone())
+        );
+        assert!(Paras::split_available());
+      }
+      configuration::ActiveConfig::<Runtime>::mutate(|cfg| cfg.max_head_data_size = 32 * 1024);
+      if matches!(setup, Setup::ForceSet | Setup::ForceNote | Setup::Registrar) {
+        assert!(Paras::split_available());
+        // Same successor bytes as the availability-backed formation control.
+        let next = HeadData(vec![9, 8, 7]);
+        let replace = |head| match setup {
+          Setup::ForceSet => Paras::force_set_current_head(RuntimeOrigin::root(), para, head),
+          Setup::ForceNote => Paras::force_note_new_head(RuntimeOrigin::root(), para, head),
+          Setup::Registrar => {
+            rococo_runtime::Registrar::set_current_head(RuntimeOrigin::root(), para, head)
+          }
+          _ => unreachable!(),
+        };
+        use frame_support::storage::{TransactionOutcome, with_transaction};
+        let before = sp_io::storage::root(sp_runtime::StateVersion::V1);
+        with_transaction(|| {
+          assert_ok!(replace(next.clone()));
+          assert!(!Paras::split_available());
+          TransactionOutcome::Rollback(Ok::<_, DispatchError>(()))
+        })
+        .unwrap();
+        assert_eq!(sp_io::storage::root(sp_runtime::StateVersion::V1), before);
+        assert!(Paras::split_available());
+        assert_ok!(replace(next.clone()));
+        assert_eq!(paras::Heads::<Runtime>::get(para), Some(next));
+        assert!(!Paras::split_available());
+        // Restoring the original bytes cannot undo the intervening replacement.
+        assert_ok!(replace(expected_head.clone()));
+      }
       let routable = !matches!(setup, Setup::Absent | Setup::RolledBack);
       let installed = routable && setup != Setup::RootHead;
       assert_eq!(Paras::split_available(), setup == Setup::Genesis);
@@ -327,6 +383,21 @@ fn signed_split_distinguishes_routability_from_installation() {
       assert_eq!(head(), link);
       assert_eq!(Dmp::split_use(), Some(Some(link)));
       assert!(Paras::is_valid_para(para));
+      for replace in [
+        Paras::force_set_current_head,
+        Paras::force_note_new_head,
+        rococo_runtime::Registrar::set_current_head,
+      ] {
+        assert_ok!(replace(
+          RuntimeOrigin::root(),
+          para,
+          HeadData(vec![9, 8, 7])
+        ));
+        assert!(!Paras::split_available());
+        assert_eq!(Dmp::split_use(), Some(Some(link)));
+        assert_eq!(snapshot(), queue);
+        assert_eq!(head(), link);
+      }
     });
   }
 }
