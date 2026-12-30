@@ -765,6 +765,45 @@ fn parent_queue_reserves_both_holding_legs_and_the_fee_register() {
 }
 
 #[test]
+fn last_issue_unit_is_spent_before_resolution_and_released_only_on_drop() {
+  use frame_support::traits::fungibles::Balanced;
+
+  for resolve in [false, true] {
+    new_test_ext().execute_with(|| {
+      let id = register_relay_asset();
+      let opening = Balance::MAX - 1;
+      assert_eq!(Assets::mint_into(id, &ALICE, opening), Ok(opening));
+      System::reset_events();
+
+      // Probe the raw ledger beneath the XCM exact-credit check.
+      let credit = Assets::issue(id, 2);
+      assert_eq!(credit.peek(), 1);
+      assert_eq!(Assets::total_issuance(id), Balance::MAX);
+      assert_eq!(Assets::balance(id, &BOB), 0);
+      let full = sp_io::storage::root(crate::VERSION.state_version());
+      assert_eq!(
+        Assets::mint_into(id, &BOB, 1),
+        Err(sp_runtime::ArithmeticError::Overflow.into())
+      );
+      // Generic resolution checks fresh deposit room even for an extant credit.
+      let credit = Assets::resolve(&BOB, credit).unwrap_err();
+      assert_eq!(credit.peek(), 1);
+      assert_eq!(sp_io::storage::root(crate::VERSION.state_version()), full);
+      if resolve {
+        assert!(Assets::resolve_credit_with(&BOB, credit, || Ok(())).is_ok());
+      } else {
+        drop(credit);
+        assert_eq!(Assets::total_issuance(id), opening);
+        assert_eq!(Assets::mint_into(id, &BOB, 1), Ok(1));
+      }
+      assert_eq!(Assets::balance(id, &ALICE), opening);
+      assert_eq!(Assets::balance(id, &BOB), 1);
+      assert_eq!(Assets::total_issuance(id), Balance::MAX);
+    });
+  }
+}
+
+#[test]
 fn parent_foreign_supply_separates_issue_deposit_and_claim_headroom() {
   // A pre-existing trap precedes the large mint. Otherwise the mint precedes ingress.
   for (room, preexisting) in [200u128, 199, 101, 100, 99, 1, 0]
