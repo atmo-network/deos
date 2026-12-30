@@ -546,6 +546,70 @@ fn right_witness(storage: &Storage) -> StorageProof {
   recorder.to_storage_proof()
 }
 
+fn selected_head(mut bytes: &[u8]) -> Option<Header> {
+  use codec::DecodeAll;
+  if bytes != super::credited_head::CREDITED_HEAD {
+    return None;
+  }
+  Header::decode_all(&mut bytes).ok()
+}
+
+fn check_sealed_credit(authored: &AuthoredBlock) {
+  use super::credited_head::CREDITED_HEAD;
+  use polkadot_sdk::{
+    cumulus_pallet_aura_ext::BlockExecutor,
+    frame_support::traits::ExecuteBlock,
+    sp_consensus_aura::{digests::CompatibleDigestItem, sr25519::AuthorityPair},
+  };
+  let mut sealed = authored.block.clone();
+  sealed.header = selected_head(&CREDITED_HEAD).unwrap();
+  let mut bare = sealed.header.clone();
+  bare.digest_mut().pop().unwrap();
+  assert_eq!(bare, authored.block.header);
+  assert!(selected_head(&bare.encode()).is_none());
+
+  // Choose the other live authority from pre-state, not preset declaration order.
+  let mut checks = externalities_with_bound_code(authored.pre_state.clone());
+  checks.execute_with(|| {
+    use polkadot_sdk::sp_consensus_aura::sr25519::AuthoritySignature;
+    let authorities = polkadot_sdk::pallet_aura::Authorities::<Runtime>::get();
+    assert_eq!(authorities.len(), 2);
+    let slot = <DigestItem as CompatibleDigestItem<AuthoritySignature>>::as_aura_pre_digest(
+      &bare.digest().logs[0],
+    )
+    .unwrap();
+    assert_eq!(u64::from(slot), 5);
+    let author =
+      polkadot_sdk::pallet_aura::Pallet::<Runtime>::slot_author_index(slot).unwrap() as usize;
+    let other = ["//Alice", "//Bob"]
+      .map(|seed| AuthorityPair::from_string(seed, None).unwrap())
+      .into_iter()
+      .find(|pair| pair.public() == authorities[1 - author])
+      .unwrap();
+    assert_ne!(other.public(), authorities[author]);
+    let mut wrong = authored.block.clone();
+    wrong
+      .header
+      .digest_mut()
+      .push(DigestItem::aura_seal(other.sign(bare.hash().as_bytes())));
+    assert_eq!(wrong.header.state_root(), sealed.header.state_root());
+    assert!(selected_head(&wrong.header.encode()).is_none());
+    let mut lazy = wrong.into();
+    let failure = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+      <BlockExecutor<Runtime, Executive> as ExecuteBlock<Block>>::verify_and_remove_seal(&mut lazy);
+    }))
+    .unwrap_err();
+    assert_eq!(failure.downcast_ref::<&str>(), Some(&"Invalid AuRa seal"));
+  });
+  let imported = import_sealed(
+    &authored.pre_state,
+    &authored.post_state,
+    &authored.inherent_data,
+    || sealed,
+  );
+  assert_eq!(imported.encode(), CREDITED_HEAD);
+}
+
 fn check_right_witness(
   chain: &ParentChain<'_>,
   expected: Option<crate::configs::close_binding::parent_batch::SplitRight>,
@@ -586,14 +650,7 @@ fn check_right_witness(
   );
   if *header.number() == 5 {
     use super::credited_head::CREDITED_HEAD;
-    use codec::DecodeAll;
-    // The isolated relay enacts this exact pre-seal fixture, not our sibling.
-    let select = |mut bytes: &[u8]| {
-      if bytes != CREDITED_HEAD {
-        return None;
-      }
-      Header::decode_all(&mut bytes).ok()
-    };
+    let select = selected_head;
     let selected = select(&CREDITED_HEAD).unwrap();
     assert_eq!(selected.encode(), CREDITED_HEAD);
     assert!(select(&CREDITED_HEAD[..CREDITED_HEAD.len() - 1]).is_none());
@@ -602,7 +659,9 @@ fn check_right_witness(
     different.set_parent_hash(H256::zero());
     assert_eq!(different.state_root(), selected.state_root());
     assert!(select(&different.encode()).is_none());
-    assert_eq!(select(&header.encode()).is_some(), sibling.is_none());
+    let mut bare = selected.clone();
+    bare.digest_mut().pop().unwrap();
+    assert_eq!(&bare == header, sibling.is_none());
     if let Some((other, witness)) = sibling {
       assert_eq!(other.number(), header.number());
       assert_ne!(other.state_root(), header.state_root());
@@ -611,7 +670,7 @@ fn check_right_witness(
           TrieError::<Layout>::InvalidStateRoot(root) if root == *selected.state_root()));
       }
     } else {
-      assert_eq!(&selected, header);
+      assert_eq!(selected.state_root(), header.state_root());
       // A state proof alone cannot distinguish the altered ancestry.
       for candidate in [&selected, &different] {
         assert_eq!(
@@ -724,7 +783,11 @@ fn compare_service(service: Service) {
         2
       };
       for n in 3..=5 {
-        chain.advance(&signer, "service identical copies", [], |_, _| {
+        let authored = chain.author(&signer, []);
+        if n == 5 && matches!(service, Service::Bound) && limit == 1 {
+          check_sealed_credit(&authored);
+        }
+        chain.accept(authored, "service identical copies", |_| {
           let count = (n - 2).min(limit as u32);
           let class = AssetRegistry::location_to_asset(Location::parent()).unwrap();
           let paid = u128::from(count);

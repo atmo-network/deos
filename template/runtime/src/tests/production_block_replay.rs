@@ -6423,6 +6423,16 @@ fn assert_complete_block_replays_with_aura(authored: &AuthoredBlock) -> Header {
 
 #[cfg(not(feature = "runtime-benchmarks"))]
 fn import_with_aura(pre: &Storage, post: &Storage, block: &Block, data: &InherentData) -> Header {
+  import_sealed(pre, post, data, || seal_complete_native_block(block))
+}
+
+#[cfg(not(feature = "runtime-benchmarks"))]
+fn import_sealed(
+  pre: &Storage,
+  post: &Storage,
+  data: &InherentData,
+  seal: impl FnOnce() -> Block,
+) -> Header {
   use polkadot_sdk::{cumulus_pallet_aura_ext::BlockExecutor, frame_support::traits::ExecuteBlock};
   assert!(
     pre.children_default.is_empty() && post.children_default.is_empty(),
@@ -6442,7 +6452,7 @@ fn import_with_aura(pre: &Storage, post: &Storage, block: &Block, data: &Inheren
   let mut checks = fresh();
   assert_eq!(checks.backend.root(), replay.backend.root());
   let (sealed, verified) = checks.execute_with(|| {
-    let sealed = seal_complete_native_block(block);
+    let sealed = seal();
     crate::apis::validate_context_inherent_geometry(data).unwrap();
     assert!(data.check_extrinsics(&sealed.clone().into()).ok());
     let mut verified = sealed.clone().into();
