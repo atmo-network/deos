@@ -260,50 +260,47 @@ fn signed_issuer_can_consume_linked_capacity_but_not_preset_parent_room() {
   let funding = u128::MAX - 7;
   let (other, wire) = mixed_reserve(&recipient, 2);
   for preset in crate::genesis_config_presets::preset_names() {
-    let mut ext = externalities_with_bound_code(preset_genesis_storage(&[], &preset));
-    let (storage, relay) = ext.execute_with(|| {
-      let relay = assert_preset_assets(&preset);
-      // Direct setup only. The signed call below must pass actual block admission.
-      assert_ok!(create_test_asset(linked, &alice));
-      assert_ok!(mint_tokens(linked, &alice, &alice, funding));
-      assert_ok!(AssetRegistry::link_existing_asset(
-        RuntimeOrigin::root(),
-        other.clone(),
-        linked
-      ));
-      (current_top_storage(), relay)
-    });
-    for id in [relay, linked] {
+    let genesis = preset_genesis_storage(&[], &preset);
+    let relay =
+      externalities_with_bound_code(genesis.clone()).execute_with(|| assert_preset_assets(&preset));
+    // With an empty link the entire competing supply must enter through
+    // Executive after intake, not through the prepared opening balance.
+    for (id, opening) in [(relay, funding), (linked, funding), (linked, 0)] {
+      let storage = externalities_with_bound_code(genesis.clone()).execute_with(|| {
+        assert_ok!(create_test_asset(linked, &alice));
+        if opening != 0 {
+          assert_ok!(mint_tokens(linked, &alice, &alice, opening));
+        }
+        assert_ok!(AssetRegistry::link_existing_asset(
+          RuntimeOrigin::root(),
+          other.clone(),
+          linked
+        ));
+        assert_eq!(Assets::total_issuance(linked), opening);
+        current_top_storage()
+      });
       let competes = id == linked;
-      let mut chain = ParentChain::new(&preset, storage.clone(), &[]);
+      let mut chain = ParentChain::new(&preset, storage, &[]);
       let call = RuntimeCall::Assets(pallet_assets::Call::mint {
         id,
         beneficiary: alice.clone().into(),
-        amount: 1,
+        amount: funding + 1 - opening,
       });
       let expected = if competes {
         Ok(())
       } else {
         Err(pallet_assets::Error::<Runtime>::NoPermission.into())
       };
-      let data = inherent(&chain.parent, 1, &mut chain.dmq, [&wire[..]]);
-      let authored = author_complete_block_after_with_expected_dispatch(
-        chain.storage,
-        &[],
-        &chain.parent,
-        1,
-        UserDemand::ActorOnly,
-        &signer,
-        0,
-        &BTreeMap::new(),
-        &[(&signer, 0, &call)],
-        data,
-        Some(&[expected]),
-      );
-      check_custody_block(&authored, &[], &chain.parent, &preset, "linked issuer");
-      let index = authored.block.extrinsics.len() - 1;
-      let issued = funding + u128::from(competes);
-      let check = |paid: bool| {
+      let settle_at = if competes { 5 } else { 2 };
+      let check = |number: u32| {
+        let issued = funding + u128::from(competes && number < 4);
+        let paid = number >= settle_at;
+        assert_parent_receipt(
+          (number == settle_at).then(|| BlakeTwo256::hash(&wire)),
+          &preset,
+          u128::MAX - issued,
+          number,
+        );
         assert_eq!(
           AssetRegistry::location_to_asset(other.clone()),
           Some(linked)
@@ -328,15 +325,60 @@ fn signed_issuer_can_consume_linked_capacity_but_not_preset_parent_room() {
           assert_pending(0, &[&wire]);
         }
       };
-      chain.storage = authored.post_state;
-      chain.parent = authored.block.header;
-      externalities_with_bound_code(chain.storage.clone()).execute_with(|| {
-        signed_assets::signed_receipt(&System::events(), index, &alice, &expected);
-        assert_eq!(System::account_nonce(&alice), 1);
-        check(false);
-      });
-      for _ in 0..2 {
-        chain.advance(&signer, "linked capacity", None, |_, _| check(!competes));
+      let apply = |chain: &mut ParentChain<'_>, nonce, call: RuntimeCall, result| {
+        let number = *chain.parent.number() + 1;
+        let incoming = (number == 1).then_some(wire.as_slice());
+        let data = inherent(&chain.parent, number, &mut chain.dmq, incoming);
+        let authored = author_complete_block_after_with_expected_dispatch(
+          core::mem::take(&mut chain.storage),
+          chain.wasm,
+          &chain.parent,
+          number,
+          UserDemand::ActorOnly,
+          &signer,
+          nonce,
+          &BTreeMap::new(),
+          &[(&signer, nonce, &call)],
+          data,
+          Some(&[result]),
+        );
+        check_custody_block(
+          &authored,
+          chain.wasm,
+          &chain.parent,
+          &preset,
+          "linked issuer",
+        );
+        let index = authored.block.extrinsics.len() - 1;
+        chain.storage = authored.post_state;
+        chain.parent = authored.block.header;
+        externalities_with_bound_code(chain.storage.clone()).execute_with(|| {
+          signed_assets::signed_receipt(&System::events(), index, &alice, &result);
+          assert_eq!(System::account_nonce(&alice), nonce + 1);
+          assert_eq!(LastDmqMqcHead::<Runtime>::get().head(), chain.dmq.head());
+          check(number);
+        });
+      };
+      apply(&mut chain, 0, call, expected);
+      for number in 2..=settle_at + 1 {
+        if number == 4 {
+          // Automatic service has already refused. The burn cannot retroactively
+          // settle the page or supply a second copy of the message.
+          apply(
+            &mut chain,
+            1,
+            RuntimeCall::Assets(pallet_assets::Call::burn {
+              id: linked,
+              who: alice.clone().into(),
+              amount: 1,
+            }),
+            Ok(()),
+          );
+        } else {
+          chain.advance(&signer, "linked capacity", None, |block, _| {
+            check(*block.header.number())
+          });
+        }
       }
     }
   }
@@ -825,6 +867,38 @@ fn reserve_only_claim_delivers_at_the_issuance_boundary() {
   }
 }
 
+fn assert_parent_receipt(expected: Option<H256>, preset: &str, room: u128, number: u32) {
+  let mut processed = Vec::new();
+  for record in System::events() {
+    match record.event {
+      RuntimeEvent::MessageQueue(QueueEvent::Processed {
+        origin,
+        success,
+        id,
+        ..
+      }) => {
+        assert_eq!(origin, AggregateMessageOrigin::Parent);
+        assert!(success);
+        processed.push(id);
+      }
+      RuntimeEvent::MessageQueue(QueueEvent::ProcessingFailed { .. })
+      | RuntimeEvent::PolkadotXcm(
+        XcmEvent::ProcessXcmError { .. }
+        | XcmEvent::AssetsTrapped { .. }
+        | XcmEvent::AssetsTrapFailed { .. },
+      ) => {
+        panic!("unexpected retired or trapped item for {preset}, room {room}, block {number}")
+      }
+      _ => (),
+    }
+  }
+  assert_eq!(
+    processed,
+    expected.as_slice(),
+    "{preset} block {number} room {room}"
+  );
+}
+
 // Reach the boundary through earlier DMP service on an unmodified preset.
 // The first transfer of the second item succeeds before issue of its second
 // transfer runs out of room. A retry must retain both destinations and amounts.
@@ -877,35 +951,7 @@ fn replay_late_reserve(preset: &str, storage: Storage, wasm: &[u8], room: u128) 
         3 if paid => Some(BlakeTwo256::hash(&pair)),
         _ => None,
       };
-      let mut processed = Vec::new();
-      for record in System::events() {
-        match record.event {
-          RuntimeEvent::MessageQueue(QueueEvent::Processed {
-            origin,
-            success,
-            id,
-            ..
-          }) => {
-            assert_eq!(origin, AggregateMessageOrigin::Parent);
-            assert!(success);
-            processed.push(id);
-          }
-          RuntimeEvent::MessageQueue(QueueEvent::ProcessingFailed { .. })
-          | RuntimeEvent::PolkadotXcm(
-            XcmEvent::ProcessXcmError { .. }
-            | XcmEvent::AssetsTrapped { .. }
-            | XcmEvent::AssetsTrapFailed { .. },
-          ) => {
-            panic!("unexpected retired or trapped item for {preset}, room {room}, block {number}")
-          }
-          _ => (),
-        }
-      }
-      assert_eq!(
-        processed,
-        expected.as_slice(),
-        "{preset} block {number} room {room}"
-      );
+      assert_parent_receipt(expected, preset, room, number);
       assert_demo_collateral();
     });
   }
