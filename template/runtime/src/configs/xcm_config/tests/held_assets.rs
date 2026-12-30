@@ -765,6 +765,58 @@ fn parent_queue_reserves_both_holding_legs_and_the_fee_register() {
 }
 
 #[test]
+fn foreign_union_pair_and_rescind_do_not_release_durable_room() {
+  use frame_support::traits::{SameOrOther, fungibles::Balanced};
+  use primitives::AssetKind;
+  type MarketAssets = <Runtime as polkadot_sdk::pallet_asset_conversion::Config>::Assets;
+
+  // Raw capabilities of the runtime binding, not calls made by an XYK swap.
+  new_test_ext().execute_with(|| {
+    let id = register_relay_asset();
+    let asset = AssetKind::Foreign(id);
+    let native = Balances::total_issuance();
+    let opening = Balance::MAX - 1;
+    assert_eq!(Assets::mint_into(id, &ALICE, opening), Ok(opening));
+    System::reset_events();
+    let (debt, credit) = MarketAssets::pair(asset, 1).unwrap();
+    assert_eq!((debt.asset(), debt.peek()), (asset, 1));
+    assert_eq!((credit.asset(), credit.peek()), (asset, 1));
+    assert_eq!(Assets::total_issuance(id), opening);
+    assert!(matches!(credit.offset(debt), Ok(SameOrOther::None)));
+    assert_eq!(System::events().len(), 2);
+    assert_eq!(Assets::total_issuance(id), opening);
+    assert_eq!(Assets::mint_into(id, &ALICE, 1), Ok(1));
+    assert!(MarketAssets::pair(asset, 1).is_err());
+    assert_eq!(Assets::total_issuance(id), Balance::MAX);
+
+    System::reset_events();
+    let debt = MarketAssets::rescind(asset, 1);
+    assert_eq!((debt.asset(), debt.peek()), (asset, 1));
+    assert_eq!(Assets::total_issuance(id), opening);
+    assert_eq!(Assets::balance(id, &ALICE), Balance::MAX);
+    drop(debt);
+    assert_eq!(Assets::total_issuance(id), Balance::MAX);
+    assert_eq!(Balances::total_issuance(), native);
+    let events = System::events();
+    assert_eq!(events.len(), 2);
+    assert_eq!(
+      events[0].event,
+      RuntimeEvent::Assets(AssetEvent::IssuedDebt {
+        asset_id: id,
+        amount: 1
+      })
+    );
+    assert_eq!(
+      events[1].event,
+      RuntimeEvent::Assets(AssetEvent::BurnedDebt {
+        asset_id: id,
+        amount: 1
+      })
+    );
+  });
+}
+
+#[test]
 fn parent_xyk_offsets_debt_while_a_bare_deposit_consumes_room_on_drop() {
   use crate::{
     DeosRouter,
