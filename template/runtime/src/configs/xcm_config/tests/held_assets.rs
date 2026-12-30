@@ -765,6 +765,84 @@ fn parent_queue_reserves_both_holding_legs_and_the_fee_register() {
 }
 
 #[test]
+fn parent_xyk_offsets_debt_while_a_bare_deposit_consumes_room_on_drop() {
+  use crate::{
+    DeosRouter,
+    tests::common::{LIQUIDITY_AMOUNT, add_liquidity, ensure_asset_conversion_pool},
+  };
+  use frame_support::traits::{fungibles::Balanced, tokens::Precision};
+  use primitives::AssetKind;
+
+  new_test_ext().execute_with(|| {
+    let id = register_relay_asset();
+    let from = AssetKind::Native;
+    let to = AssetKind::Foreign(id);
+    let opening = Balance::MAX - 1;
+    assert_eq!(Assets::mint_into(id, &ALICE, opening), Ok(opening));
+    ensure_asset_conversion_pool(from, to);
+    assert_ok!(add_liquidity(
+      RuntimeOrigin::signed(ALICE),
+      from,
+      to,
+      LIQUIDITY_AMOUNT,
+      LIQUIDITY_AMOUNT,
+      0,
+      0,
+      &ALICE,
+    ));
+    let swap = || {
+      let quote = DeosRouter::quote_exact_out(ALICE, from, to, 1).unwrap();
+      DeosRouter::swap_exact_output(
+        RuntimeOrigin::signed(ALICE),
+        from,
+        to,
+        1,
+        quote.amount_in,
+        BOB,
+        1000,
+      )
+    };
+    System::reset_events();
+    // Reuse the same pool and oracle state: even a one-unit swap updates the price guard.
+    let before = sp_io::storage::root(crate::VERSION.state_version());
+    frame_support::storage::with_transaction(|| {
+      assert_ok!(swap());
+      assert_eq!(Assets::total_issuance(id), opening);
+      assert_eq!(Assets::balance(id, &BOB), 1);
+      let ledger = System::events()
+        .into_iter()
+        .filter_map(|record| match record.event {
+          RuntimeEvent::Assets(event) => Some(event),
+          _ => None,
+        })
+        .collect::<Vec<_>>();
+      assert!(matches!(
+        ledger.as_slice(),
+        [AssetEvent::Withdrawn { asset_id, amount: 1, .. }, AssetEvent::Deposited { asset_id: dest, who, amount: 1 }]
+          if *asset_id == id && *dest == id && who == &BOB
+      ));
+      frame_support::storage::TransactionOutcome::Rollback(Ok::<_, DispatchError>(()))
+    })
+    .unwrap();
+    assert_eq!(sp_io::storage::root(crate::VERSION.state_version()), before);
+
+    // Raw trait control, not a second Router operation or a signed issue route.
+    let funding = Assets::balance(id, &ALICE);
+    let debt = Assets::deposit(id, &ALICE, 1, Precision::Exact).unwrap();
+    assert_eq!(Assets::balance(id, &ALICE), funding + 1);
+    assert_eq!(Assets::balance(id, &BOB), 0);
+    assert_eq!(Assets::total_issuance(id), opening);
+    drop(debt);
+    assert_eq!(Assets::total_issuance(id), Balance::MAX);
+    System::assert_last_event(RuntimeEvent::Assets(AssetEvent::BurnedDebt {
+      asset_id: id,
+      amount: 1,
+    }));
+    assert_noop!(swap(), pallet_deos_router::Error::<Runtime>::InsufficientLiquidity);
+  });
+}
+
+#[test]
 fn last_issue_unit_is_spent_before_resolution_and_released_only_on_drop() {
   use frame_support::traits::fungibles::Balanced;
 
