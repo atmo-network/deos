@@ -852,6 +852,14 @@ fn batched_splits_keep_beneficiary_order_across_distinct_topics() {
   with_batch(|| check_same_beneficiary_order(body));
 }
 
+fn force_first(origin: AggregateMessageOrigin) {
+  use polkadot_sdk::{frame_support::weights::WeightMeter, pallet_message_queue::ForceSetHead};
+  assert_eq!(
+    MessageQueue::force_set_head(&mut WeightMeter::new(), &origin),
+    Ok(true)
+  );
+}
+
 // Prepared queue and forced first visit isolate order from automatic rotation.
 fn check_same_beneficiary_order(follower: Vec<u8>) {
   TestExternalities::new(reference_genesis_storage(&[])).execute_with(|| {
@@ -868,11 +876,7 @@ fn check_same_beneficiary_order(follower: Vec<u8>) {
     assert_eq!(count(AggregateMessageOrigin::Parent), 1);
     assert_ok!(Assets::thaw(admin(), class, who.clone().into()));
     // Give Parent the first attempt after thaw. The same beneficiary must wait.
-    use polkadot_sdk::{frame_support::weights::WeightMeter, pallet_message_queue::ForceSetHead};
-    assert_eq!(
-      MessageQueue::force_set_head(&mut WeightMeter::new(), &AggregateMessageOrigin::Parent),
-      Ok(true)
-    );
+    force_first(AggregateMessageOrigin::Parent);
     service();
     assert_eq!(Assets::balance(class, &who), 1);
     assert_eq!(crate::configs::retained_parent().unwrap().0, first);
@@ -936,24 +940,27 @@ fn independent_delivery_must_leave_the_original_deposit_room() {
       });
       let mut chain = MessageQueueChain::default();
       let head = queue(&mut chain, RELAY_SPLIT_PAYLOAD.to_vec());
-      queue(&mut chain, for_recipient(&next));
+      let second = queue(&mut chain, for_recipient(&next));
       for _ in 0..3 {
         service();
       }
       assert_eq!(crate::configs::retained_parent().unwrap().0, head);
       assert_eq!(count(AggregateMessageOrigin::Parent), 1);
       assert_eq!(Assets::balance(class, &next), 0);
-      assert_eq!(
-        Assets::burn_from(
-          class,
-          &holder,
-          1,
-          Preservation::Preserve,
-          Precision::Exact,
-          Fortitude::Polite
-        ),
-        Ok(1)
-      );
+      let free_one = || {
+        assert_eq!(
+          Assets::burn_from(
+            class,
+            &holder,
+            1,
+            Preservation::Preserve,
+            Precision::Exact,
+            Fortitude::Polite
+          ),
+          Ok(1)
+        );
+      };
+      free_one();
       for _ in 0..2 {
         service();
       }
@@ -961,16 +968,64 @@ fn independent_delivery_must_leave_the_original_deposit_room() {
       assert_eq!(count(AggregateMessageOrigin::Parent), 0);
       assert_retained(head, class, &first);
       assert_eq!(Assets::total_issuance(class), u128::MAX - remaining);
-      let before = receipts();
+      let parent = AggregateMessageOrigin::Parent;
+      let here = AggregateMessageOrigin::Here;
+      let before = [
+        (parent.clone(), head, false),
+        (parent.clone(), second, true),
+      ];
+      assert_eq!(receipts(), before);
+      let mut settled = before.to_vec();
+      settled.push((here.clone(), head, true));
+      let check_wakeup = || {
+        assert_eq!(receipts(), settled);
+        assert_eq!(count(here.clone()), 0);
+        assert_eq!(crate::configs::retained_parent(), None);
+        assert_eq!(Assets::balance(class, &first), 1 + PRINCIPAL);
+        assert_eq!(Assets::balance(class, &next), PRINCIPAL);
+        assert_eq!(Assets::balance(class, &holder), funding - 1);
+        assert_eq!(Assets::total_issuance(class), u128::MAX);
+      };
       // The stamped queue must not fall through to ordinary Parent execution
       // while the prior split owns the only deferred slot.
       rollback(|| {
-        queue(&mut chain, wire);
+        use polkadot_sdk::pallet_message_queue::Pages;
+        let link = queue(&mut chain, wire.clone());
+        let stamped = [link.as_bytes(), wire.as_slice()].concat();
+        let page = Pages::<Runtime>::iter_key_prefix(&parent).next().unwrap();
+        let pending = || parent_dmp::assert_pending(page, &[&stamped]);
         service();
         assert_retained(head, class, &first);
-        assert_eq!(count(AggregateMessageOrigin::Parent), 1);
+        pending();
         assert_eq!(Assets::total_issuance(class), u128::MAX - remaining);
         assert_eq!(receipts(), before);
+        assert_ok!(Assets::thaw(admin(), class, first.clone().into()));
+        for origin in [parent.clone(), here.clone()] {
+          rollback(|| {
+            force_first(origin.clone());
+            service();
+            if origin == parent {
+              assert_retained(head, class, &first);
+              pending();
+              assert_eq!(receipts(), before);
+              service();
+            }
+            check_wakeup();
+            pending();
+            assert_service_preserves_root();
+            free_one();
+            assert_eq!(Assets::total_issuance(class), u128::MAX - 1);
+            service();
+            service();
+            let mut expected = settled.clone();
+            expected.push((parent.clone(), BlakeTwo256::hash(&wire), true));
+            assert_eq!(receipts(), expected);
+            parent_dmp::assert_pending(page, &[]);
+            assert_eq!(Assets::balance(class, &holder), funding - 1);
+            assert_eq!(Assets::balance(class, &first), 1 + PRINCIPAL);
+            assert_eq!(Assets::total_issuance(class), u128::MAX);
+          });
+        }
       });
       assert_ok!(Assets::thaw(admin(), class, first.clone().into()));
       for direct in [false, true] {
@@ -999,13 +1054,7 @@ fn independent_delivery_must_leave_the_original_deposit_room() {
       }
       service();
       service();
-      assert_eq!(crate::configs::retained_parent(), None);
-      assert_eq!(count(AggregateMessageOrigin::Here), 0);
-      let mut expected = before;
-      expected.push((AggregateMessageOrigin::Here, head, true));
-      assert_eq!(receipts(), expected);
-      assert_eq!(Assets::balance(class, &first), 1 + PRINCIPAL);
-      assert_eq!(Assets::total_issuance(class), u128::MAX);
+      check_wakeup();
     });
   });
 }
