@@ -271,20 +271,30 @@ fn signed_retry_descends_but_root_dmp_preserves_parent() {
   check_retry_routes(false);
 }
 
-fn split_call(clear_error: bool) -> RuntimeCall {
+enum Refusal {
+  Propagate,
+  Clear,
+  Return(Location),
+}
+
+const DEFAULT_LIMIT: u64 = 1_000_000_000_000;
+
+fn split_call(refusal: Refusal, limit: u64) -> RuntimeCall {
   let mut program = message();
-  if clear_error {
-    program.0.insert(
-      1,
-      SetErrorHandler(Xcm(vec![
-        ExpectError(Some((2, XcmError::ExceedsMaxMessageSize))),
-        ClearError,
-      ])),
-    );
+  if !matches!(refusal, Refusal::Propagate) {
+    let mut handler = vec![ExpectError(Some((2, XcmError::ExceedsMaxMessageSize)))];
+    if let Refusal::Return(beneficiary) = refusal {
+      handler.push(DepositAsset {
+        assets: AllCounted(1).into(),
+        beneficiary,
+      });
+    }
+    handler.push(ClearError);
+    program.0.insert(1, SetErrorHandler(Xcm(handler)));
   }
   RuntimeCall::XcmPallet(pallet_xcm::Call::execute {
     message: Box::new(VersionedXcm::from(program)),
-    max_weight: Weight::from_parts(1_000_000_000_000, 1_000_000),
+    max_weight: Weight::from_parts(limit, 1_000_000),
   })
 }
 
@@ -311,28 +321,136 @@ fn transaction_fee(alice: &AccountId) -> u128 {
   *actual_fee
 }
 
-fn check_split_capacity(pending: u8, clear_error: bool) {
+fn fill_queue(pending: u8) {
+  let cfg = configuration::ActiveConfig::<Runtime>::get();
+  for i in 0..pending {
+    let body = VersionedXcm::from(Xcm::<()>(vec![SetTopic([i; 32])])).encode();
+    assert_ok!(rococo_runtime::Dmp::queue_downward_message(
+      &cfg,
+      DEST.into(),
+      body
+    ));
+  }
+}
+
+fn check_minimum_sender(return_now: bool, retained: u128, limit: u64) {
   sp_io::TestExternalities::default().execute_with(|| {
     let (pair, alice, sovereign) = funded_sender();
-    let cfg = configuration::ActiveConfig::<Runtime>::get();
-    for i in 0..pending {
-      let body = VersionedXcm::from(Xcm::<()>(vec![SetTopic([i; 32])])).encode();
-      assert_ok!(rococo_runtime::Dmp::queue_downward_message(
-        &cfg,
-        DEST.into(),
-        body
-      ));
+    fill_queue(33);
+    let queue = snapshot();
+    let mqc = head();
+    let treasury = rococo_runtime::xcm_config::TreasuryAccount::get();
+    let revenue = Balances::free_balance(&treasury);
+    let backing = Balances::free_balance(&sovereign);
+    let origin = Location::new(
+      0,
+      [AccountId32 {
+        network: Some(rococo_runtime::xcm_config::ThisNetwork::get()),
+        id: alice.clone().into(),
+      }],
+    );
+    let refusal = if return_now {
+      Refusal::Return(origin.clone())
+    } else {
+      Refusal::Clear
+    };
+    let tx = signed_extrinsic(split_call(refusal, limit), &pair, alice.clone(), 0);
+    let upfront =
+      rococo_runtime::TransactionPayment::query_info(tx.clone(), tx.encoded_size() as u32)
+        .partial_fee;
+    let withdrawal = FEE + PRINCIPAL + BUFFER;
+    let initial = withdrawal + upfront + retained;
+    assert_ok!(Balances::force_set_balance(
+      RuntimeOrigin::root(),
+      alice.clone().into(),
+      initial
+    ));
+    System::reset_events();
+    assert_ok!(Executive::apply_extrinsic(tx).unwrap());
+    let nonce = u32::from(retained != 0);
+    assert_eq!(System::account_nonce(&alice), nonce);
+    let paid = transaction_fee(&alice);
+    let available = Balances::free_balance(&alice);
+    let events = System::read_events_for_pallet::<pallet_xcm::Event<Runtime>>();
+    let assets = xcm::VersionedAssets::from(Assets::from((Location::here(), withdrawal)));
+    if return_now {
+      assert_eq!(available, initial - paid);
+      assert!(System::account_exists(&alice));
+      assert!(!events.iter().any(|e| matches!(
+        e,
+        pallet_xcm::Event::AssetsTrapped { .. } | pallet_xcm::Event::AssetsTrapFailed { .. }
+      )));
+    } else {
+      assert!(events.iter().any(|e| matches!(
+        e,
+        pallet_xcm::Event::AssetsTrapped { origin: who, assets: held, .. }
+          if who == &origin && held == &assets
+      )));
+      let claim = RuntimeCall::XcmPallet(pallet_xcm::Call::claim_assets {
+        assets: Box::new(assets),
+        beneficiary: Box::new(origin.into()),
+      });
+      let tx = signed_extrinsic(claim, &pair, alice.clone(), nonce);
+      let fee =
+        rococo_runtime::TransactionPayment::query_info(tx.clone(), tx.encoded_size() as u32)
+          .partial_fee;
+      assert_eq!(System::account_exists(&alice), retained != 0);
+      if retained == 0 {
+        assert_eq!(available, 0);
+        assert!(paid < upfront);
+      } else {
+        assert_eq!(available, retained + upfront - paid);
+      }
+      System::reset_events();
+      let result = Executive::apply_extrinsic(tx);
+      if retained != 0 && limit == DEFAULT_LIMIT {
+        assert!(available >= retained + fee);
+        assert_ok!(result.unwrap());
+        assert_eq!(System::account_nonce(&alice), nonce + 1);
+        assert_eq!(
+          Balances::free_balance(&alice),
+          available + withdrawal - transaction_fee(&alice)
+        );
+      } else {
+        assert!(
+          available < retained + fee,
+          "available={available} retained={retained} upfront={upfront} paid={paid} claim={fee}"
+        );
+        assert_eq!(
+          result,
+          Err(TransactionValidityError::Invalid(
+            InvalidTransaction::Payment
+          ))
+        );
+        assert_eq!(System::account_nonce(&alice), nonce);
+        assert_eq!(Balances::free_balance(&alice), available);
+        assert!(
+          System::read_events_for_pallet::<pallet_transaction_payment::Event<Runtime>>().is_empty()
+        );
+      }
     }
+    assert_eq!(snapshot(), queue);
+    assert_eq!(head(), mqc);
+    assert_eq!(Balances::free_balance(&sovereign), backing);
+    assert_eq!(Balances::free_balance(&treasury), revenue);
+  });
+}
+
+fn check_split_capacity(pending: u8, refusal: Refusal) {
+  sp_io::TestExternalities::default().execute_with(|| {
+    let (pair, alice, sovereign) = funded_sender();
+    fill_queue(pending);
     let mut expected = snapshot();
     assert_eq!(expected.len(), usize::from(pending));
     let old_head = head();
+    let propagate = matches!(refusal, Refusal::Propagate);
     let sender = Balances::free_balance(&alice);
     let backing = Balances::free_balance(&sovereign);
     let treasury = rococo_runtime::xcm_config::TreasuryAccount::get();
     let revenue = Balances::free_balance(&treasury);
     System::reset_events();
     let result = Executive::apply_extrinsic(signed_extrinsic(
-      split_call(clear_error),
+      split_call(refusal, DEFAULT_LIMIT),
       &pair,
       alice.clone(),
       0,
@@ -347,7 +465,7 @@ fn check_split_capacity(pending: u8, clear_error: bool) {
       assert_eq!(head(), old_head);
       assert_eq!(Balances::free_balance(&sovereign), backing);
       assert_eq!(delivery, 0);
-      if !clear_error {
+      if propagate {
         // Queue depth and body size share this SDK error.
         assert_eq!(
           result,
@@ -447,9 +565,14 @@ fn check_split_capacity(pending: u8, clear_error: bool) {
 
 #[test]
 fn funded_signed_extrinsic_admits_split_parent_transfer() {
-  check_split_capacity(32, false);
-  check_split_capacity(33, false);
-  check_split_capacity(33, true);
+  check_split_capacity(32, Refusal::Propagate);
+  check_split_capacity(33, Refusal::Propagate);
+  check_split_capacity(33, Refusal::Clear);
+  let ed = rococo_runtime::ExistentialDeposit::get();
+  for (retained, limit) in [(0, DEFAULT_LIMIT), (ed, DEFAULT_LIMIT), (ed, 3_000_000_000)] {
+    check_minimum_sender(true, retained, limit);
+    check_minimum_sender(false, retained, limit);
+  }
   sp_io::TestExternalities::default().execute_with(|| {
     let (alice_pair, alice, sovereign) = funded_sender();
     let bob_pair = sr25519::Pair::from_string("//Bob", None).unwrap();
@@ -460,7 +583,7 @@ fn funded_signed_extrinsic_admits_split_parent_transfer() {
     let before_queue = snapshot();
     // An unfunded signed extrinsic is refused during transaction validation.
     let rejected = Executive::apply_extrinsic(signed_extrinsic(
-      split_call(false),
+      split_call(Refusal::Propagate, DEFAULT_LIMIT),
       &bob_pair,
       bob.clone(),
       0,
@@ -501,7 +624,7 @@ fn funded_signed_extrinsic_admits_split_parent_transfer() {
 
     // A real funded signed extrinsic validates, pays its fee and backs the split transfer.
     let xt = signed_extrinsic(
-      split_call(false),
+      split_call(Refusal::Propagate, DEFAULT_LIMIT),
       &alice_pair,
       alice.clone(),
       System::account_nonce(&alice),

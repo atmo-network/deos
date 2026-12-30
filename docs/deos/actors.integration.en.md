@@ -4606,6 +4606,18 @@ With 33 entries and no handler, transaction validation still succeeds. The dispa
 
 **Sender recovery.** Alice signs `claim_assets` to herself at nonce 1. She recovers exactly the unused buffer on last-slot success or the entire withdrawal on handled refusal. A second signed claim at nonce 2 fails with `UnknownClaim` at instruction 0 and credits nothing. Both attempts pay their own transaction fees and advance the nonce without changing the queue, MQC, sovereign or Treasury balance. This proves one paid recovery in the prepared funded sender state, not fee-independent access, automatic return or a way to reclaim principal already sent to DEOS.
 
+**Minimum sender funding.** With all 33 slots occupied, fund Alice with the withdrawal plus the signed call’s own quoted precharge, optionally leaving one existential deposit (ED). Both handlers check the same instruction error. The queue, MQC, sovereign and Treasury balances stay unchanged. These are matched funding rules, not identical fees: depositing back adds an instruction and changes the encoded length.
+
+| Residual at withdrawal | RefTime limit | Clear only | Deposit to Alice before clearing |
+| --- | --- | --- | --- |
+| Zero | `10^12` | Account gone; no refund or signed claim | Account recreated; withdrawal returned |
+| One ED | `10^12` | Refund funds one signed claim | Withdrawal returned directly |
+| One ED | `3 × 10^9` | Refund insufficient for claim | Withdrawal returned directly |
+
+Without an ED, the expendable withdrawal removes the account. Its observed nonce is zero even after recreation. If it stays absent, the transaction fee event reports less than the precharge but Alice receives no refund: SDK 2612’s `FungibleAdapter::correct_and_deposit_fee` skips absent accounts. With an ED the nonce advances and the refund is spendable, but need not cover the next precharge above the ED. Both unaffordable claims fail validation with `Payment`, without a new debit or nonce change. A missing account can fail at `CheckNonce` itself.
+
+In each immediate-return case Alice finishes with her starting balance less the reported transaction fee and no trap event. This demonstrates a local return for this authored program, not a requirement on arbitrary senders, a guarantee of account continuity or a remedy after an accepted transfer.
+
 **Same transport, different backing.** The [sender comparison](../../template/tools/deos-bounded-dmp/tests/signed_sender.rs) first queues the exact pinned body through direct Root, including the final topic, without changing Alice’s or the sovereign balance. It rolls back that branch and checks the original V1 storage root before applying Alice’s funded extrinsic. Both branches produce identical complete ordered queues (heights and bytes) and identical stored MQC heads. Their sovereign balance deltas are zero and `3,010,000,000,000` respectively. The comparison does not equate their relay state roots or grant signed access to Root.
 
 **Local refusal boundary.** The irreversible point for this route is commitment of the sender transaction covering sovereign backing and DMP append, not transport validation or first local service. Even a verified MQC link cannot select which branch funded a reservation. Bind admission to the backing movement before commit or require a separately enforceable lossless disposition. A destination barrier cannot reverse the relay commit, and a later claim cannot recover a principal that never entered holding. The [installed native-only trader](#parent-identity-at-first-service) refuses the fee before the principal instruction. Refusal before backing movement (2B) requires an external relay change.
