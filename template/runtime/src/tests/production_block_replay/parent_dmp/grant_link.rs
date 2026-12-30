@@ -123,11 +123,164 @@ fn check_exact_split(
   }
 }
 
+// Return the accepted block-2 state before varying either service or supply.
+fn fixed_intake<'a>(
+  preset: &'a polkadot_sdk::sp_genesis_builder::PresetId,
+  split: &InboundDownwardMessage,
+  grant: Option<H256>,
+) -> ParentChain<'a> {
+  use crate::configs::close_binding::parent_batch::{RequireSplitUse, SplitRight, right};
+  let signer = sr25519::Pair::from_seed(&[0; 32]);
+  let key = storage_prefix(b"Dmp", b"SplitUse");
+  RequireSplitUse::set(true);
+  let mut intake = ParentChain::new(preset, preset_genesis_storage(&[], preset), &[]);
+  crate::configs::with_split_cover(|| {
+    intake.advance(&signer, "before fixed split", [], |_, _| {});
+    let data = inherent_with_entries(
+      &intake.parent,
+      2,
+      &mut intake.dmq,
+      [split.clone()],
+      vec![(key.to_vec(), grant.encode())],
+    );
+    let stamped = [intake.dmq.head().as_bytes(), split.msg.as_slice()].concat();
+    let authored = intake.author_with_data(&signer, data);
+    intake.accept(authored, "fixed split", |_| {
+      assert_eq!(right(), grant.map(SplitRight::Ready));
+      assert_pending(0, &[&stamped]);
+    });
+  });
+  intake
+}
+
+const PRINCIPAL: u128 = 3_000_000_000_000;
+
+fn assert_fixed_state(stamped: &[u8], grant: Option<H256>, outside: u128, paid: bool) {
+  use crate::configs::close_binding::parent_batch::{SplitRight, right};
+  let sink = <Runtime as pallet_deos_actors::Config>::FeeSink::get();
+  let class = AssetRegistry::location_to_asset(Location::parent()).unwrap();
+  let count = u128::from(paid);
+  assert_eq!(Assets::balance(class, &sink), count * SPLIT_FEE);
+  assert_eq!(
+    Assets::balance(class, &crate::AccountId::new([9; 32])),
+    count * PRINCIPAL
+  );
+  assert_eq!(
+    Assets::total_issuance(class),
+    outside + count * (SPLIT_FEE + PRINCIPAL)
+  );
+  assert_parent_backing(class, 0);
+  assert_eq!(
+    right(),
+    grant.map(if paid {
+      SplitRight::Credited
+    } else {
+      SplitRight::Ready
+    })
+  );
+  assert_eq!(crate::configs::retained_parent(), None);
+  assert_eq!(
+    MessageQueue::footprint(AggregateMessageOrigin::Here),
+    Default::default()
+  );
+  if paid {
+    assert_pending(0, &[]);
+  } else {
+    assert_pending(0, &[stamped]);
+  }
+}
+
+#[test]
+fn exact_split_ready_survives_one_unit_short_and_recovers_once() {
+  use crate::configs::with_split_cover;
+  use polkadot_sdk::{
+    frame_support::{
+      storage::{TransactionOutcome, with_transaction},
+      traits::{
+        ServiceQueues,
+        fungibles::Mutate,
+        tokens::{Fortitude, Precision, Preservation},
+      },
+    },
+    sp_io::storage,
+    sp_runtime::DispatchError,
+  };
+  const REQUIRED: u128 = PRINCIPAL + SPLIT_FEE;
+  let split = fixed_split();
+  let link = MessageQueueChain::default().extend_downward(&split).head();
+  let stamped = [link.as_bytes(), split.msg.as_slice()].concat();
+  let holder = crate::AccountId::new([76; 32]);
+  with_stamps(|| {
+    for preset in crate::genesis_config_presets::preset_names() {
+      let intake = fixed_intake(&preset, &split, Some(link));
+      for excess in [0, 1] {
+        let mut ext = externalities_with_bound_code(intake.storage.clone());
+        assert_eq!(ext.backend.root(), intake.parent.state_root());
+        ext.execute_with(|| {
+          with_split_cover(|| {
+            let class = AssetRegistry::location_to_asset(Location::parent()).unwrap();
+            let exact = u128::MAX - REQUIRED;
+            // Direct ledger setup after intake, not a signed issuer or an authored block.
+            assert_eq!(
+              Assets::mint_into(class, &holder, exact + excess),
+              Ok(exact + excess)
+            );
+            let burn = |amount| {
+              assert_eq!(
+                Assets::burn_from(
+                  class,
+                  &holder,
+                  amount,
+                  Preservation::Preserve,
+                  Precision::Exact,
+                  Fortitude::Polite
+                ),
+                Ok(amount)
+              )
+            };
+            let service = || {
+              MessageQueue::service_queues(crate::configs::MessageQueueServiceWeight::get());
+            };
+            let check = |outside: u128, paid: bool| {
+              assert_eq!(Assets::balance(class, &holder), outside);
+              assert_fixed_state(&stamped, Some(link), outside, paid);
+              assert_parent_receipt(paid.then_some(link), &preset, u128::MAX - outside, 2);
+            };
+            check(exact + excess, false);
+            if excess == 1 {
+              service();
+              service();
+              check(exact + 1, false);
+              let before = storage::root(crate::VERSION.state_version());
+              with_transaction(|| {
+                burn(1);
+                service();
+                check(exact, true);
+                TransactionOutcome::Rollback(Ok::<_, DispatchError>(()))
+              })
+              .unwrap();
+              assert_eq!(storage::root(crate::VERSION.state_version()), before);
+              check(exact + 1, false);
+              burn(1);
+              check(exact, false);
+            }
+            service();
+            check(exact, true);
+            // Full issuance must not be what prevents a duplicate payment.
+            burn(REQUIRED);
+            service();
+            check(exact - REQUIRED, true);
+          })
+        });
+      }
+    }
+  });
+}
+
 #[test]
 fn exact_split_cover_and_authorization_are_independent() {
   use crate::configs::{
-    close_binding::parent_batch::{RequireSplitUse, SplitRight, right},
-    with_split_cover, with_split_window,
+    close_binding::parent_batch::RequireSplitUse, with_split_cover, with_split_window,
   };
   use polkadot_sdk::frame_support::weights::Weight;
 
@@ -135,64 +288,14 @@ fn exact_split_cover_and_authorization_are_independent() {
   let split = fixed_split();
   let link = MessageQueueChain::default().extend_downward(&split).head();
   let stamped = [link.as_bytes(), split.msg.as_slice()].concat();
-  let key = storage_prefix(b"Dmp", b"SplitUse");
-  let sink = <Runtime as pallet_deos_actors::Config>::FeeSink::get();
-  const PRINCIPAL: u128 = 3_000_000_000_000;
   let check = |n, grant: Option<H256>, settlement: Option<u32>| {
-    let paid = settlement.is_some_and(|at| n >= at);
-    let first = settlement == Some(n);
-    let class = AssetRegistry::location_to_asset(Location::parent()).unwrap();
-    let count = u128::from(paid);
-    assert_eq!(Assets::balance(class, &sink), count * SPLIT_FEE);
-    assert_eq!(
-      Assets::balance(class, &crate::AccountId::new([9; 32])),
-      count * PRINCIPAL
-    );
-    assert_eq!(
-      Assets::total_issuance(class),
-      count * (SPLIT_FEE + PRINCIPAL)
-    );
-    assert_parent_backing(class, 0);
-    assert_parent_receipt(first.then_some(link), "fixed split", 0, n);
-    assert_eq!(
-      right(),
-      grant.map(if paid {
-        SplitRight::Credited
-      } else {
-        SplitRight::Ready
-      })
-    );
-    assert_eq!(crate::configs::retained_parent(), None);
-    assert_eq!(
-      MessageQueue::footprint(AggregateMessageOrigin::Here),
-      Default::default()
-    );
-    if paid {
-      assert_pending(0, &[]);
-    } else {
-      assert_pending(0, &[&stamped]);
-    }
+    assert_fixed_state(&stamped, grant, 0, settlement.is_some_and(|at| n >= at));
+    assert_parent_receipt((settlement == Some(n)).then_some(link), "fixed split", 0, n);
   };
   with_stamps(|| {
     for preset in crate::genesis_config_presets::preset_names() {
       for grant in [None, Some(link)] {
-        RequireSplitUse::set(true);
-        let mut intake = ParentChain::new(&preset, preset_genesis_storage(&[], &preset), &[]);
-        with_split_cover(|| {
-          intake.advance(&signer, "before fixed split", [], |_, _| {});
-          let data = inherent_with_entries(
-            &intake.parent,
-            2,
-            &mut intake.dmq,
-            [split.clone()],
-            vec![(key.to_vec(), grant.encode())],
-          );
-          let authored = intake.author_with_data(&signer, data);
-          intake.accept(authored, "fixed split", |_| {
-            assert_eq!(right(), grant.map(SplitRight::Ready));
-            assert_pending(0, &[&stamped]);
-          });
-        });
+        let intake = fixed_intake(&preset, &split, grant);
 
         // Each fork starts from the same accepted header and exact stamped page.
         // Disable the grant check only on a clone with no right (pending use).
@@ -998,7 +1101,6 @@ fn compare_service(service: Service) {
   let bodies = queued.each_ref().map(Vec::as_slice);
   let fee_sink = <Runtime as pallet_deos_actors::Config>::FeeSink::get();
   let recipient = crate::AccountId::new([9; 32]);
-  const PRINCIPAL: u128 = 3_000_000_000_000;
   for preset in crate::genesis_config_presets::preset_names() {
     let mut baseline: Vec<ServiceProof> = Vec::new();
     let mut sibling = None;
