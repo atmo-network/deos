@@ -159,6 +159,122 @@ fn signed_fixed_split() {
 }
 
 #[test]
+fn signed_split_distinguishes_routability_from_installation() {
+  use polkadot_primitives::{HeadData, ValidationCode};
+  use rococo_runtime::{Dmp, Paras};
+  use sp_runtime::{
+    DispatchError,
+    traits::{BlakeTwo256, Hash as _},
+  };
+
+  #[derive(Clone, Copy, PartialEq)]
+  enum Setup {
+    Absent,
+    RootHead,
+    Genesis,
+  }
+  let para = Id::from(DEST);
+  let mut registered = None;
+  for setup in [Setup::Genesis, Setup::Absent, Setup::RootHead] {
+    sp_io::TestExternalities::default().execute_with(|| {
+      let placeholder = HeadData(vec![1]);
+      let (pair, payer, sovereign) = funded_sender_with(|| match setup {
+        Setup::Absent => (),
+        Setup::RootHead => {
+          assert_ok!(Paras::force_set_current_head(
+            RuntimeOrigin::root(),
+            para,
+            placeholder.clone()
+          ));
+        }
+        Setup::Genesis => register_destination(),
+      });
+      let installed = setup == Setup::Genesis;
+      let routable = setup != Setup::Absent;
+      assert_eq!(Paras::is_valid_para(para), installed);
+      assert_eq!(Paras::can_schedule_para_initialize(&para), !installed);
+      assert_eq!(
+        paras::Heads::<Runtime>::get(para),
+        routable.then_some(placeholder)
+      );
+      assert_eq!(
+        paras::CurrentCodeHash::<Runtime>::get(para),
+        installed.then(|| ValidationCode(vec![1]).hash())
+      );
+      let cfg = configuration::ActiveConfig::<Runtime>::get();
+      let probe = VersionedXcm::from(Xcm::<()>(vec![SetTopic([0; 32])]));
+      let preflight = Dmp::can_queue_downward_message(&cfg, &para, &probe.encode());
+      if routable {
+        assert_ok!(preflight);
+      } else {
+        assert!(matches!(
+          preflight,
+          Err(dmp::QueueDownwardMessageError::Unroutable)
+        ));
+      }
+      if !installed {
+        // An unrelated message avoids the protected-family denial.
+        assert!(
+          ParasSudoWrapper::sudo_queue_downward_xcm(RuntimeOrigin::root(), para, Box::new(probe))
+            .is_err()
+        );
+      }
+      let key = polkadot_primitives::well_known_keys::dmq_mqc_head(para);
+      assert!(snapshot().is_empty() && sp_io::storage::get(&key).is_none());
+      assert_eq!(Dmp::split_use(), None);
+      let treasury = rococo_runtime::xcm_config::TreasuryAccount::get();
+      let revenue = Balances::free_balance(&treasury);
+      let backing = Balances::free_balance(&sovereign);
+      let issuance = Balances::total_issuance();
+      let call = RuntimeCall::Dmp(dmp::Call::fixed_split {
+        max_delivery: BUFFER,
+      });
+      System::reset_events();
+      let result = Executive::apply_extrinsic(signed_extrinsic(call, &pair, payer.clone(), 0))
+        .expect("signed validation");
+      let paid = transaction_fee(&payer);
+      assert_eq!(System::account_nonce(&payer), 1);
+      assert_eq!(Balances::total_issuance(), issuance - paid);
+      let delivery = Balances::free_balance(&treasury) - revenue;
+      let reserve = Balances::free_balance(&sovereign) - backing;
+      assert_eq!(
+        Balances::free_balance(&payer),
+        FUND - paid - reserve - delivery
+      );
+      if !routable {
+        assert_eq!(result, Err(DispatchError::Other("split routing")));
+        assert_eq!((delivery, reserve), (0, 0));
+        assert_eq!(Dmp::split_use(), None);
+        assert!(snapshot().is_empty() && sp_io::storage::get(&key).is_none());
+        return;
+      }
+      assert_eq!(result, Ok(()));
+      assert!(delivery > 0 && delivery <= BUFFER);
+      assert_eq!(reserve, FEE + PRINCIPAL);
+      let queue = snapshot();
+      let [(at, body)] = queue.as_slice() else {
+        panic!("one append")
+      };
+      assert_eq!(*at, 2);
+      let link = BlakeTwo256::hash_of(&(
+        polkadot_primitives::Hash::default(),
+        *at,
+        BlakeTwo256::hash_of(body),
+      ));
+      assert_eq!(head(), link);
+      assert_eq!(Dmp::split_use(), Some(Some(link)));
+      let observed = (queue, link, delivery, reserve, paid);
+      if installed {
+        registered = Some(observed);
+      } else {
+        assert_eq!(Some(observed), registered);
+        assert!(!Paras::is_valid_para(para));
+      }
+    });
+  }
+}
+
+#[test]
 fn one_grant_at_two_free_slots() {
   use frame_support::storage::{TransactionOutcome, with_transaction};
   use polkadot_runtime_parachains::FeeTracker;

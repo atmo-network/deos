@@ -24,16 +24,7 @@ const FUND: u128 = 1_000_000_000_000_000;
 include!("relay_wire.rs");
 include!("router_topic.rs");
 
-fn prepare_relay() {
-  System::set_block_number(1);
-  let mut cfg = configuration::ActiveConfig::<Runtime>::get();
-  cfg.max_downward_message_size = 1 << 20;
-  cfg.hrmp_max_parachain_inbound_channels = 4;
-  cfg.hrmp_max_parachain_outbound_channels = 4;
-  cfg.hrmp_channel_max_capacity = 8;
-  cfg.hrmp_channel_max_message_size = 65536;
-  cfg.hrmp_channel_max_total_size = 8192;
-  configuration::ActiveConfig::<Runtime>::put(cfg);
+fn register_destination() {
   paras::GenesisConfig::<Runtime> {
     paras: vec![(
       DEST.into(),
@@ -46,6 +37,19 @@ fn prepare_relay() {
     ..Default::default()
   }
   .build();
+}
+
+fn prepare_relay(install: impl FnOnce()) {
+  System::set_block_number(1);
+  let mut cfg = configuration::ActiveConfig::<Runtime>::get();
+  cfg.max_downward_message_size = 1 << 20;
+  cfg.hrmp_max_parachain_inbound_channels = 4;
+  cfg.hrmp_max_parachain_outbound_channels = 4;
+  cfg.hrmp_channel_max_capacity = 8;
+  cfg.hrmp_channel_max_message_size = 65536;
+  cfg.hrmp_channel_max_total_size = 8192;
+  configuration::ActiveConfig::<Runtime>::put(cfg);
+  install();
   assert_ok!(XcmPallet::force_xcm_version(
     RuntimeOrigin::root(),
     Box::new(Location::new(0, [Parachain(DEST)])),
@@ -123,7 +127,11 @@ fn signed_extrinsic(
 }
 
 fn funded_sender() -> (sr25519::Pair, AccountId, AccountId) {
-  prepare_relay();
+  funded_sender_with(register_destination)
+}
+
+fn funded_sender_with(install: impl FnOnce()) -> (sr25519::Pair, AccountId, AccountId) {
+  prepare_relay(install);
   System::initialize(
     &2,
     &polkadot_primitives::Hash::default(),
