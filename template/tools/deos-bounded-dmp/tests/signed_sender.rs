@@ -271,9 +271,19 @@ fn signed_retry_descends_but_root_dmp_preserves_parent() {
   check_retry_routes(false);
 }
 
-fn split_call() -> RuntimeCall {
+fn split_call(clear_error: bool) -> RuntimeCall {
+  let mut program = message();
+  if clear_error {
+    program.0.insert(
+      1,
+      SetErrorHandler(Xcm(vec![
+        ExpectError(Some((2, XcmError::ExceedsMaxMessageSize))),
+        ClearError,
+      ])),
+    );
+  }
   RuntimeCall::XcmPallet(pallet_xcm::Call::execute {
-    message: Box::new(VersionedXcm::from(message())),
+    message: Box::new(VersionedXcm::from(program)),
     max_weight: Weight::from_parts(1_000_000_000_000, 1_000_000),
   })
 }
@@ -284,7 +294,24 @@ fn head() -> polkadot_primitives::Hash {
   polkadot_primitives::Hash::decode_all(&mut &bytes[..]).unwrap()
 }
 
-fn check_split_capacity(pending: u8) {
+fn transaction_fee(alice: &AccountId) -> u128 {
+  let fees = System::read_events_for_pallet::<pallet_transaction_payment::Event<Runtime>>();
+  let [
+    pallet_transaction_payment::Event::TransactionFeePaid {
+      who,
+      actual_fee,
+      tip: 0,
+    },
+  ] = fees.as_slice()
+  else {
+    panic!("unexpected transaction fees: {fees:?}")
+  };
+  assert_eq!(who, alice);
+  assert!(*actual_fee > 0);
+  *actual_fee
+}
+
+fn check_split_capacity(pending: u8, clear_error: bool) {
   sp_io::TestExternalities::default().execute_with(|| {
     let (pair, alice, sovereign) = funded_sender();
     let cfg = configuration::ActiveConfig::<Runtime>::get();
@@ -304,44 +331,40 @@ fn check_split_capacity(pending: u8) {
     let treasury = rococo_runtime::xcm_config::TreasuryAccount::get();
     let revenue = Balances::free_balance(&treasury);
     System::reset_events();
-    let result =
-      Executive::apply_extrinsic(signed_extrinsic(split_call(), &pair, alice.clone(), 0))
-        .expect("funded extrinsic must pass transaction validation");
+    let result = Executive::apply_extrinsic(signed_extrinsic(
+      split_call(clear_error),
+      &pair,
+      alice.clone(),
+      0,
+    ))
+    .expect("funded extrinsic must pass transaction validation");
     assert_eq!(System::account_nonce(&alice), 1);
-    let fees = System::read_events_for_pallet::<pallet_transaction_payment::Event<Runtime>>();
-    let [
-      pallet_transaction_payment::Event::TransactionFeePaid {
-        who,
-        actual_fee,
-        tip: 0,
-      },
-    ] = fees.as_slice()
-    else {
-      panic!("unexpected transaction fees: {fees:?}")
-    };
-    assert_eq!(who, &alice);
-    assert!(*actual_fee > 0);
+    let actual_fee = transaction_fee(&alice);
     let debit = sender - Balances::free_balance(&alice) - actual_fee;
     let delivery = Balances::free_balance(&treasury) - revenue;
     let events = System::read_events_for_pallet::<pallet_xcm::Event<Runtime>>();
     if pending == 33 {
-      // Queue depth and body size share this SDK error. Only depth varies here.
-      assert_eq!(
-        result,
-        Err(
-          pallet_xcm::Error::<Runtime>::LocalExecutionIncompleteWithError {
-            index: 1,
-            error: pallet_xcm::ExecutionError::ExceedsMaxMessageSize,
-          }
-          .into()
-        )
-      );
       assert_eq!(head(), old_head);
       assert_eq!(Balances::free_balance(&sovereign), backing);
-      assert_eq!((debit, delivery), (0, 0));
-      assert!(events.is_empty());
+      assert_eq!(delivery, 0);
+      if !clear_error {
+        // Queue depth and body size share this SDK error.
+        assert_eq!(
+          result,
+          Err(
+            pallet_xcm::Error::<Runtime>::LocalExecutionIncompleteWithError {
+              index: 1,
+              error: pallet_xcm::ExecutionError::ExceedsMaxMessageSize,
+            }
+            .into()
+          )
+        );
+        assert_eq!(debit, 0);
+        assert!(events.is_empty());
+        assert_eq!(snapshot(), expected);
+        return;
+      }
     } else {
-      assert_ok!(result);
       expected.push((System::block_number(), RELAY_SPLIT_PAYLOAD.to_vec()));
       use sp_runtime::traits::{BlakeTwo256, Hash as _};
       assert_eq!(
@@ -356,33 +379,77 @@ fn check_split_capacity(pending: u8) {
         Balances::free_balance(&sovereign),
         backing + FEE + PRINCIPAL
       );
-      assert_eq!(debit, FEE + PRINCIPAL + BUFFER);
       assert!(delivery > 0 && delivery < BUFFER);
-      let traps = events
-        .iter()
-        .filter_map(|event| match event {
-          pallet_xcm::Event::AssetsTrapped { origin, assets, .. } => Some((origin, assets)),
-          _ => None,
-        })
-        .collect::<Vec<_>>();
-      let origin = Location::new(
-        0,
-        [AccountId32 {
-          network: Some(rococo_runtime::xcm_config::ThisNetwork::get()),
-          id: alice.into(),
-        }],
-      );
-      let remainder = Assets::from((Location::here(), BUFFER - delivery));
-      assert_eq!(traps, vec![(&origin, &remainder.into())]);
     }
+    assert_ok!(result);
+    assert_eq!(debit, FEE + PRINCIPAL + BUFFER);
     assert_eq!(snapshot(), expected);
+    let traps = events
+      .iter()
+      .filter_map(|event| match event {
+        pallet_xcm::Event::AssetsTrapped { origin, assets, .. } => Some((origin, assets)),
+        _ => None,
+      })
+      .collect::<Vec<_>>();
+    let origin = Location::new(
+      0,
+      [AccountId32 {
+        network: Some(rococo_runtime::xcm_config::ThisNetwork::get()),
+        id: alice.clone().into(),
+      }],
+    );
+
+    let trapped = debit - delivery - (Balances::free_balance(&sovereign) - backing);
+    let assets = xcm::VersionedAssets::from(Assets::from((Location::here(), trapped)));
+    assert_eq!(traps, vec![(&origin, &assets)]);
+
+    // A trap receipt is not a refund. Exercise the sender's own signed recovery.
+    let claim = RuntimeCall::XcmPallet(pallet_xcm::Call::claim_assets {
+      assets: Box::new(assets),
+      beneficiary: Box::new(origin.into()),
+    });
+    let queued_head = head();
+    let funded = Balances::free_balance(&sovereign);
+    for nonce in [1, 2] {
+      let pre_claim = Balances::free_balance(&alice);
+      System::reset_events();
+      let result =
+        Executive::apply_extrinsic(signed_extrinsic(claim.clone(), &pair, alice.clone(), nonce))
+          .expect("claim must pass transaction validation");
+      let credit = if nonce == 1 {
+        assert_ok!(result);
+        trapped
+      } else {
+        assert_eq!(
+          result,
+          Err(
+            pallet_xcm::Error::<Runtime>::LocalExecutionIncompleteWithError {
+              index: 0,
+              error: pallet_xcm::ExecutionError::UnknownClaim,
+            }
+            .into()
+          )
+        );
+        0
+      };
+      assert_eq!(System::account_nonce(&alice), nonce + 1);
+      assert_eq!(
+        Balances::free_balance(&alice),
+        pre_claim + credit - transaction_fee(&alice)
+      );
+      assert_eq!(Balances::free_balance(&sovereign), funded);
+      assert_eq!(Balances::free_balance(&treasury), revenue + delivery);
+      assert_eq!(head(), queued_head);
+      assert_eq!(snapshot(), expected);
+    }
   });
 }
 
 #[test]
 fn funded_signed_extrinsic_admits_split_parent_transfer() {
-  check_split_capacity(32);
-  check_split_capacity(33);
+  check_split_capacity(32, false);
+  check_split_capacity(33, false);
+  check_split_capacity(33, true);
   sp_io::TestExternalities::default().execute_with(|| {
     let (alice_pair, alice, sovereign) = funded_sender();
     let bob_pair = sr25519::Pair::from_string("//Bob", None).unwrap();
@@ -392,8 +459,12 @@ fn funded_signed_extrinsic_admits_split_parent_transfer() {
     let before_sovereign = Balances::free_balance(&sovereign);
     let before_queue = snapshot();
     // An unfunded signed extrinsic is refused during transaction validation.
-    let rejected =
-      Executive::apply_extrinsic(signed_extrinsic(split_call(), &bob_pair, bob.clone(), 0));
+    let rejected = Executive::apply_extrinsic(signed_extrinsic(
+      split_call(false),
+      &bob_pair,
+      bob.clone(),
+      0,
+    ));
     assert!(matches!(
       rejected,
       Err(TransactionValidityError::Invalid(
@@ -430,7 +501,7 @@ fn funded_signed_extrinsic_admits_split_parent_transfer() {
 
     // A real funded signed extrinsic validates, pays its fee and backs the split transfer.
     let xt = signed_extrinsic(
-      split_call(),
+      split_call(false),
       &alice_pair,
       alice.clone(),
       System::account_nonce(&alice),
