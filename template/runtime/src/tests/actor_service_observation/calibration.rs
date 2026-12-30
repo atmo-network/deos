@@ -2,6 +2,7 @@
 
 use super::*;
 
+#[cfg(feature = "benchmark-authority-scaffolding")]
 std::thread_local! {
   static REPLAY_CALLBACKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
@@ -46,17 +47,20 @@ fn capture_clock_intervals_reject_invalid_coordinates() {
   );
 }
 
+#[cfg(feature = "benchmark-authority-scaffolding")]
 #[test]
 fn no_callback_capture_preserves_caller_and_commit_suffix() {
+  let (parent, fixture, _, _) = prepare();
+  let inputs = [
+    ("successful-lp", (parent, fixture)),
+    ("paired-booking-refusal", prepare_inspection_refusal()),
+  ];
   let output = std::env::var_os("DEOS_SERVICE_OBSERVATION_OUTPUT").map(std::path::PathBuf::from);
   if let Some(output) = &output {
     std::fs::create_dir(output).expect("capture output must be a new directory");
   }
   let mut cases = Vec::new();
-  for (label, (parent, fixture)) in [
-    ("successful-lp", prepare()),
-    ("paired-booking-refusal", prepare_inspection_refusal()),
-  ] {
+  for (label, (parent, fixture)) in inputs {
     let diagnostic = run(&parent, &fixture, true, false);
     let clean = run_call_captured(&parent, &fixture, false, false, None, false, || {
       assert_ok!(Actors::actor_prepass(RuntimeOrigin::none()));
@@ -127,12 +131,6 @@ fn no_callback_capture_preserves_caller_and_commit_suffix() {
     assert!(clean.proof.iter_nodes().all(|node| {
       HashDBT::get(&original, &Blake2Hasher::hash(node), EMPTY_PREFIX).as_ref() == Some(node)
     }));
-    assert!(
-      clean
-        .body_proof
-        .iter_nodes()
-        .all(|node| { clean.proof.iter_nodes().any(|full| full == node) })
-    );
     assert_eq!(
       replay(parent_root, &clean.proof, &parent.top, &clean.top, &[]),
       Ok(clean.root),

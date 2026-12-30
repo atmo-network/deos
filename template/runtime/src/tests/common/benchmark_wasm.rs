@@ -259,13 +259,20 @@ impl BenchmarkWasm {
     }
   }
 
-  pub(crate) fn dispatch(&self, host: &Host, config: &BenchmarkConfig) -> Vec<BenchmarkResult> {
+  pub(crate) fn try_dispatch(
+    &self,
+    host: &Host,
+    config: &BenchmarkConfig,
+  ) -> Result<Vec<BenchmarkResult>, String> {
     let batches: Result<Vec<BenchmarkBatch>, String> =
       self.call(host, "Benchmark_dispatch_benchmark", &config.encode());
-    checked_rows(
-      config,
-      batches.unwrap_or_else(|error| panic!("Wasm benchmark API: {error}")),
-    )
+    batches.map(|rows| checked_rows(config, rows))
+  }
+
+  pub(crate) fn dispatch(&self, host: &Host, config: &BenchmarkConfig) -> Vec<BenchmarkResult> {
+    self
+      .try_dispatch(host, config)
+      .unwrap_or_else(|error| panic!("Wasm benchmark API: {error}"))
   }
 }
 

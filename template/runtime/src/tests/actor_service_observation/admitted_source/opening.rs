@@ -107,8 +107,6 @@ fn qualify(case: Case) {
         a: native,
         b: paired,
         lp,
-        amount: crate::UNIT,
-        spend: crate::UNIT,
         sink_before: Assets::balance(&sink, native),
         sink,
         // Expected new Opening charge, never a replacement for paid Run authority.

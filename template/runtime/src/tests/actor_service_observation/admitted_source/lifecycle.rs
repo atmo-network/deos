@@ -163,8 +163,6 @@ fn retained_exhaustion_and_close_packets_qualify_complete_caller() {
           a: native,
           b: paired,
           lp,
-          amount: crate::UNIT,
-          spend: crate::UNIT,
           sink_before: Assets::balance(&sink, native),
           sink,
           pipeline_fee: 0,

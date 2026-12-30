@@ -203,8 +203,6 @@ fn retained_geometry_packets_qualify_complete_callers() {
           a: native,
           b: paired,
           lp,
-          amount: crate::UNIT,
-          spend: crate::UNIT,
           sink_before: Assets::balance(&sink, native),
           sink,
           pipeline_fee,

@@ -24800,8 +24800,7 @@ mod benches {
         RawOrigin::Signed(owner.clone()).into(),
         Mutability::Mutable,
         Some(contract),
-      )
-      .expect("real User Opening Contract is admitted");
+      )?;
     } else {
       Pallet::<T>::create_system_actor(
         RawOrigin::Root.into(),

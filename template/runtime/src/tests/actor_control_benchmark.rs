@@ -2,16 +2,28 @@
 
 use super::common;
 use crate::{Actors, AllPalletsWithSystem, Runtime, System};
+#[cfg(not(feature = "benchmark-authority-scaffolding"))]
+use polkadot_sdk::sp_state_machine::Backend;
 use polkadot_sdk::{
   frame_benchmarking::{BenchmarkParameter, BenchmarkResult, Benchmarking},
   frame_support::{storage::StoragePrefixedMap, traits::WhitelistedStorageKeys},
   sp_core::storage::Storage,
   sp_runtime::traits::BlakeTwo256,
-  sp_state_machine::Backend,
 };
 
+#[cfg(feature = "benchmark-authority-scaffolding")]
 #[test]
 fn reference_opening_full_head_lp_source_is_admitted_and_completes() {
+  check_full_head_opening();
+}
+
+#[cfg(not(feature = "benchmark-authority-scaffolding"))]
+#[test]
+fn reference_opening_full_head_refuses_unqualified_user_admission() {
+  check_full_head_opening();
+}
+
+fn check_full_head_opening() {
   use codec::{Encode, MaxEncodedLen};
   use pallet_deos_actors::{
     ActorContract, ActorContractHeaderOf, ActorContractHeads, ActorStepResourceEnvelope, ActorType,
@@ -116,11 +128,22 @@ fn reference_opening_full_head_lp_source_is_admitted_and_completes() {
         steps,
       };
       let actor_id = Actors::next_actor_id();
-      assert_ok!(Actors::create_user_actor(
-        crate::RuntimeOrigin::signed(owner.clone()),
-        Mutability::Mutable,
-        Some(contract),
-      ));
+      let create = || {
+        Actors::create_user_actor(
+          crate::RuntimeOrigin::signed(owner.clone()),
+          Mutability::Mutable,
+          Some(contract),
+        )
+      };
+      if !cfg!(feature = "benchmark-authority-scaffolding") {
+        assert!(Actors::user_creation_enabled());
+        polkadot_sdk::frame_support::assert_noop!(
+          create(),
+          pallet_deos_actors::Error::<Runtime>::UserAdmissionUnavailable
+        );
+        return;
+      }
+      assert_ok!(create());
       let state = Actors::active_actor_state(actor_id).unwrap();
       let payer = state.identity.sovereign_account;
       let _ = <crate::Balances as Currency<crate::AccountId>>::deposit_creating(
@@ -243,11 +266,15 @@ fn reference_opening_full_head_lp_source_is_admitted_and_completes() {
       heads.push(head);
     });
   }
-  assert_eq!(
-    heads[0].header.encoded_size(),
-    heads[1].header.encoded_size()
-  );
-  assert!(heads[1].encoded_size() > heads[0].encoded_size());
+  if cfg!(feature = "benchmark-authority-scaffolding") {
+    assert_eq!(
+      heads[0].header.encoded_size(),
+      heads[1].header.encoded_size()
+    );
+    assert!(heads[1].encoded_size() > heads[0].encoded_size());
+  } else {
+    assert!(heads.is_empty());
+  }
 }
 
 #[test]
@@ -405,8 +432,7 @@ fn reference_opening_plain_head_codec_bound_covers_task_catalog() {
   }
 }
 
-#[test]
-fn fresh_cycle_user_opening_production_owner_matches_reference_sdk_host() {
+fn declared_user_opening() -> &'static [u8] {
   use pallet_deos_actors::{AdmissionCertificateAuthorityProvider as _, WeightInfo as _};
 
   let method = b"scheduler_inner_opening_user_complete_header_max";
@@ -417,6 +443,13 @@ fn fresh_cycle_user_opening_production_owner_matches_reference_sdk_host() {
     Some(authority),
     "this plain owner must use the production authority, including in fixture builds"
   );
+  assert_eq!(
+    <Runtime as pallet_deos_actors::Config>::AdmissionCertificateAuthority::user_identity_capacity(
+      authority
+    )
+    .is_some(),
+    cfg!(feature = "benchmark-authority-scaffolding")
+  );
   let declared =
     <Runtime as pallet_deos_actors::Config>::WeightInfo::scheduler_inner_opening_user_complete_header_max();
   assert!(declared.ref_time() > 0 && declared.proof_size() > 0);
@@ -426,6 +459,13 @@ fn fresh_cycle_user_opening_production_owner_matches_reference_sdk_host() {
       .iter()
       .any(|entry| entry.name == method && entry.components.is_empty())
   );
+  method
+}
+
+#[cfg(feature = "benchmark-authority-scaffolding")]
+#[test]
+fn fresh_cycle_user_opening_production_owner_matches_reference_sdk_host() {
+  let method = declared_user_opening();
   for (parent_name, parent) in control_source_parents() {
     let mut proofs = Vec::new();
     for verify in [false, true] {
@@ -445,15 +485,7 @@ fn fresh_cycle_user_opening_production_owner_matches_reference_sdk_host() {
           "the owner must record nonempty body inputs"
         );
         proofs.push(rows[0].proof_size);
-        let restored = host
-          .pairs(Default::default())
-          .unwrap()
-          .map(Result::unwrap)
-          .collect::<std::collections::BTreeMap<_, _>>();
-        assert!(
-          restored == parent.top,
-          "SDK wipe restores the complete parent TOP"
-        );
+        common::assert_benchmark_parent(host, &parent, parent_name);
       });
     }
     assert_eq!(
@@ -463,9 +495,18 @@ fn fresh_cycle_user_opening_production_owner_matches_reference_sdk_host() {
   }
 }
 
-#[test]
-fn canonical_user_control_callers_match_reference_sdk_host() {
-  let cases = [
+fn user_control_extras() -> [(&'static [u8], BenchmarkParameter, u32); 4] {
+  [
+    (
+      b"scheduler_user_pipeline_capacity",
+      BenchmarkParameter::c,
+      3,
+    ),
+    (
+      b"scheduler_service_user_inspection_refusal",
+      BenchmarkParameter::c,
+      7,
+    ),
     (
       b"scheduler_service_user_shared_refusal".as_slice(),
       BenchmarkParameter::c,
@@ -476,32 +517,22 @@ fn canonical_user_control_callers_match_reference_sdk_host() {
       BenchmarkParameter::r,
       1,
     ),
-  ];
+  ]
+}
+
+#[cfg(feature = "benchmark-authority-scaffolding")]
+#[test]
+fn canonical_user_control_callers_match_reference_sdk_host() {
   let ordinary = <Actors as Benchmarking>::benchmarks(false);
   let extras = <Actors as Benchmarking>::benchmarks(true);
-  let parents = [
-    (
-      "synthetic-capacity",
-      common::benchmarking_storage(common::seeded_synthetic_actor_test_ext()),
-    ),
-    (
-      "development-preset",
-      // Reuse the runtime-owned preset builder, without account/policy patches. Empty CODE
-      // is a native-call placeholder, not the selected Wasm or a byte-equivalent proof input.
-      super::production_block_replay::preset_genesis_storage(
-        &[],
-        &polkadot_sdk::sp_genesis_builder::DEV_RUNTIME_PRESET.into(),
-      ),
-    ),
-  ];
-  for (parent_name, parent) in parents {
-    for (method, parameter, maximum) in &cases {
+  for (parent_name, parent) in control_source_parents() {
+    for (method, parameter, maximum) in &user_control_extras() {
       assert!(ordinary.iter().all(|entry| entry.name != *method));
       let metadata = extras.iter().find(|entry| entry.name == *method).unwrap();
       assert_eq!(metadata.components, vec![(*parameter, 0, *maximum)]);
       for value in 0..=*maximum {
         for verify in [true, false] {
-          common::with_benchmarking_host(parent.clone(), |_| {
+          common::with_benchmarking_host(parent.clone(), |host| {
             assert_eq!(System::block_number(), 0);
             assert_eq!(pallet_deos_actors::ServiceHeader::<Runtime>::get().count, 0);
             let components = [(*parameter, value)];
@@ -521,7 +552,71 @@ fn canonical_user_control_callers_match_reference_sdk_host() {
             // for the successor verified inside the benchmark, or promote timing/proof rows.
             assert_eq!(System::block_number(), 0);
             assert_eq!(pallet_deos_actors::ServiceHeader::<Runtime>::get().count, 0);
+            common::assert_benchmark_parent(host, &parent, parent_name);
           });
+        }
+      }
+    }
+  }
+}
+
+#[cfg(not(feature = "benchmark-authority-scaffolding"))]
+#[test]
+fn ordinary_user_control_benchmarks_refuse_before_measurement() {
+  use polkadot_sdk::frame_benchmarking::BenchmarkError;
+  check_user_control_refusals(|_, config| {
+    let result = <Actors as Benchmarking>::run_benchmark(
+      &config.benchmark,
+      &config.selected_components,
+      &AllPalletsWithSystem::whitelisted_storage_keys(),
+      config.verify,
+      config.internal_repeats,
+    );
+    assert_eq!(
+      result.unwrap_err(),
+      BenchmarkError::Stop("UserAdmissionUnavailable"),
+      "{config:?}"
+    );
+  });
+}
+
+#[cfg(not(feature = "benchmark-authority-scaffolding"))]
+fn check_user_control_refusals(
+  check: impl Fn(
+    &sc_client_db::BenchmarkingState<BlakeTwo256>,
+    &polkadot_sdk::frame_benchmarking::BenchmarkConfig,
+  ),
+) {
+  let opening = declared_user_opening();
+  let ordinary = <Actors as Benchmarking>::benchmarks(false);
+  let extras = <Actors as Benchmarking>::benchmarks(true);
+  for (parent_name, parent) in control_source_parents() {
+    for verify in [false, true] {
+      let refuse = |method: &[u8], components: &[(BenchmarkParameter, u32)]| {
+        let config = polkadot_sdk::frame_benchmarking::BenchmarkConfig {
+          pallet: b"pallet_deos_actors".to_vec(),
+          instance: b"Actors".to_vec(),
+          benchmark: method.to_vec(),
+          selected_components: components.to_vec(),
+          verify,
+          internal_repeats: 1,
+        };
+        common::with_benchmarking_host(parent.clone(), |host| {
+          check(host, &config);
+          common::assert_benchmark_parent(host, &parent, parent_name);
+        });
+      };
+      refuse(opening, &[]);
+      for (method, parameter, maximum) in user_control_extras().into_iter().chain([(
+        b"scheduler_resource_pass_control".as_slice(),
+        BenchmarkParameter::c,
+        3,
+      )]) {
+        assert!(ordinary.iter().all(|entry| entry.name != method));
+        let metadata = extras.iter().find(|entry| entry.name == method).unwrap();
+        assert_eq!(metadata.components, vec![(parameter, 0, maximum)]);
+        for value in 0..=maximum {
+          refuse(method, &[(parameter, value)]);
         }
       }
     }
@@ -548,6 +643,7 @@ fn mandatory_prepass_dependency_control_matches_reference_sdk_and_verification_b
   check_actor_control_source_sdk(b"mandatory_prepass_dependency_control", 2);
 }
 
+#[cfg(feature = "benchmark-authority-scaffolding")]
 #[test]
 fn resource_pass_control_matches_reference_sdk_and_verification_boundary() {
   check_actor_control_source_sdk(b"scheduler_resource_pass_control", 3);
@@ -1854,6 +1950,22 @@ mod wasm_frozen {
   use polkadot_sdk::frame_benchmarking::BenchmarkConfig;
 
   #[test]
+  #[ignore = "Requires an explicitly source-bound ordinary benchmark Wasm and SHA-256"]
+  fn caller_bound_user_controls_refuse_unqualified_admission() {
+    let guest = BenchmarkWasm::load("DEOS_ACTOR_CONTROL_WASM");
+    common::with_benchmarking_host(control_source_parents()[1].1.clone(), |host| {
+      guest.check_version(host);
+    });
+    check_user_control_refusals(|host, config| {
+      assert_eq!(
+        guest.try_dispatch(host, config).unwrap_err(),
+        "UserAdmissionUnavailable",
+        "{config:?}"
+      );
+    });
+  }
+
+  #[test]
   #[ignore = "Requires an explicitly source-bound benchmark Wasm and SHA-256; no timing evidence"]
   fn caller_bound_public_prepass_c0_conforms() {
     let guest = BenchmarkWasm::load("DEOS_ACTOR_CONTROL_WASM");
@@ -1906,17 +2018,29 @@ mod wasm_frozen {
 fn reference_context_helper_verifies_its_actual_abridged_operand() {
   use crate::configs::{
     MaxInboundDownwardMessagesPerContext, MaxInboundHorizontalChannelsPerContext,
-    MaxInboundHorizontalMessagesPerContext, RuntimeBlockWeights,
+    MaxInboundHorizontalMessagesPerContext, ReservedXcmpWeight, RuntimeBlockWeights,
     actor_config::RuntimeActorsBenchmarkHelper as Helper,
   };
   use codec::Encode;
-  use cumulus_primitives_parachain_inherent::MessageQueueChain;
+  use cumulus_primitives_parachain_inherent::{HashedMessage, MessageQueueChain};
   use pallet_deos_actors::BenchmarkHelper;
   use polkadot_sdk::cumulus_pallet_parachain_system::parachain_inherent::{
     InboundHrmpMessageId, InboundHrmpMessages,
   };
-  use polkadot_sdk::cumulus_pallet_parachain_system::{LastHrmpMqcHeads, LastProcessedHrmpMessage};
-  use polkadot_sdk::frame_support::assert_ok;
+  use polkadot_sdk::{
+    cumulus_pallet_parachain_system::{
+      LastHrmpMqcHeads, LastProcessedHrmpMessage, ProcessedDownwardMessages,
+      ReservedXcmpWeightOverride,
+    },
+    cumulus_pallet_xcmp_queue::WeightInfoExt,
+    cumulus_primitives_core::{InboundHrmpMessage, ParaId, XcmpMessageFormat},
+    frame_support::{
+      assert_ok,
+      storage::{TransactionOutcome, with_transaction},
+    },
+    sp_io::storage,
+    sp_runtime::DispatchError,
+  };
 
   common::seeded_test_ext().execute_with(|| {
     let (data, inbound) = Helper::prepare_maximum_context_inherent();
@@ -1928,7 +2052,14 @@ fn reference_context_helper_verifies_its_actual_abridged_operand() {
       .min(u64::from(MaxInboundDownwardMessagesPerContext::get())) as u32;
     let (full, hashed) = inbound.downward_messages.messages();
     assert_eq!(full.len(), expected as usize);
-    assert!(full.iter().all(|message| message.msg.len() == 65_536));
+    let body = full
+      .first()
+      .expect("maximum context includes a full DMP body");
+    assert_eq!(body.sent_at, 1);
+    assert_eq!(body.msg, vec![0; 65_536]);
+    assert!(full.iter().all(|message| message == body));
+    let digest = HashedMessage::from(body);
+    assert!(hashed.iter().all(|message| message == &digest));
     assert_eq!(
       full.len() + hashed.len(),
       MaxInboundDownwardMessagesPerContext::get() as usize
@@ -1948,67 +2079,84 @@ fn reference_context_helper_verifies_its_actual_abridged_operand() {
         .len(),
       MaxInboundHorizontalChannelsPerContext::get() as usize
     );
+    assert_eq!(XcmpMessageFormat::ConcatenatedVersionedXcm.encode(), [0]);
     let original_hrmp = full.to_vec();
-    let first = original_hrmp
-      .first()
-      .expect("maximum-context HRMP input is nonempty");
-    let first_sender = first.0;
-    let first_sent_at = first.1.sent_at;
-    let remaining_same_sender_same_height = original_hrmp[1..]
-      .iter()
-      .filter(|(sender, message)| *sender == first_sender && message.sent_at == first_sent_at)
-      .count();
-    assert!(
-      original_hrmp.len() - 1 > remaining_same_sender_same_height,
-      "the unprocessed suffix extends beyond the first sender's same-height group"
-    );
-    let mut first_prefix = MessageQueueChain::default();
-    first_prefix.extend_hrmp(&first.1);
-    let first_prefix_head = first_prefix.head();
+    let per_sender = 1024;
+    for (index, (sender, message)) in original_hrmp.iter().enumerate() {
+      assert_eq!(*sender, ParaId::from((index / per_sender + 1) as u32));
+      assert_eq!(message.sent_at, 1);
+    }
+    assert!(original_hrmp.len() > per_sender);
     assert_ok!(crate::apis::validate_inbound_messages_geometry(&inbound));
+
+    let assert_tail = |messages: &[(ParaId, InboundHrmpMessage)],
+                       cursor: &InboundHrmpMessageId,
+                       consumed: usize| {
+      let mut reoffered = InboundHrmpMessages::new(messages.to_vec());
+      reoffered.drop_hrmp_processed_messages(cursor);
+      let mut limit = usize::MAX;
+      let abridged = reoffered.into_abridged(&mut limit);
+      let (retained, hashed) = abridged.messages();
+      assert!(hashed.is_empty());
+      assert_eq!(retained, &messages[consumed..]);
+    };
+    // These pages contain only the format byte. One cold bootstrap admits
+    // every empty page of sender 1, then sender 2 needs its own bootstrap.
+    type X = <Runtime as polkadot_sdk::cumulus_pallet_xcmp_queue::Config>::WeightInfo;
+    let bootstrap = X::uncached_enqueue_xcmp_messages();
+    assert_eq!(ReservedXcmpWeight::get().proof_size(), 0);
+    assert!(bootstrap.proof_size() > 0);
+    assert!(!ReservedXcmpWeightOverride::<Runtime>::exists());
+    assert!(LastProcessedHrmpMessage::<Runtime>::get().is_none());
+    assert!(LastHrmpMqcHeads::<Runtime>::get().is_empty());
+    let before = storage::root(crate::VERSION.state_version());
+    let diagnostic: Result<(), DispatchError> = with_transaction(|| {
+      ReservedXcmpWeightOverride::<Runtime>::put(bootstrap);
+      assert_ok!(Helper::execute_maximum_context_inherent((
+        data.clone(),
+        inbound.clone()
+      )));
+      Helper::verify_maximum_context_inherent();
+      let cursor = LastProcessedHrmpMessage::<Runtime>::get().unwrap();
+      assert_eq!(
+        cursor,
+        InboundHrmpMessageId::Specific {
+          sent_at: 1,
+          sender: 1u32.into(),
+          reverse_idx: 0,
+        }
+      );
+      let mut chain = MessageQueueChain::default();
+      for (_, message) in &original_hrmp[..per_sender] {
+        chain.extend_hrmp(message);
+      }
+      let heads = LastHrmpMqcHeads::<Runtime>::get();
+      assert_eq!(heads.len(), 1);
+      assert_eq!(heads[&ParaId::from(1u32)].head(), chain.head());
+      assert_tail(&original_hrmp, &cursor, per_sender);
+      TransactionOutcome::Rollback(Ok(()))
+    });
+    assert_ok!(diagnostic);
+    assert_eq!(storage::root(crate::VERSION.state_version()), before);
+    assert!(!ReservedXcmpWeightOverride::<Runtime>::exists());
+
+    // The stock limit refuses the first bootstrap. DMP still advances.
     assert_ok!(Helper::execute_maximum_context_inherent((data, inbound)));
+    assert_eq!(ProcessedDownwardMessages::<Runtime>::get(), expected);
+    let cursor = LastProcessedHrmpMessage::<Runtime>::get().unwrap();
     assert_eq!(
-      polkadot_sdk::cumulus_pallet_parachain_system::ProcessedDownwardMessages::<Runtime>::get(),
-      expected
-    );
-    let stored_last_processed = LastProcessedHrmpMessage::<Runtime>::get()
-      .expect("dispatch persists the processed HRMP prefix identity");
-    assert_eq!(
-      stored_last_processed,
+      cursor,
       InboundHrmpMessageId::Specific {
-        sent_at: first_sent_at,
-        sender: first_sender,
-        reverse_idx: 1023,
-      },
-      "the persisted cursor advances past the first sender's remaining same-height messages"
+        sent_at: 0,
+        sender: 0u32.into(),
+        reverse_idx: u32::MAX,
+      }
     );
-    let persisted_heads = LastHrmpMqcHeads::<Runtime>::get();
-    assert_eq!(
-      persisted_heads.keys().copied().collect::<Vec<_>>(),
-      vec![first_sender],
-      "the processed prefix persists only the first sender's channel"
-    );
-    assert_eq!(
-      persisted_heads
-        .get(&first_sender)
-        .expect("first sender prefix head is persisted")
-        .head(),
-      first_prefix_head,
-      "persisted prefix head extends only the first packet"
-    );
-    let mut reoffered = InboundHrmpMessages::new(original_hrmp.clone());
-    reoffered.drop_hrmp_processed_messages(&stored_last_processed);
-    let mut observe_limit = usize::MAX;
-    let retained_abridged = reoffered.into_abridged(&mut observe_limit);
-    let (retained, retained_hashed) = retained_abridged.messages();
-    assert!(retained_hashed.is_empty());
-    assert_eq!(
-      retained,
-      &original_hrmp[1..],
-      "reoffering the original group retains exactly the unprocessed suffix"
-    );
-    // The dispatched fixture repeats identical bodies within each sender/height group,
-    // so a separate distinguishable-body control proves the drop keeps the exact tail.
+    assert!(LastHrmpMqcHeads::<Runtime>::get().is_empty());
+    assert_tail(&original_hrmp, &cursor, 0);
+
+    // Only the synthetic cursor cuts inside the first sender's group.
+    // Distinct payloads expose any skipped, duplicated or reordered item.
     let synthetic_control = original_hrmp
       .iter()
       .enumerate()
@@ -2021,22 +2169,16 @@ fn reference_context_helper_verifies_its_actual_abridged_operand() {
         (*sender, message)
       })
       .collect::<Vec<_>>();
-    let mut synthetic_reoffered = InboundHrmpMessages::new(synthetic_control.clone());
-    synthetic_reoffered.drop_hrmp_processed_messages(&stored_last_processed);
-    let mut synthetic_limit = usize::MAX;
-    let synthetic_abridged = synthetic_reoffered.into_abridged(&mut synthetic_limit);
-    let (synthetic_retained, synthetic_hashed) = synthetic_abridged.messages();
-    assert!(synthetic_hashed.is_empty());
-    assert_eq!(
-      synthetic_retained,
-      &synthetic_control[1..],
-      "dropping the stored cursor from same-shape distinguishable bodies keeps exactly the ordered tail"
-    );
+    let first_only = InboundHrmpMessageId::Specific {
+      sent_at: 1,
+      sender: 1u32.into(),
+      reverse_idx: 1023,
+    };
+    assert_tail(&original_hrmp, &first_only, 1);
+    assert_tail(&synthetic_control, &first_only, 1);
     Helper::verify_maximum_context_inherent();
     // A deliberately inconsistent counter must not turn verification into a no-op.
-    polkadot_sdk::cumulus_pallet_parachain_system::ProcessedDownwardMessages::<Runtime>::put(
-      expected + 1,
-    );
+    ProcessedDownwardMessages::<Runtime>::put(expected + 1);
     assert!(std::panic::catch_unwind(Helper::verify_maximum_context_inherent).is_err());
   });
 }

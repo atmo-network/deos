@@ -177,6 +177,8 @@ macro_rules! update_actor_contract_partial {
   };
 }
 
+#[cfg(not(feature = "runtime-benchmarks"))]
+use crate::pallet_assets::AccountStatus;
 use crate::{
   AccountId, Actors, Address, Assets, Balance, Balances, Executive, MessageQueue, Oracle, Runtime,
   RuntimeCall, RuntimeEvent, RuntimeHoldReason, RuntimeOrigin, Session, SessionRotation, Signature,
@@ -240,6 +242,8 @@ use polkadot_sdk::frame_support::{
   },
   weights::Weight,
 };
+#[cfg(not(feature = "runtime-benchmarks"))]
+use polkadot_sdk::frame_system::{DecRefStatus, IncRefStatus};
 use polkadot_sdk::sp_runtime::traits::{AccountIdConversion, TransactionExtension};
 #[cfg(feature = "benchmark-authority-scaffolding")]
 use polkadot_sdk::sp_runtime::transaction_validity::TransactionSource;
@@ -248,6 +252,12 @@ use polkadot_sdk::sp_weights::WeightToFee;
 use polkadot_sdk::{
   cumulus_primitives_core::{InboundDownwardMessage, InboundHrmpMessage, ParaId},
   sp_core::{Pair, crypto::Ss58Codec, sr25519},
+};
+#[cfg(not(feature = "runtime-benchmarks"))]
+use polkadot_sdk::{
+  pallet_balances::Holds,
+  pallet_preimage::{OldRequestStatus, RequestStatus, RequestStatusFor},
+  sp_core::H256,
 };
 use polkadot_sdk::{
   staging_xcm as xcm,
@@ -1081,6 +1091,35 @@ fn predicated_stop_quote_retains_conservative_receipt_allowance() {
 
 #[test]
 fn runtime_step_control_models_bound_current_step_quotes() {
+  use StepControlOutcome as Outcome;
+  use StepControlPhase as Phase;
+  use StepControlPlacement as Placement;
+  type Weights = crate::weights::pallet_deos_actors::SubstrateWeight<Runtime>;
+
+  fn quotes(
+    context: StepControlWeightContext,
+    step: &RuntimeStep,
+    maximum: Weight,
+  ) -> impl Fn(Phase, Outcome, Placement) -> Weight + '_ {
+    move |phase, outcome, placement| {
+      let execution = StepControlExecution {
+        task_effect: TaskEffectExecution::NotInvoked,
+        action_fee_collected: false,
+        phase,
+        outcome,
+        placement,
+      };
+      let actual =
+        RuntimeStepControlWeight::actual_control_weight(context, step, maximum, execution)
+          .unwrap_or_else(|| panic!("missing control quote for {context:?} {execution:?}"));
+      assert!(
+        actual.all_lte(maximum),
+        "{context:?} {execution:?} exceeds {maximum:?} with {actual:?}"
+      );
+      actual
+    }
+  }
+
   // These are model-algebra checks, not evidence that benchmark scopes contain physical work.
   let step = StepOf::<Runtime> {
     precondition: None,
@@ -1096,51 +1135,13 @@ fn runtime_step_control_models_bound_current_step_quotes() {
   };
   let simple = RuntimeStepControlWeight::maximum_control_weight(simple_context, &step)
     .expect("the production head branch is bounded");
-  let simple_actual = RuntimeStepControlWeight::actual_control_weight(
-    simple_context,
-    &step,
-    simple,
-    StepControlExecution {
-      task_effect: TaskEffectExecution::NotInvoked,
-      action_fee_collected: false,
-      phase: StepControlPhase::Opening,
-      outcome: StepControlOutcome::Completed,
-      placement: StepControlPlacement::None,
-    },
-  )
-  .expect("simple completed branch has actual control evidence");
-  assert!(simple_actual.all_lte(simple));
+  let head = quotes(simple_context, &step, simple);
+  let simple_actual = head(Phase::Opening, Outcome::Completed, Placement::None);
   assert!(simple_actual.ref_time() < simple.ref_time());
-  let suspended_head_retry = RuntimeStepControlWeight::actual_control_weight(
-    simple_context,
-    &step,
-    simple,
-    StepControlExecution {
-      task_effect: TaskEffectExecution::NotInvoked,
-      action_fee_collected: false,
-      phase: StepControlPhase::Suspended,
-      outcome: StepControlOutcome::Suspended,
-      placement: StepControlPlacement::Wakeup,
-    },
-  )
-  .expect("Suspended-head retry actual evidence exists");
+  let suspended_head_retry = head(Phase::Suspended, Outcome::Suspended, Placement::Wakeup);
   assert_eq!(suspended_head_retry, simple);
-  assert!(suspended_head_retry.all_lte(simple));
-  let suspended_head_complete = RuntimeStepControlWeight::actual_control_weight(
-    simple_context,
-    &step,
-    simple,
-    StepControlExecution {
-      task_effect: TaskEffectExecution::NotInvoked,
-      action_fee_collected: false,
-      phase: StepControlPhase::Suspended,
-      outcome: StepControlOutcome::Completed,
-      placement: StepControlPlacement::None,
-    },
-  )
-  .expect("Suspended-head completion actual evidence exists");
+  let suspended_head_complete = head(Phase::Suspended, Outcome::Completed, Placement::None);
   assert_eq!(suspended_head_complete, simple);
-  assert!(suspended_head_complete.all_lte(simple));
   let suspended_head_progress_context = StepControlWeightContext {
     opening_tail_chunks: 1,
     ..simple_context
@@ -1148,21 +1149,14 @@ fn runtime_step_control_models_bound_current_step_quotes() {
   let suspended_head_progress_maximum =
     RuntimeStepControlWeight::maximum_control_weight(suspended_head_progress_context, &step)
       .expect("Suspended-head progress maximum exists");
-  let suspended_head_progress = RuntimeStepControlWeight::actual_control_weight(
+  let progress_head = quotes(
     suspended_head_progress_context,
     &step,
     suspended_head_progress_maximum,
-    StepControlExecution {
-      task_effect: TaskEffectExecution::NotInvoked,
-      action_fee_collected: false,
-      phase: StepControlPhase::Suspended,
-      outcome: StepControlOutcome::Continued,
-      placement: StepControlPlacement::Queue,
-    },
-  )
-  .expect("Suspended-head progress actual evidence exists");
+  );
+  let suspended_head_progress =
+    progress_head(Phase::Suspended, Outcome::Continued, Placement::Queue);
   assert_eq!(suspended_head_progress, suspended_head_progress_maximum);
-  assert!(suspended_head_progress.all_lte(suspended_head_progress_maximum));
   let two_tail_chunks = RuntimeStepControlWeight::maximum_control_weight(
     StepControlWeightContext {
       cursor: 0,
@@ -1196,26 +1190,14 @@ fn runtime_step_control_models_bound_current_step_quotes() {
   };
   let authored = RuntimeStepControlWeight::maximum_control_weight(authored_context, &authored_step)
     .expect("maximum current-Step predicate geometry has a quote");
+  let predicate_head = quotes(authored_context, &authored_step, authored);
   for (outcome, placement) in [
-    (StepControlOutcome::Continued, StepControlPlacement::Queue),
-    (StepControlOutcome::Completed, StepControlPlacement::Queue),
-    (StepControlOutcome::Failed, StepControlPlacement::Queue),
-    (StepControlOutcome::Suspended, StepControlPlacement::Wakeup),
+    (Outcome::Continued, Placement::Queue),
+    (Outcome::Completed, Placement::Queue),
+    (Outcome::Failed, Placement::Queue),
+    (Outcome::Suspended, Placement::Wakeup),
   ] {
-    let actual = RuntimeStepControlWeight::actual_control_weight(
-      authored_context,
-      &authored_step,
-      authored,
-      StepControlExecution {
-        task_effect: TaskEffectExecution::NotInvoked,
-        action_fee_collected: false,
-        phase: StepControlPhase::Opening,
-        outcome,
-        placement,
-      },
-    )
-    .expect("current predicate-domain model quote exists");
-    assert!(actual.all_lte(authored));
+    let _ = predicate_head(Phase::Opening, outcome, placement);
   }
   let minimal_opening_context = StepControlWeightContext {
     cursor: 0,
@@ -1226,112 +1208,43 @@ fn runtime_step_control_models_bound_current_step_quotes() {
   let minimal_opening_maximum =
     RuntimeStepControlWeight::maximum_control_weight(minimal_opening_context, &step)
       .expect("minimal Opening progress maximum exists");
-  let minimal_opening_actual = RuntimeStepControlWeight::actual_control_weight(
-    minimal_opening_context,
-    &step,
-    minimal_opening_maximum,
-    StepControlExecution {
-      task_effect: TaskEffectExecution::NotInvoked,
-      action_fee_collected: false,
-      phase: StepControlPhase::Opening,
-      outcome: StepControlOutcome::Continued,
-      placement: StepControlPlacement::Queue,
-    },
-  )
-  .expect("minimal Opening progress actual evidence exists");
+  let minimal_opening = quotes(minimal_opening_context, &step, minimal_opening_maximum);
+  let minimal_opening_actual =
+    minimal_opening(Phase::Opening, Outcome::Continued, Placement::Queue);
   assert_eq!(
     minimal_opening_actual,
-    crate::weights::pallet_deos_actors::SubstrateWeight::<Runtime>::scheduler_inner_opening_progress_min(
-      maximum_opening_tail_chunks,
-    ).max(crate::weights::pallet_deos_actors::SubstrateWeight::<Runtime>::scheduler_inner_opening_user_progress_min(
-      maximum_opening_tail_chunks,
-    )),
+    Weights::scheduler_inner_opening_progress_min(maximum_opening_tail_chunks).max(
+      Weights::scheduler_inner_opening_user_progress_min(maximum_opening_tail_chunks)
+    ),
   );
-  assert!(minimal_opening_actual.all_lte(minimal_opening_maximum));
-  let minimal_failed_actual = RuntimeStepControlWeight::actual_control_weight(
-    minimal_opening_context,
-    &step,
-    minimal_opening_maximum,
-    StepControlExecution {
-      task_effect: TaskEffectExecution::NotInvoked,
-      action_fee_collected: false,
-      phase: StepControlPhase::Opening,
-      outcome: StepControlOutcome::Failed,
-      placement: StepControlPlacement::None,
-    },
-  )
-  .expect("minimal Opening failure actual evidence exists");
+  let minimal_failed_actual = minimal_opening(Phase::Opening, Outcome::Failed, Placement::None);
   assert_eq!(
     minimal_failed_actual,
-    crate::weights::pallet_deos_actors::SubstrateWeight::<Runtime>::scheduler_inner_opening_failed_min(
-      maximum_opening_tail_chunks,
-    ),
+    Weights::scheduler_inner_opening_failed_min(maximum_opening_tail_chunks),
   );
-  assert!(minimal_failed_actual.all_lte(minimal_opening_maximum));
-  let minimal_retry_actual = RuntimeStepControlWeight::actual_control_weight(
-    minimal_opening_context,
-    &step,
-    minimal_opening_maximum,
-    StepControlExecution {
-      task_effect: TaskEffectExecution::NotInvoked,
-      action_fee_collected: false,
-      phase: StepControlPhase::Opening,
-      outcome: StepControlOutcome::Suspended,
-      placement: StepControlPlacement::Wakeup,
-    },
-  )
-  .expect("minimal Opening retry actual evidence exists");
+  let minimal_retry_actual = minimal_opening(Phase::Opening, Outcome::Suspended, Placement::Wakeup);
   assert_eq!(
     minimal_retry_actual,
-    crate::weights::pallet_deos_actors::SubstrateWeight::<Runtime>::scheduler_inner_opening_retry_min(
-      maximum_opening_tail_chunks,
-    ),
+    Weights::scheduler_inner_opening_retry_min(maximum_opening_tail_chunks),
   );
-  assert!(minimal_retry_actual.all_lte(minimal_opening_maximum));
-  let minimal_completion_actual = RuntimeStepControlWeight::actual_control_weight(
-    minimal_opening_context,
-    &step,
-    minimal_opening_maximum,
-    StepControlExecution {
-      task_effect: TaskEffectExecution::NotInvoked,
-      action_fee_collected: false,
-      phase: StepControlPhase::Opening,
-      outcome: StepControlOutcome::Completed,
-      placement: StepControlPlacement::None,
-    },
-  )
-  .expect("minimal Opening completion actual evidence exists");
+  let minimal_completion_actual =
+    minimal_opening(Phase::Opening, Outcome::Completed, Placement::None);
   assert_eq!(
     minimal_completion_actual,
-    crate::weights::pallet_deos_actors::SubstrateWeight::<Runtime>::scheduler_inner_opening_user_complete_header_max_tail(
-      maximum_opening_tail_chunks,
-    ),
+    Weights::scheduler_inner_opening_user_complete_header_max_tail(maximum_opening_tail_chunks),
   );
-  assert!(minimal_completion_actual.all_lte(minimal_opening_maximum));
   let zero_tail_context = StepControlWeightContext {
     opening_tail_chunks: 0,
     ..minimal_opening_context
   };
   let zero_tail_maximum =
     RuntimeStepControlWeight::maximum_control_weight(zero_tail_context, &step).unwrap();
-  let zero_tail_completion = RuntimeStepControlWeight::actual_control_weight(
-    zero_tail_context,
-    &step,
-    zero_tail_maximum,
-    StepControlExecution {
-      task_effect: TaskEffectExecution::NotInvoked,
-      action_fee_collected: false,
-      phase: StepControlPhase::Opening,
-      outcome: StepControlOutcome::Completed,
-      placement: StepControlPlacement::None,
-    },
-  )
-  .unwrap();
+  let zero_tail = quotes(zero_tail_context, &step, zero_tail_maximum);
+  let zero_tail_completion = zero_tail(Phase::Opening, Outcome::Completed, Placement::None);
   assert_eq!(
     zero_tail_completion,
-    crate::weights::pallet_deos_actors::SubstrateWeight::<Runtime>::scheduler_inner_opening_user_complete_header_max(),
+    Weights::scheduler_inner_opening_user_complete_header_max(),
   );
-  assert!(zero_tail_completion.all_lte(zero_tail_maximum));
   let (control_limit, _) = conservative_actor_resource_limits();
   assert!(
     authored.all_lte(control_limit),
@@ -1357,117 +1270,35 @@ fn runtime_step_control_models_bound_current_step_quotes() {
   };
   let tail_maximum = RuntimeStepControlWeight::maximum_control_weight(tail_context, &step)
     .expect("tail control maximum exists");
-  let running_complete = RuntimeStepControlWeight::actual_control_weight(
-    tail_context,
-    &step,
-    tail_maximum,
-    StepControlExecution {
-      task_effect: TaskEffectExecution::NotInvoked,
-      action_fee_collected: false,
-      phase: StepControlPhase::Running,
-      outcome: StepControlOutcome::Completed,
-      placement: StepControlPlacement::None,
-    },
-  )
-  .expect("Running completion actual evidence exists");
+  let tail = quotes(tail_context, &step, tail_maximum);
+  let running_complete = tail(Phase::Running, Outcome::Completed, Placement::None);
   assert_eq!(
     running_complete,
-    crate::weights::pallet_deos_actors::SubstrateWeight::<Runtime>::scheduler_inner_running_complete(
-      4, 0,
-    ),
+    Weights::scheduler_inner_running_complete(4, 0),
   );
-  assert!(running_complete.all_lte(tail_maximum));
-  let running_progress = RuntimeStepControlWeight::actual_control_weight(
-    tail_context,
-    &step,
-    tail_maximum,
-    StepControlExecution {
-      task_effect: TaskEffectExecution::NotInvoked,
-      action_fee_collected: false,
-      phase: StepControlPhase::Running,
-      outcome: StepControlOutcome::Continued,
-      placement: StepControlPlacement::Queue,
-    },
-  )
-  .expect("Running progress actual evidence exists");
+  let running_progress = tail(Phase::Running, Outcome::Continued, Placement::Queue);
   assert_eq!(
     running_progress,
-    crate::weights::pallet_deos_actors::SubstrateWeight::<Runtime>::scheduler_inner_running_progress(
-      4, 0,
-    ),
+    Weights::scheduler_inner_running_progress(4, 0),
   );
-  assert!(running_progress.all_lte(tail_maximum));
-  let suspended_complete = RuntimeStepControlWeight::actual_control_weight(
-    tail_context,
-    &step,
-    tail_maximum,
-    StepControlExecution {
-      task_effect: TaskEffectExecution::NotInvoked,
-      action_fee_collected: false,
-      phase: StepControlPhase::Suspended,
-      outcome: StepControlOutcome::Completed,
-      placement: StepControlPlacement::None,
-    },
-  )
-  .expect("Suspended completion actual evidence exists");
+  let suspended_complete = tail(Phase::Suspended, Outcome::Completed, Placement::None);
   assert_eq!(
     suspended_complete,
-    crate::weights::pallet_deos_actors::SubstrateWeight::<Runtime>::scheduler_inner_suspended_tail_complete(
-      4, 0,
-    ),
+    Weights::scheduler_inner_suspended_tail_complete(4, 0),
   );
-  assert!(suspended_complete.all_lte(tail_maximum));
-  let suspended_progress = RuntimeStepControlWeight::actual_control_weight(
-    tail_context,
-    &step,
-    tail_maximum,
-    StepControlExecution {
-      task_effect: TaskEffectExecution::NotInvoked,
-      action_fee_collected: false,
-      phase: StepControlPhase::Suspended,
-      outcome: StepControlOutcome::Continued,
-      placement: StepControlPlacement::Queue,
-    },
-  )
-  .expect("Suspended progress actual evidence exists");
+  let suspended_progress = tail(Phase::Suspended, Outcome::Continued, Placement::Queue);
   assert_eq!(
     suspended_progress,
     // The shared context has no Actor class axis, so both complete profiles must fit.
-    crate::weights::pallet_deos_actors::SubstrateWeight::<Runtime>::scheduler_inner_suspended_tail_progress(
-      4, 0,
-    )
-    .max(
-      crate::weights::pallet_deos_actors::SubstrateWeight::<Runtime>::scheduler_inner_suspended_user_tail_progress(
-        4, 0,
-      ),
-    ),
+    Weights::scheduler_inner_suspended_tail_progress(4, 0)
+      .max(Weights::scheduler_inner_suspended_user_tail_progress(4, 0)),
   );
-  assert!(suspended_progress.all_lte(tail_maximum));
-  let suspended = RuntimeStepControlWeight::actual_control_weight(
-    tail_context,
-    &step,
-    tail_maximum,
-    StepControlExecution {
-      task_effect: TaskEffectExecution::NotInvoked,
-      action_fee_collected: false,
-      phase: StepControlPhase::Suspended,
-      outcome: StepControlOutcome::Suspended,
-      placement: StepControlPlacement::Wakeup,
-    },
-  )
-  .expect("Suspended branch actual evidence exists");
+  let suspended = tail(Phase::Suspended, Outcome::Suspended, Placement::Wakeup);
   assert_eq!(
     suspended,
-    crate::weights::pallet_deos_actors::SubstrateWeight::<Runtime>::scheduler_inner_suspended_tail_retry(
-      4, 0,
-    )
-    .max(
-      crate::weights::pallet_deos_actors::SubstrateWeight::<Runtime>::scheduler_inner_suspended_user_tail_retry(
-        4, 0,
-      ),
-    ),
+    Weights::scheduler_inner_suspended_tail_retry(4, 0)
+      .max(Weights::scheduler_inner_suspended_user_tail_retry(4, 0)),
   );
-  assert!(suspended.all_lte(tail_maximum));
   assert!(RuntimeAdmissionCertificateAuthority::current().is_some());
 }
 
@@ -6723,6 +6554,15 @@ fn refusing_lifecycle_host_skips_sidecar_on_user_creation_and_close() {
     let sidecar = pallet_deos_actors::ActorDeclarativeLifecycles::<Runtime>::hashed_key_for(id);
     // Positive controls exclude an empty trace. Missing-key probes and clears count too.
     for (phase, keys) in [("create", creation), ("close", close)] {
+      eprintln!(
+        "lifecycle phase={phase} externality={:?} methods={:?} keys={} written={} hold_write={} sidecar={}",
+        keys.externality,
+        keys.methods,
+        keys.all.len(),
+        keys.written.len(),
+        keys.written.contains(&hold),
+        keys.all.contains(&sidecar),
+      );
       assert!(
         keys.written.contains(&hold),
         "missing hold write at {phase}"
@@ -8905,388 +8745,249 @@ fn system_digest_update_proves_original_value_and_storage_domain() {
   assert_eq!(parent_proof.value(&block_size_key), Some(old_block_size));
 }
 
+#[cfg(not(feature = "runtime-benchmarks"))]
+type OriginalAccount = polkadot_sdk::frame_system::AccountInfo<
+  crate::Nonce,
+  <Runtime as polkadot_sdk::frame_system::Config>::AccountData,
+>;
+
+// Only the transition contributes to the proof. Keep setup and post-state reads
+// outside the recorder and authenticate the exact bytes committed before it.
+#[cfg(not(feature = "runtime-benchmarks"))]
+fn assert_original_account_proof(
+  mut ext: polkadot_sdk::sp_io::TestExternalities,
+  who: &AccountId,
+  setup: impl FnOnce() -> OriginalAccount,
+  apply: impl FnOnce(),
+  verify: impl FnOnce(&OriginalAccount),
+) {
+  let original = ext.execute_with(setup);
+  ext.commit_all().unwrap();
+  let key = polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(who);
+  let parent_proof = super::common::record_parent(&mut ext, apply);
+  ext.execute_with(|| verify(&original));
+  assert_eq!(parent_proof.value(&key), Some(original.encode()));
+}
+
+#[cfg(not(feature = "runtime-benchmarks"))]
+fn assert_absent_account_proof(
+  mut ext: polkadot_sdk::sp_io::TestExternalities,
+  who: &AccountId,
+  apply: impl FnOnce(),
+  verify: impl FnOnce(),
+) {
+  assert!(!ext.execute_with(|| System::account_exists(who)));
+  ext.commit_all().unwrap();
+  let key = polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(who);
+  let parent_proof = super::common::record_parent(&mut ext, apply);
+  ext.execute_with(verify);
+  assert_eq!(parent_proof.value(&key), None);
+}
+
+// System account reference counts are ordered as providers, consumers, sufficients.
+// None means that the operation must reap the account.
+#[cfg(not(feature = "runtime-benchmarks"))]
+fn assert_reference_transition(
+  byte: u8,
+  before: [u32; 3],
+  after: Option<[u32; 3]>,
+  apply: impl FnOnce(&AccountId),
+) {
+  let who = AccountId::new([byte; 32]);
+  let counts = |a: &OriginalAccount| [a.providers, a.consumers, a.sufficients];
+  assert_original_account_proof(
+    super::common::new_test_ext(),
+    &who,
+    || {
+      let [providers, consumers, sufficients] = before;
+      for _ in 0..providers {
+        let _ = System::inc_providers(&who);
+      }
+      for _ in 0..consumers {
+        System::inc_consumers(&who).expect("provider backs consumer");
+      }
+      for _ in 0..sufficients {
+        let _ = System::inc_sufficients(&who);
+      }
+      let original = System::account(&who);
+      assert_eq!(counts(&original), before);
+      original
+    },
+    || apply(&who),
+    |original| {
+      let Some(expected) = after else {
+        assert!(!System::account_exists(&who));
+        return;
+      };
+      assert!(System::account_exists(&who));
+      let current = System::account(&who);
+      assert_eq!(counts(&current), expected);
+      if before == expected {
+        assert_eq!(current.encode(), original.encode());
+      } else {
+        assert_ne!(current.encode(), original.encode());
+      }
+    },
+  );
+}
+
 #[test]
 #[cfg(not(feature = "runtime-benchmarks"))]
 fn system_existing_consumer_increment_proves_original_account_domain() {
-  use crate::tests::common::new_test_ext;
-  use codec::Encode;
-  let who = AccountId::new([0x6b; 32]);
-  let mut ext = new_test_ext();
-  let old_account = ext.execute_with(|| {
-    let _ = System::inc_providers(&who);
-    System::inc_consumers(&who).expect("first consumer backed by provider");
-    System::account(&who).encode()
+  assert_reference_transition(0x6b, [1, 1, 0], Some([1, 2, 0]), |who| {
+    System::inc_consumers(who).expect("second consumer backed by provider");
   });
-  ext.commit_all().unwrap();
-  let key = polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(&who);
-  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
-    System::inc_consumers(&who).expect("second consumer backed by provider");
-  });
-  ext.execute_with(|| {
-    assert_eq!(System::account(&who).consumers, 2);
-    assert_ne!(System::account(&who).encode(), old_account);
-  });
-  assert_eq!(parent_proof.value(&key), Some(old_account));
 }
 
 #[test]
 #[cfg(not(feature = "runtime-benchmarks"))]
 fn system_consumer_decrement_proves_original_account_domain() {
-  use crate::tests::common::new_test_ext;
-  use codec::Encode;
-  let who = AccountId::new([0x60; 32]);
-  let mut ext = new_test_ext();
-  let old_account = ext.execute_with(|| {
-    let _ = System::inc_providers(&who);
-    System::inc_consumers(&who).expect("provider backs consumer");
-    System::account(&who).encode()
+  assert_reference_transition(0x60, [1, 1, 0], Some([1, 0, 0]), |who| {
+    System::dec_consumers(who);
   });
-  ext.commit_all().unwrap();
-  let key = polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(&who);
-  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
-    System::dec_consumers(&who);
-  });
-  ext.execute_with(|| {
-    assert_eq!(System::account(&who).providers, 1);
-    assert_eq!(System::account(&who).consumers, 0);
-    assert_ne!(System::account(&who).encode(), old_account);
-  });
-  assert_eq!(parent_proof.value(&key), Some(old_account));
 }
 
 #[test]
 #[cfg(not(feature = "runtime-benchmarks"))]
 fn system_consumer_increment_proves_original_account_domain() {
-  use crate::tests::common::new_test_ext;
-  use codec::Encode;
-  let who = AccountId::new([0x5e; 32]);
-  let mut ext = new_test_ext();
-  let old_account = ext.execute_with(|| {
-    let _ = System::inc_providers(&who);
-    System::account(&who).encode()
+  assert_reference_transition(0x5e, [1, 0, 0], Some([1, 1, 0]), |who| {
+    System::inc_consumers(who).expect("provider-backed consumer increment succeeds");
   });
-  ext.commit_all().unwrap();
-  let key = polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(&who);
-  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
-    System::inc_consumers(&who).expect("provider-backed consumer increment succeeds");
-  });
-  ext.execute_with(|| {
-    assert_eq!(System::account(&who).providers, 1);
-    assert_eq!(System::account(&who).consumers, 1);
-    assert_ne!(System::account(&who).encode(), old_account);
-  });
-  assert_eq!(parent_proof.value(&key), Some(old_account));
 }
 
 #[test]
 #[cfg(not(feature = "runtime-benchmarks"))]
 fn system_nonlast_sufficient_decrement_proves_original_account_domain() {
-  use crate::tests::common::new_test_ext;
-  use codec::Encode;
-  let who = AccountId::new([0x6a; 32]);
-  let mut ext = new_test_ext();
-  let old_account = ext.execute_with(|| {
-    let _ = System::inc_sufficients(&who);
-    let _ = System::inc_sufficients(&who);
-    assert_eq!(System::account(&who).sufficients, 2);
-    System::account(&who).encode()
+  assert_reference_transition(0x6a, [0, 0, 2], Some([0, 0, 1]), |who| {
+    let _ = System::dec_sufficients(who);
   });
-  ext.commit_all().unwrap();
-  let key = polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(&who);
-  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
-    let _ = System::dec_sufficients(&who);
-  });
-  ext.execute_with(|| {
-    assert_eq!(System::account(&who).sufficients, 1);
-    assert_ne!(System::account(&who).encode(), old_account);
-  });
-  assert_eq!(parent_proof.value(&key), Some(old_account));
 }
 
 #[test]
 #[cfg(not(feature = "runtime-benchmarks"))]
 fn system_last_sufficient_removal_proves_original_account_and_deletion() {
-  use crate::tests::common::new_test_ext;
-  use codec::Encode;
-  let who = AccountId::new([0x61; 32]);
-  let mut ext = new_test_ext();
-  let old_account = ext.execute_with(|| {
-    let _ = System::inc_sufficients(&who);
-    System::account(&who).encode()
+  assert_reference_transition(0x61, [0, 0, 1], None, |who| {
+    let _ = System::dec_sufficients(who);
   });
-  ext.commit_all().unwrap();
-  let key = polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(&who);
-  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
-    let _ = System::dec_sufficients(&who);
-  });
-  ext.execute_with(|| {
-    assert!(!System::account_exists(&who));
-  });
-  assert_eq!(parent_proof.value(&key), Some(old_account));
 }
 
 #[test]
 #[cfg(not(feature = "runtime-benchmarks"))]
 fn system_sufficient_decrement_with_provider_proves_retained_account() {
-  use crate::tests::common::new_test_ext;
-  use codec::Encode;
-  let who = AccountId::new([0x65; 32]);
-  let mut ext = new_test_ext();
-  let old_account = ext.execute_with(|| {
-    let _ = System::inc_providers(&who);
-    let _ = System::inc_sufficients(&who);
-    System::account(&who).encode()
+  assert_reference_transition(0x65, [1, 0, 1], Some([1, 0, 0]), |who| {
+    let _ = System::dec_sufficients(who);
   });
-  ext.commit_all().unwrap();
-  let key = polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(&who);
-  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
-    let _ = System::dec_sufficients(&who);
-  });
-  ext.execute_with(|| {
-    let account = System::account(&who);
-    assert_eq!((account.providers, account.sufficients), (1, 0));
-    assert!(System::account_exists(&who));
-    assert_ne!(account.encode(), old_account);
-  });
-  assert_eq!(parent_proof.value(&key), Some(old_account));
 }
 
 #[test]
 #[cfg(not(feature = "runtime-benchmarks"))]
 fn system_last_provider_with_sufficient_proves_retained_account_and_original_state() {
-  use crate::tests::common::new_test_ext;
-  use codec::Encode;
-  let who = AccountId::new([0x64; 32]);
-  let mut ext = new_test_ext();
-  let old_account = ext.execute_with(|| {
-    let _ = System::inc_providers(&who);
-    let _ = System::inc_sufficients(&who);
-    System::account(&who).encode()
+  assert_reference_transition(0x64, [1, 0, 1], Some([0, 0, 1]), |who| {
+    assert_ok!(System::dec_providers(who));
   });
-  ext.commit_all().unwrap();
-  let key = polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(&who);
-  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
-    assert_ok!(System::dec_providers(&who));
-  });
-  ext.execute_with(|| {
-    let account = System::account(&who);
-    assert_eq!((account.providers, account.sufficients), (0, 1));
-    assert!(System::account_exists(&who));
-    assert_ne!(account.encode(), old_account);
-  });
-  assert_eq!(parent_proof.value(&key), Some(old_account));
 }
 
 #[test]
 #[cfg(not(feature = "runtime-benchmarks"))]
 fn system_consumer_decrement_with_sufficient_proves_original_account_domain() {
-  use crate::tests::common::new_test_ext;
-  use codec::Encode;
-  let who = AccountId::new([0x6c; 32]);
-  let mut ext = new_test_ext();
-  let old_account = ext.execute_with(|| {
-    let _ = System::inc_providers(&who);
-    System::inc_consumers(&who).expect("first consumer backed by provider");
-    let _ = System::inc_sufficients(&who);
-    System::account(&who).encode()
+  assert_reference_transition(0x6c, [1, 1, 1], Some([1, 0, 1]), |who| {
+    System::dec_consumers(who);
   });
-  ext.commit_all().unwrap();
-  let key = polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(&who);
-  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
-    let _ = System::dec_consumers(&who);
-  });
-  ext.execute_with(|| {
-    let account = System::account(&who);
-    assert_eq!(
-      (account.providers, account.consumers, account.sufficients),
-      (1, 0, 1)
-    );
-    assert_ne!(account.encode(), old_account);
-  });
-  assert_eq!(parent_proof.value(&key), Some(old_account));
 }
 
 #[test]
 #[cfg(not(feature = "runtime-benchmarks"))]
 fn system_nonlast_provider_decrement_proves_original_account_domain() {
-  use crate::tests::common::new_test_ext;
-  use codec::Encode;
-  let who = AccountId::new([0x63; 32]);
-  let mut ext = new_test_ext();
-  let old_account = ext.execute_with(|| {
-    let _ = System::inc_providers(&who);
-    let _ = System::inc_providers(&who);
-    System::account(&who).encode()
+  assert_reference_transition(0x63, [2, 0, 0], Some([1, 0, 0]), |who| {
+    assert_ok!(System::dec_providers(who));
   });
-  ext.commit_all().unwrap();
-  let key = polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(&who);
-  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
-    assert_ok!(System::dec_providers(&who));
-  });
-  ext.execute_with(|| {
-    assert_eq!(System::account(&who).providers, 1);
-    assert_ne!(System::account(&who).encode(), old_account);
-  });
-  assert_eq!(parent_proof.value(&key), Some(old_account));
 }
 
 #[test]
 #[cfg(not(feature = "runtime-benchmarks"))]
 fn system_last_provider_with_consumer_fails_and_recovers_original_account() {
-  use crate::tests::common::new_test_ext;
-  use codec::Encode;
-  use polkadot_sdk::sp_runtime::DispatchError;
-  let who = AccountId::new([0x66; 32]);
-  let mut ext = new_test_ext();
-  let old_account = ext.execute_with(|| {
-    let _ = System::inc_providers(&who);
-    System::inc_consumers(&who).expect("provider backs consumer");
-    System::account(&who).encode()
-  });
-  ext.commit_all().unwrap();
-  let key = polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(&who);
-  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
+  assert_reference_transition(0x66, [1, 1, 0], Some([1, 1, 0]), |who| {
     assert!(matches!(
-      System::dec_providers(&who),
+      System::dec_providers(who),
       Err(DispatchError::ConsumerRemaining)
     ));
   });
-  ext.execute_with(|| {
-    assert_eq!(System::account(&who).encode(), old_account);
-  });
-  assert_eq!(parent_proof.value(&key), Some(old_account));
 }
 
 #[test]
 #[cfg(not(feature = "runtime-benchmarks"))]
 fn system_last_provider_removal_proves_original_account_and_deletion() {
-  use crate::tests::common::new_test_ext;
-  use codec::Encode;
-  let who = AccountId::new([0x5f; 32]);
-  let mut ext = new_test_ext();
-  let old_account = ext.execute_with(|| {
-    let _ = System::inc_providers(&who);
-    System::account(&who).encode()
+  assert_reference_transition(0x5f, [1, 0, 0], None, |who| {
+    assert_ok!(System::dec_providers(who));
   });
-  ext.commit_all().unwrap();
-  let key = polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(&who);
-  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
-    assert_ok!(System::dec_providers(&who));
-  });
-  ext.execute_with(|| {
-    assert!(!System::account_exists(&who));
-  });
-  assert_eq!(parent_proof.value(&key), Some(old_account));
 }
 
 #[test]
 #[cfg(not(feature = "runtime-benchmarks"))]
 fn system_first_sufficient_creation_authenticates_prior_account_absence() {
-  use crate::tests::common::new_test_ext;
   let who = AccountId::new([0x5d; 32]);
-  let mut ext = new_test_ext();
-  let key = polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(&who);
-  ext.execute_with(|| {
-    assert!(!System::account_exists(&who));
-  });
-  ext.commit_all().unwrap();
-  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
-    let _ = System::inc_sufficients(&who);
-  });
-  ext.execute_with(|| {
-    assert_eq!(System::account(&who).sufficients, 1);
-    assert_eq!(System::account(&who).providers, 0);
-    assert_eq!(System::account(&who).consumers, 0);
-  });
-  assert_eq!(parent_proof.value(&key), None);
+  assert_absent_account_proof(
+    super::common::new_test_ext(),
+    &who,
+    || {
+      let _ = System::inc_sufficients(&who);
+    },
+    || {
+      assert_eq!(System::account(&who).sufficients, 1);
+      assert_eq!(System::account(&who).providers, 0);
+      assert_eq!(System::account(&who).consumers, 0);
+    },
+  );
 }
 
 #[test]
 #[cfg(not(feature = "runtime-benchmarks"))]
 fn system_sufficient_increment_proves_original_account_domain() {
-  use crate::tests::common::new_test_ext;
-  use codec::Encode;
-  let who = AccountId::new([0x68; 32]);
-  let mut ext = new_test_ext();
-  let old_account = ext.execute_with(|| {
-    let _ = System::inc_sufficients(&who);
-    System::account(&who).encode()
+  assert_reference_transition(0x68, [0, 0, 1], Some([0, 0, 2]), |who| {
+    let _ = System::inc_sufficients(who);
   });
-  ext.commit_all().unwrap();
-  let key = polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(&who);
-  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
-    let _ = System::inc_sufficients(&who);
-  });
-  ext.execute_with(|| {
-    assert_eq!(System::account(&who).sufficients, 2);
-    assert_ne!(System::account(&who).encode(), old_account);
-  });
-  assert_eq!(parent_proof.value(&key), Some(old_account));
 }
 
 #[test]
 #[cfg(not(feature = "runtime-benchmarks"))]
 fn system_provider_increment_proves_original_account_domain() {
-  use crate::tests::common::new_test_ext;
-  use codec::Encode;
-  let who = AccountId::new([0x67; 32]);
-  let mut ext = new_test_ext();
-  let old_account = ext.execute_with(|| {
-    let _ = System::inc_providers(&who);
-    System::account(&who).encode()
+  assert_reference_transition(0x67, [1, 0, 0], Some([2, 0, 0]), |who| {
+    let _ = System::inc_providers(who);
   });
-  ext.commit_all().unwrap();
-  let key = polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(&who);
-  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
-    let _ = System::inc_providers(&who);
-  });
-  ext.execute_with(|| {
-    assert_eq!(System::account(&who).providers, 2);
-    assert_ne!(System::account(&who).encode(), old_account);
-  });
-  assert_eq!(parent_proof.value(&key), Some(old_account));
 }
 
 #[test]
 #[cfg(not(feature = "runtime-benchmarks"))]
 fn system_first_provider_creation_authenticates_prior_account_absence() {
-  use crate::tests::common::new_test_ext;
   let who = AccountId::new([0x5c; 32]);
-  let mut ext = new_test_ext();
-  let key = polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(&who);
-  ext.execute_with(|| {
-    assert!(!System::account_exists(&who));
-  });
-  ext.commit_all().unwrap();
-  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
-    let _ = System::inc_providers(&who);
-  });
-  ext.execute_with(|| {
-    assert_eq!(System::account(&who).providers, 1);
-    assert_eq!(System::account(&who).consumers, 0);
-    assert_eq!(System::account(&who).sufficients, 0);
-  });
-  assert_eq!(parent_proof.value(&key), None);
+  assert_absent_account_proof(
+    super::common::new_test_ext(),
+    &who,
+    || {
+      let _ = System::inc_providers(&who);
+    },
+    || {
+      assert_eq!(System::account(&who).providers, 1);
+      assert_eq!(System::account(&who).consumers, 0);
+      assert_eq!(System::account(&who).sufficients, 0);
+    },
+  );
 }
 
 #[test]
 #[cfg(not(feature = "runtime-benchmarks"))]
 fn system_first_nonce_update_authenticates_prior_account_absence() {
-  use crate::tests::common::new_test_ext;
   let who = AccountId::new([0x5b; 32]);
-  let mut ext = new_test_ext();
-  let key = polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(&who);
-  ext.execute_with(|| {
-    assert!(!System::account_exists(&who));
-  });
-  ext.commit_all().unwrap();
-  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
-    System::inc_account_nonce(&who);
-  });
-  ext.execute_with(|| {
-    assert_eq!(System::account(&who).nonce, 1);
-  });
-  assert_eq!(parent_proof.value(&key), None);
+  assert_absent_account_proof(
+    super::common::new_test_ext(),
+    &who,
+    || {
+      System::inc_account_nonce(&who);
+    },
+    || {
+      assert_eq!(System::account(&who).nonce, 1);
+    },
+  );
 }
 
 #[test]
@@ -9769,425 +9470,365 @@ fn system_authorize_upgrade_blindly_overwrites_authorization() {
 #[test]
 #[cfg(not(feature = "runtime-benchmarks"))]
 fn system_inc_sufficients_existing_account_proves_original_account_reference_domain() {
-  use crate::tests::common::{ALICE, seeded_test_ext};
-  use codec::Encode;
-  use polkadot_sdk::frame_system::IncRefStatus;
-  let mut ext = seeded_test_ext();
-  let (old_account, old_sufficients) = ext.execute_with(|| {
-    let account = System::account(&ALICE);
-    (account.encode(), account.sufficients)
-  });
-  ext.commit_all().unwrap();
-  let key = polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(&ALICE);
-  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
-    assert_eq!(System::inc_sufficients(&ALICE), IncRefStatus::Existed);
-  });
-  ext.execute_with(|| {
-    assert_eq!(System::account(&ALICE).sufficients, old_sufficients + 1);
-    assert_ne!(System::account(&ALICE).encode(), old_account);
-  });
-  assert_eq!(parent_proof.value(&key), Some(old_account));
+  assert_original_account_proof(
+    seeded_test_ext(),
+    &ALICE,
+    || System::account(&ALICE),
+    || {
+      assert_eq!(System::inc_sufficients(&ALICE), IncRefStatus::Existed);
+    },
+    |original| {
+      assert_eq!(
+        System::account(&ALICE).sufficients,
+        original.sufficients + 1
+      );
+      assert_ne!(System::account(&ALICE).encode(), original.encode());
+    },
+  );
 }
 
 #[test]
 #[cfg(not(feature = "runtime-benchmarks"))]
 fn system_inc_sufficients_creating_account_authenticates_prior_absence() {
-  use crate::tests::common::seeded_test_ext;
-  use polkadot_sdk::frame_system::IncRefStatus;
-  let fresh = crate::AccountId::new([0x78; 32]);
-  let mut ext = seeded_test_ext();
-  assert!(!ext.execute_with(|| System::account_exists(&fresh)));
-  ext.commit_all().unwrap();
-  let key = polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(&fresh);
-  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
-    assert_eq!(System::inc_sufficients(&fresh), IncRefStatus::Created);
-  });
-  ext.execute_with(|| {
-    let account = System::account(&fresh);
-    assert_eq!(account.providers, 0);
-    assert_eq!(account.consumers, 0);
-    assert_eq!(account.sufficients, 1);
-  });
-  assert_eq!(parent_proof.value(&key), None);
+  let fresh = AccountId::new([0x78; 32]);
+  assert_absent_account_proof(
+    seeded_test_ext(),
+    &fresh,
+    || {
+      assert_eq!(System::inc_sufficients(&fresh), IncRefStatus::Created);
+    },
+    || {
+      let account = System::account(&fresh);
+      assert_eq!(account.providers, 0);
+      assert_eq!(account.consumers, 0);
+      assert_eq!(account.sufficients, 1);
+    },
+  );
 }
 
 #[test]
 #[cfg(not(feature = "runtime-benchmarks"))]
 fn system_inc_providers_existing_account_proves_original_account_reference_domain() {
-  use crate::tests::common::{ALICE, seeded_test_ext};
-  use codec::Encode;
-  use polkadot_sdk::frame_system::IncRefStatus;
-  let mut ext = seeded_test_ext();
-  let (old_account, old_providers) = ext.execute_with(|| {
-    let account = System::account(&ALICE);
-    (account.encode(), account.providers)
-  });
-  ext.commit_all().unwrap();
-  let key = polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(&ALICE);
-  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
-    assert_eq!(System::inc_providers(&ALICE), IncRefStatus::Existed);
-  });
-  ext.execute_with(|| {
-    assert_eq!(System::account(&ALICE).providers, old_providers + 1);
-    assert_ne!(System::account(&ALICE).encode(), old_account);
-  });
-  assert_eq!(parent_proof.value(&key), Some(old_account));
+  assert_original_account_proof(
+    seeded_test_ext(),
+    &ALICE,
+    || System::account(&ALICE),
+    || {
+      assert_eq!(System::inc_providers(&ALICE), IncRefStatus::Existed);
+    },
+    |original| {
+      assert_eq!(System::account(&ALICE).providers, original.providers + 1);
+      assert_ne!(System::account(&ALICE).encode(), original.encode());
+    },
+  );
 }
 
 #[test]
 #[cfg(not(feature = "runtime-benchmarks"))]
 fn system_inc_providers_creating_account_authenticates_prior_absence() {
-  use crate::tests::common::seeded_test_ext;
-  use polkadot_sdk::frame_system::IncRefStatus;
-  let fresh = crate::AccountId::new([0x77; 32]);
-  let mut ext = seeded_test_ext();
-  assert!(!ext.execute_with(|| System::account_exists(&fresh)));
-  ext.commit_all().unwrap();
-  let key = polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(&fresh);
-  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
-    assert_eq!(System::inc_providers(&fresh), IncRefStatus::Created);
-  });
-  ext.execute_with(|| {
-    let account = System::account(&fresh);
-    assert_eq!(account.providers, 1);
-    assert_eq!(account.consumers, 0);
-  });
-  assert_eq!(parent_proof.value(&key), None);
+  let fresh = AccountId::new([0x77; 32]);
+  assert_absent_account_proof(
+    seeded_test_ext(),
+    &fresh,
+    || {
+      assert_eq!(System::inc_providers(&fresh), IncRefStatus::Created);
+    },
+    || {
+      let account = System::account(&fresh);
+      assert_eq!(account.providers, 1);
+      assert_eq!(account.consumers, 0);
+    },
+  );
 }
 
 #[test]
 #[cfg(not(feature = "runtime-benchmarks"))]
 fn system_inc_consumers_sufficient_only_no_provider_refuses_and_recovers_account() {
-  use crate::tests::common::seeded_test_ext;
-  use codec::Encode;
-  use polkadot_sdk::{
-    frame_support::assert_noop, frame_system::IncRefStatus, sp_runtime::DispatchError,
-  };
-  let fresh = crate::AccountId::new([0x82; 32]);
-  let mut ext = seeded_test_ext();
-  let old_account = ext.execute_with(|| {
-    assert_eq!(System::inc_sufficients(&fresh), IncRefStatus::Created);
-    let account = System::account(&fresh);
-    assert_eq!((account.providers, account.sufficients), (0, 1));
-    account.encode()
-  });
-  ext.commit_all().unwrap();
-  let key = polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(&fresh);
-  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
-    assert_noop!(System::inc_consumers(&fresh), DispatchError::NoProviders);
-  });
-  ext.execute_with(|| {
-    assert_eq!(System::account(&fresh).encode(), old_account);
-  });
-  assert_eq!(parent_proof.value(&key), Some(old_account));
+  let fresh = AccountId::new([0x82; 32]);
+  assert_original_account_proof(
+    seeded_test_ext(),
+    &fresh,
+    || {
+      assert_eq!(System::inc_sufficients(&fresh), IncRefStatus::Created);
+      let account = System::account(&fresh);
+      assert_eq!((account.providers, account.sufficients), (0, 1));
+      account
+    },
+    || {
+      assert_noop!(System::inc_consumers(&fresh), DispatchError::NoProviders);
+    },
+    |original| {
+      assert_eq!(System::account(&fresh).encode(), original.encode());
+    },
+  );
 }
 
 #[test]
 #[cfg(not(feature = "runtime-benchmarks"))]
 fn system_inc_consumers_no_providers_refuses_and_authenticates_absence() {
-  use crate::tests::common::seeded_test_ext;
-  use polkadot_sdk::{frame_support::assert_noop, sp_runtime::DispatchError};
-  let fresh = crate::AccountId::new([0x80; 32]);
-  let mut ext = seeded_test_ext();
-  assert!(!ext.execute_with(|| System::account_exists(&fresh)));
-  ext.commit_all().unwrap();
-  let key = polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(&fresh);
-  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
-    assert_noop!(System::inc_consumers(&fresh), DispatchError::NoProviders);
-  });
-  ext.execute_with(|| {
-    assert!(!System::account_exists(&fresh));
-  });
-  assert_eq!(parent_proof.value(&key), None);
+  let fresh = AccountId::new([0x80; 32]);
+  assert_absent_account_proof(
+    seeded_test_ext(),
+    &fresh,
+    || {
+      assert_noop!(System::inc_consumers(&fresh), DispatchError::NoProviders);
+    },
+    || {
+      assert!(!System::account_exists(&fresh));
+    },
+  );
 }
 
 #[test]
 #[cfg(not(feature = "runtime-benchmarks"))]
 fn system_inc_consumers_cap_refusal_recovers_original_account_domain() {
-  use crate::tests::common::seeded_test_ext;
-  use codec::Encode;
-  use polkadot_sdk::{
-    frame_support::assert_noop, frame_system::IncRefStatus, sp_runtime::DispatchError,
-  };
-  let fresh = crate::AccountId::new([0x7f; 32]);
+  let fresh = AccountId::new([0x7f; 32]);
   let max: u32 = <<Runtime as polkadot_sdk::frame_system::Config>::MaxConsumers as polkadot_sdk::frame_support::traits::Get<u32>>::get();
-  let mut ext = seeded_test_ext();
-  let old_account = ext.execute_with(|| {
-    assert_eq!(System::inc_providers(&fresh), IncRefStatus::Created);
-    for _ in 0..max {
-      assert_ok!(System::inc_consumers(&fresh));
-    }
-    assert_eq!(System::account(&fresh).consumers, max);
-    System::account(&fresh).encode()
-  });
-  ext.commit_all().unwrap();
-  let key = polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(&fresh);
-  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
-    assert_noop!(
-      System::inc_consumers(&fresh),
-      DispatchError::TooManyConsumers
-    );
-  });
-  ext.execute_with(|| {
-    assert_eq!(System::account(&fresh).encode(), old_account);
-  });
-  assert_eq!(parent_proof.value(&key), Some(old_account));
+  assert_original_account_proof(
+    seeded_test_ext(),
+    &fresh,
+    || {
+      assert_eq!(System::inc_providers(&fresh), IncRefStatus::Created);
+      for _ in 0..max {
+        assert_ok!(System::inc_consumers(&fresh));
+      }
+      assert_eq!(System::account(&fresh).consumers, max);
+      System::account(&fresh)
+    },
+    || {
+      assert_noop!(
+        System::inc_consumers(&fresh),
+        DispatchError::TooManyConsumers
+      );
+    },
+    |original| {
+      assert_eq!(System::account(&fresh).encode(), original.encode());
+    },
+  );
 }
 
 #[test]
 #[cfg(not(feature = "runtime-benchmarks"))]
 fn system_inc_consumers_without_limit_proves_original_account_reference_domain() {
-  use crate::tests::common::{ALICE, seeded_test_ext};
-  use codec::Encode;
-  let mut ext = seeded_test_ext();
-  let (old_account, old_consumers) = ext.execute_with(|| {
-    let account = System::account(&ALICE);
-    (account.encode(), account.consumers)
-  });
-  ext.commit_all().unwrap();
-  let key = polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(&ALICE);
-  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
-    assert_ok!(System::inc_consumers_without_limit(&ALICE));
-  });
-  ext.execute_with(|| {
-    assert_eq!(System::account(&ALICE).consumers, old_consumers + 1);
-    assert_ne!(System::account(&ALICE).encode(), old_account);
-  });
-  assert_eq!(parent_proof.value(&key), Some(old_account));
+  assert_original_account_proof(
+    seeded_test_ext(),
+    &ALICE,
+    || System::account(&ALICE),
+    || {
+      assert_ok!(System::inc_consumers_without_limit(&ALICE));
+    },
+    |original| {
+      assert_eq!(System::account(&ALICE).consumers, original.consumers + 1);
+      assert_ne!(System::account(&ALICE).encode(), original.encode());
+    },
+  );
 }
 
 #[test]
 #[cfg(not(feature = "runtime-benchmarks"))]
 fn system_inc_consumers_proves_original_account_reference_domain() {
-  use crate::tests::common::{ALICE, seeded_test_ext};
-  use codec::Encode;
-  let mut ext = seeded_test_ext();
-  let old_account = ext.execute_with(|| System::account(&ALICE).encode());
-  ext.commit_all().unwrap();
-  let key = polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(&ALICE);
-  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
-    assert_ok!(System::inc_consumers(&ALICE));
-  });
-  ext.execute_with(|| {
-    assert_eq!(System::account(&ALICE).consumers, 1);
-    assert_ne!(System::account(&ALICE).encode(), old_account);
-  });
-  assert_eq!(parent_proof.value(&key), Some(old_account));
+  assert_original_account_proof(
+    seeded_test_ext(),
+    &ALICE,
+    || System::account(&ALICE),
+    || {
+      assert_ok!(System::inc_consumers(&ALICE));
+    },
+    |original| {
+      assert_eq!(System::account(&ALICE).consumers, 1);
+      assert_ne!(System::account(&ALICE).encode(), original.encode());
+    },
+  );
 }
 
 #[test]
 #[cfg(not(feature = "runtime-benchmarks"))]
 fn system_dec_consumers_proves_original_account_reference_domain() {
-  use crate::tests::common::{ALICE, seeded_test_ext};
-  use codec::Encode;
-  let mut ext = seeded_test_ext();
-  let old_account = ext.execute_with(|| {
-    assert_ok!(System::inc_consumers(&ALICE));
-    System::account(&ALICE).encode()
-  });
-  ext.commit_all().unwrap();
-  let key = polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(&ALICE);
-  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
-    System::dec_consumers(&ALICE);
-  });
-  ext.execute_with(|| {
-    assert_eq!(System::account(&ALICE).consumers, 0);
-    assert_ne!(System::account(&ALICE).encode(), old_account);
-  });
-  assert_eq!(parent_proof.value(&key), Some(old_account));
+  assert_original_account_proof(
+    seeded_test_ext(),
+    &ALICE,
+    || {
+      assert_ok!(System::inc_consumers(&ALICE));
+      System::account(&ALICE)
+    },
+    || {
+      System::dec_consumers(&ALICE);
+    },
+    |original| {
+      assert_eq!(System::account(&ALICE).consumers, 0);
+      assert_ne!(System::account(&ALICE).encode(), original.encode());
+    },
+  );
 }
 
 #[test]
 #[cfg(not(feature = "runtime-benchmarks"))]
 fn system_dec_providers_last_provider_with_consumer_refuses_and_recovers_account() {
-  use crate::tests::common::seeded_test_ext;
-  use codec::Encode;
-  use polkadot_sdk::{
-    frame_support::assert_noop, frame_system::IncRefStatus, sp_runtime::DispatchError,
-  };
-  let fresh = crate::AccountId::new([0x7c; 32]);
-  let mut ext = seeded_test_ext();
-  let old_account = ext.execute_with(|| {
-    assert_eq!(System::inc_providers(&fresh), IncRefStatus::Created);
-    assert_ok!(System::inc_consumers(&fresh));
-    System::account(&fresh).encode()
-  });
-  ext.commit_all().unwrap();
-  let key = polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(&fresh);
-  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
-    assert_noop!(
-      System::dec_providers(&fresh),
-      DispatchError::ConsumerRemaining
-    );
-  });
-  ext.execute_with(|| {
-    assert_eq!(System::account(&fresh).encode(), old_account);
-  });
-  assert_eq!(parent_proof.value(&key), Some(old_account));
+  let fresh = AccountId::new([0x7c; 32]);
+  assert_original_account_proof(
+    seeded_test_ext(),
+    &fresh,
+    || {
+      assert_eq!(System::inc_providers(&fresh), IncRefStatus::Created);
+      assert_ok!(System::inc_consumers(&fresh));
+      System::account(&fresh)
+    },
+    || {
+      assert_noop!(
+        System::dec_providers(&fresh),
+        DispatchError::ConsumerRemaining
+      );
+    },
+    |original| {
+      assert_eq!(System::account(&fresh).encode(), original.encode());
+    },
+  );
 }
 
 #[test]
 #[cfg(not(feature = "runtime-benchmarks"))]
 fn system_dec_providers_multi_provider_keeps_account_and_proves_original_domain() {
-  use crate::tests::common::seeded_test_ext;
-  use codec::Encode;
-  use polkadot_sdk::frame_system::{DecRefStatus, IncRefStatus};
-  let fresh = crate::AccountId::new([0x7b; 32]);
-  let mut ext = seeded_test_ext();
-  let old_account = ext.execute_with(|| {
-    assert_eq!(System::inc_providers(&fresh), IncRefStatus::Created);
-    assert_eq!(System::inc_providers(&fresh), IncRefStatus::Existed);
-    assert_eq!(System::account(&fresh).providers, 2);
-    System::account(&fresh).encode()
-  });
-  ext.commit_all().unwrap();
-  let key = polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(&fresh);
-  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
-    assert_eq!(System::dec_providers(&fresh), Ok(DecRefStatus::Exists));
-  });
-  ext.execute_with(|| {
-    assert!(System::account_exists(&fresh));
-    assert_eq!(System::account(&fresh).providers, 1);
-  });
-  assert_eq!(parent_proof.value(&key), Some(old_account));
+  let fresh = AccountId::new([0x7b; 32]);
+  assert_original_account_proof(
+    seeded_test_ext(),
+    &fresh,
+    || {
+      assert_eq!(System::inc_providers(&fresh), IncRefStatus::Created);
+      assert_eq!(System::inc_providers(&fresh), IncRefStatus::Existed);
+      assert_eq!(System::account(&fresh).providers, 2);
+      System::account(&fresh)
+    },
+    || {
+      assert_eq!(System::dec_providers(&fresh), Ok(DecRefStatus::Exists));
+    },
+    |_| {
+      assert!(System::account_exists(&fresh));
+      assert_eq!(System::account(&fresh).providers, 1);
+    },
+  );
 }
 
 #[test]
 #[cfg(not(feature = "runtime-benchmarks"))]
 fn system_dec_sufficients_with_provider_keeps_account_and_proves_original_domain() {
-  use crate::tests::common::seeded_test_ext;
-  use codec::Encode;
-  use polkadot_sdk::frame_system::{DecRefStatus, IncRefStatus};
-  let fresh = crate::AccountId::new([0x7e; 32]);
-  let mut ext = seeded_test_ext();
-  let old_account = ext.execute_with(|| {
-    assert_eq!(System::inc_sufficients(&fresh), IncRefStatus::Created);
-    assert_eq!(System::inc_providers(&fresh), IncRefStatus::Existed);
-    assert_eq!(System::account(&fresh).sufficients, 1);
-    assert_eq!(System::account(&fresh).providers, 1);
-    System::account(&fresh).encode()
-  });
-  ext.commit_all().unwrap();
-  let key = polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(&fresh);
-  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
-    assert_eq!(System::dec_sufficients(&fresh), DecRefStatus::Exists);
-  });
-  ext.execute_with(|| {
-    assert!(System::account_exists(&fresh));
-    assert_eq!(System::account(&fresh).sufficients, 0);
-    assert_eq!(System::account(&fresh).providers, 1);
-  });
-  assert_eq!(parent_proof.value(&key), Some(old_account));
+  let fresh = AccountId::new([0x7e; 32]);
+  assert_original_account_proof(
+    seeded_test_ext(),
+    &fresh,
+    || {
+      assert_eq!(System::inc_sufficients(&fresh), IncRefStatus::Created);
+      assert_eq!(System::inc_providers(&fresh), IncRefStatus::Existed);
+      assert_eq!(System::account(&fresh).sufficients, 1);
+      assert_eq!(System::account(&fresh).providers, 1);
+      System::account(&fresh)
+    },
+    || {
+      assert_eq!(System::dec_sufficients(&fresh), DecRefStatus::Exists);
+    },
+    |_| {
+      assert!(System::account_exists(&fresh));
+      assert_eq!(System::account(&fresh).sufficients, 0);
+      assert_eq!(System::account(&fresh).providers, 1);
+    },
+  );
 }
 
 #[test]
 #[cfg(not(feature = "runtime-benchmarks"))]
 fn system_dec_sufficients_multi_reference_keeps_account_and_proves_original_domain() {
-  use crate::tests::common::seeded_test_ext;
-  use codec::Encode;
-  use polkadot_sdk::frame_system::{DecRefStatus, IncRefStatus};
-  let fresh = crate::AccountId::new([0x7d; 32]);
-  let mut ext = seeded_test_ext();
-  let old_account = ext.execute_with(|| {
-    assert_eq!(System::inc_sufficients(&fresh), IncRefStatus::Created);
-    assert_eq!(System::inc_sufficients(&fresh), IncRefStatus::Existed);
-    assert_eq!(System::account(&fresh).sufficients, 2);
-    System::account(&fresh).encode()
-  });
-  ext.commit_all().unwrap();
-  let key = polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(&fresh);
-  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
-    assert_eq!(System::dec_sufficients(&fresh), DecRefStatus::Exists);
-  });
-  ext.execute_with(|| {
-    assert!(System::account_exists(&fresh));
-    assert_eq!(System::account(&fresh).sufficients, 1);
-  });
-  assert_eq!(parent_proof.value(&key), Some(old_account));
+  let fresh = AccountId::new([0x7d; 32]);
+  assert_original_account_proof(
+    seeded_test_ext(),
+    &fresh,
+    || {
+      assert_eq!(System::inc_sufficients(&fresh), IncRefStatus::Created);
+      assert_eq!(System::inc_sufficients(&fresh), IncRefStatus::Existed);
+      assert_eq!(System::account(&fresh).sufficients, 2);
+      System::account(&fresh)
+    },
+    || {
+      assert_eq!(System::dec_sufficients(&fresh), DecRefStatus::Exists);
+    },
+    |_| {
+      assert!(System::account_exists(&fresh));
+      assert_eq!(System::account(&fresh).sufficients, 1);
+    },
+  );
 }
 
 #[test]
 #[cfg(not(feature = "runtime-benchmarks"))]
 fn system_dec_sufficients_reaping_account_proves_original_account_domain() {
-  use crate::tests::common::seeded_test_ext;
-  use codec::Encode;
-  use polkadot_sdk::frame_system::{DecRefStatus, IncRefStatus};
-  let fresh = crate::AccountId::new([0x7a; 32]);
-  let mut ext = seeded_test_ext();
-  let old_account = ext.execute_with(|| {
-    assert_eq!(System::inc_sufficients(&fresh), IncRefStatus::Created);
-    let account = System::account(&fresh);
-    assert_eq!(
-      (account.providers, account.consumers, account.sufficients),
-      (0, 0, 1)
-    );
-    account.encode()
-  });
-  ext.commit_all().unwrap();
-  let key = polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(&fresh);
-  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
-    assert_eq!(System::dec_sufficients(&fresh), DecRefStatus::Reaped);
-  });
-  ext.execute_with(|| {
-    assert!(!System::account_exists(&fresh));
-  });
-  assert_eq!(parent_proof.value(&key), Some(old_account));
+  let fresh = AccountId::new([0x7a; 32]);
+  assert_original_account_proof(
+    seeded_test_ext(),
+    &fresh,
+    || {
+      assert_eq!(System::inc_sufficients(&fresh), IncRefStatus::Created);
+      let account = System::account(&fresh);
+      assert_eq!(
+        (account.providers, account.consumers, account.sufficients),
+        (0, 0, 1)
+      );
+      account
+    },
+    || {
+      assert_eq!(System::dec_sufficients(&fresh), DecRefStatus::Reaped);
+    },
+    |_| {
+      assert!(!System::account_exists(&fresh));
+    },
+  );
 }
 
 #[test]
 #[cfg(not(feature = "runtime-benchmarks"))]
 fn system_dec_providers_with_sufficient_keeps_account_and_proves_original_domain() {
-  use crate::tests::common::seeded_test_ext;
-  use codec::Encode;
-  use polkadot_sdk::frame_system::{DecRefStatus, IncRefStatus};
-  let fresh = crate::AccountId::new([0x81; 32]);
-  let mut ext = seeded_test_ext();
-  let old_account = ext.execute_with(|| {
-    assert_eq!(System::inc_sufficients(&fresh), IncRefStatus::Created);
-    assert_eq!(System::inc_providers(&fresh), IncRefStatus::Existed);
-    assert_eq!(System::account(&fresh).providers, 1);
-    assert_eq!(System::account(&fresh).sufficients, 1);
-    System::account(&fresh).encode()
-  });
-  ext.commit_all().unwrap();
-  let key = polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(&fresh);
-  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
-    assert_eq!(System::dec_providers(&fresh), Ok(DecRefStatus::Exists));
-  });
-  ext.execute_with(|| {
-    assert!(System::account_exists(&fresh));
-    assert_eq!(System::account(&fresh).providers, 0);
-    assert_eq!(System::account(&fresh).sufficients, 1);
-  });
-  assert_eq!(parent_proof.value(&key), Some(old_account));
+  let fresh = AccountId::new([0x81; 32]);
+  assert_original_account_proof(
+    seeded_test_ext(),
+    &fresh,
+    || {
+      assert_eq!(System::inc_sufficients(&fresh), IncRefStatus::Created);
+      assert_eq!(System::inc_providers(&fresh), IncRefStatus::Existed);
+      assert_eq!(System::account(&fresh).providers, 1);
+      assert_eq!(System::account(&fresh).sufficients, 1);
+      System::account(&fresh)
+    },
+    || {
+      assert_eq!(System::dec_providers(&fresh), Ok(DecRefStatus::Exists));
+    },
+    |_| {
+      assert!(System::account_exists(&fresh));
+      assert_eq!(System::account(&fresh).providers, 0);
+      assert_eq!(System::account(&fresh).sufficients, 1);
+    },
+  );
 }
 
 #[test]
 #[cfg(not(feature = "runtime-benchmarks"))]
 fn system_dec_providers_reaping_account_proves_original_account_domain() {
-  use crate::tests::common::seeded_test_ext;
-  use codec::Encode;
-  use polkadot_sdk::frame_system::{DecRefStatus, IncRefStatus};
-  let fresh = crate::AccountId::new([0x79; 32]);
-  let mut ext = seeded_test_ext();
-  let old_account = ext.execute_with(|| {
-    assert_eq!(System::inc_providers(&fresh), IncRefStatus::Created);
-    let account = System::account(&fresh);
-    assert_eq!(
-      (account.providers, account.consumers, account.sufficients),
-      (1, 0, 0)
-    );
-    account.encode()
-  });
-  ext.commit_all().unwrap();
-  let key = polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(&fresh);
-  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
-    assert_eq!(System::dec_providers(&fresh), Ok(DecRefStatus::Reaped));
-  });
-  ext.execute_with(|| {
-    assert!(!System::account_exists(&fresh));
-  });
-  assert_eq!(parent_proof.value(&key), Some(old_account));
+  let fresh = AccountId::new([0x79; 32]);
+  assert_original_account_proof(
+    seeded_test_ext(),
+    &fresh,
+    || {
+      assert_eq!(System::inc_providers(&fresh), IncRefStatus::Created);
+      let account = System::account(&fresh);
+      assert_eq!(
+        (account.providers, account.consumers, account.sufficients),
+        (1, 0, 0)
+      );
+      account
+    },
+    || {
+      assert_eq!(System::dec_providers(&fresh), Ok(DecRefStatus::Reaped));
+    },
+    |_| {
+      assert!(!System::account_exists(&fresh));
+    },
+  );
 }
 
 #[test]
@@ -11024,103 +10665,100 @@ fn assets_burn_proves_original_class_and_account_domains() {
   assert_eq!(parent_proof.value(&account_key), Some(old_account));
 }
 
-#[test]
 #[cfg(not(feature = "runtime-benchmarks"))]
-fn assets_refund_other_proves_original_account_and_class_domains() {
+// A refund starts with a touched account on a non-sufficient asset.
+// A first touch starts without the account on the ordinary test asset.
+fn assert_touch_or_refund(
+  id: u32,
+  payer: &AccountId,
+  initial_touch: Option<fn(u32)>,
+  apply: impl FnOnce(u32),
+) {
   use crate::pallet_assets::{Account as AssetAccount, Asset};
-  use codec::Encode;
-  let id = 901_508u32;
   let mut ext = seeded_test_ext();
-  let (old_account, old_class, old_alice_account) = ext.execute_with(|| {
-    assert_ok!(Assets::force_create(
-      RuntimeOrigin::root(),
-      id,
-      ALICE.into(),
-      false,
-      1
-    ));
-    assert_ok!(Assets::touch_other(
-      RuntimeOrigin::signed(ALICE),
-      id,
-      BOB.into()
-    ));
+  let (account, class, payer_account) = ext.execute_with(|| {
+    let account = if let Some(touch) = initial_touch {
+      assert_ok!(Assets::force_create(
+        RuntimeOrigin::root(),
+        id,
+        ALICE.into(),
+        false,
+        1
+      ));
+      touch(id);
+      Some(
+        AssetAccount::<Runtime>::get(id, &BOB)
+          .expect("touched asset account")
+          .encode(),
+      )
+    } else {
+      assert_ok!(create_test_asset(id, &ALICE));
+      assert!(!AssetAccount::<Runtime>::contains_key(id, &BOB));
+      None
+    };
     (
-      AssetAccount::<Runtime>::get(id, &BOB)
-        .expect("asset account")
-        .encode(),
+      account,
       Asset::<Runtime>::get(id).expect("asset class").encode(),
-      System::account(&ALICE).encode(),
+      System::account(payer).encode(),
     )
   });
   ext.commit_all().unwrap();
   let account_key = AssetAccount::<Runtime>::hashed_key_for(id, &BOB);
   let class_key = Asset::<Runtime>::hashed_key_for(id);
-  let alice_account_key = polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(&ALICE);
-  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
-    assert_ok!(Assets::refund_other(
-      RuntimeOrigin::signed(ALICE),
-      id,
-      BOB.into()
-    ));
-  });
+  let payer_key = polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(payer);
+  let proof = crate::tests::common::record_parent(&mut ext, || apply(id));
   ext.execute_with(|| {
-    assert!(!AssetAccount::<Runtime>::contains_key(id, &BOB));
+    assert_eq!(
+      AssetAccount::<Runtime>::contains_key(id, &BOB),
+      initial_touch.is_none()
+    );
     assert_ne!(
       Asset::<Runtime>::get(id).expect("asset class").encode(),
-      old_class
+      class
     );
-    assert_ne!(System::account(&ALICE).encode(), old_alice_account);
+    assert_ne!(System::account(payer).encode(), payer_account);
   });
-  assert_eq!(parent_proof.value(&account_key), Some(old_account));
-  assert_eq!(parent_proof.value(&class_key), Some(old_class));
-  assert_eq!(
-    parent_proof.value(&alice_account_key),
-    Some(old_alice_account)
+  assert_eq!(proof.value(&account_key), account);
+  assert_eq!(proof.value(&class_key), Some(class));
+  assert_eq!(proof.value(&payer_key), Some(payer_account));
+}
+
+#[test]
+#[cfg(not(feature = "runtime-benchmarks"))]
+fn assets_refund_other_proves_original_account_and_class_domains() {
+  assert_touch_or_refund(
+    901_508u32,
+    &ALICE,
+    Some(|id| {
+      assert_ok!(Assets::touch_other(
+        RuntimeOrigin::signed(ALICE),
+        id,
+        BOB.into()
+      ));
+    }),
+    |id| {
+      assert_ok!(Assets::refund_other(
+        RuntimeOrigin::signed(ALICE),
+        id,
+        BOB.into()
+      ));
+    },
   );
 }
 
 #[test]
 #[cfg(not(feature = "runtime-benchmarks"))]
 fn assets_refund_proves_original_account_removal_and_class_domains() {
-  use crate::pallet_assets::{Account as AssetAccount, Asset};
-  use codec::Encode;
-  let id = 901_507u32;
-  let mut ext = seeded_test_ext();
-  let (old_account, old_class, old_bob_account) = ext.execute_with(|| {
-    assert_ok!(Assets::force_create(
-      RuntimeOrigin::root(),
-      id,
-      ALICE.into(),
-      false,
-      1
-    ));
-    assert_ok!(Assets::touch(RuntimeOrigin::signed(BOB), id));
-    (
-      AssetAccount::<Runtime>::get(id, &BOB)
-        .expect("asset account")
-        .encode(),
-      Asset::<Runtime>::get(id).expect("asset class").encode(),
-      System::account(&BOB).encode(),
-    )
-  });
-  ext.commit_all().unwrap();
-  let account_key = AssetAccount::<Runtime>::hashed_key_for(id, &BOB);
-  let class_key = Asset::<Runtime>::hashed_key_for(id);
-  let bob_account_key = polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(&BOB);
-  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
-    assert_ok!(Assets::refund(RuntimeOrigin::signed(BOB), id, false));
-  });
-  ext.execute_with(|| {
-    assert!(!AssetAccount::<Runtime>::contains_key(id, &BOB));
-    assert_ne!(
-      Asset::<Runtime>::get(id).expect("asset class").encode(),
-      old_class
-    );
-    assert_ne!(System::account(&BOB).encode(), old_bob_account);
-  });
-  assert_eq!(parent_proof.value(&account_key), Some(old_account));
-  assert_eq!(parent_proof.value(&class_key), Some(old_class));
-  assert_eq!(parent_proof.value(&bob_account_key), Some(old_bob_account));
+  assert_touch_or_refund(
+    901_507u32,
+    &BOB,
+    Some(|id| {
+      assert_ok!(Assets::touch(RuntimeOrigin::signed(BOB), id));
+    }),
+    |id| {
+      assert_ok!(Assets::refund(RuntimeOrigin::signed(BOB), id, false));
+    },
+  );
 }
 
 #[test]
@@ -11204,76 +10842,21 @@ fn assets_create_authenticates_prior_class_absence_and_recovers_owner_account() 
 #[test]
 #[cfg(not(feature = "runtime-benchmarks"))]
 fn assets_first_touch_other_authenticates_prior_account_absence_and_recovers_class() {
-  use crate::pallet_assets::{Account as AssetAccount, Asset};
-  use codec::Encode;
-  let id = 901_524u32;
-  let mut ext = seeded_test_ext();
-  let (old_class, old_alice_account) = ext.execute_with(|| {
-    assert_ok!(crate::tests::common::create_test_asset(id, &ALICE));
-    (
-      Asset::<Runtime>::get(id).expect("asset class").encode(),
-      System::account(&ALICE).encode(),
-    )
-  });
-  ext.commit_all().unwrap();
-  let account_key = AssetAccount::<Runtime>::hashed_key_for(id, &BOB);
-  let class_key = Asset::<Runtime>::hashed_key_for(id);
-  let alice_account_key = polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(&ALICE);
-  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
+  assert_touch_or_refund(901_524u32, &ALICE, None, |id| {
     assert_ok!(Assets::touch_other(
       RuntimeOrigin::signed(ALICE),
       id,
       BOB.into()
     ));
   });
-  ext.execute_with(|| {
-    assert!(AssetAccount::<Runtime>::contains_key(id, &BOB));
-    assert_ne!(
-      Asset::<Runtime>::get(id).expect("asset class").encode(),
-      old_class
-    );
-    assert_ne!(System::account(&ALICE).encode(), old_alice_account);
-  });
-  assert_eq!(parent_proof.value(&account_key), None);
-  assert_eq!(parent_proof.value(&class_key), Some(old_class));
-  assert_eq!(
-    parent_proof.value(&alice_account_key),
-    Some(old_alice_account)
-  );
 }
 
 #[test]
 #[cfg(not(feature = "runtime-benchmarks"))]
 fn assets_first_touch_authenticates_prior_account_absence_and_recovers_class() {
-  use crate::pallet_assets::{Account as AssetAccount, Asset};
-  use codec::Encode;
-  let id = 901_506u32;
-  let mut ext = seeded_test_ext();
-  let (old_class, old_bob_account) = ext.execute_with(|| {
-    assert_ok!(crate::tests::common::create_test_asset(id, &ALICE));
-    (
-      Asset::<Runtime>::get(id).expect("asset class").encode(),
-      System::account(&BOB).encode(),
-    )
-  });
-  ext.commit_all().unwrap();
-  let account_key = AssetAccount::<Runtime>::hashed_key_for(id, &BOB);
-  let class_key = Asset::<Runtime>::hashed_key_for(id);
-  let bob_account_key = polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(&BOB);
-  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
+  assert_touch_or_refund(901_506u32, &BOB, None, |id| {
     assert_ok!(Assets::touch(RuntimeOrigin::signed(BOB), id));
   });
-  ext.execute_with(|| {
-    assert!(AssetAccount::<Runtime>::contains_key(id, &BOB));
-    assert_ne!(
-      Asset::<Runtime>::get(id).expect("asset class").encode(),
-      old_class
-    );
-    assert_ne!(System::account(&BOB).encode(), old_bob_account);
-  });
-  assert_eq!(parent_proof.value(&account_key), None);
-  assert_eq!(parent_proof.value(&class_key), Some(old_class));
-  assert_eq!(parent_proof.value(&bob_account_key), Some(old_bob_account));
 }
 
 #[test]
@@ -14790,16 +14373,13 @@ fn oracle_resume_and_deactivate_prove_original_feed_config_domains() {
   );
 }
 
-#[test]
 #[cfg(not(feature = "runtime-benchmarks"))]
-fn assets_cancel_approval_proves_original_approval_removal_domain() {
+fn assert_approval_cancellation(id: u32, cancel: impl FnOnce(u32)) {
   use crate::pallet_assets::{Approvals, Asset as AssetClass};
-  use codec::Encode;
-  let id = 901_215u32;
   let approval_key = (id, &ALICE, &BOB);
   let mut ext = seeded_test_ext();
   let (old_approval, old_class, old_owner_account) = ext.execute_with(|| {
-    assert_ok!(crate::tests::common::create_test_asset(id, &ALICE));
+    assert_ok!(create_test_asset(id, &ALICE));
     assert_ok!(Assets::approve_transfer(
       RuntimeOrigin::signed(ALICE),
       id,
@@ -14822,13 +14402,7 @@ fn assets_cancel_approval_proves_original_approval_removal_domain() {
   let account_key = polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(&ALICE);
   assert_eq!(key.len(), 148);
   crate::tests::common::assert_storage_sizes("Assets", &[("Approvals", Some(148))]);
-  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
-    assert_ok!(Assets::cancel_approval(
-      RuntimeOrigin::signed(ALICE),
-      id,
-      BOB.into()
-    ));
-  });
+  let parent_proof = crate::tests::common::record_parent(&mut ext, || cancel(id));
   ext.execute_with(|| {
     assert!(Approvals::<Runtime>::get(approval_key).is_none());
     assert_eq!(
@@ -14846,35 +14420,20 @@ fn assets_cancel_approval_proves_original_approval_removal_domain() {
 
 #[test]
 #[cfg(not(feature = "runtime-benchmarks"))]
-fn assets_force_cancel_approval_proves_original_class_owner_account_and_approval_removal() {
-  use crate::pallet_assets::{Approvals, Asset as AssetClass};
-  use codec::Encode;
-  let id = 901_535u32;
-  let approval_key = (id, &ALICE, &BOB);
-  let mut ext = seeded_test_ext();
-  let (old_approval, old_class, old_owner_account) = ext.execute_with(|| {
-    assert_ok!(crate::tests::common::create_test_asset(id, &ALICE));
-    assert_ok!(Assets::approve_transfer(
+fn assets_cancel_approval_proves_original_approval_removal_domain() {
+  assert_approval_cancellation(901_215u32, |id| {
+    assert_ok!(Assets::cancel_approval(
       RuntimeOrigin::signed(ALICE),
       id,
-      BOB.into(),
-      50
+      BOB.into()
     ));
-    (
-      Approvals::<Runtime>::get(approval_key)
-        .expect("approval exists")
-        .encode(),
-      AssetClass::<Runtime>::get(id)
-        .expect("class exists")
-        .encode(),
-      System::account(&ALICE).encode(),
-    )
   });
-  ext.commit_all().unwrap();
-  let key = Approvals::<Runtime>::hashed_key_for(approval_key);
-  let class_key = AssetClass::<Runtime>::hashed_key_for(id);
-  let account_key = polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(&ALICE);
-  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
+}
+
+#[test]
+#[cfg(not(feature = "runtime-benchmarks"))]
+fn assets_force_cancel_approval_proves_original_class_owner_account_and_approval_removal() {
+  assert_approval_cancellation(901_535u32, |id| {
     assert_ok!(Assets::force_cancel_approval(
       RuntimeOrigin::root(),
       id,
@@ -14882,19 +14441,6 @@ fn assets_force_cancel_approval_proves_original_class_owner_account_and_approval
       BOB.into()
     ));
   });
-  ext.execute_with(|| {
-    assert!(Approvals::<Runtime>::get(approval_key).is_none());
-    assert_eq!(
-      AssetClass::<Runtime>::get(id)
-        .expect("class survives")
-        .approvals,
-      0
-    );
-    assert_ne!(System::account(&ALICE).encode(), old_owner_account);
-  });
-  assert_eq!(parent_proof.value(&key), Some(old_approval));
-  assert_eq!(parent_proof.value(&class_key), Some(old_class));
-  assert_eq!(parent_proof.value(&account_key), Some(old_owner_account));
 }
 
 #[test]
@@ -15207,213 +14753,199 @@ fn assets_finish_destroy_proves_original_class_domain() {
   );
 }
 
-#[test]
 #[cfg(not(feature = "runtime-benchmarks"))]
-fn assets_start_destroy_proves_original_class_domain() {
-  use crate::pallet_assets::{Asset as AssetClass, AssetStatus};
-  use codec::Encode;
-  let id = 901_520u32;
+fn assert_asset_class_change(
+  id: u32,
+  setup: impl FnOnce(),
+  apply: impl FnOnce(),
+  verify: impl FnOnce(crate::pallet_assets::AssetDetails<Balance, AccountId, Balance>),
+) {
+  use crate::pallet_assets::Asset;
   let mut ext = seeded_test_ext();
-  let old_class = ext.execute_with(|| {
-    assert_ok!(Assets::force_create(
-      RuntimeOrigin::root(),
-      id,
-      ALICE.into(),
-      false,
-      1
-    ));
-    AssetClass::<Runtime>::get(id)
-      .expect("asset class")
+  let original = ext.execute_with(|| {
+    setup();
+    Asset::<Runtime>::get(id)
+      .expect("original asset class")
       .encode()
   });
   ext.commit_all().unwrap();
-  let key = AssetClass::<Runtime>::hashed_key_for(id);
-  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
-    assert_ok!(Assets::start_destroy(RuntimeOrigin::root(), id));
-  });
+  let key = Asset::<Runtime>::hashed_key_for(id);
+  assert_eq!(key.len(), 52);
+  crate::tests::common::assert_storage_sizes("Assets", &[("Asset", Some(210))]);
+  let proof = crate::tests::common::record_parent(&mut ext, apply);
   ext.execute_with(|| {
-    let class = AssetClass::<Runtime>::get(id).expect("class survives start_destroy");
-    assert_eq!(class.status, AssetStatus::Destroying);
-    assert_ne!(class.encode(), old_class);
+    let class = Asset::<Runtime>::get(id).expect("updated asset class");
+    assert_ne!(class.encode(), original);
+    verify(class);
   });
-  assert_eq!(parent_proof.value(&key), Some(old_class));
+  assert_eq!(proof.value(&key), Some(original));
+}
+
+#[test]
+#[cfg(not(feature = "runtime-benchmarks"))]
+fn assets_start_destroy_proves_original_class_domain() {
+  use crate::pallet_assets::AssetStatus;
+  let id = 901_520u32;
+  assert_asset_class_change(
+    id,
+    || {
+      assert_ok!(Assets::force_create(
+        RuntimeOrigin::root(),
+        id,
+        ALICE.into(),
+        false,
+        1
+      ));
+    },
+    || {
+      assert_ok!(Assets::start_destroy(RuntimeOrigin::root(), id));
+    },
+    |class| {
+      assert_eq!(class.status, AssetStatus::Destroying);
+    },
+  );
 }
 
 #[test]
 #[cfg(not(feature = "runtime-benchmarks"))]
 fn assets_set_min_balance_proves_original_class_domain() {
-  use crate::pallet_assets::Asset as AssetClass;
-  use codec::Encode;
   let id = 901_523u32;
-  let mut ext = seeded_test_ext();
-  let old_class = ext.execute_with(|| {
-    assert_ok!(Assets::force_create(
-      RuntimeOrigin::root(),
-      id,
-      ALICE.into(),
-      false,
-      10
-    ));
-    AssetClass::<Runtime>::get(id)
-      .expect("asset class")
-      .encode()
-  });
-  ext.commit_all().unwrap();
-  let key = AssetClass::<Runtime>::hashed_key_for(id);
-  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
-    assert_ok!(Assets::set_min_balance(
-      RuntimeOrigin::signed(ALICE),
-      id,
-      20
-    ));
-  });
-  ext.execute_with(|| {
-    let class = AssetClass::<Runtime>::get(id).expect("class survives");
-    assert_eq!(class.min_balance, 20);
-    assert_ne!(class.encode(), old_class);
-  });
-  assert_eq!(parent_proof.value(&key), Some(old_class));
+  assert_asset_class_change(
+    id,
+    || {
+      assert_ok!(Assets::force_create(
+        RuntimeOrigin::root(),
+        id,
+        ALICE.into(),
+        false,
+        10
+      ));
+    },
+    || {
+      assert_ok!(Assets::set_min_balance(
+        RuntimeOrigin::signed(ALICE),
+        id,
+        20
+      ));
+    },
+    |class| {
+      assert_eq!(class.min_balance, 20);
+    },
+  );
 }
 
 #[test]
 #[cfg(not(feature = "runtime-benchmarks"))]
 fn assets_freeze_asset_proves_original_class_status_domain() {
   use crate::pallet_assets::{Asset, AssetStatus};
-  use codec::Encode;
   let id = 901_216u32;
-  let mut ext = seeded_test_ext();
-  let old_asset = ext.execute_with(|| {
-    assert_ok!(crate::tests::common::create_test_asset(id, &ALICE));
-    let asset = Asset::<Runtime>::get(id).expect("asset class exists");
-    assert_eq!(asset.status, AssetStatus::Live);
-    asset.encode()
-  });
-  ext.commit_all().unwrap();
-  let key = Asset::<Runtime>::hashed_key_for(id);
-  assert_eq!(key.len(), 52);
-  crate::tests::common::assert_storage_sizes("Assets", &[("Asset", Some(210))]);
-  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
-    assert_ok!(Assets::freeze_asset(RuntimeOrigin::signed(ALICE), id));
-  });
-  ext.execute_with(|| {
-    let asset = Asset::<Runtime>::get(id).expect("frozen asset class");
-    assert_eq!(asset.status, AssetStatus::Frozen);
-    assert_ne!(asset.encode(), old_asset);
-  });
-  assert_eq!(parent_proof.value(&key), Some(old_asset));
+  assert_asset_class_change(
+    id,
+    || {
+      assert_ok!(create_test_asset(id, &ALICE));
+      let asset = Asset::<Runtime>::get(id).expect("asset class exists");
+      assert_eq!(asset.status, AssetStatus::Live);
+    },
+    || {
+      assert_ok!(Assets::freeze_asset(RuntimeOrigin::signed(ALICE), id));
+    },
+    |asset| {
+      assert_eq!(asset.status, AssetStatus::Frozen);
+    },
+  );
 }
 
 #[test]
 #[cfg(not(feature = "runtime-benchmarks"))]
 fn assets_thaw_asset_proves_original_class_status_domain() {
   use crate::pallet_assets::{Asset, AssetStatus};
-  use codec::Encode;
   let id = 901_217u32;
+  assert_asset_class_change(
+    id,
+    || {
+      assert_ok!(create_test_asset(id, &ALICE));
+      assert_ok!(Assets::freeze_asset(RuntimeOrigin::signed(ALICE), id));
+      let asset = Asset::<Runtime>::get(id).expect("frozen asset class exists");
+      assert_eq!(asset.status, AssetStatus::Frozen);
+    },
+    || {
+      assert_ok!(Assets::thaw_asset(RuntimeOrigin::signed(ALICE), id));
+    },
+    |asset| {
+      assert_eq!(asset.status, AssetStatus::Live);
+    },
+  );
+}
+
+#[cfg(not(feature = "runtime-benchmarks"))]
+fn assert_asset_account_status(
+  id: u32,
+  before: AccountStatus,
+  after: AccountStatus,
+  apply: impl FnOnce(u32),
+) {
+  use crate::pallet_assets::Account as AssetAccount;
   let mut ext = seeded_test_ext();
-  let old_frozen = ext.execute_with(|| {
-    assert_ok!(crate::tests::common::create_test_asset(id, &ALICE));
-    assert_ok!(Assets::freeze_asset(RuntimeOrigin::signed(ALICE), id));
-    let asset = Asset::<Runtime>::get(id).expect("frozen asset class exists");
-    assert_eq!(asset.status, AssetStatus::Frozen);
-    asset.encode()
+  let original = ext.execute_with(|| {
+    assert_ok!(create_test_asset(id, &ALICE));
+    assert_ok!(mint_tokens(id, &ALICE, &BOB, 100));
+    if before == AccountStatus::Frozen {
+      assert_ok!(Assets::freeze(RuntimeOrigin::signed(ALICE), id, BOB.into()));
+    }
+    let account = AssetAccount::<Runtime>::get(id, &BOB).expect("original asset account");
+    assert_eq!(account.status, before);
+    account.encode()
   });
   ext.commit_all().unwrap();
-  let key = Asset::<Runtime>::hashed_key_for(id);
-  assert_eq!(key.len(), 52);
-  crate::tests::common::assert_storage_sizes("Assets", &[("Asset", Some(210))]);
-  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
-    assert_ok!(Assets::thaw_asset(RuntimeOrigin::signed(ALICE), id));
-  });
+  let key = AssetAccount::<Runtime>::hashed_key_for(id, &BOB);
+  assert_eq!(key.len(), 100);
+  crate::tests::common::assert_storage_sizes("Assets", &[("Account", Some(134))]);
+  let proof = crate::tests::common::record_parent(&mut ext, || apply(id));
   ext.execute_with(|| {
-    let asset = Asset::<Runtime>::get(id).expect("thawed asset class");
-    assert_eq!(asset.status, AssetStatus::Live);
-    assert_ne!(asset.encode(), old_frozen);
+    let account = AssetAccount::<Runtime>::get(id, &BOB).expect("updated asset account");
+    assert_eq!(account.status, after);
+    assert_ne!(account.encode(), original);
   });
-  assert_eq!(parent_proof.value(&key), Some(old_frozen));
+  assert_eq!(proof.value(&key), Some(original));
 }
 
 #[test]
 #[cfg(not(feature = "runtime-benchmarks"))]
 fn assets_account_freeze_proves_original_account_domain() {
-  use crate::pallet_assets::Account as AssetAccount;
-  use codec::Encode;
-  let id = 901_218u32;
-  let mut ext = seeded_test_ext();
-  let old_account = ext.execute_with(|| {
-    assert_ok!(crate::tests::common::create_test_asset(id, &ALICE));
-    assert_ok!(crate::tests::common::mint_tokens(id, &ALICE, &BOB, 100));
-    AssetAccount::<Runtime>::get(id, &BOB)
-      .expect("asset account exists")
-      .encode()
-  });
-  ext.commit_all().unwrap();
-  let key = AssetAccount::<Runtime>::hashed_key_for(id, &BOB);
-  assert_eq!(key.len(), 100);
-  crate::tests::common::assert_storage_sizes("Assets", &[("Account", Some(134))]);
-  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
-    assert_ok!(Assets::freeze(RuntimeOrigin::signed(ALICE), id, BOB.into()));
-  });
-  ext.execute_with(|| {
-    let account = AssetAccount::<Runtime>::get(id, &BOB).expect("frozen asset account");
-    assert_ne!(account.encode(), old_account);
-  });
-  assert_eq!(parent_proof.value(&key), Some(old_account));
+  assert_asset_account_status(
+    901_218u32,
+    AccountStatus::Liquid,
+    AccountStatus::Frozen,
+    |id| {
+      assert_ok!(Assets::freeze(RuntimeOrigin::signed(ALICE), id, BOB.into()));
+    },
+  );
 }
 
 #[test]
 #[cfg(not(feature = "runtime-benchmarks"))]
 fn assets_block_proves_original_account_domain() {
-  use crate::pallet_assets::{Account as AssetAccount, AccountStatus};
-  use codec::Encode;
-  let id = 901_540u32;
-  let mut ext = seeded_test_ext();
-  let old_account = ext.execute_with(|| {
-    assert_ok!(crate::tests::common::create_test_asset(id, &ALICE));
-    assert_ok!(crate::tests::common::mint_tokens(id, &ALICE, &BOB, 100));
-    let account = AssetAccount::<Runtime>::get(id, &BOB).expect("asset account exists");
-    assert_eq!(account.status, AccountStatus::Liquid);
-    account.encode()
-  });
-  ext.commit_all().unwrap();
-  let key = AssetAccount::<Runtime>::hashed_key_for(id, &BOB);
-  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
-    assert_ok!(Assets::block(RuntimeOrigin::signed(ALICE), id, BOB.into()));
-  });
-  ext.execute_with(|| {
-    let account = AssetAccount::<Runtime>::get(id, &BOB).expect("blocked asset account");
-    assert_eq!(account.status, AccountStatus::Blocked);
-    assert_ne!(account.encode(), old_account);
-  });
-  assert_eq!(parent_proof.value(&key), Some(old_account));
+  assert_asset_account_status(
+    901_540u32,
+    AccountStatus::Liquid,
+    AccountStatus::Blocked,
+    |id| {
+      assert_ok!(Assets::block(RuntimeOrigin::signed(ALICE), id, BOB.into()));
+    },
+  );
 }
 
 #[test]
 #[cfg(not(feature = "runtime-benchmarks"))]
 fn assets_account_thaw_proves_original_account_domain() {
-  use crate::pallet_assets::Account as AssetAccount;
-  use codec::Encode;
-  let id = 901_219u32;
-  let mut ext = seeded_test_ext();
-  let old_account = ext.execute_with(|| {
-    assert_ok!(crate::tests::common::create_test_asset(id, &ALICE));
-    assert_ok!(crate::tests::common::mint_tokens(id, &ALICE, &BOB, 100));
-    assert_ok!(Assets::freeze(RuntimeOrigin::signed(ALICE), id, BOB.into()));
-    AssetAccount::<Runtime>::get(id, &BOB)
-      .expect("frozen asset account exists")
-      .encode()
-  });
-  ext.commit_all().unwrap();
-  let key = AssetAccount::<Runtime>::hashed_key_for(id, &BOB);
-  assert_eq!(key.len(), 100);
-  crate::tests::common::assert_storage_sizes("Assets", &[("Account", Some(134))]);
-  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
-    assert_ok!(Assets::thaw(RuntimeOrigin::signed(ALICE), id, BOB.into()));
-  });
-  ext.execute_with(|| {
-    let account = AssetAccount::<Runtime>::get(id, &BOB).expect("thawed asset account");
-    assert_ne!(account.encode(), old_account);
-  });
-  assert_eq!(parent_proof.value(&key), Some(old_account));
+  assert_asset_account_status(
+    901_219u32,
+    AccountStatus::Frozen,
+    AccountStatus::Liquid,
+    |id| {
+      assert_ok!(Assets::thaw(RuntimeOrigin::signed(ALICE), id, BOB.into()));
+    },
+  );
 }
 
 #[test]
@@ -15462,33 +14994,23 @@ fn polkadot_xcm_safe_version_update_is_blind_overwrite_gap() {
 #[test]
 #[cfg(not(feature = "runtime-benchmarks"))]
 fn assets_transfer_ownership_proves_original_class_domain() {
-  use crate::pallet_assets::Asset;
-  use codec::Encode;
   let id = 901_220u32;
-  let mut ext = seeded_test_ext();
-  let old_asset = ext.execute_with(|| {
-    assert_ok!(crate::tests::common::create_test_asset(id, &ALICE));
-    Asset::<Runtime>::get(id)
-      .expect("asset class exists")
-      .encode()
-  });
-  ext.commit_all().unwrap();
-  let key = Asset::<Runtime>::hashed_key_for(id);
-  assert_eq!(key.len(), 52);
-  crate::tests::common::assert_storage_sizes("Assets", &[("Asset", Some(210))]);
-  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
-    assert_ok!(Assets::transfer_ownership(
-      RuntimeOrigin::signed(ALICE),
-      id,
-      BOB.into()
-    ));
-  });
-  ext.execute_with(|| {
-    let asset = Asset::<Runtime>::get(id).expect("transferred asset class");
-    assert_eq!(asset.owner, BOB);
-    assert_ne!(asset.encode(), old_asset);
-  });
-  assert_eq!(parent_proof.value(&key), Some(old_asset));
+  assert_asset_class_change(
+    id,
+    || {
+      assert_ok!(create_test_asset(id, &ALICE));
+    },
+    || {
+      assert_ok!(Assets::transfer_ownership(
+        RuntimeOrigin::signed(ALICE),
+        id,
+        BOB.into()
+      ));
+    },
+    |asset| {
+      assert_eq!(asset.owner, BOB);
+    },
+  );
 }
 
 #[test]
@@ -17161,6 +16683,77 @@ fn parachain_system_finalize_drains_xcmp_message_and_proves_original_queue_and_h
 
 #[test]
 #[cfg(not(feature = "runtime-benchmarks"))]
+fn parachain_system_finalize_four_xcmp_pages_at_hrmp_byte_limit() {
+  use codec::Encode;
+  use polkadot_sdk::{
+    cumulus_pallet_parachain_system::{
+      AnnouncedHrmpMessagesPerCandidate, HostConfiguration, HrmpOutboundMessages,
+      RelevantMessagingState,
+    },
+    cumulus_primitives_core::{ParaId, XcmpMessageFormat},
+    frame_support::traits::Hooks,
+    sp_io::storage,
+    staging_xcm::{
+      VersionedXcm,
+      latest::{Instruction::Transact, OriginKind, SendXcm, Xcm},
+    },
+  };
+  let peers = [7u32, 8, 9, 10].map(ParaId::from);
+  // Only the encoded length of the opaque remote call matters to the outbound queue.
+  let message = VersionedXcm::from(Xcm::<()>(vec![Transact {
+    origin_kind: OriginKind::SovereignAccount,
+    fallback_max_weight: None,
+    call: vec![42; 8_184].into(),
+  }]));
+  let page = (XcmpMessageFormat::ConcatenatedVersionedXcm, &message).encode();
+  assert_eq!(page.len(), 8_192);
+  let notice = XcmpMessageFormat::ConcatenatedOpaqueVersionedXcm.encode();
+  for occupied in [0, 1] {
+    seeded_test_ext().execute_with(|| {
+      prepare_xcmp_finalization_context(peers[0], 1_048_576);
+      prepare_xcmp_finalization_tail();
+      HostConfiguration::<Runtime>::mutate(|host| {
+        host.as_mut().unwrap().hrmp_max_message_num_per_candidate = 5;
+      });
+      AnnouncedHrmpMessagesPerCandidate::<Runtime>::put(5);
+      RelevantMessagingState::<Runtime>::mutate(|snapshot| {
+        let channels = &mut snapshot.as_mut().unwrap().egress_channels;
+        let mut channel = channels[0].1.clone();
+        channel.max_capacity = 8;
+        channel.max_total_size = 8_192;
+        channel.total_size = occupied;
+        channel.msg_count = occupied;
+        channel.mqc_head = (occupied == 1).then_some(Default::default());
+        *channels = peers.map(|peer| (peer, channel.clone())).into();
+      });
+      for peer in peers {
+        <crate::XcmpQueue as SendXcm>::deliver((peer, message.clone())).unwrap();
+      }
+
+      <crate::ParachainSystem as Hooks<u32>>::on_finalize(1);
+      let output = HrmpOutboundMessages::<Runtime>::get();
+      assert_eq!(output.len(), peers.len());
+      let raw = storage::get(&HrmpOutboundMessages::<Runtime>::hashed_key()).unwrap();
+      assert_eq!(raw.len(), if occupied == 0 { 32_793 } else { 25 });
+      assert_eq!(raw, output.encode());
+      for (peer, item) in peers.into_iter().zip(output) {
+        assert_eq!(item.recipient, peer);
+        let key = xcmp_recorder_page_key(peer, 0);
+        if occupied == 0 {
+          assert_eq!(item.data, page);
+          assert!(!storage::exists(&key));
+        } else {
+          // A first-use format notice can still fit without consuming the stored data.
+          assert_eq!(item.data, notice);
+          assert_eq!(storage::get(&key).unwrap(), page.encode());
+        }
+      }
+    });
+  }
+}
+
+#[test]
+#[cfg(not(feature = "runtime-benchmarks"))]
 fn parachain_system_finalize_single_page_xcmp_drain_preserves_next_page_and_proves_original_domains()
  {
   use polkadot_sdk::{
@@ -17414,232 +17007,147 @@ fn polkadot_xcm_execution_suspension_is_blind_overwrite_gap() {
   );
 }
 
-#[test]
 #[cfg(not(feature = "runtime-benchmarks"))]
-fn preimage_repeat_request_proves_original_counted_status_domain() {
-  use codec::Encode;
-  use polkadot_sdk::{
-    pallet_preimage::{PreimageFor, RequestStatus, RequestStatusFor},
-    sp_runtime::traits::Hash,
-  };
-  let bytes = vec![0x6c; 64];
+fn assert_preimage_request_count(byte: u8, before: u32, after: u32, apply: impl FnOnce(H256)) {
+  use polkadot_sdk::{pallet_preimage::PreimageFor, sp_runtime::traits::Hash};
   let mut ext = seeded_test_ext();
-  let (hash, old_status) = ext.execute_with(|| {
+  let (hash, old_status, old_payload) = ext.execute_with(|| {
+    let bytes = vec![byte; 64];
     let hash = <Runtime as polkadot_sdk::frame_system::Config>::Hashing::hash(&bytes);
     assert_ok!(crate::Preimage::note_preimage(
       RuntimeOrigin::signed(ALICE),
       bytes
     ));
-    assert_ok!(crate::Preimage::request_preimage(
-      RuntimeOrigin::root(),
-      hash
-    ));
-    let status = RequestStatusFor::<Runtime>::get(hash)
-      .expect("requested status")
-      .encode();
-    (hash, status)
+    for _ in 0..before {
+      assert_ok!(crate::Preimage::request_preimage(
+        RuntimeOrigin::root(),
+        hash
+      ));
+    }
+    let status = RequestStatusFor::<Runtime>::get(hash).expect("initial preimage status");
+    let payload = PreimageFor::<Runtime>::get((hash, 64))
+      .expect("original payload")
+      .into_inner();
+    assert_eq!(payload.len(), 64);
+    (hash, status.encode(), payload)
   });
   ext.commit_all().unwrap();
   let key = RequestStatusFor::<Runtime>::hashed_key_for(hash);
-  assert_eq!(key.len(), 64);
-  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
+  let payload_key = PreimageFor::<Runtime>::hashed_key_for((hash, 64));
+  assert_eq!((key.len(), payload_key.len()), (64, 68));
+  crate::tests::common::assert_storage_sizes("Preimage", &[("RequestStatusFor", Some(91))]);
+  let proof = crate::tests::common::record_parent(&mut ext, || apply(hash));
+  ext.execute_with(|| {
+    let status = RequestStatusFor::<Runtime>::get(hash).expect("status after request change");
+    assert_ne!(status.encode(), old_status);
+    match status {
+      RequestStatus::Unrequested { len, .. } if after == 0 => assert_eq!(len, 64),
+      RequestStatus::Requested { count, .. } if after > 0 => assert_eq!(count, after),
+      _ => panic!("unexpected preimage status for request count {before} -> {after}"),
+    }
+    assert_eq!(
+      PreimageFor::<Runtime>::get((hash, 64))
+        .expect("payload survives request change")
+        .into_inner(),
+      old_payload
+    );
+  });
+  assert_eq!(proof.value(&key), Some(old_status));
+}
+
+#[test]
+#[cfg(not(feature = "runtime-benchmarks"))]
+fn preimage_repeat_request_proves_original_counted_status_domain() {
+  assert_preimage_request_count(0x6c, 1, 2, |hash| {
     assert_ok!(crate::Preimage::request_preimage(
       RuntimeOrigin::root(),
       hash
     ));
   });
-  ext.execute_with(|| {
-    match RequestStatusFor::<Runtime>::get(hash).expect("incremented status") {
-      RequestStatus::Requested { count, .. } => assert_eq!(count, 2),
-      _ => panic!("preimage status is not requested"),
-    }
-    assert_eq!(
-      PreimageFor::<Runtime>::get((hash, 64))
-        .expect("payload")
-        .len(),
-      64
-    );
-  });
-  assert_eq!(parent_proof.value(&key), Some(old_status));
 }
 
 #[test]
 #[cfg(not(feature = "runtime-benchmarks"))]
 fn preimage_unrequest_proves_original_requested_status_domain() {
-  use codec::Encode;
-  use polkadot_sdk::{
-    pallet_preimage::{PreimageFor, RequestStatus, RequestStatusFor},
-    sp_runtime::traits::Hash,
-  };
-  let bytes = vec![0x7d; 64];
-  let mut ext = seeded_test_ext();
-  let (hash, old_status) = ext.execute_with(|| {
-    let hash = <Runtime as polkadot_sdk::frame_system::Config>::Hashing::hash(&bytes);
-    assert_ok!(crate::Preimage::note_preimage(
-      RuntimeOrigin::signed(ALICE),
-      bytes
-    ));
-    assert_ok!(crate::Preimage::request_preimage(
-      RuntimeOrigin::root(),
-      hash
-    ));
-    let status = RequestStatusFor::<Runtime>::get(hash)
-      .expect("requested status")
-      .encode();
-    (hash, status)
-  });
-  ext.commit_all().unwrap();
-  let key = RequestStatusFor::<Runtime>::hashed_key_for(hash);
-  assert_eq!(key.len(), 64);
-  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
+  assert_preimage_request_count(0x7d, 1, 0, |hash| {
     assert_ok!(crate::Preimage::unrequest_preimage(
       RuntimeOrigin::root(),
       hash
     ));
   });
-  ext.execute_with(|| {
-    let status = RequestStatusFor::<Runtime>::get(hash).expect("status after unrequest");
-    assert_ne!(status.encode(), old_status);
-    match status {
-      RequestStatus::Unrequested { len, .. } => assert_eq!(len, 64),
-      _ => panic!("unrequest status shape changed"),
-    }
-    assert_eq!(
-      PreimageFor::<Runtime>::get((hash, 64))
-        .expect("payload remains")
-        .len(),
-      64
-    );
-  });
-  assert_eq!(parent_proof.value(&key), Some(old_status));
 }
 
 #[test]
 #[cfg(not(feature = "runtime-benchmarks"))]
 fn preimage_unrequest_from_count_two_proves_original_counted_status_domain() {
-  use codec::Encode;
-  use polkadot_sdk::{
-    pallet_preimage::{RequestStatus, RequestStatusFor},
-    sp_runtime::traits::Hash,
-  };
-  let bytes = vec![0x8e; 64];
-  let mut ext = seeded_test_ext();
-  let (hash, old_status) = ext.execute_with(|| {
-    let hash = <Runtime as polkadot_sdk::frame_system::Config>::Hashing::hash(&bytes);
-    assert_ok!(crate::Preimage::note_preimage(
-      RuntimeOrigin::signed(ALICE),
-      bytes
-    ));
-    assert_ok!(crate::Preimage::request_preimage(
-      RuntimeOrigin::root(),
-      hash
-    ));
-    assert_ok!(crate::Preimage::request_preimage(
-      RuntimeOrigin::root(),
-      hash
-    ));
-    let status = RequestStatusFor::<Runtime>::get(hash)
-      .expect("double-requested status")
-      .encode();
-    (hash, status)
-  });
-  ext.commit_all().unwrap();
-  let key = RequestStatusFor::<Runtime>::hashed_key_for(hash);
-  assert_eq!(key.len(), 64);
-  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
+  assert_preimage_request_count(0x8e, 2, 1, |hash| {
     assert_ok!(crate::Preimage::unrequest_preimage(
       RuntimeOrigin::root(),
       hash
     ));
   });
-  ext.execute_with(|| {
-    match RequestStatusFor::<Runtime>::get(hash).expect("remaining requested status") {
-      RequestStatus::Requested { count, .. } => assert_eq!(count, 1),
-      _ => panic!("status did not decrement in place"),
-    }
-  });
-  assert_eq!(parent_proof.value(&key), Some(old_status));
 }
 
 #[test]
 #[cfg(not(feature = "runtime-benchmarks"))]
 fn assets_set_team_proves_original_class_domain() {
-  use crate::pallet_assets::Asset;
-  use codec::Encode;
   let id = 901_221u32;
-  let mut ext = seeded_test_ext();
-  let old_asset = ext.execute_with(|| {
-    assert_ok!(crate::tests::common::create_test_asset(id, &ALICE));
-    Asset::<Runtime>::get(id)
-      .expect("asset class exists")
-      .encode()
-  });
-  ext.commit_all().unwrap();
-  let key = Asset::<Runtime>::hashed_key_for(id);
-  assert_eq!(key.len(), 52);
-  crate::tests::common::assert_storage_sizes("Assets", &[("Asset", Some(210))]);
-  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
-    assert_ok!(Assets::set_team(
-      RuntimeOrigin::signed(ALICE),
-      id,
-      BOB.into(),
-      BOB.into(),
-      BOB.into()
-    ));
-  });
-  ext.execute_with(|| {
-    let asset = Asset::<Runtime>::get(id).expect("team-updated asset class");
-    assert_eq!(
-      (&asset.issuer, &asset.admin, &asset.freezer),
-      (&BOB, &BOB, &BOB)
-    );
-    assert_ne!(asset.encode(), old_asset);
-  });
-  assert_eq!(parent_proof.value(&key), Some(old_asset));
+  assert_asset_class_change(
+    id,
+    || {
+      assert_ok!(create_test_asset(id, &ALICE));
+    },
+    || {
+      assert_ok!(Assets::set_team(
+        RuntimeOrigin::signed(ALICE),
+        id,
+        BOB.into(),
+        BOB.into(),
+        BOB.into()
+      ));
+    },
+    |asset| {
+      assert_eq!(
+        (&asset.issuer, &asset.admin, &asset.freezer),
+        (&BOB, &BOB, &BOB)
+      );
+    },
+  );
 }
 
 #[test]
 #[cfg(not(feature = "runtime-benchmarks"))]
 fn assets_force_asset_status_proves_original_class_domain() {
-  use crate::pallet_assets::{Asset, AssetStatus};
-  use codec::Encode;
+  use crate::pallet_assets::AssetStatus;
   let id = 901_222u32;
-  let mut ext = seeded_test_ext();
-  let old_asset = ext.execute_with(|| {
-    assert_ok!(crate::tests::common::create_test_asset(id, &ALICE));
-    Asset::<Runtime>::get(id)
-      .expect("asset class exists")
-      .encode()
-  });
-  ext.commit_all().unwrap();
-  let key = Asset::<Runtime>::hashed_key_for(id);
-  assert_eq!(key.len(), 52);
-  crate::tests::common::assert_storage_sizes("Assets", &[("Asset", Some(210))]);
-  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
-    assert_ok!(Assets::force_asset_status(
-      RuntimeOrigin::root(),
-      id,
-      BOB.into(),
-      BOB.into(),
-      BOB.into(),
-      BOB.into(),
-      5u128,
-      false,
-      true
-    ));
-  });
-  ext.execute_with(|| {
-    let asset = Asset::<Runtime>::get(id).expect("forced-status asset class");
-    assert_eq!(
-      (&asset.owner, &asset.issuer, &asset.admin, &asset.freezer),
-      (&BOB, &BOB, &BOB, &BOB)
-    );
-    assert_eq!(asset.min_balance, 5u128);
-    assert!(!asset.is_sufficient);
-    assert_eq!(asset.status, AssetStatus::Frozen);
-    assert_ne!(asset.encode(), old_asset);
-  });
-  assert_eq!(parent_proof.value(&key), Some(old_asset));
+  assert_asset_class_change(
+    id,
+    || {
+      assert_ok!(create_test_asset(id, &ALICE));
+    },
+    || {
+      assert_ok!(Assets::force_asset_status(
+        RuntimeOrigin::root(),
+        id,
+        BOB.into(),
+        BOB.into(),
+        BOB.into(),
+        BOB.into(),
+        5u128,
+        false,
+        true
+      ));
+    },
+    |asset| {
+      assert_eq!(
+        (&asset.owner, &asset.issuer, &asset.admin, &asset.freezer),
+        (&BOB, &BOB, &BOB, &BOB)
+      );
+      assert_eq!(asset.min_balance, 5u128);
+      assert!(!asset.is_sufficient);
+      assert_eq!(asset.status, AssetStatus::Frozen);
+    },
+  );
 }
 
 #[test]
@@ -17725,38 +17233,67 @@ fn preimage_first_note_authenticates_prior_status_and_payload_absence() {
   );
 }
 
-#[test]
+// Use the same row order for fixture insertion and the signed batch.
+// Each test checks the additional absent keys its recorded operation authenticates.
+#[cfg(not(feature = "runtime-benchmarks"))]
 #[allow(deprecated)]
+fn assert_preimage_migration(
+  rows: &[(H256, OldRequestStatus<AccountId, Balance>)],
+  reserve: Option<Balance>,
+  verify: impl FnOnce(&[u8]),
+) -> super::common::ParentProof {
+  use polkadot_sdk::pallet_preimage::StatusFor;
+  let mut ext = seeded_test_ext();
+  let original_account = ext.execute_with(|| {
+    if let Some(amount) = reserve {
+      assert_ok!(Balances::reserve(&ALICE, amount));
+      assert!(!Holds::<Runtime>::contains_key(&ALICE));
+    }
+    for (hash, status) in rows {
+      StatusFor::<Runtime>::insert(hash, status);
+      assert!(!RequestStatusFor::<Runtime>::contains_key(hash));
+    }
+    System::account(&ALICE).encode()
+  });
+  ext.commit_all().unwrap();
+  let hashes = rows.iter().map(|(hash, _)| *hash).collect();
+  let proof = crate::tests::common::record_parent(&mut ext, || {
+    assert_ok!(crate::Preimage::ensure_updated(
+      RuntimeOrigin::signed(ALICE),
+      hashes
+    ));
+  });
+  ext.execute_with(|| {
+    for (hash, _) in rows {
+      assert!(!StatusFor::<Runtime>::contains_key(hash));
+    }
+    verify(&original_account);
+  });
+  for (hash, status) in rows {
+    let key = StatusFor::<Runtime>::hashed_key_for(hash);
+    assert_eq!(
+      proof.value(&key),
+      Some(status.encode()),
+      "legacy row {hash:?}"
+    );
+  }
+  if reserve.is_some() {
+    let key = polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(&ALICE);
+    assert_eq!(proof.value(&key), Some(original_account));
+  }
+  proof
+}
+
+#[test]
 #[cfg(not(feature = "runtime-benchmarks"))]
 fn preimage_ensure_updated_migrates_legacy_status_and_proves_original_domain() {
-  use codec::Encode;
-  use polkadot_sdk::{
-    pallet_preimage::{OldRequestStatus, RequestStatus, RequestStatusFor, StatusFor},
-    sp_core::H256,
-  };
   let hash = H256::repeat_byte(0x3c);
-  let legacy = OldRequestStatus::<crate::AccountId, u128>::Requested {
+  let legacy = OldRequestStatus::Requested {
     deposit: None,
     count: 1,
     len: None,
   };
-  let old_legacy = legacy.encode();
-  let mut ext = seeded_test_ext();
-  ext.execute_with(|| {
-    StatusFor::<Runtime>::insert(hash, legacy);
-    assert!(!RequestStatusFor::<Runtime>::contains_key(hash));
-  });
-  ext.commit_all().unwrap();
-  let status_key = StatusFor::<Runtime>::hashed_key_for(hash);
-  let request_key = RequestStatusFor::<Runtime>::hashed_key_for(hash);
-  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
-    assert_ok!(crate::Preimage::ensure_updated(
-      RuntimeOrigin::signed(ALICE),
-      vec![hash]
-    ));
-  });
-  ext.execute_with(|| {
-    assert!(!StatusFor::<Runtime>::contains_key(hash));
+  let proof = assert_preimage_migration(&[(hash, legacy)], None, |_| {
     assert!(matches!(
       RequestStatusFor::<Runtime>::get(hash),
       Some(RequestStatus::Requested {
@@ -17766,172 +17303,79 @@ fn preimage_ensure_updated_migrates_legacy_status_and_proves_original_domain() {
       })
     ));
   });
-  assert_eq!(parent_proof.value(&status_key), Some(old_legacy));
-  assert_eq!(parent_proof.value(&request_key), None);
+  let request_key = RequestStatusFor::<Runtime>::hashed_key_for(hash);
+  assert_eq!(proof.value(&request_key), None);
 }
 
 #[test]
-#[allow(deprecated)]
 #[cfg(not(feature = "runtime-benchmarks"))]
 fn preimage_ensure_updated_migrates_legacy_unrequested_deposit_and_proves_original_domains() {
-  use codec::Encode;
-  use polkadot_sdk::{
-    frame_support::traits::ReservableCurrency,
-    pallet_balances::Holds,
-    pallet_preimage::{OldRequestStatus, RequestStatus, RequestStatusFor, StatusFor},
-    sp_core::H256,
-  };
   let hash = H256::repeat_byte(0x3d);
   let ed = crate::EXISTENTIAL_DEPOSIT;
-  let legacy = OldRequestStatus::<crate::AccountId, u128>::Unrequested {
+  let legacy = OldRequestStatus::Unrequested {
     deposit: (ALICE, ed),
     len: 0,
   };
-  let old_legacy = legacy.encode();
-  let mut ext = seeded_test_ext();
-  let old_account = ext.execute_with(|| {
-    assert_ok!(Balances::reserve(&ALICE, ed));
-    StatusFor::<Runtime>::insert(hash, legacy);
-    assert!(!RequestStatusFor::<Runtime>::contains_key(hash));
-    System::account(&ALICE).encode()
-  });
-  ext.commit_all().unwrap();
-  let status_key = StatusFor::<Runtime>::hashed_key_for(hash);
-  let account_key = polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(&ALICE);
-  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
-    assert_ok!(crate::Preimage::ensure_updated(
-      RuntimeOrigin::signed(ALICE),
-      vec![hash]
-    ));
-  });
-  ext.execute_with(|| {
-    assert!(!StatusFor::<Runtime>::contains_key(hash));
+  assert_preimage_migration(&[(hash, legacy)], Some(ed), |_| {
     assert!(matches!(
       RequestStatusFor::<Runtime>::get(hash),
       Some(RequestStatus::Unrequested { len: 0, .. })
     ));
     assert_eq!(Holds::<Runtime>::get(&ALICE).len(), 1);
   });
-  assert_eq!(parent_proof.value(&status_key), Some(old_legacy));
-  assert_eq!(parent_proof.value(&account_key), Some(old_account));
 }
 
 #[test]
-#[allow(deprecated)]
 #[cfg(not(feature = "runtime-benchmarks"))]
 fn preimage_ensure_updated_batch_migrates_requested_and_unrequested_and_proves_original_domains() {
-  use codec::Encode;
-  use polkadot_sdk::{
-    frame_support::traits::ReservableCurrency,
-    pallet_balances::Holds,
-    pallet_preimage::{OldRequestStatus, RequestStatus, RequestStatusFor, StatusFor},
-    sp_core::H256,
-  };
   let requested_hash = H256::repeat_byte(0x3f);
   let unrequested_hash = H256::repeat_byte(0x40);
   let ed = crate::EXISTENTIAL_DEPOSIT;
-  let requested = OldRequestStatus::<crate::AccountId, u128>::Requested {
+  let requested = OldRequestStatus::Requested {
     deposit: None,
     count: 1,
     len: None,
   };
-  let unrequested = OldRequestStatus::<crate::AccountId, u128>::Unrequested {
+  let unrequested = OldRequestStatus::Unrequested {
     deposit: (ALICE, ed),
     len: 0,
   };
-  let old_requested = requested.encode();
-  let old_unrequested = unrequested.encode();
-  let mut ext = seeded_test_ext();
-  let old_account = ext.execute_with(|| {
-    assert_ok!(Balances::reserve(&ALICE, ed));
-    StatusFor::<Runtime>::insert(requested_hash, requested);
-    StatusFor::<Runtime>::insert(unrequested_hash, unrequested);
-    assert!(!RequestStatusFor::<Runtime>::contains_key(requested_hash));
-    assert!(!RequestStatusFor::<Runtime>::contains_key(unrequested_hash));
-    System::account(&ALICE).encode()
-  });
-  ext.commit_all().unwrap();
-  let requested_status_key = StatusFor::<Runtime>::hashed_key_for(requested_hash);
-  let unrequested_status_key = StatusFor::<Runtime>::hashed_key_for(unrequested_hash);
+  let proof = assert_preimage_migration(
+    &[(requested_hash, requested), (unrequested_hash, unrequested)],
+    Some(ed),
+    |_| {
+      assert!(matches!(
+        RequestStatusFor::<Runtime>::get(requested_hash),
+        Some(RequestStatus::Requested {
+          maybe_ticket: None,
+          count: 1,
+          maybe_len: None
+        })
+      ));
+      assert!(matches!(
+        RequestStatusFor::<Runtime>::get(unrequested_hash),
+        Some(RequestStatus::Unrequested { len: 0, .. })
+      ));
+      assert_eq!(Holds::<Runtime>::get(&ALICE).len(), 1);
+    },
+  );
   let requested_new_key = RequestStatusFor::<Runtime>::hashed_key_for(requested_hash);
+  assert_eq!(proof.value(&requested_new_key), None);
   let holds_key = Holds::<Runtime>::hashed_key_for(&ALICE);
-  let account_key = polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(&ALICE);
-  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
-    assert_ok!(crate::Preimage::ensure_updated(
-      RuntimeOrigin::signed(ALICE),
-      vec![requested_hash, unrequested_hash]
-    ));
-  });
-  ext.execute_with(|| {
-    assert!(!StatusFor::<Runtime>::contains_key(requested_hash));
-    assert!(!StatusFor::<Runtime>::contains_key(unrequested_hash));
-    assert!(matches!(
-      RequestStatusFor::<Runtime>::get(requested_hash),
-      Some(RequestStatus::Requested {
-        maybe_ticket: None,
-        count: 1,
-        maybe_len: None
-      })
-    ));
-    assert!(matches!(
-      RequestStatusFor::<Runtime>::get(unrequested_hash),
-      Some(RequestStatus::Unrequested { len: 0, .. })
-    ));
-    assert_eq!(Holds::<Runtime>::get(&ALICE).len(), 1);
-  });
-  assert_eq!(
-    parent_proof.value(&requested_status_key),
-    Some(old_requested)
-  );
-  assert_eq!(
-    parent_proof.value(&unrequested_status_key),
-    Some(old_unrequested)
-  );
-  assert_eq!(parent_proof.value(&requested_new_key), None);
-  assert_eq!(parent_proof.value(&holds_key), None);
-  assert_eq!(parent_proof.value(&account_key), Some(old_account));
+  assert_eq!(proof.value(&holds_key), None);
 }
 
 #[test]
-#[allow(deprecated)]
 #[cfg(not(feature = "runtime-benchmarks"))]
 fn preimage_ensure_updated_requested_deposit_ticket_proves_original_domains() {
-  use codec::Encode;
-  use polkadot_sdk::{
-    frame_support::traits::ReservableCurrency,
-    pallet_balances::Holds,
-    pallet_preimage::{OldRequestStatus, RequestStatus, RequestStatusFor, StatusFor},
-    sp_core::H256,
-  };
   let hash = H256::repeat_byte(0x41);
   let ed = crate::EXISTENTIAL_DEPOSIT;
-  let legacy = OldRequestStatus::<crate::AccountId, u128>::Requested {
+  let legacy = OldRequestStatus::Requested {
     deposit: Some((ALICE, ed)),
     count: 1,
     len: Some(0),
   };
-  let old_legacy = legacy.encode();
-  let mut ext = seeded_test_ext();
-  let old_account = ext.execute_with(|| {
-    assert_ok!(Balances::reserve(&ALICE, ed));
-    StatusFor::<Runtime>::insert(hash, legacy);
-    assert!(!RequestStatusFor::<Runtime>::contains_key(hash));
-    assert!(!Holds::<Runtime>::contains_key(&ALICE));
-    System::account(&ALICE).encode()
-  });
-  ext.commit_all().unwrap();
-  let status_key = StatusFor::<Runtime>::hashed_key_for(hash);
-  let request_key = RequestStatusFor::<Runtime>::hashed_key_for(hash);
-  let holds_key = Holds::<Runtime>::hashed_key_for(&ALICE);
-  let account_key = polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(&ALICE);
-  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
-    assert_ok!(crate::Preimage::ensure_updated(
-      RuntimeOrigin::signed(ALICE),
-      vec![hash]
-    ));
-  });
-  ext.execute_with(|| {
-    assert!(!StatusFor::<Runtime>::contains_key(hash));
+  let proof = assert_preimage_migration(&[(hash, legacy)], Some(ed), |_| {
     assert!(matches!(
       RequestStatusFor::<Runtime>::get(hash),
       Some(RequestStatus::Requested {
@@ -17942,52 +17386,23 @@ fn preimage_ensure_updated_requested_deposit_ticket_proves_original_domains() {
     ));
     assert_eq!(Holds::<Runtime>::get(&ALICE).len(), 1);
   });
-  assert_eq!(parent_proof.value(&status_key), Some(old_legacy));
-  assert_eq!(parent_proof.value(&request_key), None);
-  assert_eq!(parent_proof.value(&holds_key), None);
-  assert_eq!(parent_proof.value(&account_key), Some(old_account));
+  let request_key = RequestStatusFor::<Runtime>::hashed_key_for(hash);
+  assert_eq!(proof.value(&request_key), None);
+  let holds_key = Holds::<Runtime>::hashed_key_for(&ALICE);
+  assert_eq!(proof.value(&holds_key), None);
 }
 
 #[test]
-#[allow(deprecated)]
 #[cfg(not(feature = "runtime-benchmarks"))]
 fn preimage_ensure_updated_requested_deposit_without_len_releases_reserve() {
-  use codec::Encode;
-  use polkadot_sdk::{
-    frame_support::traits::ReservableCurrency,
-    pallet_balances::Holds,
-    pallet_preimage::{OldRequestStatus, RequestStatus, RequestStatusFor, StatusFor},
-    sp_core::H256,
-  };
   let hash = H256::repeat_byte(0x42);
   let ed = crate::EXISTENTIAL_DEPOSIT;
-  let legacy = OldRequestStatus::<crate::AccountId, u128>::Requested {
+  let legacy = OldRequestStatus::Requested {
     deposit: Some((ALICE, ed)),
     count: 1,
     len: None,
   };
-  let old_legacy = legacy.encode();
-  let mut ext = seeded_test_ext();
-  let old_account = ext.execute_with(|| {
-    assert_ok!(Balances::reserve(&ALICE, ed));
-    StatusFor::<Runtime>::insert(hash, legacy);
-    assert!(!RequestStatusFor::<Runtime>::contains_key(hash));
-    assert!(!Holds::<Runtime>::contains_key(&ALICE));
-    System::account(&ALICE).encode()
-  });
-  ext.commit_all().unwrap();
-  let status_key = StatusFor::<Runtime>::hashed_key_for(hash);
-  let request_key = RequestStatusFor::<Runtime>::hashed_key_for(hash);
-  let holds_key = Holds::<Runtime>::hashed_key_for(&ALICE);
-  let account_key = polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(&ALICE);
-  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
-    assert_ok!(crate::Preimage::ensure_updated(
-      RuntimeOrigin::signed(ALICE),
-      vec![hash]
-    ));
-  });
-  ext.execute_with(|| {
-    assert!(!StatusFor::<Runtime>::contains_key(hash));
+  let proof = assert_preimage_migration(&[(hash, legacy)], Some(ed), |old_account| {
     assert!(matches!(
       RequestStatusFor::<Runtime>::get(hash),
       Some(RequestStatus::Requested {
@@ -17999,44 +17414,22 @@ fn preimage_ensure_updated_requested_deposit_without_len_releases_reserve() {
     assert!(!Holds::<Runtime>::contains_key(&ALICE));
     assert_ne!(System::account(&ALICE).encode(), old_account);
   });
-  assert_eq!(parent_proof.value(&status_key), Some(old_legacy));
-  assert_eq!(parent_proof.value(&request_key), None);
-  assert_eq!(parent_proof.value(&holds_key), None);
-  assert_eq!(parent_proof.value(&account_key), Some(old_account));
+  let request_key = RequestStatusFor::<Runtime>::hashed_key_for(hash);
+  assert_eq!(proof.value(&request_key), None);
+  let holds_key = Holds::<Runtime>::hashed_key_for(&ALICE);
+  assert_eq!(proof.value(&holds_key), None);
 }
 
 #[test]
-#[allow(deprecated)]
 #[cfg(not(feature = "runtime-benchmarks"))]
 fn preimage_ensure_updated_carries_legacy_requested_len_and_proves_original_delta() {
-  use codec::Encode;
-  use polkadot_sdk::{
-    pallet_preimage::{OldRequestStatus, RequestStatus, RequestStatusFor, StatusFor},
-    sp_core::H256,
-  };
   let hash = H256::repeat_byte(0x3e);
-  let legacy = OldRequestStatus::<crate::AccountId, u128>::Requested {
+  let legacy = OldRequestStatus::Requested {
     deposit: None,
     count: 2,
     len: Some(0),
   };
-  let old_legacy = legacy.encode();
-  let mut ext = seeded_test_ext();
-  ext.execute_with(|| {
-    StatusFor::<Runtime>::insert(hash, legacy);
-    assert!(!RequestStatusFor::<Runtime>::contains_key(hash));
-  });
-  ext.commit_all().unwrap();
-  let status_key = StatusFor::<Runtime>::hashed_key_for(hash);
-  let request_key = RequestStatusFor::<Runtime>::hashed_key_for(hash);
-  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
-    assert_ok!(crate::Preimage::ensure_updated(
-      RuntimeOrigin::signed(ALICE),
-      vec![hash]
-    ));
-  });
-  ext.execute_with(|| {
-    assert!(!StatusFor::<Runtime>::contains_key(hash));
+  let proof = assert_preimage_migration(&[(hash, legacy)], None, |_| {
     assert!(matches!(
       RequestStatusFor::<Runtime>::get(hash),
       Some(RequestStatus::Requested {
@@ -18046,61 +17439,19 @@ fn preimage_ensure_updated_carries_legacy_requested_len_and_proves_original_delt
       })
     ));
   });
-  assert_eq!(parent_proof.value(&status_key), Some(old_legacy));
-  assert_eq!(parent_proof.value(&request_key), None);
+  let request_key = RequestStatusFor::<Runtime>::hashed_key_for(hash);
+  assert_eq!(proof.value(&request_key), None);
 }
 
 #[test]
 #[cfg(not(feature = "runtime-benchmarks"))]
 fn preimage_request_proves_original_status_and_payload_domains() {
-  use codec::Encode;
-  use polkadot_sdk::{
-    pallet_preimage::{PreimageFor, RequestStatus, RequestStatusFor},
-    sp_runtime::traits::Hash,
-  };
-  let bytes = vec![0xa5; 64];
-  let mut ext = seeded_test_ext();
-  let (hash, old_status, old_payload) = ext.execute_with(|| {
-    let hash = <Runtime as polkadot_sdk::frame_system::Config>::Hashing::hash(&bytes);
-    assert_ok!(crate::Preimage::note_preimage(
-      RuntimeOrigin::signed(ALICE),
-      bytes
-    ));
-    let status = RequestStatusFor::<Runtime>::get(hash)
-      .expect("preimage status")
-      .encode();
-    let payload = PreimageFor::<Runtime>::get((hash, 64))
-      .expect("preimage payload")
-      .into_inner();
-    (hash, status, payload)
-  });
-  ext.commit_all().unwrap();
-  let status_key = RequestStatusFor::<Runtime>::hashed_key_for(hash);
-  let payload_key = PreimageFor::<Runtime>::hashed_key_for((hash, 64));
-  assert_eq!((status_key.len(), payload_key.len()), (64, 68));
-  crate::tests::common::assert_storage_sizes("Preimage", &[("RequestStatusFor", Some(91))]);
-  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
+  assert_preimage_request_count(0xa5, 0, 1, |hash| {
     assert_ok!(crate::Preimage::request_preimage(
       RuntimeOrigin::root(),
       hash
     ));
   });
-  ext.execute_with(|| {
-    assert_ne!(RequestStatusFor::<Runtime>::get(hash).encode(), old_status);
-    match RequestStatusFor::<Runtime>::get(hash).expect("requested status") {
-      RequestStatus::Requested { count, .. } => {
-        assert_eq!(count, 1);
-      }
-      _ => panic!("preimage request status is not requested"),
-    }
-    assert_eq!(
-      PreimageFor::<Runtime>::get((hash, 64))
-        .expect("preimage payload survives")
-        .into_inner(),
-      old_payload
-    );
-  });
-  assert_eq!(parent_proof.value(&status_key), Some(old_status));
 }
 
 #[test]
@@ -19546,6 +18897,29 @@ fn system_stake_reclassified_receipt_does_not_impose_a_user_fee_floor() {
 
 // --- Actors Platform: Single-recipient Transfer ---
 
+#[cfg(not(feature = "runtime-benchmarks"))]
+fn setup_funded_approval(id: u32, owner: &AccountId, amount: Balance) {
+  assert_ok!(Assets::force_create(
+    RuntimeOrigin::root(),
+    id,
+    ALICE.into(),
+    true,
+    10
+  ));
+  assert_ok!(Balances::transfer_allow_death(
+    RuntimeOrigin::signed(ALICE),
+    owner.clone().into(),
+    2 * crate::EXISTENTIAL_DEPOSIT
+  ));
+  assert_ok!(mint_tokens(id, &ALICE, owner, 100));
+  assert_ok!(Assets::approve_transfer(
+    RuntimeOrigin::signed(owner.clone()),
+    id,
+    BOB.into(),
+    amount
+  ));
+}
+
 #[test]
 #[cfg(not(feature = "runtime-benchmarks"))]
 fn assets_approval_spend_proves_original_approval_and_account_domains() {
@@ -19555,28 +18929,9 @@ fn assets_approval_spend_proves_original_approval_and_account_domains() {
   let id = 901_212;
   let owner = AccountId::new([72; 32]);
   let dest = AccountId::new([73; 32]);
-  let ed = crate::EXISTENTIAL_DEPOSIT;
   let approval_entry = (id, &owner, &BOB);
   let (old_approval, old_account) = ext.execute_with(|| {
-    assert_ok!(Assets::force_create(
-      RuntimeOrigin::root(),
-      id,
-      ALICE.into(),
-      true,
-      10
-    ));
-    assert_ok!(Balances::transfer_allow_death(
-      RuntimeOrigin::signed(ALICE),
-      owner.clone().into(),
-      2 * ed
-    ));
-    assert_ok!(crate::tests::common::mint_tokens(id, &ALICE, &owner, 100));
-    assert_ok!(Assets::approve_transfer(
-      RuntimeOrigin::signed(owner.clone()),
-      id,
-      BOB.into(),
-      50
-    ));
+    setup_funded_approval(id, &owner, 50);
     let approval = Approvals::<Runtime>::get(approval_entry)
       .expect("approval exists")
       .encode();
@@ -19632,28 +18987,9 @@ fn assets_approval_exact_spend_proves_original_approval_and_removal_domain() {
   let id = 901_223;
   let owner = AccountId::new([74; 32]);
   let dest = AccountId::new([75; 32]);
-  let ed = crate::EXISTENTIAL_DEPOSIT;
   let approval_entry = (id, &owner, &BOB);
   let (old_approval, old_account, old_class, old_owner_native) = ext.execute_with(|| {
-    assert_ok!(Assets::force_create(
-      RuntimeOrigin::root(),
-      id,
-      ALICE.into(),
-      true,
-      10
-    ));
-    assert_ok!(Balances::transfer_allow_death(
-      RuntimeOrigin::signed(ALICE),
-      owner.clone().into(),
-      2 * ed
-    ));
-    assert_ok!(crate::tests::common::mint_tokens(id, &ALICE, &owner, 100));
-    assert_ok!(Assets::approve_transfer(
-      RuntimeOrigin::signed(owner.clone()),
-      id,
-      BOB.into(),
-      20
-    ));
+    setup_funded_approval(id, &owner, 20);
     let approval = Approvals::<Runtime>::get(approval_entry)
       .expect("approval exists")
       .encode();
@@ -19719,27 +19055,8 @@ fn assets_approval_topup_proves_original_approval_and_class_domains() {
   let mut ext = seeded_test_ext();
   let id = 901_227;
   let owner = AccountId::new([77; 32]);
-  let ed = crate::EXISTENTIAL_DEPOSIT;
   let (old_approval, old_class) = ext.execute_with(|| {
-    assert_ok!(Assets::force_create(
-      RuntimeOrigin::root(),
-      id,
-      ALICE.into(),
-      true,
-      10
-    ));
-    assert_ok!(Balances::transfer_allow_death(
-      RuntimeOrigin::signed(ALICE),
-      owner.clone().into(),
-      2 * ed
-    ));
-    assert_ok!(crate::tests::common::mint_tokens(id, &ALICE, &owner, 100));
-    assert_ok!(Assets::approve_transfer(
-      RuntimeOrigin::signed(owner.clone()),
-      id,
-      BOB.into(),
-      20
-    ));
+    setup_funded_approval(id, &owner, 20);
     (
       Approvals::<Runtime>::get((id, &owner, &BOB))
         .expect("approval exists")
@@ -24312,6 +23629,7 @@ fn governance_prefix_charge_is_registered_once_but_freeze_retains_its_maximum() 
 #[test]
 fn message_queue_backlog_service_exceeds_context_quarter_headroom() {
   use codec::{Decode, DecodeAll};
+  use polkadot_sdk::cumulus_pallet_parachain_system::WeightInfo as _;
   use polkadot_sdk::{
     cumulus_pallet_parachain_system::parachain_inherent::{
       BasicParachainInherentData, InboundDownwardMessages, InboundHrmpMessages, InboundMessagesData,
@@ -24435,18 +23753,24 @@ fn message_queue_backlog_service_exceeds_context_quarter_headroom() {
     assert_eq!(after_context.get(DispatchClass::Operational), before_context.get(DispatchClass::Operational));
     polkadot_sdk::sp_io::storage::commit_transaction();
     assert!(!polkadot_sdk::sp_io::storage::exists(transaction_level_key));
-    let context_registered = Some(delta);
-    let registered_pair = context_registered.map(|weight| charged.checked_add(&weight).unwrap());
+    // The full DMP prefix, empty segment and refused HRMP handler are charged
+    // exactly once. Bare extrinsic overhead is outside this direct invocation.
+    let dmp_charge = <Runtime as polkadot_sdk::cumulus_pallet_parachain_system::Config>::WeightInfo::enqueue_inbound_downward_messages(
+      full_downward.try_into().unwrap(),
+    );
+    let caller = <Runtime as polkadot_sdk::frame_system::Config>::DbWeight::get().reads_writes(5, 4);
+    assert_eq!(delta, dmp_charge.checked_add(&caller).unwrap());
+    let registered_pair = charged.checked_add(&delta).unwrap();
     println!(
       "MQ_CONTEXT_DIRECT_REGISTRATION_V1 {}",
       serde_json::json!({
-        "mqRegistered": pair(charged), "contextDirectRegistered": context_registered.map(pair),
-        "combinedRegistered": registered_pair.map(pair), "carriedContextDeclaration": pair(context),
-        "quarter": pair(quarter), "combinedRegisteredFitsQuarter": registered_pair.map(|weight| weight.all_lte(quarter)),
-        "debugAssertions": cfg!(debug_assertions), "contextCompleted": context_registered.is_some(),
+        "mqRegistered": pair(charged), "contextDirectRegistered": pair(delta),
+        "combinedRegistered": pair(registered_pair), "carriedContextDeclaration": pair(context),
+        "quarter": pair(quarter), "combinedRegisteredFitsQuarter": registered_pair.all_lte(quarter),
+        "debugAssertions": cfg!(debug_assertions), "contextCompleted": true,
         "xcmpLimit": pair(xcmp_limit), "xcmpUncachedBootstrap": pair(xcmp_bootstrap),
         "partialDmpEnqueueBeforeRefusalOrReturn": full_downward,
-        "contextRollbackPreservesPriorMq": context_registered.is_none(),
+        "contextRollbackPreservesPriorMq": false,
         "fullDownward": full_downward, "hashedDownward": hashed_downward,
         "fullHorizontal": MaxInboundHorizontalMessagesPerContext::get(), "channels": channels,
         "oldParentBacklog": remaining, "provisionalAddedParentMessages": full_downward,
@@ -24457,7 +23781,7 @@ fn message_queue_backlog_service_exceeds_context_quarter_headroom() {
         "scope": "patched ordinary context returns controlled refusal in both profiles; retained allowance still does not qualify XCMP enqueue coverage",
       })
     );
-    if context_registered.is_some() {
+    {
       let program = VersionedXcm::from(Xcm::<RuntimeCall>(vec![ClearOrigin]));
       let payload = program.encode();
       let mut wire = XcmpMessageFormat::ConcatenatedVersionedXcm.encode();
@@ -24470,10 +23794,10 @@ fn message_queue_backlog_service_exceeds_context_quarter_headroom() {
       let cold_origin = AggregateMessageOrigin::Sibling(sender);
       assert_eq!(MessageQueue::footprint(cold_origin.clone()).storage.count, 0);
       let frame_before_handler = System::block_weight();
-      let handler_weight = <XcmpQueue as XcmpMessageHandler>::handle_xcmp_messages(
+      let (pages, handler_weight) = <XcmpQueue as XcmpMessageHandler>::handle_xcmp_messages(
         core::iter::once((sender, 1, wire.as_slice())), xcmp_limit,
-      ).1;
-      assert_eq!(handler_weight, Weight::zero());
+      );
+      assert_eq!((pages, handler_weight), (0, Weight::zero()));
       assert_eq!(MessageQueue::footprint(cold_origin.clone()).storage.count, 0);
       assert_eq!(System::block_weight(), frame_before_handler);
       // Independent queue admission control: no replacement handler budget is supplied.
@@ -24638,8 +23962,8 @@ fn xcmp_sdk_candidate_allowance_exposes_internal_and_outer_boundaries() {
     let decoder_base = W::take_first_concatenated_xcm(0);
     let decode = W::take_first_concatenated_xcm(payload.len().try_into().unwrap());
     assert!(decode.any_gt(decoder_base));
-    // Selected 0.36 settles the per-message decoder through bootstrap + message length;
-    // there is no separate page-access owner.
+    // XCMP 0.37 charges the sender bootstrap once and the Simple decoder
+    // base plus its byte-dependent increment for each message.
     let cold_page = bootstrap
       .checked_add(&decode)
       .and_then(|weight| weight.checked_add(&cold_publication))
@@ -34130,12 +33454,9 @@ fn reference_parked_watch_bound_is_one_and_two_watch_encoding_is_rejected() {
   assert!(ReferenceActivation::decode(&mut &oversized.encode()[..]).is_err());
 }
 
-/// The vendored `cumulus-pallet-xcmp-queue 0.36.0` carries the DEOS fallible decoder settle, so a
-/// page that cannot pay for its decided message is retried or dropped instead of reporting more
-/// weight than the allowance. This witness is the guard for that correction: it funds the bootstrap
-/// and the decoder base plus one picosecond, delivers a payload whose extra cannot fit, and fails
-/// if the handler reports more than the allowance again (the pre-correction behaviour, which a
-/// saturating `WeightMeter::consume` produced together with an SDK debug assertion).
+/// Vendored XCMP 0.37 returns RetryPage when the Simple decoder cannot pay
+/// the byte-dependent increment. Fund the bootstrap and decoder base plus
+/// one picosecond and check that the handler stays within the allowance.
 #[test]
 fn xcmp_decoder_extra_can_exceed_the_reserved_allowance() {
   use polkadot_sdk::sp_io::TestExternalities;
@@ -34803,12 +34124,11 @@ fn xcmp_empty_forwarded_prefix_does_not_publish_empty_book() {
   });
 }
 
-/// Guard for the second DEOS fallible-settle site in `cumulus-pallet-xcmp-queue 0.36.0`:
-/// when no batch fits, `search_best_by` returns the default empty footprint and the enqueue
-/// base for that footprint is settled through `try_consume`. This witness first places one
-/// message on the sibling queue so the first page position (and therefore the empty-footprint
-/// position charge) is nonzero, then discriminates a failed empty-footprint settle from
-/// bootstrap and decoder starvation and from a fitting enqueue control.
+/// When no batch fits, vendored XCMP 0.37 uses the default empty footprint
+/// from `search_best_by` and charges its enqueue base through `try_consume`.
+/// A queued sibling message makes the position charge nonzero. Separate
+/// controls isolate this refusal from bootstrap or decoder starvation and
+/// show that a funded batch reaches the queue.
 #[test]
 fn xcmp_enqueue_empty_footprint_settles_fallibly_at_boundary() {
   use polkadot_sdk::{
@@ -35170,7 +34490,7 @@ fn xcmp_later_retryable_page_rolls_back_after_first_page_and_recovers_exactly_on
     polkadot_sdk::sp_io::storage::rollback_transaction();
     assert_eq!(root(), empty_root);
     assert_eq!(MessageQueue::footprint(origin.clone()).storage.count, 0);
-    // The first page consumes the allowance but commits neither message.
+    // Offer the pair alone as the first page. Neither message commits.
     polkadot_sdk::sp_io::storage::start_transaction();
     let (first_refusal_processed, first_refusal_consumed) =
       <XcmpQueue as XcmpMessageHandler>::handle_xcmp_messages(
@@ -35180,13 +34500,13 @@ fn xcmp_later_retryable_page_rolls_back_after_first_page_and_recovers_exactly_on
     assert_eq!(first_refusal_processed, 0);
     assert_eq!(first_refusal_consumed, first_refusal_allowance);
     assert!(first_refusal_consumed.all_lte(first_refusal_allowance));
-    assert_eq!(MessageQueue::footprint(origin.clone()), Default::default());
+    let footprint_after_first_refusal = MessageQueue::footprint(origin.clone());
+    assert_eq!(footprint_after_first_refusal, Default::default());
     assert_eq!(root(), empty_root);
     polkadot_sdk::sp_io::storage::rollback_transaction();
     assert_eq!(root(), empty_root);
-    // Later retryable page after a successful first page with the same shortfall: the first
-    // page remains committed as the processed prefix, while the later page's enqueued batch
-    // prefix and dropped suffix both roll back.
+    // Now offer a funded singleton before the pair. Only that first page
+    // commits. The second page rolls back even its affordable prefix.
     let (combined_processed, combined_consumed) =
       <XcmpQueue as XcmpMessageHandler>::handle_xcmp_messages(
         [
@@ -35199,7 +34519,8 @@ fn xcmp_later_retryable_page_rolls_back_after_first_page_and_recovers_exactly_on
     assert_eq!(combined_processed, 1);
     assert_eq!(combined_consumed, failing_allowance);
     assert!(combined_consumed.all_lte(failing_allowance));
-    assert_eq!(MessageQueue::footprint(origin.clone()), footprint_after_first);
+    let footprint_after_rollback = MessageQueue::footprint(origin.clone());
+    assert_eq!(footprint_after_rollback, footprint_after_first);
     assert_eq!(root(), root_after_first);
     assert_ne!(root(), empty_root);
     // Resubmitting the failed page as a fresh first sender batch requires the bootstrap and the
@@ -35250,16 +34571,16 @@ fn xcmp_later_retryable_page_rolls_back_after_first_page_and_recovers_exactly_on
         "combinedProcessedPages": combined_processed,
         "combinedReported": pair(combined_consumed),
         "firstPageCustody": footprint_after_first.storage.count,
-        "custodyAfterRollback": footprint_after_first.storage.count,
+        "custodyAfterRollback": footprint_after_rollback.storage.count,
         "rootRestoredToFirstPage": true,
         "firstPageRefusalProcessedPages": first_refusal_processed,
         "firstPageRefusalReported": pair(first_refusal_consumed),
-        "firstPageRefusalCommittedPrefix": footprint_after_first.storage.count,
+        "firstPageRefusalCommittedPrefix": footprint_after_first_refusal.storage.count,
         "recoveryAllowance": pair(recovery_allowance),
         "recoveryReported": pair(recovered_consumed),
         "custodyAfterRecovery": recovered_footprint.storage.count,
         "recoveredExactlyOnce": true,
-        "scope": "selected vendored XCMP 0.36 later retry rollback and first-page prefix drop; no physical pricing",
+        "scope": "vendored XCMP 0.37 rolls back the refused pair on either page and preserves a completed first page. Physical pricing remains open.",
       })
     );
   });

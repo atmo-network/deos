@@ -8005,6 +8005,70 @@ fn mandatory_service_frontier_pre_admits_and_executes_one_effectful_head() {
   });
 }
 
+struct ManualFailureWeights {
+  inspection: Weight,
+  effect: Weight,
+  complete: Weight,
+}
+
+fn manual_failure_weights(resources: ActorStepResourceEnvelope) -> ManualFailureWeights {
+  let selector = <Test as crate::Config>::WeightInfo::service_round_begin_populated()
+    .saturating_add(<Test as crate::Config>::WeightInfo::service_round_probe_eligible());
+  let suffix = <Test as crate::Config>::WeightInfo::service_round_admit_eligible().max(
+    <Test as crate::Config>::WeightInfo::service_member_retire_interior()
+      .max(<Test as crate::Config>::WeightInfo::service_member_retire_pair_cursor())
+      .max(<Test as crate::Config>::WeightInfo::service_member_retire_singleton()),
+  );
+  let inspection =
+    selector.saturating_add(<Test as crate::Config>::WeightInfo::scheduler_actor_state_probe());
+  let complete = inspection
+    .saturating_add(resources.control)
+    .saturating_add(resources.effect)
+    .saturating_add(suffix);
+  ManualFailureWeights {
+    inspection,
+    effect: resources.effect,
+    complete,
+  }
+}
+
+fn service_failed_manual_step(actor_id: ActorId) -> (ActorRef, crate::ActorSemanticRecordOf<Test>) {
+  let record = trigger_manual_and_read_active(actor_id);
+  let actor = actor_ref(actor_id, record.generation);
+  let resources = Actors::load_current_step_service_state(actor_id)
+    .unwrap()
+    .2
+    .resources;
+  ActorControlLocators::<Test>::remove(actor_id);
+  frame_system::Pallet::<Test>::set_block_number(5);
+  let complete = manual_failure_weights(resources).complete;
+  let budget = <Test as crate::Config>::BlockResourceBudget::get();
+  let mut resource_state = crate::BlockResourceState::new(5);
+  assert_ok!(resource_state.begin_prepass(budget));
+  assert_ok!(resource_state.open_external_phase());
+  assert_ok!(resource_state.begin_drain());
+  let resource_before = resource_state;
+  let mut meter = WeightMeter::with_limit(complete);
+
+  assert_eq!(
+    Actors::service_canonical_round_head_with_resources(
+      &mut meter,
+      5,
+      &mut resource_state,
+      budget.limits(),
+      crate::BlockResourceDomain::ActorDrainEffect,
+    ),
+    Ok(ServiceRoundEncounter::Eligible(actor))
+  );
+
+  assert!(meter.consumed().all_lte(complete));
+  assert_ne!(resource_state.usage(), resource_before.usage());
+  assert_eq!(resource_state.outstanding_reservations(), 0);
+  assert_eq!(asset_balance(&BOB, TestAsset::Local(1)), 0);
+  assert!(!ActorRunStateStore::<Test>::contains_key(actor_id));
+  (actor, record)
+}
+
 #[test]
 fn mandatory_service_commits_abort_cycle_failure_and_passive_placement() {
   new_test_ext().execute_with(|| {
@@ -8016,50 +8080,7 @@ fn mandatory_service_commits_abort_cycle_failure_and_passive_placement() {
     });
     assert_eq!(step.on_error, StepErrorPolicy::AbortCycle);
     let actor_id = create_manual_system(ALICE, BoundedVec::try_from(vec![step]).unwrap());
-    let record = trigger_manual_and_read_active(actor_id);
-    let actor = actor_ref(actor_id, record.generation);
-    let resources = Actors::load_current_step_service_state(actor_id)
-      .unwrap()
-      .2
-      .resources;
-    ActorControlLocators::<Test>::remove(actor_id);
-    frame_system::Pallet::<Test>::set_block_number(5);
-    let selector = <Test as crate::Config>::WeightInfo::service_round_begin_populated()
-      .saturating_add(<Test as crate::Config>::WeightInfo::service_round_probe_eligible());
-    let suffix = <Test as crate::Config>::WeightInfo::service_round_admit_eligible().max(
-      <Test as crate::Config>::WeightInfo::service_member_retire_interior()
-        .max(<Test as crate::Config>::WeightInfo::service_member_retire_pair_cursor())
-        .max(<Test as crate::Config>::WeightInfo::service_member_retire_singleton()),
-    );
-    let complete = selector
-      .saturating_add(<Test as crate::Config>::WeightInfo::scheduler_actor_state_probe())
-      .saturating_add(resources.control)
-      .saturating_add(resources.effect)
-      .saturating_add(suffix);
-    let budget = <Test as crate::Config>::BlockResourceBudget::get();
-    let mut resource_state = crate::BlockResourceState::new(5);
-    assert_ok!(resource_state.begin_prepass(budget));
-    assert_ok!(resource_state.open_external_phase());
-    assert_ok!(resource_state.begin_drain());
-    let resource_before = resource_state;
-    let mut meter = WeightMeter::with_limit(complete);
-
-    assert_eq!(
-      Actors::service_canonical_round_head_with_resources(
-        &mut meter,
-        5,
-        &mut resource_state,
-        budget.limits(),
-        crate::BlockResourceDomain::ActorDrainEffect,
-      ),
-      Ok(ServiceRoundEncounter::Eligible(actor))
-    );
-
-    assert!(meter.consumed().all_lte(complete));
-    assert_ne!(resource_state.usage(), resource_before.usage());
-    assert_eq!(resource_state.outstanding_reservations(), 0);
-    assert_eq!(asset_balance(&BOB, TestAsset::Local(1)), 0);
-    assert!(!ActorRunStateStore::<Test>::contains_key(actor_id));
+    let (actor, _) = service_failed_manual_step(actor_id);
     assert!(!ServiceNodes::<Test>::contains_key(actor_id));
     let stored = Actors::load_canonical_actor_semantic_state(actor)
       .expect("aborted cycle retains passive process authority")
@@ -8092,50 +8113,7 @@ fn mandatory_service_commits_permanent_retry_failure_without_parking() {
     step.on_error = StepErrorPolicy::RetryLater { max_attempts: 3 };
     let actor_id = create_manual_system(ALICE, BoundedVec::try_from(vec![step]).unwrap());
     fund_native(actor_id, 10);
-    let record = trigger_manual_and_read_active(actor_id);
-    let actor = actor_ref(actor_id, record.generation);
-    let resources = Actors::load_current_step_service_state(actor_id)
-      .unwrap()
-      .2
-      .resources;
-    ActorControlLocators::<Test>::remove(actor_id);
-    frame_system::Pallet::<Test>::set_block_number(5);
-    let selector = <Test as crate::Config>::WeightInfo::service_round_begin_populated()
-      .saturating_add(<Test as crate::Config>::WeightInfo::service_round_probe_eligible());
-    let suffix = <Test as crate::Config>::WeightInfo::service_round_admit_eligible().max(
-      <Test as crate::Config>::WeightInfo::service_member_retire_interior()
-        .max(<Test as crate::Config>::WeightInfo::service_member_retire_pair_cursor())
-        .max(<Test as crate::Config>::WeightInfo::service_member_retire_singleton()),
-    );
-    let complete = selector
-      .saturating_add(<Test as crate::Config>::WeightInfo::scheduler_actor_state_probe())
-      .saturating_add(resources.control)
-      .saturating_add(resources.effect)
-      .saturating_add(suffix);
-    let budget = <Test as crate::Config>::BlockResourceBudget::get();
-    let mut resource_state = crate::BlockResourceState::new(5);
-    assert_ok!(resource_state.begin_prepass(budget));
-    assert_ok!(resource_state.open_external_phase());
-    assert_ok!(resource_state.begin_drain());
-    let resource_before = resource_state;
-    let mut meter = WeightMeter::with_limit(complete);
-
-    assert_eq!(
-      Actors::service_canonical_round_head_with_resources(
-        &mut meter,
-        5,
-        &mut resource_state,
-        budget.limits(),
-        crate::BlockResourceDomain::ActorDrainEffect,
-      ),
-      Ok(ServiceRoundEncounter::Eligible(actor))
-    );
-
-    assert!(meter.consumed().all_lte(complete));
-    assert_ne!(resource_state.usage(), resource_before.usage());
-    assert_eq!(resource_state.outstanding_reservations(), 0);
-    assert_eq!(asset_balance(&BOB, TestAsset::Local(1)), 0);
-    assert!(!ActorRunStateStore::<Test>::contains_key(actor_id));
+    let (actor, record) = service_failed_manual_step(actor_id);
     assert!(!DeadlineHandles::<Test>::contains_key(actor_id));
     let stored = assert_passive_manual_semantics(actor, 1, 5);
     let mut expected_identity = record.identity;
@@ -8162,62 +8140,94 @@ fn mandatory_service_commits_permanent_retry_failure_without_parking() {
   });
 }
 
+fn service_first_temporary_failure(
+  max_attempts: u32,
+) -> (ActorRef, ManualFailureWeights, crate::BlockResourceBudget) {
+  setup_temporary_retry_pool();
+  set_temporary_dex_failure(true);
+  let mut steps = temporary_retry_swap_plan();
+  steps[0].on_error = StepErrorPolicy::RetryLater { max_attempts };
+  let actor_id = create_manual_system(ALICE, steps);
+  fund_native(actor_id, 100);
+  let record = trigger_manual_and_read_active(actor_id);
+  let actor = actor_ref(actor_id, record.generation);
+  let resources = Actors::load_current_step_service_state(actor_id)
+    .unwrap()
+    .2
+    .resources;
+  ActorControlLocators::<Test>::remove(actor_id);
+  assert_eq!(
+    ActorProcesses::<Test>::get(actor_id).unwrap().residence,
+    Some(ProcessResidence::Service(ServiceResidenceKind::Pending))
+  );
+  assert!(ServiceNodes::<Test>::contains_key(actor_id));
+  let weights = manual_failure_weights(resources);
+  let budget = <Test as crate::Config>::BlockResourceBudget::get();
+  let mut first_state = crate::BlockResourceState::new(5);
+  assert_ok!(first_state.begin_prepass(budget));
+  assert_ok!(first_state.open_external_phase());
+  assert_ok!(first_state.begin_drain());
+  let mut first_meter = WeightMeter::with_limit(weights.complete);
+  assert_eq!(
+    Actors::service_canonical_round_head_with_resources(
+      &mut first_meter,
+      5,
+      &mut first_state,
+      budget.limits(),
+      crate::BlockResourceDomain::ActorDrainEffect,
+    ),
+    Ok(ServiceRoundEncounter::Eligible(actor))
+  );
+  assert_eq!(first_state.outstanding_reservations(), 0);
+  (actor, weights, budget)
+}
+
+fn assert_terminal_retry_close(
+  actor: ActorRef,
+  complete: Weight,
+  budget: crate::BlockResourceBudget,
+  expected_reason: CloseReason,
+) {
+  let actor_id = actor.actor_id;
+  let mut resource_state = crate::BlockResourceState::new(6);
+  assert_ok!(resource_state.begin_prepass(budget));
+  assert_ok!(resource_state.open_external_phase());
+  assert_ok!(resource_state.begin_drain());
+  let resource_before = resource_state;
+  let mut meter = WeightMeter::with_limit(complete);
+  assert_eq!(
+    Actors::service_canonical_round_head_with_resources(
+      &mut meter,
+      6,
+      &mut resource_state,
+      budget.limits(),
+      crate::BlockResourceDomain::ActorDrainEffect,
+    ),
+    Ok(ServiceRoundEncounter::Eligible(actor))
+  );
+
+  assert!(meter.consumed().all_lte(complete));
+  assert_ne!(resource_state.usage(), resource_before.usage());
+  assert_eq!(resource_state.outstanding_reservations(), 0);
+  assert!(!ActorSemanticStates::<Test>::contains_key(actor_id));
+  assert!(!ActorProcesses::<Test>::contains_key(actor_id));
+  assert!(!ActorRunStateStore::<Test>::contains_key(actor_id));
+  assert!(!ActorControlLocators::<Test>::contains_key(actor_id));
+  assert!(!DeadlineHandles::<Test>::contains_key(actor_id));
+  assert!(!ServiceNodes::<Test>::contains_key(actor_id));
+  assert_eq!(ServiceHeader::<Test>::get().count, 0);
+  assert!(has_actor_event(|event| matches!(
+    event,
+    Event::ActorClosed { actor_id: id, reason } if *id == actor_id && *reason == expected_reason
+  )));
+}
+
 #[test]
 fn mandatory_service_closes_locally_exhausted_retry_and_removes_residence() {
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(4);
-    setup_temporary_retry_pool();
-    set_temporary_dex_failure(true);
-    let mut step = make_step(Task::SwapIn {
-      asset_in: TestAsset::Native,
-      asset_out: TestAsset::Local(77),
-      amount_in: AmountResolution::Fixed(10),
-      slippage_tolerance: Perbill::one(),
-    });
-    step.on_error = StepErrorPolicy::RetryLater { max_attempts: 2 };
-    let actor_id = create_manual_system(ALICE, BoundedVec::try_from(vec![step]).unwrap());
-    fund_native(actor_id, 100);
-    let record = trigger_manual_and_read_active(actor_id);
-    let actor = actor_ref(actor_id, record.generation);
-    let resources = Actors::load_current_step_service_state(actor_id)
-      .unwrap()
-      .2
-      .resources;
-    ActorControlLocators::<Test>::remove(actor_id);
-    assert_eq!(
-      ActorProcesses::<Test>::get(actor_id).unwrap().residence,
-      Some(ProcessResidence::Service(ServiceResidenceKind::Pending))
-    );
-    assert!(ServiceNodes::<Test>::contains_key(actor_id));
-    let selector = <Test as crate::Config>::WeightInfo::service_round_begin_populated()
-      .saturating_add(<Test as crate::Config>::WeightInfo::service_round_probe_eligible());
-    let suffix = <Test as crate::Config>::WeightInfo::service_round_admit_eligible().max(
-      <Test as crate::Config>::WeightInfo::service_member_retire_interior()
-        .max(<Test as crate::Config>::WeightInfo::service_member_retire_pair_cursor())
-        .max(<Test as crate::Config>::WeightInfo::service_member_retire_singleton()),
-    );
-    let complete = selector
-      .saturating_add(<Test as crate::Config>::WeightInfo::scheduler_actor_state_probe())
-      .saturating_add(resources.control)
-      .saturating_add(resources.effect)
-      .saturating_add(suffix);
-    let budget = <Test as crate::Config>::BlockResourceBudget::get();
-    let mut first_state = crate::BlockResourceState::new(5);
-    assert_ok!(first_state.begin_prepass(budget));
-    assert_ok!(first_state.open_external_phase());
-    assert_ok!(first_state.begin_drain());
-    let mut first_meter = WeightMeter::with_limit(complete);
-    assert_eq!(
-      Actors::service_canonical_round_head_with_resources(
-        &mut first_meter,
-        5,
-        &mut first_state,
-        budget.limits(),
-        crate::BlockResourceDomain::ActorDrainEffect,
-      ),
-      Ok(ServiceRoundEncounter::Eligible(actor))
-    );
-    assert_eq!(first_state.outstanding_reservations(), 0);
+    let (actor, weights, budget) = service_first_temporary_failure(2);
+    let actor_id = actor.actor_id;
     assert_eq!(
       ActorRunStateStore::<Test>::get(actor_id)
         .expect("first temporary failure retains its Run")
@@ -8227,9 +8237,10 @@ fn mandatory_service_closes_locally_exhausted_retry_and_removes_residence() {
     assert!(ServiceNodes::<Test>::contains_key(actor_id));
 
     frame_system::Pallet::<Test>::set_block_number(6);
-    let complete = complete.saturating_add(Actors::close_cleanup_weight_upper());
-    let inspection =
-      selector.saturating_add(<Test as crate::Config>::WeightInfo::scheduler_actor_state_probe());
+    let complete = weights
+      .complete
+      .saturating_add(Actors::close_cleanup_weight_upper());
+    let inspection = weights.inspection;
     let before_header = ServiceHeader::<Test>::get();
     let before_semantic = ActorSemanticStates::<Test>::get(actor_id).unwrap();
     let before_process = ActorProcesses::<Test>::get(actor_id).unwrap();
@@ -8243,7 +8254,7 @@ fn mandatory_service_closes_locally_exhausted_retry_and_removes_residence() {
     );
     for deficit in [Weight::from_parts(1, 0), Weight::from_parts(0, 1)] {
       let remaining = complete
-        .saturating_sub(resources.effect)
+        .saturating_sub(weights.effect)
         .saturating_sub(deficit);
       let consumed_before = budget.limits().actor_control().saturating_sub(remaining);
       let mut resource_refused = crate::BlockResourceState::new(6);
@@ -8299,40 +8310,7 @@ fn mandatory_service_closes_locally_exhausted_retry_and_removes_residence() {
       assert!(!DeadlineHandles::<Test>::contains_key(actor_id));
     }
 
-    let mut resource_state = crate::BlockResourceState::new(6);
-    assert_ok!(resource_state.begin_prepass(budget));
-    assert_ok!(resource_state.open_external_phase());
-    assert_ok!(resource_state.begin_drain());
-    let resource_before = resource_state;
-    let mut meter = WeightMeter::with_limit(complete);
-    assert_eq!(
-      Actors::service_canonical_round_head_with_resources(
-        &mut meter,
-        6,
-        &mut resource_state,
-        budget.limits(),
-        crate::BlockResourceDomain::ActorDrainEffect,
-      ),
-      Ok(ServiceRoundEncounter::Eligible(actor))
-    );
-
-    assert!(meter.consumed().all_lte(complete));
-    assert_ne!(resource_state.usage(), resource_before.usage());
-    assert_eq!(resource_state.outstanding_reservations(), 0);
-    assert!(!ActorSemanticStates::<Test>::contains_key(actor_id));
-    assert!(!ActorProcesses::<Test>::contains_key(actor_id));
-    assert!(!ActorRunStateStore::<Test>::contains_key(actor_id));
-    assert!(!ActorControlLocators::<Test>::contains_key(actor_id));
-    assert!(!DeadlineHandles::<Test>::contains_key(actor_id));
-    assert!(!ServiceNodes::<Test>::contains_key(actor_id));
-    assert_eq!(ServiceHeader::<Test>::get().count, 0);
-    assert!(has_actor_event(|event| matches!(
-      event,
-      Event::ActorClosed {
-        actor_id: id,
-        reason: CloseReason::RetryAttemptsExhausted,
-      } if *id == actor_id
-    )));
+    assert_terminal_retry_close(actor, complete, budget, CloseReason::RetryAttemptsExhausted);
   });
 }
 
@@ -8341,58 +8319,8 @@ fn mandatory_service_closes_at_global_failure_limit_and_rolls_back_refusal() {
   new_test_ext().execute_with(|| {
     frame_system::Pallet::<Test>::set_block_number(4);
     set_max_consecutive_failures(2);
-    setup_temporary_retry_pool();
-    set_temporary_dex_failure(true);
-    let mut step = make_step(Task::SwapIn {
-      asset_in: TestAsset::Native,
-      asset_out: TestAsset::Local(77),
-      amount_in: AmountResolution::Fixed(10),
-      slippage_tolerance: Perbill::one(),
-    });
-    step.on_error = StepErrorPolicy::RetryLater { max_attempts: 3 };
-    let actor_id = create_manual_system(ALICE, BoundedVec::try_from(vec![step]).unwrap());
-    fund_native(actor_id, 100);
-    let record = trigger_manual_and_read_active(actor_id);
-    let actor = actor_ref(actor_id, record.generation);
-    let resources = Actors::load_current_step_service_state(actor_id)
-      .unwrap()
-      .2
-      .resources;
-    ActorControlLocators::<Test>::remove(actor_id);
-    assert_eq!(
-      ActorProcesses::<Test>::get(actor_id).unwrap().residence,
-      Some(ProcessResidence::Service(ServiceResidenceKind::Pending))
-    );
-    assert!(ServiceNodes::<Test>::contains_key(actor_id));
-    let selector = <Test as crate::Config>::WeightInfo::service_round_begin_populated()
-      .saturating_add(<Test as crate::Config>::WeightInfo::service_round_probe_eligible());
-    let suffix = <Test as crate::Config>::WeightInfo::service_round_admit_eligible().max(
-      <Test as crate::Config>::WeightInfo::service_member_retire_interior()
-        .max(<Test as crate::Config>::WeightInfo::service_member_retire_pair_cursor())
-        .max(<Test as crate::Config>::WeightInfo::service_member_retire_singleton()),
-    );
-    let complete = selector
-      .saturating_add(<Test as crate::Config>::WeightInfo::scheduler_actor_state_probe())
-      .saturating_add(resources.control)
-      .saturating_add(resources.effect)
-      .saturating_add(suffix);
-    let budget = <Test as crate::Config>::BlockResourceBudget::get();
-    let mut first_state = crate::BlockResourceState::new(5);
-    assert_ok!(first_state.begin_prepass(budget));
-    assert_ok!(first_state.open_external_phase());
-    assert_ok!(first_state.begin_drain());
-    let mut first_meter = WeightMeter::with_limit(complete);
-    assert_eq!(
-      Actors::service_canonical_round_head_with_resources(
-        &mut first_meter,
-        5,
-        &mut first_state,
-        budget.limits(),
-        crate::BlockResourceDomain::ActorDrainEffect,
-      ),
-      Ok(ServiceRoundEncounter::Eligible(actor))
-    );
-    assert_eq!(first_state.outstanding_reservations(), 0);
+    let (actor, weights, budget) = service_first_temporary_failure(3);
+    let actor_id = actor.actor_id;
     let first_run = ActorRunStateStore::<Test>::get(actor_id)
       .expect("first failure remains below the global limit");
     assert_eq!(first_run.unsuccessful_attempts_at_cursor, 1);
@@ -8404,7 +8332,9 @@ fn mandatory_service_closes_at_global_failure_limit_and_rolls_back_refusal() {
     assert_eq!(first_semantic.hot.unsuccessful_attempt_streak, 1);
 
     frame_system::Pallet::<Test>::set_block_number(6);
-    let complete = complete.saturating_add(Actors::close_cleanup_weight_upper());
+    let complete = weights
+      .complete
+      .saturating_add(Actors::close_cleanup_weight_upper());
     let before_header = ServiceHeader::<Test>::get();
     let before_semantic = ActorSemanticStates::<Test>::get(actor_id).unwrap();
     let before_process = ActorProcesses::<Test>::get(actor_id).unwrap();
@@ -8460,40 +8390,7 @@ fn mandatory_service_closes_at_global_failure_limit_and_rolls_back_refusal() {
       before_run_coordinates
     );
 
-    let mut resource_state = crate::BlockResourceState::new(6);
-    assert_ok!(resource_state.begin_prepass(budget));
-    assert_ok!(resource_state.open_external_phase());
-    assert_ok!(resource_state.begin_drain());
-    let resource_before = resource_state;
-    let mut meter = WeightMeter::with_limit(complete);
-    assert_eq!(
-      Actors::service_canonical_round_head_with_resources(
-        &mut meter,
-        6,
-        &mut resource_state,
-        budget.limits(),
-        crate::BlockResourceDomain::ActorDrainEffect,
-      ),
-      Ok(ServiceRoundEncounter::Eligible(actor))
-    );
-
-    assert!(meter.consumed().all_lte(complete));
-    assert_ne!(resource_state.usage(), resource_before.usage());
-    assert_eq!(resource_state.outstanding_reservations(), 0);
-    assert!(!ActorSemanticStates::<Test>::contains_key(actor_id));
-    assert!(!ActorProcesses::<Test>::contains_key(actor_id));
-    assert!(!ActorRunStateStore::<Test>::contains_key(actor_id));
-    assert!(!ActorControlLocators::<Test>::contains_key(actor_id));
-    assert!(!DeadlineHandles::<Test>::contains_key(actor_id));
-    assert!(!ServiceNodes::<Test>::contains_key(actor_id));
-    assert_eq!(ServiceHeader::<Test>::get().count, 0);
-    assert!(has_actor_event(|event| matches!(
-      event,
-      Event::ActorClosed {
-        actor_id: id,
-        reason: CloseReason::ConsecutiveFailures,
-      } if *id == actor_id
-    )));
+    assert_terminal_retry_close(actor, complete, budget, CloseReason::ConsecutiveFailures);
   });
 }
 

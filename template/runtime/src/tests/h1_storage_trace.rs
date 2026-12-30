@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 use std::{
   cell::{Cell, RefCell},
   collections::{BTreeMap, BTreeSet},
-  sync::{Arc, Mutex},
+  sync::{Arc, LazyLock, Mutex},
 };
 
 type State = BTreeMap<Vec<u8>, Vec<u8>>;
@@ -31,11 +31,23 @@ pub(crate) fn enabled() -> bool {
 // Serialize diagnostic subscriber installation; concurrent observation is not this collector's domain.
 static OBSERVER_SCOPE: Mutex<()> = Mutex::new(());
 
+// With a single registered dispatch, tracing-core 0.1.37 can cache a peer thread's
+// default (no subscriber) when it first sees an SDK callsite or rebuilds interest.
+// Keep a second, disabled dispatch alive so both interest paths consult the registry.
+// Never install it as a default. Only the local StateEvents layer observes a call.
+static PASSIVE: LazyLock<tracing::Dispatch> = LazyLock::new(|| {
+  tracing::Dispatch::new(
+    polkadot_sdk::sp_tracing::tracing_subscriber::registry()
+      .with(tracing::level_filters::LevelFilter::OFF),
+  )
+});
+
 pub(crate) fn recorded<R>(run: impl FnOnce() -> R) -> R {
   assert!(!enabled(), "storage observer scopes cannot nest");
   let _scope = OBSERVER_SCOPE
     .lock()
     .expect("previous storage observer panicked");
+  LazyLock::force(&PASSIVE);
   struct Reset;
   impl Drop for Reset {
     fn drop(&mut self) {
@@ -227,6 +239,8 @@ pub(crate) fn key_operations<R>(
 pub(super) struct PointKeys {
   pub all: BTreeSet<Vec<u8>>,
   pub written: BTreeSet<Vec<u8>>,
+  pub methods: BTreeMap<String, usize>,
+  pub externality: Option<String>,
 }
 
 /// Actual logical point keys, not a minimal read proof. Prefix/root work fails closed.
@@ -245,9 +259,15 @@ pub(super) fn point_access_keys<R>(phase: &'static str, run: impl FnOnce() -> R)
     .filter(|op| matches!(op.method.as_str(), "Put" | "Append"))
     .map(|op| op.key.clone())
     .collect();
+  let mut methods = BTreeMap::new();
+  for op in &operations {
+    *methods.entry(op.method.clone()).or_default() += 1;
+  }
   (
     result,
     PointKeys {
+      externality: operations.first().map(|op| op.externality.clone()),
+      methods,
       all: operations.into_iter().map(|op| op.key).collect(),
       written,
     },
@@ -476,7 +496,12 @@ impl Sample {
           (matches!(op.method.as_str(), "Put" | "Append") && op.key == *key)
             || (op.method == "ClearPrefix" && key.starts_with(&op.key))
         }),
-        "net mutation has no observed write owner"
+        "net mutation has no observed write owner: owner={} before={:?} after={:?} phases={:?} externalities={externalities:?} methods={:?}",
+        owner(key),
+        before.get(key).map(Vec::len),
+        after.get(key).map(Vec::len),
+        phases.keys().collect::<Vec<_>>(),
+        total.methods,
       );
       let stats = owners.entry(owner(key)).or_default();
       stats.changed_keys += 1;
@@ -592,6 +617,11 @@ fn point_access_keys_include_other_point_keys_but_exclude_setup() {
         keys.written,
         BTreeSet::from([b"write".to_vec(), b"missing".to_vec()])
       );
+      assert!(keys.externality.is_some());
+      assert_eq!(
+        keys.methods,
+        BTreeMap::from([("Get".into(), 1), ("Put".into(), 2)])
+      );
     });
   });
 }
@@ -644,6 +674,56 @@ fn sdk_recording_excludes_setup_and_verification() {
       let result = recording.finish();
       assert_eq!(result["total"]["calls"]["Put"], 1);
       assert_eq!(result["total"]["net_changed_keys"], 1);
+    })
+  });
+}
+
+#[test]
+fn peer_registration_preserves_thread_local_state_events() {
+  use polkadot_sdk::sp_io::{TestExternalities, storage};
+  TestExternalities::default().execute_with(|| {
+    recorded(|| {
+      let key = b"observed";
+      let ((), operations) = capture_operations("thread-local", || {
+        storage::set(key, &[1]);
+        std::thread::spawn(|| {
+          // Exercise the same registry decision for cold and already registered
+          // callsites, independent of which tests have run in this process.
+          tracing::callsite::rebuild_interest_cache();
+          TestExternalities::default().execute_with(|| {
+            storage::set(b"unobserved", &[2]);
+            assert!(storage::exists(b"unobserved"));
+            assert_eq!(&storage::get(b"unobserved").unwrap()[..], &[2]);
+          });
+        })
+        .join()
+        .unwrap();
+        assert!(storage::exists(key));
+        storage::set(key, &[3]);
+        assert_eq!(&storage::get(key).unwrap()[..], &[3]);
+        storage::clear(key);
+        assert!(!storage::exists(key));
+      });
+      assert_eq!(
+        operations
+          .iter()
+          .map(|op| (op.method.as_str(), op.missing))
+          .collect::<Vec<_>>(),
+        [
+          ("Put", false),
+          ("Exists", false),
+          ("Put", false),
+          ("Get", false),
+          ("Put", true),
+          ("Exists", true)
+        ]
+      );
+      assert!(
+        operations
+          .iter()
+          .all(|op| op.key == key && op.phase == "thread-local")
+      );
+      assert!(!storage::exists(key));
     })
   });
 }

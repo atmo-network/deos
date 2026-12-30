@@ -694,30 +694,118 @@ fn native_governance_lp_lock_topup_proves_original_lock_and_total_domains() {
   assert_eq!(parent_proof.value(&total_key), Some(old_total));
 }
 
+type NativeLpLocks = pallet_staking::NativeLpLocks<crate::Runtime>;
+type NativeNominationOperators = pallet_staking::NativeNominationOperators<crate::Runtime>;
+type NativeSecurityParticipants = pallet_staking::NativeSecurityParticipants<crate::Runtime>;
+type OperatorNativeLpLocked = pallet_staking::OperatorNativeLpLocked<crate::Runtime>;
+type AccountNativeLpLocked = pallet_staking::AccountNativeLpLocked<crate::Runtime>;
+type TotalNativeLpLocked = pallet_staking::TotalNativeLpLocked<crate::Runtime>;
+#[cfg(not(feature = "runtime-benchmarks"))]
+type PendingNativeLpUnlocks = pallet_staking::PendingNativeLpUnlocks<crate::Runtime>;
+
+fn setup_collator_lp() {
+  assert_ok!(create_test_asset(0, &ALICE));
+  assert_ok!(Staking::register_staking_asset(RuntimeOrigin::root(), 0));
+  setup_native_staking_lp_nomination(BOB, ALICE, 20);
+}
+
+#[cfg(feature = "runtime-benchmarks")]
+fn setup_collator_selection(operators: alloc::vec::Vec<crate::AccountId>) {
+  use pallet_staking::NativeSecurityModeProvider;
+  use polkadot_sdk::frame_support::BoundedVec;
+
+  setup_collator_lp();
+  crate::configs::staking_config::RuntimeNativeSecurityModeProvider::benchmark_prepare_lp_backed_selection();
+  polkadot_sdk::pallet_collator_selection::Invulnerables::<crate::Runtime>::put(
+    BoundedVec::try_from(operators).expect("invulnerables fit"),
+  );
+}
+
+// Snapshot typed storage before committing the parent. Only the dispatch runs under the recorder.
+struct CollatorLpParent {
+  lock: alloc::vec::Vec<u8>,
+  total: alloc::vec::Vec<u8>,
+  operator: alloc::vec::Vec<u8>,
+  account: alloc::vec::Vec<u8>,
+}
+
+impl CollatorLpParent {
+  fn capture() -> Self {
+    Self {
+      lock: NativeLpLocks::get(&BOB, &ALICE)
+        .expect("prior collator lock")
+        .encode(),
+      total: TotalNativeLpLocked::get().encode(),
+      operator: OperatorNativeLpLocked::get(&ALICE).encode(),
+      account: AccountNativeLpLocked::get(&BOB).encode(),
+    }
+  }
+
+  fn assert_proven(self, proof: &ParentProof) {
+    assert_eq!(
+      proof.value(&NativeLpLocks::hashed_key_for(&BOB, &ALICE)),
+      Some(self.lock)
+    );
+    assert_eq!(
+      proof.value(&TotalNativeLpLocked::hashed_key()),
+      Some(self.total)
+    );
+    assert_eq!(
+      proof.value(&OperatorNativeLpLocked::hashed_key_for(&ALICE)),
+      Some(self.operator)
+    );
+    assert_eq!(
+      proof.value(&AccountNativeLpLocked::hashed_key_for(&BOB)),
+      Some(self.account)
+    );
+  }
+}
+
+fn assert_collator_lp_key_sizes() {
+  assert_eq!(NativeLpLocks::hashed_key_for(&BOB, &ALICE).len(), 128);
+  assert_eq!(TotalNativeLpLocked::hashed_key().len(), 32);
+  assert_eq!(OperatorNativeLpLocked::hashed_key_for(&ALICE).len(), 80);
+  assert_eq!(AccountNativeLpLocked::hashed_key_for(&BOB).len(), 80);
+}
+
+fn assert_collator_lp_storage_sizes() {
+  assert_storage_sizes(
+    "Staking",
+    &[
+      ("NativeLpLocks", Some(116)),
+      ("TotalNativeLpLocked", Some(16)),
+    ],
+  );
+}
+
+// Only for a single nomination. Redelegation may split the account total across operators.
+fn assert_single_collator_lp(amount: u128) {
+  assert_eq!(
+    NativeLpLocks::get(&BOB, &ALICE)
+      .expect("collator lock")
+      .amount,
+    amount
+  );
+  assert_eq!(TotalNativeLpLocked::get(), amount);
+  assert_eq!(OperatorNativeLpLocked::get(&ALICE), amount);
+  assert_eq!(AccountNativeLpLocked::get(&BOB), amount);
+}
+
 #[test]
 #[cfg(not(feature = "runtime-benchmarks"))]
 fn native_collator_lp_withdraw_proves_original_pending_unlock_domain() {
-  use codec::Encode;
-  use pallet_staking::{NativeLpLocks, PendingNativeLpUnlocks};
-  use polkadot_sdk::{
-    sp_core::{Blake2Hasher, H256},
-    sp_trie::{LayoutV1, read_trie_value, recorder::Recorder},
-  };
   let mut ext = new_test_ext();
   let (lp_asset_id, unlock_block, old_pending) = ext.execute_with(|| {
-    assert_ok!(create_test_asset(0, &ALICE));
-    assert_ok!(Staking::register_staking_asset(RuntimeOrigin::root(), 0));
-    setup_native_staking_lp_nomination(BOB, ALICE, 20);
+    setup_collator_lp();
     assert_ok!(Staking::request_unlock_native_lp(
       RuntimeOrigin::signed(BOB),
       ALICE,
       5,
     ));
-    let pending =
-      PendingNativeLpUnlocks::<crate::Runtime>::get(&BOB, &ALICE).expect("pending unlock");
+    let pending = PendingNativeLpUnlocks::get(&BOB, &ALICE).expect("pending unlock");
     System::set_block_number(pending.unlock_block);
     (
-      NativeLpLocks::<crate::Runtime>::get(&BOB, &ALICE)
+      NativeLpLocks::get(&BOB, &ALICE)
         .expect("remaining lock")
         .lp_asset_id,
       pending.unlock_block,
@@ -725,32 +813,25 @@ fn native_collator_lp_withdraw_proves_original_pending_unlock_domain() {
     )
   });
   ext.commit_all().unwrap();
-  let root: H256 = *ext.as_backend().root();
-  let pending_key = PendingNativeLpUnlocks::<crate::Runtime>::hashed_key_for(&BOB, &ALICE);
+  let pending_key = PendingNativeLpUnlocks::hashed_key_for(&BOB, &ALICE);
   assert_eq!(pending_key.len(), 128);
   assert!(unlock_block >= crate::configs::staking_config::NativeLpUnlockDelay::get());
-  crate::tests::common::assert_storage_sizes("Staking", &[("PendingNativeLpUnlocks", Some(120))]);
+  assert_storage_sizes("Staking", &[("PendingNativeLpUnlocks", Some(120))]);
   let bob_lp_before = ext.execute_with(|| <Assets as Inspect<_>>::balance(lp_asset_id, &BOB));
-  let recorder = Recorder::<Blake2Hasher>::default();
-  ext.execute_with_recorder(recorder.clone(), || {
+  let proof = record_parent(&mut ext, || {
     assert_ok!(Staking::withdraw_unlocked_native_lp(
       RuntimeOrigin::signed(BOB),
       ALICE,
     ));
   });
   ext.execute_with(|| {
-    assert!(PendingNativeLpUnlocks::<crate::Runtime>::get(&BOB, &ALICE).is_none());
+    assert!(PendingNativeLpUnlocks::get(&BOB, &ALICE).is_none());
     assert_eq!(
       <Assets as Inspect<_>>::balance(lp_asset_id, &BOB),
       bob_lp_before + 5
     );
   });
-  let proof = recorder.to_storage_proof();
-  let db = proof.to_memory_db::<Blake2Hasher>();
-  assert_eq!(
-    read_trie_value::<LayoutV1<Blake2Hasher>, _>(&db, &root, &pending_key, None, None).unwrap(),
-    Some(old_pending)
-  );
+  assert_eq!(proof.value(&pending_key), Some(old_pending));
 }
 
 #[test]
@@ -1116,40 +1197,24 @@ fn native_security_reward_claim_proves_original_pot_and_liability_domains() {
 #[test]
 #[cfg(not(feature = "runtime-benchmarks"))]
 fn native_collator_lp_second_unlock_request_proves_original_pending_domain() {
-  use codec::Encode;
-  use pallet_staking::{
-    AccountNativeLpLocked, NativeLpLocks, OperatorNativeLpLocked, PendingNativeLpUnlocks,
-    TotalNativeLpLocked,
-  };
   let mut ext = new_test_ext();
-  let (old_lock, old_pending, old_total, old_operator, old_account) = ext.execute_with(|| {
-    assert_ok!(create_test_asset(0, &ALICE));
-    assert_ok!(Staking::register_staking_asset(RuntimeOrigin::root(), 0));
-    setup_native_staking_lp_nomination(BOB, ALICE, 20);
+  let (parent, old_pending) = ext.execute_with(|| {
+    setup_collator_lp();
     assert_ok!(Staking::request_unlock_native_lp(
       RuntimeOrigin::signed(BOB),
       ALICE,
       5,
     ));
     (
-      NativeLpLocks::<crate::Runtime>::get(&BOB, &ALICE)
-        .expect("remaining collator lock")
-        .encode(),
-      PendingNativeLpUnlocks::<crate::Runtime>::get(&BOB, &ALICE)
+      CollatorLpParent::capture(),
+      PendingNativeLpUnlocks::get(&BOB, &ALICE)
         .expect("pending unlock")
         .encode(),
-      TotalNativeLpLocked::<crate::Runtime>::get().encode(),
-      OperatorNativeLpLocked::<crate::Runtime>::get(&ALICE).encode(),
-      AccountNativeLpLocked::<crate::Runtime>::get(&BOB).encode(),
     )
   });
   ext.commit_all().unwrap();
-  let lock_key = NativeLpLocks::<crate::Runtime>::hashed_key_for(&BOB, &ALICE);
-  let pending_key = PendingNativeLpUnlocks::<crate::Runtime>::hashed_key_for(&BOB, &ALICE);
-  let total_key = TotalNativeLpLocked::<crate::Runtime>::hashed_key();
-  let operator_key = OperatorNativeLpLocked::<crate::Runtime>::hashed_key_for(&ALICE);
-  let account_key = AccountNativeLpLocked::<crate::Runtime>::hashed_key_for(&BOB);
-  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
+  let pending_key = PendingNativeLpUnlocks::hashed_key_for(&BOB, &ALICE);
+  let parent_proof = record_parent(&mut ext, || {
     assert_ok!(Staking::request_unlock_native_lp(
       RuntimeOrigin::signed(BOB),
       ALICE,
@@ -1157,80 +1222,44 @@ fn native_collator_lp_second_unlock_request_proves_original_pending_domain() {
     ));
   });
   ext.execute_with(|| {
+    assert_single_collator_lp(13);
     assert_eq!(
-      NativeLpLocks::<crate::Runtime>::get(&BOB, &ALICE)
-        .expect("remaining lock")
-        .amount,
-      13
-    );
-    assert_eq!(
-      PendingNativeLpUnlocks::<crate::Runtime>::get(&BOB, &ALICE)
+      PendingNativeLpUnlocks::get(&BOB, &ALICE)
         .expect("pending unlock")
         .amount,
       7
     );
-    assert_eq!(TotalNativeLpLocked::<crate::Runtime>::get(), 13);
-    assert_eq!(OperatorNativeLpLocked::<crate::Runtime>::get(&ALICE), 13);
-    assert_eq!(AccountNativeLpLocked::<crate::Runtime>::get(&BOB), 13);
   });
-  assert_eq!(parent_proof.value(&lock_key), Some(old_lock));
+  parent.assert_proven(&parent_proof);
   assert_eq!(parent_proof.value(&pending_key), Some(old_pending));
-  assert_eq!(parent_proof.value(&total_key), Some(old_total));
-  assert_eq!(parent_proof.value(&operator_key), Some(old_operator));
-  assert_eq!(parent_proof.value(&account_key), Some(old_account));
 }
 
 #[test]
 #[cfg(not(feature = "runtime-benchmarks"))]
 fn native_collator_lp_full_unlock_proves_original_lock_and_nomination_indexes() {
-  use codec::Encode;
-  use pallet_staking::{
-    AccountNativeLpLocked, NativeLpLocks, NativeNominationOperators, NativeSecurityParticipants,
-    OperatorNativeLpLocked, PendingNativeLpUnlocks, TotalNativeLpLocked,
-  };
   let mut ext = new_test_ext();
-  let (old_lock, old_operators, old_participants, old_operator, old_account, old_total) = ext
-    .execute_with(|| {
-      assert_ok!(create_test_asset(0, &ALICE));
-      assert_ok!(Staking::register_staking_asset(RuntimeOrigin::root(), 0));
-      setup_native_staking_lp_nomination(BOB, ALICE, 20);
-      (
-        NativeLpLocks::<crate::Runtime>::get(&BOB, &ALICE)
-          .expect("prior collator lock")
-          .encode(),
-        NativeNominationOperators::<crate::Runtime>::get(&BOB).encode(),
-        NativeSecurityParticipants::<crate::Runtime>::get().encode(),
-        OperatorNativeLpLocked::<crate::Runtime>::get(&ALICE).encode(),
-        AccountNativeLpLocked::<crate::Runtime>::get(&BOB).encode(),
-        TotalNativeLpLocked::<crate::Runtime>::get().encode(),
-      )
-    });
-  ext.commit_all().unwrap();
-  let lock_key = NativeLpLocks::<crate::Runtime>::hashed_key_for(&BOB, &ALICE);
-  let operators_key = NativeNominationOperators::<crate::Runtime>::hashed_key_for(&BOB);
-  let participants_key = NativeSecurityParticipants::<crate::Runtime>::hashed_key();
-  let operator_key = OperatorNativeLpLocked::<crate::Runtime>::hashed_key_for(&ALICE);
-  let account_key = AccountNativeLpLocked::<crate::Runtime>::hashed_key_for(&BOB);
-  let total_key = TotalNativeLpLocked::<crate::Runtime>::hashed_key();
-  assert_eq!(
+  let (parent, old_operators, old_participants) = ext.execute_with(|| {
+    setup_collator_lp();
     (
-      lock_key.len(),
-      operators_key.len(),
-      participants_key.len(),
-      operator_key.len(),
-      account_key.len(),
-      total_key.len()
-    ),
-    (128, 80, 32, 80, 80, 32)
-  );
-  crate::tests::common::assert_storage_sizes(
+      CollatorLpParent::capture(),
+      NativeNominationOperators::get(&BOB).encode(),
+      NativeSecurityParticipants::get().encode(),
+    )
+  });
+  ext.commit_all().unwrap();
+  assert_collator_lp_key_sizes();
+  let operators_key = NativeNominationOperators::hashed_key_for(&BOB);
+  let participants_key = NativeSecurityParticipants::hashed_key();
+  assert_eq!(operators_key.len(), 80);
+  assert_eq!(participants_key.len(), 32);
+  assert_storage_sizes(
     "Staking",
     &[
       ("NativeNominationOperators", Some(561)),
       ("NativeSecurityParticipants", Some(3202)),
     ],
   );
-  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
+  let parent_proof = record_parent(&mut ext, || {
     assert_ok!(Staking::request_unlock_native_lp(
       RuntimeOrigin::signed(BOB),
       ALICE,
@@ -1238,81 +1267,44 @@ fn native_collator_lp_full_unlock_proves_original_lock_and_nomination_indexes() 
     ));
   });
   ext.execute_with(|| {
-    assert!(NativeLpLocks::<crate::Runtime>::get(&BOB, &ALICE).is_none());
-    assert!(NativeNominationOperators::<crate::Runtime>::get(&BOB).is_empty());
-    assert!(!NativeNominationOperators::<crate::Runtime>::contains_key(
-      &BOB
-    ));
-    assert!(NativeSecurityParticipants::<crate::Runtime>::get().is_empty());
-    assert!(!OperatorNativeLpLocked::<crate::Runtime>::contains_key(
-      &ALICE
-    ));
-    assert!(!AccountNativeLpLocked::<crate::Runtime>::contains_key(&BOB));
-    assert_eq!(TotalNativeLpLocked::<crate::Runtime>::get(), 0);
+    assert!(NativeLpLocks::get(&BOB, &ALICE).is_none());
+    assert!(NativeNominationOperators::get(&BOB).is_empty());
+    assert!(!NativeNominationOperators::contains_key(&BOB));
+    assert!(NativeSecurityParticipants::get().is_empty());
+    assert!(!OperatorNativeLpLocked::contains_key(&ALICE));
+    assert!(!AccountNativeLpLocked::contains_key(&BOB));
+    assert_eq!(TotalNativeLpLocked::get(), 0);
     assert_eq!(
-      PendingNativeLpUnlocks::<crate::Runtime>::get(&BOB, &ALICE)
+      PendingNativeLpUnlocks::get(&BOB, &ALICE)
         .expect("pending unlock")
         .amount,
       20
     );
   });
-  assert_eq!(parent_proof.value(&lock_key), Some(old_lock));
+  parent.assert_proven(&parent_proof);
   assert_eq!(parent_proof.value(&operators_key), Some(old_operators));
   assert_eq!(
     parent_proof.value(&participants_key),
     Some(old_participants)
   );
-  assert_eq!(parent_proof.value(&operator_key), Some(old_operator));
-  assert_eq!(parent_proof.value(&account_key), Some(old_account));
-  assert_eq!(parent_proof.value(&total_key), Some(old_total));
 }
 
 #[test]
 #[cfg(not(feature = "runtime-benchmarks"))]
 fn native_collator_lp_unlock_request_proves_original_lock_and_total_domains() {
-  use codec::Encode;
-  use pallet_staking::{
-    AccountNativeLpLocked, NativeLpLocks, OperatorNativeLpLocked, PendingNativeLpUnlocks,
-    TotalNativeLpLocked,
-  };
   let mut ext = new_test_ext();
-  let (old_lock, old_total, old_operator, old_account) = ext.execute_with(|| {
-    assert_ok!(create_test_asset(0, &ALICE));
-    assert_ok!(Staking::register_staking_asset(RuntimeOrigin::root(), 0));
-    setup_native_staking_lp_nomination(BOB, ALICE, 20);
-    (
-      NativeLpLocks::<crate::Runtime>::get(&BOB, &ALICE)
-        .expect("prior collator lock")
-        .encode(),
-      TotalNativeLpLocked::<crate::Runtime>::get().encode(),
-      OperatorNativeLpLocked::<crate::Runtime>::get(&ALICE).encode(),
-      AccountNativeLpLocked::<crate::Runtime>::get(&BOB).encode(),
-    )
+  let parent = ext.execute_with(|| {
+    setup_collator_lp();
+    CollatorLpParent::capture()
   });
   ext.commit_all().unwrap();
-  let lock_key = NativeLpLocks::<crate::Runtime>::hashed_key_for(&BOB, &ALICE);
-  let total_key = TotalNativeLpLocked::<crate::Runtime>::hashed_key();
-  let pending_key = PendingNativeLpUnlocks::<crate::Runtime>::hashed_key_for(&BOB, &ALICE);
-  let operator_key = OperatorNativeLpLocked::<crate::Runtime>::hashed_key_for(&ALICE);
-  let account_key = AccountNativeLpLocked::<crate::Runtime>::hashed_key_for(&BOB);
+  assert_collator_lp_key_sizes();
   assert_eq!(
-    (
-      lock_key.len(),
-      total_key.len(),
-      pending_key.len(),
-      operator_key.len(),
-      account_key.len()
-    ),
-    (128, 32, 128, 80, 80)
+    PendingNativeLpUnlocks::hashed_key_for(&BOB, &ALICE).len(),
+    128
   );
-  crate::tests::common::assert_storage_sizes(
-    "Staking",
-    &[
-      ("NativeLpLocks", Some(116)),
-      ("TotalNativeLpLocked", Some(16)),
-    ],
-  );
-  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
+  assert_collator_lp_storage_sizes();
+  let parent_proof = record_parent(&mut ext, || {
     assert_ok!(Staking::request_unlock_native_lp(
       RuntimeOrigin::signed(BOB),
       ALICE,
@@ -1320,114 +1312,107 @@ fn native_collator_lp_unlock_request_proves_original_lock_and_total_domains() {
     ));
   });
   ext.execute_with(|| {
+    assert_single_collator_lp(15);
     assert_eq!(
-      NativeLpLocks::<crate::Runtime>::get(&BOB, &ALICE)
-        .expect("remaining collator lock")
-        .amount,
-      15
-    );
-    assert_eq!(TotalNativeLpLocked::<crate::Runtime>::get(), 15);
-    assert_eq!(OperatorNativeLpLocked::<crate::Runtime>::get(&ALICE), 15);
-    assert_eq!(AccountNativeLpLocked::<crate::Runtime>::get(&BOB), 15);
-    assert_eq!(
-      PendingNativeLpUnlocks::<crate::Runtime>::get(&BOB, &ALICE)
+      PendingNativeLpUnlocks::get(&BOB, &ALICE)
         .expect("pending unlock")
         .amount,
       5
     );
   });
-  assert_eq!(parent_proof.value(&lock_key), Some(old_lock));
-  assert_eq!(parent_proof.value(&total_key), Some(old_total));
-  assert_eq!(parent_proof.value(&operator_key), Some(old_operator));
-  assert_eq!(parent_proof.value(&account_key), Some(old_account));
+  parent.assert_proven(&parent_proof);
+}
+
+#[cfg(feature = "runtime-benchmarks")]
+fn record_redelegation(
+  ext: &mut polkadot_sdk::sp_io::TestExternalities,
+  amount: u128,
+) -> ParentProof {
+  let (lock, operator) = ext.execute_with(|| {
+    (
+      NativeLpLocks::get(&BOB, &ALICE)
+        .expect("source lock")
+        .encode(),
+      OperatorNativeLpLocked::get(&ALICE).encode(),
+    )
+  });
+  ext.commit_all().unwrap();
+  let proof = record_parent(ext, || {
+    assert_ok!(Staking::redelegate_native_lp(
+      RuntimeOrigin::signed(BOB),
+      ALICE,
+      CHARLIE,
+      amount,
+    ));
+  });
+  assert_eq!(
+    proof.value(&NativeLpLocks::hashed_key_for(&BOB, &ALICE)),
+    Some(lock)
+  );
+  assert_eq!(
+    proof.value(&OperatorNativeLpLocked::hashed_key_for(&ALICE)),
+    Some(operator)
+  );
+  proof
+}
+
+#[cfg(feature = "runtime-benchmarks")]
+fn assert_redelegated_lp(source: Option<u128>, target: u128, operators: &[crate::AccountId]) {
+  assert_eq!(
+    NativeLpLocks::get(&BOB, &ALICE).map(|lock| lock.amount),
+    source
+  );
+  assert_eq!(
+    NativeLpLocks::get(&BOB, &CHARLIE)
+      .expect("target lock")
+      .amount,
+    target
+  );
+  assert_eq!(NativeNominationOperators::get(&BOB).as_slice(), operators);
+  assert_eq!(
+    OperatorNativeLpLocked::get(&ALICE),
+    source.unwrap_or_default()
+  );
+  assert_eq!(OperatorNativeLpLocked::get(&CHARLIE), target);
 }
 
 #[cfg(feature = "runtime-benchmarks")]
 #[test]
 fn native_collator_lp_redelegation_to_existing_operator_adds_to_lock() {
-  use codec::Encode;
-  use pallet_staking::{
-    AccountNativeLpLocked, NativeLpLocks, NativeNominationOperators, NativeSecurityModeProvider,
-    OperatorNativeLpLocked, TotalNativeLpLocked,
-  };
-  use polkadot_sdk::frame_support::BoundedVec;
   let mut ext = new_test_ext();
-  let (old_source, old_target, old_source_operator, old_target_operator) =
-    ext.execute_with(|| {
-      assert_ok!(create_test_asset(0, &ALICE));
-      assert_ok!(Staking::register_staking_asset(RuntimeOrigin::root(), 0));
-      setup_native_staking_lp_nomination(BOB, ALICE, 20);
-      crate::configs::staking_config::RuntimeNativeSecurityModeProvider::benchmark_prepare_lp_backed_selection();
-      polkadot_sdk::pallet_collator_selection::Invulnerables::<crate::Runtime>::put(
-        BoundedVec::try_from(alloc::vec![ALICE, CHARLIE]).expect("invulnerables fit"),
-      );
-      let pool = Staking::native_staking_liquidity_pool().expect("native staking pool");
-      NativeLpLocks::<crate::Runtime>::insert(
-        &BOB,
-        &CHARLIE,
-        pallet_staking::NativeLpLock {
-          lp_asset_id: pool.lp_asset_id,
-          amount: 7,
-        },
-      );
-      NativeNominationOperators::<crate::Runtime>::mutate(&BOB, |operators| {
-        operators.try_push(CHARLIE).expect("operator fits");
-      });
-      OperatorNativeLpLocked::<crate::Runtime>::mutate(&CHARLIE, |total| *total += 7);
-      AccountNativeLpLocked::<crate::Runtime>::mutate(&BOB, |total| *total += 7);
-      TotalNativeLpLocked::<crate::Runtime>::mutate(|total| *total += 7);
-      (
-        NativeLpLocks::<crate::Runtime>::get(&BOB, &ALICE)
-          .expect("source lock")
-          .encode(),
-        NativeLpLocks::<crate::Runtime>::get(&BOB, &CHARLIE)
-          .expect("target lock")
-          .encode(),
-        OperatorNativeLpLocked::<crate::Runtime>::get(&ALICE).encode(),
-        OperatorNativeLpLocked::<crate::Runtime>::get(&CHARLIE).encode(),
-      )
+  let (old_target, old_target_operator) = ext.execute_with(|| {
+    setup_collator_selection(alloc::vec![ALICE, CHARLIE]);
+    let pool = Staking::native_staking_liquidity_pool().expect("native staking pool");
+    NativeLpLocks::insert(
+      &BOB,
+      &CHARLIE,
+      pallet_staking::NativeLpLock {
+        lp_asset_id: pool.lp_asset_id,
+        amount: 7,
+      },
+    );
+    NativeNominationOperators::mutate(&BOB, |operators| {
+      operators.try_push(CHARLIE).expect("operator fits");
     });
-  ext.commit_all().unwrap();
-  let source_key = NativeLpLocks::<crate::Runtime>::hashed_key_for(&BOB, &ALICE);
-  let target_key = NativeLpLocks::<crate::Runtime>::hashed_key_for(&BOB, &CHARLIE);
-  let source_operator_key = OperatorNativeLpLocked::<crate::Runtime>::hashed_key_for(&ALICE);
-  let target_operator_key = OperatorNativeLpLocked::<crate::Runtime>::hashed_key_for(&CHARLIE);
-  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
-    assert_ok!(Staking::redelegate_native_lp(
-      RuntimeOrigin::signed(BOB),
-      ALICE,
-      CHARLIE,
-      5,
-    ));
-  });
-  ext.execute_with(|| {
-    assert_eq!(
-      NativeLpLocks::<crate::Runtime>::get(&BOB, &ALICE)
-        .expect("source lock")
-        .amount,
-      15
-    );
-    assert_eq!(
-      NativeLpLocks::<crate::Runtime>::get(&BOB, &CHARLIE)
+    OperatorNativeLpLocked::mutate(&CHARLIE, |total| *total += 7);
+    AccountNativeLpLocked::mutate(&BOB, |total| *total += 7);
+    TotalNativeLpLocked::mutate(|total| *total += 7);
+    (
+      NativeLpLocks::get(&BOB, &CHARLIE)
         .expect("target lock")
-        .amount,
-      12
-    );
-    assert_eq!(
-      NativeNominationOperators::<crate::Runtime>::get(&BOB).as_slice(),
-      &[ALICE, CHARLIE]
-    );
-    assert_eq!(OperatorNativeLpLocked::<crate::Runtime>::get(&ALICE), 15);
-    assert_eq!(OperatorNativeLpLocked::<crate::Runtime>::get(&CHARLIE), 12);
-    assert_eq!(TotalNativeLpLocked::<crate::Runtime>::get(), 27);
-    assert_eq!(AccountNativeLpLocked::<crate::Runtime>::get(&BOB), 27);
+        .encode(),
+      OperatorNativeLpLocked::get(&CHARLIE).encode(),
+    )
   });
-  assert_eq!(parent_proof.value(&source_key), Some(old_source));
+  let target_key = NativeLpLocks::hashed_key_for(&BOB, &CHARLIE);
+  let target_operator_key = OperatorNativeLpLocked::hashed_key_for(&CHARLIE);
+  let parent_proof = record_redelegation(&mut ext, 5);
+  ext.execute_with(|| {
+    assert_redelegated_lp(Some(15), 12, &[ALICE, CHARLIE]);
+    assert_eq!(TotalNativeLpLocked::get(), 27);
+    assert_eq!(AccountNativeLpLocked::get(&BOB), 27);
+  });
   assert_eq!(parent_proof.value(&target_key), Some(old_target));
-  assert_eq!(
-    parent_proof.value(&source_operator_key),
-    Some(old_source_operator)
-  );
   assert_eq!(
     parent_proof.value(&target_operator_key),
     Some(old_target_operator)
@@ -1437,165 +1422,55 @@ fn native_collator_lp_redelegation_to_existing_operator_adds_to_lock() {
 #[cfg(feature = "runtime-benchmarks")]
 #[test]
 fn native_collator_lp_full_redelegation_replaces_operator_index() {
-  use codec::Encode;
-  use pallet_staking::{
-    NativeLpLocks, NativeNominationOperators, NativeSecurityModeProvider, OperatorNativeLpLocked,
-  };
-  use polkadot_sdk::frame_support::BoundedVec;
   let mut ext = new_test_ext();
-  let (old_lock, old_operators, old_from_operator) = ext.execute_with(|| {
-    assert_ok!(create_test_asset(0, &ALICE));
-    assert_ok!(Staking::register_staking_asset(RuntimeOrigin::root(), 0));
-    setup_native_staking_lp_nomination(BOB, ALICE, 20);
-    crate::configs::staking_config::RuntimeNativeSecurityModeProvider::benchmark_prepare_lp_backed_selection();
-    polkadot_sdk::pallet_collator_selection::Invulnerables::<crate::Runtime>::put(
-      BoundedVec::try_from(alloc::vec![ALICE, CHARLIE]).expect("invulnerables fit"),
-    );
-    (
-      NativeLpLocks::<crate::Runtime>::get(&BOB, &ALICE)
-        .expect("collator lock")
-        .encode(),
-      NativeNominationOperators::<crate::Runtime>::get(&BOB).encode(),
-      OperatorNativeLpLocked::<crate::Runtime>::get(&ALICE).encode(),
-    )
+  let old_operators = ext.execute_with(|| {
+    setup_collator_selection(alloc::vec![ALICE, CHARLIE]);
+    NativeNominationOperators::get(&BOB).encode()
   });
-  ext.commit_all().unwrap();
-  let lock_key = NativeLpLocks::<crate::Runtime>::hashed_key_for(&BOB, &ALICE);
-  let operators_key = NativeNominationOperators::<crate::Runtime>::hashed_key_for(&BOB);
-  let from_operator_key = OperatorNativeLpLocked::<crate::Runtime>::hashed_key_for(&ALICE);
-  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
-    assert_ok!(Staking::redelegate_native_lp(
-      RuntimeOrigin::signed(BOB),
-      ALICE,
-      CHARLIE,
-      20,
-    ));
-  });
-  ext.execute_with(|| {
-    assert!(NativeLpLocks::<crate::Runtime>::get(&BOB, &ALICE).is_none());
-    assert_eq!(
-      NativeLpLocks::<crate::Runtime>::get(&BOB, &CHARLIE)
-        .expect("target lock")
-        .amount,
-      20
-    );
-    assert_eq!(
-      NativeNominationOperators::<crate::Runtime>::get(&BOB).as_slice(),
-      &[CHARLIE]
-    );
-    assert_eq!(OperatorNativeLpLocked::<crate::Runtime>::get(&ALICE), 0);
-    assert_eq!(OperatorNativeLpLocked::<crate::Runtime>::get(&CHARLIE), 20);
-  });
-  assert_eq!(parent_proof.value(&lock_key), Some(old_lock));
+  let parent_proof = record_redelegation(&mut ext, 20);
+  ext.execute_with(|| assert_redelegated_lp(None, 20, &[CHARLIE]));
+  let operators_key = NativeNominationOperators::hashed_key_for(&BOB);
   assert_eq!(parent_proof.value(&operators_key), Some(old_operators));
-  assert_eq!(
-    parent_proof.value(&from_operator_key),
-    Some(old_from_operator)
-  );
 }
 
 #[cfg(feature = "runtime-benchmarks")]
 #[test]
 fn native_collator_lp_redelegation_proves_original_lock_and_operator_domains() {
-  use codec::Encode;
-  use pallet_staking::{
-    NativeLpLocks, NativeNominationOperators, NativeSecurityModeProvider, OperatorNativeLpLocked,
-  };
-  use polkadot_sdk::frame_support::BoundedVec;
   let mut ext = new_test_ext();
-  let (lp_asset_id, old_lock, old_operators, old_from_operator) = ext.execute_with(|| {
-    assert_ok!(create_test_asset(0, &ALICE));
-    assert_ok!(Staking::register_staking_asset(RuntimeOrigin::root(), 0));
-    setup_native_staking_lp_nomination(BOB, ALICE, 20);
-    crate::configs::staking_config::RuntimeNativeSecurityModeProvider::benchmark_prepare_lp_backed_selection();
-    polkadot_sdk::pallet_collator_selection::Invulnerables::<crate::Runtime>::put(
-      BoundedVec::try_from(alloc::vec![ALICE, CHARLIE]).expect("invulnerables fit"),
-    );
-    let pool = Staking::native_staking_liquidity_pool().expect("native staking pool");
-    (
-      pool.lp_asset_id,
-      NativeLpLocks::<crate::Runtime>::get(&BOB, &ALICE)
-        .expect("collator lock")
-        .encode(),
-      NativeNominationOperators::<crate::Runtime>::get(&BOB).encode(),
-      OperatorNativeLpLocked::<crate::Runtime>::get(&ALICE).encode(),
-    )
+  let old_operators = ext.execute_with(|| {
+    setup_collator_selection(alloc::vec![ALICE, CHARLIE]);
+    Staking::native_staking_liquidity_pool().expect("native staking pool");
+    NativeNominationOperators::get(&BOB).encode()
   });
-  ext.commit_all().unwrap();
-  let lock_key = NativeLpLocks::<crate::Runtime>::hashed_key_for(&BOB, &ALICE);
-  let operators_key = NativeNominationOperators::<crate::Runtime>::hashed_key_for(&BOB);
-  let from_operator_key = OperatorNativeLpLocked::<crate::Runtime>::hashed_key_for(&ALICE);
-  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
-    assert_ok!(Staking::redelegate_native_lp(
-      RuntimeOrigin::signed(BOB),
-      ALICE,
-      CHARLIE,
-      5,
-    ));
-  });
-  ext.execute_with(|| {
-    assert_eq!(
-      NativeLpLocks::<crate::Runtime>::get(&BOB, &ALICE)
-        .expect("source lock")
-        .amount,
-      15
-    );
-    assert_eq!(
-      NativeLpLocks::<crate::Runtime>::get(&BOB, &CHARLIE)
-        .expect("target lock")
-        .amount,
-      5
-    );
-    assert_eq!(
-      NativeNominationOperators::<crate::Runtime>::get(&BOB).as_slice(),
-      &[ALICE, CHARLIE]
-    );
-    assert_eq!(OperatorNativeLpLocked::<crate::Runtime>::get(&ALICE), 15);
-    assert_eq!(OperatorNativeLpLocked::<crate::Runtime>::get(&CHARLIE), 5);
-    let _ = lp_asset_id;
-  });
-  assert_eq!(parent_proof.value(&lock_key), Some(old_lock));
+  let parent_proof = record_redelegation(&mut ext, 5);
+  ext.execute_with(|| assert_redelegated_lp(Some(15), 5, &[ALICE, CHARLIE]));
+  let operators_key = NativeNominationOperators::hashed_key_for(&BOB);
   assert_eq!(parent_proof.value(&operators_key), Some(old_operators));
-  assert_eq!(
-    parent_proof.value(&from_operator_key),
-    Some(old_from_operator)
-  );
 }
 
 #[cfg(feature = "runtime-benchmarks")]
 #[test]
 fn native_collator_lp_initial_lock_authenticates_prior_absence() {
-  use pallet_staking::{
-    AccountNativeLpLocked, NativeLpLocks, NativeNominationOperators, NativeSecurityModeProvider,
-    NativeSecurityParticipants, OperatorNativeLpLocked, TotalNativeLpLocked,
-  };
-  use polkadot_sdk::frame_support::BoundedVec;
   let mut ext = new_test_ext();
   let lp_asset_id = ext.execute_with(|| {
-    assert_ok!(create_test_asset(0, &ALICE));
-    assert_ok!(Staking::register_staking_asset(RuntimeOrigin::root(), 0));
-    setup_native_staking_lp_nomination(BOB, ALICE, 20);
-    crate::configs::staking_config::RuntimeNativeSecurityModeProvider::benchmark_prepare_lp_backed_selection();
-    polkadot_sdk::pallet_collator_selection::Invulnerables::<crate::Runtime>::put(
-      BoundedVec::try_from(alloc::vec![ALICE]).expect("invulnerable fits"),
-    );
+    setup_collator_selection(alloc::vec![ALICE]);
     let pool = Staking::native_staking_liquidity_pool().expect("native staking pool");
-    NativeLpLocks::<crate::Runtime>::remove(&BOB, &ALICE);
-    NativeNominationOperators::<crate::Runtime>::remove(&BOB);
-    NativeSecurityParticipants::<crate::Runtime>::kill();
-    OperatorNativeLpLocked::<crate::Runtime>::remove(&ALICE);
-    AccountNativeLpLocked::<crate::Runtime>::remove(&BOB);
-    TotalNativeLpLocked::<crate::Runtime>::kill();
+    NativeLpLocks::remove(&BOB, &ALICE);
+    NativeNominationOperators::remove(&BOB);
+    NativeSecurityParticipants::kill();
+    OperatorNativeLpLocked::remove(&ALICE);
+    AccountNativeLpLocked::remove(&BOB);
+    TotalNativeLpLocked::kill();
     pool.lp_asset_id
   });
   ext.commit_all().unwrap();
-  let lock_key = NativeLpLocks::<crate::Runtime>::hashed_key_for(&BOB, &ALICE);
-  let operators_key = NativeNominationOperators::<crate::Runtime>::hashed_key_for(&BOB);
-  let participants_key = NativeSecurityParticipants::<crate::Runtime>::hashed_key();
-  let operator_key = OperatorNativeLpLocked::<crate::Runtime>::hashed_key_for(&ALICE);
-  let account_key = AccountNativeLpLocked::<crate::Runtime>::hashed_key_for(&BOB);
-  let total_key = TotalNativeLpLocked::<crate::Runtime>::hashed_key();
-  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
+  let lock_key = NativeLpLocks::hashed_key_for(&BOB, &ALICE);
+  let operators_key = NativeNominationOperators::hashed_key_for(&BOB);
+  let participants_key = NativeSecurityParticipants::hashed_key();
+  let operator_key = OperatorNativeLpLocked::hashed_key_for(&ALICE);
+  let account_key = AccountNativeLpLocked::hashed_key_for(&BOB);
+  let total_key = TotalNativeLpLocked::hashed_key();
+  let parent_proof = record_parent(&mut ext, || {
     assert_ok!(Staking::lock_native_lp_for_collator(
       RuntimeOrigin::signed(BOB),
       lp_asset_id,
@@ -1604,20 +1479,9 @@ fn native_collator_lp_initial_lock_authenticates_prior_absence() {
     ));
   });
   ext.execute_with(|| {
-    assert_eq!(
-      NativeLpLocks::<crate::Runtime>::get(&BOB, &ALICE)
-        .expect("collator lock")
-        .amount,
-      10
-    );
-    assert_eq!(
-      NativeNominationOperators::<crate::Runtime>::get(&BOB).as_slice(),
-      &[ALICE]
-    );
-    assert!(NativeSecurityParticipants::<crate::Runtime>::get().contains(&BOB));
-    assert_eq!(OperatorNativeLpLocked::<crate::Runtime>::get(&ALICE), 10);
-    assert_eq!(AccountNativeLpLocked::<crate::Runtime>::get(&BOB), 10);
-    assert_eq!(TotalNativeLpLocked::<crate::Runtime>::get(), 10);
+    assert_single_collator_lp(10);
+    assert_eq!(NativeNominationOperators::get(&BOB).as_slice(), &[ALICE]);
+    assert!(NativeSecurityParticipants::get().contains(&BOB));
   });
   for key in [
     lock_key.to_vec(),
@@ -1634,52 +1498,16 @@ fn native_collator_lp_initial_lock_authenticates_prior_absence() {
 #[cfg(feature = "runtime-benchmarks")]
 #[test]
 fn native_collator_lp_lock_topup_proves_original_lock_and_total_domains() {
-  use codec::Encode;
-  use pallet_staking::{
-    AccountNativeLpLocked, NativeLpLocks, NativeSecurityModeProvider, OperatorNativeLpLocked,
-    TotalNativeLpLocked,
-  };
-  use polkadot_sdk::frame_support::BoundedVec;
   let mut ext = new_test_ext();
-  let (lp_asset_id, old_lock, old_total, old_operator, old_account) = ext.execute_with(|| {
-    assert_ok!(create_test_asset(0, &ALICE));
-    assert_ok!(Staking::register_staking_asset(RuntimeOrigin::root(), 0));
-    setup_native_staking_lp_nomination(BOB, ALICE, 20);
-    crate::configs::staking_config::RuntimeNativeSecurityModeProvider::benchmark_prepare_lp_backed_selection();
-    polkadot_sdk::pallet_collator_selection::Invulnerables::<crate::Runtime>::put(
-      BoundedVec::try_from(alloc::vec![ALICE]).expect("single invulnerable fits"),
-    );
+  let (lp_asset_id, parent) = ext.execute_with(|| {
+    setup_collator_selection(alloc::vec![ALICE]);
     let pool = Staking::native_staking_liquidity_pool().expect("native staking pool");
-    let lock = NativeLpLocks::<crate::Runtime>::get(&BOB, &ALICE)
-      .expect("prior collator lock")
-      .encode();
-    let total = TotalNativeLpLocked::<crate::Runtime>::get().encode();
-    let operator = OperatorNativeLpLocked::<crate::Runtime>::get(&ALICE).encode();
-    let account = AccountNativeLpLocked::<crate::Runtime>::get(&BOB).encode();
-    (pool.lp_asset_id, lock, total, operator, account)
+    (pool.lp_asset_id, CollatorLpParent::capture())
   });
   ext.commit_all().unwrap();
-  let lock_key = NativeLpLocks::<crate::Runtime>::hashed_key_for(&BOB, &ALICE);
-  let total_key = TotalNativeLpLocked::<crate::Runtime>::hashed_key();
-  let operator_key = OperatorNativeLpLocked::<crate::Runtime>::hashed_key_for(&ALICE);
-  let account_key = AccountNativeLpLocked::<crate::Runtime>::hashed_key_for(&BOB);
-  assert_eq!(
-    (
-      lock_key.len(),
-      total_key.len(),
-      operator_key.len(),
-      account_key.len()
-    ),
-    (128, 32, 80, 80)
-  );
-  crate::tests::common::assert_storage_sizes(
-    "Staking",
-    &[
-      ("NativeLpLocks", Some(116)),
-      ("TotalNativeLpLocked", Some(16)),
-    ],
-  );
-  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
+  assert_collator_lp_key_sizes();
+  assert_collator_lp_storage_sizes();
+  let parent_proof = record_parent(&mut ext, || {
     assert_ok!(Staking::lock_native_lp_for_collator(
       RuntimeOrigin::signed(BOB),
       lp_asset_id,
@@ -1687,21 +1515,8 @@ fn native_collator_lp_lock_topup_proves_original_lock_and_total_domains() {
       ALICE,
     ));
   });
-  ext.execute_with(|| {
-    assert_eq!(
-      NativeLpLocks::<crate::Runtime>::get(&BOB, &ALICE)
-        .expect("collator lock")
-        .amount,
-      25
-    );
-    assert_eq!(TotalNativeLpLocked::<crate::Runtime>::get(), 25);
-    assert_eq!(OperatorNativeLpLocked::<crate::Runtime>::get(&ALICE), 25);
-    assert_eq!(AccountNativeLpLocked::<crate::Runtime>::get(&BOB), 25);
-  });
-  assert_eq!(parent_proof.value(&lock_key), Some(old_lock));
-  assert_eq!(parent_proof.value(&total_key), Some(old_total));
-  assert_eq!(parent_proof.value(&operator_key), Some(old_operator));
-  assert_eq!(parent_proof.value(&account_key), Some(old_account));
+  ext.execute_with(|| assert_single_collator_lp(25));
+  parent.assert_proven(&parent_proof);
 }
 
 #[cfg(feature = "runtime-benchmarks")]

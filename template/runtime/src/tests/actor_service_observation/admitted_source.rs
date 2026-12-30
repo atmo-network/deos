@@ -147,12 +147,6 @@ fn fixture(parent: &Storage, source: Source) -> Fixture {
       lp: Asset::Local(lp),
       a: native,
       b: paired,
-      amount: if source.terminal {
-        crate::UNIT
-      } else {
-        12 * crate::UNIT
-      },
-      spend: crate::UNIT,
       sink_before: Assets::balance(&sink, native),
       sink,
       native,

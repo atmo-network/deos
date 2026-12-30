@@ -1,10 +1,16 @@
+#[cfg(not(feature = "runtime-benchmarks"))]
+use crate::Runtime;
 use crate::tests::common::{ALICE, new_test_ext};
 use crate::{AssetRegistry, Assets, RuntimeOrigin, Staking};
 use polkadot_sdk::frame_support::traits::fungibles::Inspect;
 use polkadot_sdk::frame_support::{assert_noop, assert_ok};
 use polkadot_sdk::pallet_assets;
+#[cfg(not(feature = "runtime-benchmarks"))]
+use polkadot_sdk::pallet_assets::Metadata;
 use polkadot_sdk::staging_xcm as xcm;
 use primitives::assets::{CurrencyMetadata, TYPE_FOREIGN};
+#[cfg(not(feature = "runtime-benchmarks"))]
+use std::cmp::Ordering;
 use std::sync::Arc;
 use xcm::latest::{Junction::Parachain, Junctions, Location};
 
@@ -565,329 +571,243 @@ fn link_existing_asset_works() {
   });
 }
 
+// Only a change to the deposit needs a proof of the owner's original account.
+// Keep the signed setup and the verified post-state outside the recorder.
+#[cfg(not(feature = "runtime-benchmarks"))]
+fn assert_metadata_proof(
+  id: u32,
+  initial: Option<(Vec<u8>, Vec<u8>, u8)>,
+  deposit_change: Ordering,
+  apply: impl FnOnce(),
+  verify: impl FnOnce(),
+) {
+  use crate::System;
+  use codec::Encode;
+  let mut ext = new_test_ext();
+  let (original, deposit, owner) = ext.execute_with(|| {
+    assert_ok!(crate::tests::common::create_test_asset(id, &ALICE));
+    let (original, deposit) = if let Some((name, symbol, decimals)) = initial {
+      assert_ok!(Assets::set_metadata(
+        RuntimeOrigin::signed(ALICE),
+        id,
+        name,
+        symbol,
+        decimals
+      ));
+      let metadata = Metadata::<Runtime>::get(id);
+      (Some(metadata.encode()), metadata.deposit)
+    } else {
+      assert!(!Metadata::<Runtime>::contains_key(id));
+      (None, 0)
+    };
+    let owner = (deposit_change != Ordering::Equal).then(|| System::account(&ALICE).encode());
+    (original, deposit, owner)
+  });
+  ext.commit_all().unwrap();
+  let key = Metadata::<Runtime>::hashed_key_for(id);
+  assert_eq!(key.len(), 52);
+  crate::tests::common::assert_storage_sizes("Assets", &[("Metadata", Some(140))]);
+  let proof = crate::tests::common::record_parent(&mut ext, apply);
+  ext.execute_with(|| {
+    verify();
+    let current = Metadata::<Runtime>::try_get(id).ok();
+    let new_deposit = current.as_ref().map_or(0, |row| row.deposit);
+    assert_eq!(new_deposit.cmp(&deposit), deposit_change);
+    assert_ne!(current.map(|row| row.encode()), original);
+    if let Some(account) = &owner {
+      assert_ne!(&System::account(&ALICE).encode(), account);
+    }
+  });
+  assert_eq!(proof.value(&key), original);
+  if let Some(account) = owner {
+    let owner_key = polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(&ALICE);
+    assert_eq!(proof.value(&owner_key), Some(account));
+  }
+}
+
 #[test]
 #[cfg(not(feature = "runtime-benchmarks"))]
 fn assets_first_metadata_authenticates_prior_metadata_absence() {
-  use crate::Runtime;
-  use crate::System;
-  use codec::Encode;
-  use pallet_assets::Metadata;
   let id = TYPE_FOREIGN | 902;
-  let mut ext = new_test_ext();
-  let old_alice_account = ext.execute_with(|| {
-    assert_ok!(crate::tests::common::create_test_asset(id, &ALICE));
-    assert!(!Metadata::<Runtime>::contains_key(id));
-    System::account(&ALICE).encode()
-  });
-  ext.commit_all().unwrap();
-  let metadata_key = Metadata::<Runtime>::hashed_key_for(id);
-  let alice_account_key = polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(&ALICE);
-  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
-    assert_ok!(Assets::set_metadata(
-      RuntimeOrigin::signed(ALICE),
-      id,
-      vec![b'A'; 8],
-      vec![b'B'; 6],
-      12
-    ));
-  });
-  ext.execute_with(|| {
-    assert!(Metadata::<Runtime>::contains_key(id));
-    assert_ne!(System::account(&ALICE).encode(), old_alice_account);
-  });
-  assert_eq!(parent_proof.value(&metadata_key), None);
-  assert_eq!(
-    parent_proof.value(&alice_account_key),
-    Some(old_alice_account)
+  assert_metadata_proof(
+    id,
+    None,
+    Ordering::Greater,
+    || {
+      assert_ok!(Assets::set_metadata(
+        RuntimeOrigin::signed(ALICE),
+        id,
+        vec![b'A'; 8],
+        vec![b'B'; 6],
+        12
+      ));
+    },
+    || {
+      assert!(Metadata::<Runtime>::contains_key(id));
+    },
   );
 }
 
 #[test]
 #[cfg(not(feature = "runtime-benchmarks"))]
 fn assets_metadata_update_proves_original_value_and_storage_domain() {
-  use crate::Runtime;
-  use codec::Encode;
-  use pallet_assets::Metadata;
   let id = TYPE_FOREIGN | 901;
-  let mut ext = new_test_ext();
-  let (old_metadata, deposit) = ext.execute_with(|| {
-    assert_ok!(crate::tests::common::create_test_asset(id, &ALICE));
-    assert_ok!(Assets::set_metadata(
-      RuntimeOrigin::signed(ALICE),
-      id,
-      vec![b'A'; 8],
-      vec![b'B'; 6],
-      12
-    ));
-    let metadata = Metadata::<Runtime>::get(id);
-    (metadata.encode(), metadata.deposit)
-  });
-  ext.commit_all().unwrap();
-  let metadata_key = Metadata::<Runtime>::hashed_key_for(id);
-  assert_eq!(metadata_key.len(), 52);
-  crate::tests::common::assert_storage_sizes("Assets", &[("Metadata", Some(140))]);
-  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
-    assert_ok!(Assets::set_metadata(
-      RuntimeOrigin::signed(ALICE),
-      id,
-      vec![b'C'; 8],
-      vec![b'D'; 6],
-      18
-    ));
-  });
-  ext.execute_with(|| {
-    let metadata = Metadata::<Runtime>::get(id);
-    assert_eq!(metadata.name, vec![b'C'; 8]);
-    assert_eq!(metadata.symbol, vec![b'D'; 6]);
-    assert_eq!(metadata.decimals, 18);
-    assert_eq!(metadata.deposit, deposit);
-  });
-  assert_eq!(parent_proof.value(&metadata_key), Some(old_metadata));
+  assert_metadata_proof(
+    id,
+    Some((vec![b'A'; 8], vec![b'B'; 6], 12)),
+    Ordering::Equal,
+    || {
+      assert_ok!(Assets::set_metadata(
+        RuntimeOrigin::signed(ALICE),
+        id,
+        vec![b'C'; 8],
+        vec![b'D'; 6],
+        18
+      ));
+    },
+    || {
+      let metadata = Metadata::<Runtime>::get(id);
+      assert_eq!(metadata.name, vec![b'C'; 8]);
+      assert_eq!(metadata.symbol, vec![b'D'; 6]);
+      assert_eq!(metadata.decimals, 18);
+    },
+  );
 }
 
 #[test]
 #[cfg(not(feature = "runtime-benchmarks"))]
 fn assets_metadata_growth_proves_original_metadata_and_owner_account_domains() {
-  use crate::{Runtime, System};
-  use codec::Encode;
-  use pallet_assets::Metadata;
   let id = TYPE_FOREIGN | 905;
-  let mut ext = new_test_ext();
-  let (old_metadata, old_deposit, old_account) = ext.execute_with(|| {
-    assert_ok!(crate::tests::common::create_test_asset(id, &ALICE));
-    assert_ok!(Assets::set_metadata(
-      RuntimeOrigin::signed(ALICE),
-      id,
-      vec![1],
-      vec![2],
-      12
-    ));
-    let metadata = Metadata::<Runtime>::get(id);
-    (
-      metadata.clone().encode(),
-      metadata.deposit,
-      System::account(&ALICE).encode(),
-    )
-  });
-  ext.commit_all().unwrap();
-  let metadata_key = Metadata::<Runtime>::hashed_key_for(id);
-  let account_key = polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(&ALICE);
-  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
-    assert_ok!(Assets::set_metadata(
-      RuntimeOrigin::signed(ALICE),
-      id,
-      vec![b'L'; 16],
-      vec![b'M'; 10],
-      18
-    ));
-  });
-  ext.execute_with(|| {
-    let metadata = Metadata::<Runtime>::get(id);
-    assert!(metadata.deposit > old_deposit);
-    assert_eq!(metadata.decimals, 18);
-    assert_ne!(System::account(&ALICE).encode(), old_account);
-  });
-  assert_eq!(parent_proof.value(&metadata_key), Some(old_metadata));
-  assert_eq!(parent_proof.value(&account_key), Some(old_account));
+  assert_metadata_proof(
+    id,
+    Some((vec![1], vec![2], 12)),
+    Ordering::Greater,
+    || {
+      assert_ok!(Assets::set_metadata(
+        RuntimeOrigin::signed(ALICE),
+        id,
+        vec![b'L'; 16],
+        vec![b'M'; 10],
+        18
+      ));
+    },
+    || {
+      let metadata = Metadata::<Runtime>::get(id);
+      assert_eq!(metadata.decimals, 18);
+    },
+  );
 }
 
 #[test]
 #[cfg(not(feature = "runtime-benchmarks"))]
 fn assets_metadata_shrink_proves_original_metadata_and_owner_account_domains() {
-  use crate::{Runtime, System};
-  use codec::Encode;
-  use pallet_assets::Metadata;
   let id = TYPE_FOREIGN | 906;
-  let mut ext = new_test_ext();
-  let (old_metadata, old_deposit, old_account) = ext.execute_with(|| {
-    assert_ok!(crate::tests::common::create_test_asset(id, &ALICE));
-    assert_ok!(Assets::set_metadata(
-      RuntimeOrigin::signed(ALICE),
-      id,
-      vec![b'L'; 16],
-      vec![b'M'; 10],
-      18
-    ));
-    let metadata = Metadata::<Runtime>::get(id);
-    (
-      metadata.clone().encode(),
-      metadata.deposit,
-      System::account(&ALICE).encode(),
-    )
-  });
-  ext.commit_all().unwrap();
-  let metadata_key = Metadata::<Runtime>::hashed_key_for(id);
-  let account_key = polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(&ALICE);
-  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
-    assert_ok!(Assets::set_metadata(
-      RuntimeOrigin::signed(ALICE),
-      id,
-      vec![1],
-      vec![2],
-      12
-    ));
-  });
-  ext.execute_with(|| {
-    let metadata = Metadata::<Runtime>::get(id);
-    assert!(metadata.deposit < old_deposit);
-    assert_eq!(metadata.decimals, 12);
-    assert_ne!(System::account(&ALICE).encode(), old_account);
-  });
-  assert_eq!(parent_proof.value(&metadata_key), Some(old_metadata));
-  assert_eq!(parent_proof.value(&account_key), Some(old_account));
+  assert_metadata_proof(
+    id,
+    Some((vec![b'L'; 16], vec![b'M'; 10], 18)),
+    Ordering::Less,
+    || {
+      assert_ok!(Assets::set_metadata(
+        RuntimeOrigin::signed(ALICE),
+        id,
+        vec![1],
+        vec![2],
+        12
+      ));
+    },
+    || {
+      let metadata = Metadata::<Runtime>::get(id);
+      assert_eq!(metadata.decimals, 12);
+    },
+  );
 }
 
 #[test]
 #[cfg(not(feature = "runtime-benchmarks"))]
 fn assets_metadata_clear_proves_original_value_and_removal_domain() {
-  use crate::{Runtime, System};
-  use codec::Encode;
-  use pallet_assets::Metadata;
   let id = TYPE_FOREIGN | 902;
-  let mut ext = new_test_ext();
-  let (old_metadata, old_account) = ext.execute_with(|| {
-    assert_ok!(crate::tests::common::create_test_asset(id, &ALICE));
-    assert_ok!(Assets::set_metadata(
-      RuntimeOrigin::signed(ALICE),
-      id,
-      vec![b'E'; 8],
-      vec![b'F'; 6],
-      12
-    ));
-    (
-      Metadata::<Runtime>::get(id).encode(),
-      System::account(&ALICE).encode(),
-    )
-  });
-  ext.commit_all().unwrap();
-  let metadata_key = Metadata::<Runtime>::hashed_key_for(id);
-  let account_key = polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(&ALICE);
-  assert_eq!(metadata_key.len(), 52);
-  crate::tests::common::assert_storage_sizes("Assets", &[("Metadata", Some(140))]);
-  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
-    assert_ok!(Assets::clear_metadata(RuntimeOrigin::signed(ALICE), id));
-  });
-  ext.execute_with(|| {
-    assert!(!Metadata::<Runtime>::contains_key(id));
-    assert_ne!(System::account(&ALICE).encode(), old_account);
-  });
-  assert_eq!(parent_proof.value(&metadata_key), Some(old_metadata));
-  assert_eq!(parent_proof.value(&account_key), Some(old_account));
+  assert_metadata_proof(
+    id,
+    Some((vec![b'E'; 8], vec![b'F'; 6], 12)),
+    Ordering::Less,
+    || {
+      assert_ok!(Assets::clear_metadata(RuntimeOrigin::signed(ALICE), id));
+    },
+    || {
+      assert!(!Metadata::<Runtime>::contains_key(id));
+    },
+  );
 }
 
 #[test]
 #[cfg(not(feature = "runtime-benchmarks"))]
 fn assets_force_clear_metadata_proves_original_value_removal_domain() {
-  use crate::{Runtime, System};
-  use codec::Encode;
-  use pallet_assets::Metadata;
   let id = TYPE_FOREIGN | 904;
-  let mut ext = new_test_ext();
-  let (old_metadata, old_account) = ext.execute_with(|| {
-    assert_ok!(crate::tests::common::create_test_asset(id, &ALICE));
-    assert_ok!(Assets::set_metadata(
-      RuntimeOrigin::signed(ALICE),
-      id,
-      vec![b'G'; 8],
-      vec![b'H'; 6],
-      12
-    ));
-    (
-      Metadata::<Runtime>::get(id).encode(),
-      System::account(&ALICE).encode(),
-    )
-  });
-  ext.commit_all().unwrap();
-  let key = Metadata::<Runtime>::hashed_key_for(id);
-  let account_key = polkadot_sdk::frame_system::Account::<Runtime>::hashed_key_for(&ALICE);
-  assert_eq!(key.len(), 52);
-  crate::tests::common::assert_storage_sizes("Assets", &[("Metadata", Some(140))]);
-  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
-    assert_ok!(Assets::force_clear_metadata(RuntimeOrigin::root(), id));
-  });
-  ext.execute_with(|| {
-    assert!(!Metadata::<Runtime>::contains_key(id));
-    assert_ne!(System::account(&ALICE).encode(), old_account);
-  });
-  assert_eq!(parent_proof.value(&key), Some(old_metadata));
-  assert_eq!(parent_proof.value(&account_key), Some(old_account));
+  assert_metadata_proof(
+    id,
+    Some((vec![b'G'; 8], vec![b'H'; 6], 12)),
+    Ordering::Less,
+    || {
+      assert_ok!(Assets::force_clear_metadata(RuntimeOrigin::root(), id));
+    },
+    || {
+      assert!(!Metadata::<Runtime>::contains_key(id));
+    },
+  );
 }
 
 #[test]
 #[cfg(not(feature = "runtime-benchmarks"))]
 fn assets_force_metadata_update_proves_original_value_and_deposit_domain() {
-  use crate::Runtime;
-  use codec::Encode;
-  use pallet_assets::Metadata;
   let id = TYPE_FOREIGN | 903;
-  let mut ext = new_test_ext();
-  let (old_metadata, deposit) = ext.execute_with(|| {
-    assert_ok!(crate::tests::common::create_test_asset(id, &ALICE));
-    assert_ok!(Assets::set_metadata(
-      RuntimeOrigin::signed(ALICE),
-      id,
-      vec![b'A'; 8],
-      vec![b'B'; 6],
-      12
-    ));
-    let metadata = Metadata::<Runtime>::get(id);
-    (metadata.encode(), metadata.deposit)
-  });
-  ext.commit_all().unwrap();
-  let key = Metadata::<Runtime>::hashed_key_for(id);
-  assert_eq!(key.len(), 52);
-  crate::tests::common::assert_storage_sizes("Assets", &[("Metadata", Some(140))]);
-  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
-    assert_ok!(Assets::force_set_metadata(
-      RuntimeOrigin::root(),
-      id,
-      vec![b'E'; 4],
-      vec![b'F'; 3],
-      18,
-      true
-    ));
-  });
-  ext.execute_with(|| {
-    let metadata = Metadata::<Runtime>::get(id);
-    assert_eq!(metadata.name, vec![b'E'; 4]);
-    assert_eq!(metadata.symbol, vec![b'F'; 3]);
-    assert_eq!(metadata.decimals, 18);
-    assert!(metadata.is_frozen);
-    assert_eq!(metadata.deposit, deposit);
-    assert_ne!(metadata.encode(), old_metadata);
-  });
-  assert_eq!(parent_proof.value(&key), Some(old_metadata));
+  assert_metadata_proof(
+    id,
+    Some((vec![b'A'; 8], vec![b'B'; 6], 12)),
+    Ordering::Equal,
+    || {
+      assert_ok!(Assets::force_set_metadata(
+        RuntimeOrigin::root(),
+        id,
+        vec![b'E'; 4],
+        vec![b'F'; 3],
+        18,
+        true
+      ));
+    },
+    || {
+      let metadata = Metadata::<Runtime>::get(id);
+      assert_eq!(metadata.name, vec![b'E'; 4]);
+      assert_eq!(metadata.symbol, vec![b'F'; 3]);
+      assert_eq!(metadata.decimals, 18);
+      assert!(metadata.is_frozen);
+    },
+  );
 }
 
 #[test]
 #[cfg(not(feature = "runtime-benchmarks"))]
 fn assets_force_first_metadata_authenticates_prior_absence() {
-  use crate::Runtime;
-  use pallet_assets::Metadata;
   let id = TYPE_FOREIGN | 907;
-  let mut ext = new_test_ext();
-  ext.execute_with(|| {
-    assert_ok!(crate::tests::common::create_test_asset(id, &ALICE));
-    assert!(!Metadata::<Runtime>::contains_key(id));
-  });
-  ext.commit_all().unwrap();
-  let key = Metadata::<Runtime>::hashed_key_for(id);
-  let parent_proof = crate::tests::common::record_parent(&mut ext, || {
-    assert_ok!(Assets::force_set_metadata(
-      RuntimeOrigin::root(),
-      id,
-      vec![b'R'; 2],
-      vec![b'S'; 1],
-      8,
-      false
-    ));
-  });
-  ext.execute_with(|| {
-    let metadata = Metadata::<Runtime>::get(id);
-    assert_eq!(metadata.deposit, 0);
-    assert_eq!(metadata.name, vec![b'R'; 2]);
-  });
-  assert_eq!(parent_proof.value(&key), None);
+  assert_metadata_proof(
+    id,
+    None,
+    Ordering::Equal,
+    || {
+      assert_ok!(Assets::force_set_metadata(
+        RuntimeOrigin::root(),
+        id,
+        vec![b'R'; 2],
+        vec![b'S'; 1],
+        8,
+        false
+      ));
+    },
+    || {
+      let metadata = Metadata::<Runtime>::get(id);
+      assert_eq!(metadata.deposit, 0);
+      assert_eq!(metadata.name, vec![b'R'; 2]);
+    },
+  );
 }
 
 #[test]

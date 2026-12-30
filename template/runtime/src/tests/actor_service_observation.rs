@@ -4,9 +4,9 @@ use super::common;
 use crate::{Actors, Balances, Runtime, RuntimeOrigin, System};
 use codec::Encode;
 use pallet_deos_actors::{
-  ActorContract, ActorContractHeads, AmountResolution, AssetFilter, AssetOps, BenchmarkHelper,
-  Config, ContractSteps, CycleState, FundingSourcePolicy, Mutability, OnUnfunded, SourceFilter,
-  Step, StepErrorPolicy, Task, Trigger,
+  ActorContract, AmountResolution, AssetFilter, AssetOps, BenchmarkHelper, Config, ContractSteps,
+  CycleState, FundingSourcePolicy, Mutability, OnUnfunded, SourceFilter, Step, StepErrorPolicy,
+  Task, Trigger,
   benchmark_observation::{self, Phase},
 };
 use polkadot_sdk::{
@@ -54,8 +54,6 @@ struct Fixture {
   lp: Asset,
   a: Asset,
   b: Asset,
-  amount: crate::Balance,
-  spend: crate::Balance,
   sink: crate::AccountId,
   native: Asset,
   sink_before: crate::Balance,
@@ -450,58 +448,92 @@ impl Externalities for HostRecorder<'_> {
   }
 }
 
-fn prepare() -> (Storage, Fixture) {
-  let mut source = common::synthetic_actor_test_ext();
-  let fixture = source.execute_with(|| {
-    assert_ok!(Helper::advance_to_scheduler_tick(12));
-    <Actors as Hooks<crate::BlockNumber>>::on_initialize(System::block_number());
-    assert_ok!(Helper::prepare_actor_prepass_context());
-    assert_ok!(Actors::actor_prepass(RuntimeOrigin::none()));
-    System::note_finished_initialize();
-    let owner = common::ALICE;
-    let (lp, a, b, amount) = Helper::setup_remove_liquidity_consumer_outputs(&owner)
-      .unwrap()
-      .unwrap();
-    let spend = amount / 2;
-    let steps: ContractSteps<Runtime> = vec![Step {
-      precondition: None,
-      task: Task::RemoveLiquidity {
-        lp_asset: lp,
-        asset_a: a,
-        asset_b: b,
-        lp_amount: AmountResolution::Fixed(spend),
-        min_amount_a: 1,
-        min_amount_b: 1,
-      },
-      on_error: StepErrorPolicy::RetryLater { max_attempts: 2 },
-    }]
-    .try_into()
+// Keep the LP plan, clock and sovereign prefunding identical on both admission profiles.
+fn prepare_opening_contract() -> (
+  pallet_deos_actors::ActorContractOf<Runtime>,
+  Asset,
+  Asset,
+  Asset,
+  crate::Balance,
+  crate::Balance,
+) {
+  assert_ok!(Helper::advance_to_scheduler_tick(12));
+  <Actors as Hooks<crate::BlockNumber>>::on_initialize(System::block_number());
+  assert_ok!(Helper::prepare_actor_prepass_context());
+  assert_ok!(Actors::actor_prepass(RuntimeOrigin::none()));
+  System::note_finished_initialize();
+  let owner = common::ALICE;
+  let (lp, a, b, amount) = Helper::setup_remove_liquidity_consumer_outputs(&owner)
+    .unwrap()
     .unwrap();
-    super::actors_integration_tests::prefund_active_user_creation(&owner, &steps);
+  let spend = amount / 2;
+  let steps: ContractSteps<Runtime> = vec![Step {
+    precondition: None,
+    task: Task::RemoveLiquidity {
+      lp_asset: lp,
+      asset_a: a,
+      asset_b: b,
+      lp_amount: AmountResolution::Fixed(spend),
+      min_amount_a: 1,
+      min_amount_b: 1,
+    },
+    on_error: StepErrorPolicy::RetryLater { max_attempts: 2 },
+  }]
+  .try_into()
+  .unwrap();
+  super::actors_integration_tests::prefund_active_user_creation(&owner, &steps);
+  let contract = ActorContract {
+    trigger: Trigger::AddressEvent {
+      source_filter: SourceFilter::Any,
+      asset_filter: AssetFilter::Any,
+    },
+    cooldown_blocks: 3,
+    window: None,
+    funding: FundingSourcePolicy::SignedAllowlist(
+      vec![owner.clone()]
+        .into_iter()
+        .collect::<BTreeSet<_>>()
+        .try_into()
+        .unwrap(),
+    ),
+    on_unfunded: OnUnfunded::Close,
+    close_when: None,
+    parked_balance_activation: None,
+    auto_close_at_cycle_nonce: Some(2),
+    steps,
+  };
+  (contract, lp, a, b, amount, spend)
+}
+
+#[cfg(not(feature = "benchmark-authority-scaffolding"))]
+#[test]
+fn service_opening_refuses_unqualified_user_admission() {
+  use polkadot_sdk::frame_support::assert_noop;
+  common::synthetic_actor_test_ext().execute_with(|| {
+    let (contract, ..) = prepare_opening_contract();
+    assert!(Actors::user_creation_enabled());
+    assert_noop!(
+      Actors::create_user_actor(
+        RuntimeOrigin::signed(common::ALICE),
+        Mutability::Mutable,
+        Some(contract)
+      ),
+      pallet_deos_actors::Error::<Runtime>::UserAdmissionUnavailable
+    );
+  });
+}
+
+#[cfg(feature = "benchmark-authority-scaffolding")]
+fn prepare() -> (Storage, Fixture, crate::Balance, crate::Balance) {
+  let mut source = common::synthetic_actor_test_ext();
+  let (fixture, amount, spend) = source.execute_with(|| {
+    let (contract, lp, a, b, amount, spend) = prepare_opening_contract();
+    let owner = common::ALICE;
     let actor = Actors::next_actor_id();
     assert_ok!(Actors::create_user_actor(
       RuntimeOrigin::signed(owner.clone()),
       Mutability::Mutable,
-      Some(ActorContract {
-        trigger: Trigger::AddressEvent {
-          source_filter: SourceFilter::Any,
-          asset_filter: AssetFilter::Any
-        },
-        cooldown_blocks: 3,
-        window: None,
-        funding: FundingSourcePolicy::SignedAllowlist(
-          vec![owner.clone()]
-            .into_iter()
-            .collect::<BTreeSet<_>>()
-            .try_into()
-            .unwrap()
-        ),
-        on_unfunded: OnUnfunded::Close,
-        close_when: None,
-        parked_balance_activation: None,
-        auto_close_at_cycle_nonce: Some(2),
-        steps,
-      })
+      Some(contract),
     ));
     let payer = Actors::active_actor_state(actor)
       .unwrap()
@@ -534,25 +566,30 @@ fn prepare() -> (Storage, Fixture) {
     assert_eq!(Actors::service_header().count, 1);
     let sink = <Runtime as Config>::FeeSink::get();
     let native = <Runtime as Config>::FeeNativeAssetId::get();
-    Fixture {
+    let fixture = Fixture {
       actor,
       payer,
       lp,
       a,
       b,
-      amount,
-      spend,
       sink_before: Assets::balance(&sink, native),
       sink,
       native,
       pipeline_fee,
       inspection_predecessors: None,
       paid_prefix: None,
-    }
+    };
+    (fixture, amount, spend)
   });
-  (common::committed_fixture_storage(source), fixture)
+  (
+    common::committed_fixture_storage(source),
+    fixture,
+    amount,
+    spend,
+  )
 }
 
+#[cfg(feature = "benchmark-authority-scaffolding")]
 fn prepare_inspection_refusal() -> (Storage, Fixture) {
   prepare_inspection_refusal_at_cut(false)
 }
@@ -657,7 +694,7 @@ fn prepare_inspection_refusal_at_cut(before_initialize: bool) -> (Storage, Fixtu
     let sink = <Runtime as Config>::FeeSink::get();
     let native = <Runtime as Config>::FeeNativeAssetId::get();
     println!("ACTOR_I_PUBLIC_SOURCE predecessors={predecessors} base={base:?} step_effect={effect:?} paid_prefix={paid_prefix} ledger_injection=false");
-    Fixture { actor, payer, lp, a, b, amount: funding, spend: 1,
+    Fixture { actor, payer, lp, a, b,
       sink_before: Assets::balance(&sink, native), sink, native, pipeline_fee: 0,
       inspection_predecessors: Some(predecessors as u32), paid_prefix: Some(paid_prefix) }
   });
@@ -740,6 +777,7 @@ struct ResultRow {
   observation: Observation,
 }
 
+#[cfg(feature = "benchmark-authority-scaffolding")]
 fn run(parent: &Storage, fixture: &Fixture, observe: bool, refuse: bool) -> ResultRow {
   run_call(parent, fixture, observe, refuse, notice, false, || {
     assert_ok!(Actors::actor_prepass(RuntimeOrigin::none()));
@@ -908,7 +946,7 @@ fn run_call_captured(
     .map(Result::unwrap)
     .collect::<State>();
   let observation = ACTIVE.with_borrow_mut(|active| active.take().unwrap());
-  ResultRow {
+  let result = ResultRow {
     top,
     root,
     proof,
@@ -921,7 +959,17 @@ fn run_call_captured(
     capture_ns,
     diagnostic_callback: observer.is_some(),
     observation,
-  }
+  };
+  // Root capture extends the same recorder. Check the original caller witness
+  // after all timing and commit endpoints, including for callback-free imports.
+  let nodes = result.proof.iter_nodes().collect::<BTreeSet<_>>();
+  assert!(
+    result
+      .body_proof
+      .iter_nodes()
+      .all(|node| nodes.contains(node))
+  );
+  result
 }
 
 fn export_case(
@@ -987,6 +1035,7 @@ fn economic_state(top: &State) -> State {
 
 /// Re-executes the same caller on proof-only SDK storage, including hash/iterator/overlay reads.
 /// This is a correctness oracle, not another physical sample or a copied transition algorithm.
+#[cfg(feature = "benchmark-authority-scaffolding")]
 fn replay_caller(
   parent_root: H256,
   db: MemoryDB<Blake2Hasher>,
@@ -1006,6 +1055,7 @@ fn replay_caller(
   )
 }
 
+#[cfg(feature = "benchmark-authority-scaffolding")]
 fn replay_caller_captured(
   parent_root: H256,
   db: MemoryDB<Blake2Hasher>,
@@ -1283,7 +1333,7 @@ fn retained_prepass_event_suffixes_match_typed() {
 }
 
 #[test]
-#[ignore = "requires explicit hash-bound ordinary Wasm artifact"]
+#[ignore = "historical probe requires ordinary User capacity, pinned Wasm and the retained refusal post"]
 fn ordinary_wasm_prepass_framing_probe() {
   use crate::InherentDataExt;
   use codec::DecodeAll;
@@ -1292,6 +1342,17 @@ fn ordinary_wasm_prepass_framing_probe() {
     sp_runtime::{Digest, DigestItem, traits::Header as HeaderT},
     sp_trie::proof_size_extension::{ProofSizeExt, RecordingProofSizeProvider},
   };
+  // A model-created parent cannot stand in for the retained ordinary caller.
+  use pallet_deos_actors::AdmissionCertificateAuthorityProvider;
+  type Authority = <Runtime as Config>::AdmissionCertificateAuthority;
+  assert_eq!(
+    TypeId::of::<Authority>(),
+    TypeId::of::<crate::configs::actor_config::RuntimeAdmissionCertificateAuthority>(),
+    "ordinary Wasm framing excludes model User capacity"
+  );
+  Authority::current()
+    .and_then(Authority::user_identity_capacity)
+    .expect("ordinary Wasm framing requires qualified User admission");
   let wasm_path =
     std::env::var("DEOS_ORDINARY_WASM").expect("explicit ordinary Wasm path required");
   let wasm = std::fs::read(&wasm_path).unwrap();
@@ -1559,6 +1620,7 @@ fn ordinary_wasm_prepass_framing_probe() {
   );
 }
 
+#[cfg(feature = "benchmark-authority-scaffolding")]
 #[test]
 fn complete_service_inspection_refusal_host_observation() {
   use pallet_deos_actors::{TaskEffectWeightProvider, WeightInfo};
@@ -1705,12 +1767,6 @@ fn complete_service_inspection_refusal_host_observation() {
   assert_eq!(
     Layout::trie_build(&mut original, parent.top.clone()),
     parent_root
-  );
-  assert!(
-    observed
-      .body_proof
-      .iter_nodes()
-      .all(|node| observed.proof.iter_nodes().any(|value| value == node))
   );
   assert!(observed.proof.iter_nodes().all(|node| {
     HashDBT::get(&original, &Blake2Hasher::hash(node), EMPTY_PREFIX).as_ref() == Some(node)
@@ -1861,9 +1917,11 @@ fn complete_service_inspection_refusal_host_observation() {
   );
 }
 
+#[cfg(feature = "benchmark-authority-scaffolding")]
 #[test]
 fn complete_service_opening_host_observation() {
-  let (parent, fixture) = prepare();
+  use pallet_deos_actors::ActorContractHeads;
+  let (parent, fixture, amount, spend) = prepare();
   let parent_root = Layout::trie_root(parent.top.clone());
   let output = std::env::var_os("DEOS_SERVICE_OBSERVATION_OUTPUT").map(std::path::PathBuf::from);
   if let Some(output) = &output {
@@ -1925,7 +1983,7 @@ fn complete_service_opening_host_observation() {
       !refuse
     );
     let (lp, a, b) = observation.after_task.unwrap();
-    assert_eq!(lp, fixture.amount - fixture.spend);
+    assert_eq!(lp, amount - spend);
     assert!(
       a > 0 && b > 0,
       "real LP Task outputs precede collection/refusal"
@@ -1966,12 +2024,6 @@ fn complete_service_opening_host_observation() {
         .transactions
         .iter()
         .any(|(method, _, phase)| *method == "commit" && *phase == Some(Phase::Task))
-    );
-    assert!(
-      observed
-        .body_proof
-        .iter_nodes()
-        .all(|node| observed.proof.iter_nodes().any(|v| v == node))
     );
     assert!(observed.proof.iter_nodes().all(|node| {
       HashDBT::get(&original, &Blake2Hasher::hash(node), EMPTY_PREFIX).as_ref() == Some(node)
@@ -2058,7 +2110,7 @@ fn complete_service_opening_host_observation() {
       if refuse {
         assert_eq!(actor.identity.cycle_nonce, 0);
         assert!(actor.hot.pending_signal);
-        assert_eq!(Assets::balance(&fixture.payer, fixture.lp), fixture.amount);
+        assert_eq!(Assets::balance(&fixture.payer, fixture.lp), amount);
         assert_eq!(Assets::balance(&fixture.payer, fixture.a), 0);
         assert_eq!(Assets::balance(&fixture.payer, fixture.b), 0);
         assert_eq!(
@@ -2070,10 +2122,7 @@ fn complete_service_opening_host_observation() {
       } else {
         assert_eq!(actor.identity.cycle_nonce, 1);
         assert_eq!(actor.hot.cycle_state, CycleState::Idle);
-        assert_eq!(
-          Assets::balance(&fixture.payer, fixture.lp),
-          fixture.amount - fixture.spend
-        );
+        assert_eq!(Assets::balance(&fixture.payer, fixture.lp), amount - spend);
         assert!(
           Assets::balance(&fixture.payer, fixture.a) > 0
             && Assets::balance(&fixture.payer, fixture.b) > 0

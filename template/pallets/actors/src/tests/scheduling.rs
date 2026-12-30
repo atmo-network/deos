@@ -7560,6 +7560,27 @@ fn park_review_public_population_rearms_without_occupancy_refusal() {
   }
 }
 
+fn publish_and_scan_parked_balance() {
+  polkadot_sdk::frame_support::storage::with_transaction_unchecked(|| {
+    let result = <Actors as crate::BalanceTransitionIngress<TestAsset>>::note_balance_transition(
+      TestAsset::Local(9),
+    );
+    polkadot_sdk::frame_support::storage::TransactionOutcome::Commit(result)
+  })
+  .unwrap();
+  let mut scan = WeightMeter::with_limit(Weight::MAX);
+  assert!(
+    Actors::process_next_dependency_scan_unit(&mut scan)
+      .unwrap()
+      .is_some()
+  );
+  assert!(
+    Actors::process_next_dependency_scan_unit(&mut scan)
+      .unwrap()
+      .is_some()
+  );
+}
+
 #[test]
 fn park_review_cleanup_capacity_precedes_extraction_and_releases_nonterminal_allowance() {
   use crate::{DependencyReviewMutation, DependencyReviewWorkerError, WeightInfo};
@@ -7623,25 +7644,7 @@ fn park_review_cleanup_capacity_precedes_extraction_and_releases_nonterminal_all
               ));
             }
             if causal {
-              polkadot_sdk::frame_support::storage::with_transaction_unchecked(|| {
-                let result =
-                  <Actors as crate::BalanceTransitionIngress<TestAsset>>::note_balance_transition(
-                    TestAsset::Local(9),
-                  );
-                polkadot_sdk::frame_support::storage::TransactionOutcome::Commit(result)
-              })
-              .unwrap();
-              let mut scan = WeightMeter::with_limit(Weight::MAX);
-              assert!(
-                Actors::process_next_dependency_scan_unit(&mut scan)
-                  .unwrap()
-                  .is_some()
-              );
-              assert!(
-                Actors::process_next_dependency_scan_unit(&mut scan)
-                  .unwrap()
-                  .is_some()
-              );
+publish_and_scan_parked_balance();
             }
             System::set_block_number(104);
             let selector = if classified {
@@ -7820,25 +7823,7 @@ fn park_review_namespace_late_cleanup_restores_original_episode_and_pending() {
         }
         if causal {
           assert_ok!(MockAssetOps::mint(&sovereign, TestAsset::Local(9), 1));
-          polkadot_sdk::frame_support::storage::with_transaction_unchecked(|| {
-            let result =
-              <Actors as crate::BalanceTransitionIngress<TestAsset>>::note_balance_transition(
-                TestAsset::Local(9),
-              );
-            polkadot_sdk::frame_support::storage::TransactionOutcome::Commit(result)
-          })
-          .unwrap();
-          let mut scan = WeightMeter::with_limit(Weight::MAX);
-          assert!(
-            Actors::process_next_dependency_scan_unit(&mut scan)
-              .unwrap()
-              .is_some()
-          );
-          assert!(
-            Actors::process_next_dependency_scan_unit(&mut scan)
-              .unwrap()
-              .is_some()
-          );
+          publish_and_scan_parked_balance();
         }
         System::set_block_number(104);
         let authority = Actors::active_actor_state(actor_id).unwrap().encode();
@@ -7983,25 +7968,7 @@ fn parked_due_pending_handoff_preserves_anchor_and_rearms_without_new_deposit() 
           });
         }
         assert_ok!(MockAssetOps::mint(&sovereign, TestAsset::Local(9), 1));
-        polkadot_sdk::frame_support::storage::with_transaction_unchecked(|| {
-          let result =
-            <Actors as crate::BalanceTransitionIngress<TestAsset>>::note_balance_transition(
-              TestAsset::Local(9),
-            );
-          polkadot_sdk::frame_support::storage::TransactionOutcome::Commit(result)
-        })
-        .unwrap();
-        let mut scan = WeightMeter::with_limit(Weight::MAX);
-        assert!(
-          Actors::process_next_dependency_scan_unit(&mut scan)
-            .unwrap()
-            .is_some()
-        );
-        assert!(
-          Actors::process_next_dependency_scan_unit(&mut scan)
-            .unwrap()
-            .is_some()
-        );
+        publish_and_scan_parked_balance();
         System::set_block_number(104);
         let pending = crate::PendingDependencyEvents::<Test>::get(actor_id).unwrap();
         let required = Actors::due_dependency_review_weight_upper();
@@ -8302,25 +8269,7 @@ fn causal_and_address_ingress_namespace_owner_partition() {
           // outside trie storage, so its balance is checked separately from storage roots.
           let delta = if mode == 1 { 100 } else { 1 };
           assert_ok!(MockAssetOps::mint(&sovereign, TestAsset::Local(9), delta));
-          polkadot_sdk::frame_support::storage::with_transaction_unchecked(|| {
-            let result =
-              <Actors as crate::BalanceTransitionIngress<TestAsset>>::note_balance_transition(
-                TestAsset::Local(9),
-              );
-            polkadot_sdk::frame_support::storage::TransactionOutcome::Commit(result)
-          })
-          .unwrap();
-          let mut scan = WeightMeter::with_limit(Weight::MAX);
-          assert!(
-            Actors::process_next_dependency_scan_unit(&mut scan)
-              .unwrap()
-              .is_some()
-          );
-          assert!(
-            Actors::process_next_dependency_scan_unit(&mut scan)
-              .unwrap()
-              .is_some()
-          );
+          publish_and_scan_parked_balance();
           assert_eq!(crate::DependencyRevisions::<Test>::get(source).revision, 1);
           assert!(crate::PendingDependencyEvents::<Test>::contains_key(
             actor_id
@@ -8548,6 +8497,31 @@ fn prepare_effectful_placement_destination(
   (actor_id, first_peer, destination)
 }
 
+fn load_effectful_placement_plan(
+  actor_id: ActorId,
+  actor_type: ActorType,
+) -> (
+  crate::ActiveActorStateOf<Test>,
+  crate::ActorAdmissionCertificateOf<Test>,
+  crate::CurrentStepPlanOf<Test>,
+) {
+  let (state, admission, loaded_step) = Actors::load_current_step_service_state(actor_id).unwrap();
+  let fee =
+    Actors::maximum_current_action_fee(actor_type, &loaded_step.step, loaded_step.resources)
+      .unwrap();
+  let plan = Actors::build_canonical_current_step_plan(
+    actor_id,
+    state.identity.clone(),
+    state.hot.clone(),
+    state.run_state.clone(),
+    admission.clone(),
+    loaded_step,
+    fee,
+  )
+  .unwrap();
+  (state, admission, plan)
+}
+
 #[test]
 fn effectful_placement_rollback_preserves_namespace_cause_and_committed_prefix() {
   for actor_type in [ActorType::User, ActorType::System] {
@@ -8564,24 +8538,7 @@ fn effectful_placement_rollback_preserves_namespace_cause_and_committed_prefix()
           });
           let actor = Actors::load_actor_ref(actor_id).unwrap();
           let now = System::block_number();
-          let (state, admission, loaded_step) =
-            Actors::load_current_step_service_state(actor_id).unwrap();
-          let fee = Actors::maximum_current_action_fee(
-            actor_type,
-            &loaded_step.step,
-            loaded_step.resources,
-          )
-          .unwrap();
-          let plan = Actors::build_canonical_current_step_plan(
-            actor_id,
-            state.identity.clone(),
-            state.hot.clone(),
-            state.run_state.clone(),
-            admission.clone(),
-            loaded_step,
-            fee,
-          )
-          .unwrap();
+          let (state, admission, plan) = load_effectful_placement_plan(actor_id, actor_type);
           let original_run = Actors::actor_run_state(actor_id).unwrap().encode();
           let original_node = ServiceNodes::<Test>::get(actor_id);
           let original_header = crate::DeadlineHeaders::<Test>::get(destination);
@@ -8665,24 +8622,7 @@ fn effectful_placement_rollback_preserves_namespace_cause_and_committed_prefix()
           } else {
             assert_ok!(Actors::close_actor(RuntimeOrigin::root(), first_peer));
           }
-          let (state, admission, loaded_step) =
-            Actors::load_current_step_service_state(actor_id).unwrap();
-          let fee = Actors::maximum_current_action_fee(
-            actor_type,
-            &loaded_step.step,
-            loaded_step.resources,
-          )
-          .unwrap();
-          let plan = Actors::build_canonical_current_step_plan(
-            actor_id,
-            state.identity.clone(),
-            state.hot.clone(),
-            state.run_state.clone(),
-            admission.clone(),
-            loaded_step,
-            fee,
-          )
-          .unwrap();
+          let (state, admission, plan) = load_effectful_placement_plan(actor_id, actor_type);
           let evidence = Actors::execute_effectful_step_on_service_with_deadline(
             actor,
             ServiceResidenceKind::Live,
@@ -8793,24 +8733,7 @@ fn effectful_placement_cadenced_opening_preserves_raw_cause_before_effects() {
             Ok(_) => panic!("exhausted canonical rearm must refuse Opening"),
           }
         } else {
-          let (state, admission, loaded_step) =
-            Actors::load_current_step_service_state(actor_id).unwrap();
-          let fee = Actors::maximum_current_action_fee(
-            actor_type,
-            &loaded_step.step,
-            loaded_step.resources,
-          )
-          .unwrap();
-          let plan = Actors::build_canonical_current_step_plan(
-            actor_id,
-            state.identity.clone(),
-            state.hot.clone(),
-            state.run_state.clone(),
-            admission.clone(),
-            loaded_step,
-            fee,
-          )
-          .unwrap();
+          let (state, admission, plan) = load_effectful_placement_plan(actor_id, actor_type);
           match Actors::execute_effectful_step_on_service_with_deadline(
             actor,
             ServiceResidenceKind::Pending,

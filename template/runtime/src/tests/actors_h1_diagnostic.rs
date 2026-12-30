@@ -593,7 +593,9 @@ fn retry_after_recipient_recovery(terminal: bool) -> ReplayWitness {
           let step = fixtures::transfer_contract_steps(common::BOB, primitives::AssetKind::Native, amount)[0].clone();
           vec![
             ("retained_admitted_step_maximum", Control::maximum_control_weight(context, &step).unwrap()),
-            ("retained_terminal_cleanup", Actors::close_dispatch_weight_upper()),
+            // Service has loaded this no-policy Contract. Its nonce expiry retains
+            // plain cleanup, independently of the wider public dispatch annotation.
+            ("retained_terminal_cleanup", W::close_actor()),
           ]
         },
         9 => primary_inner_owners(3, 2),
