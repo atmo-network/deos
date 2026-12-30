@@ -250,6 +250,110 @@ fn replay_mixed_reserve(preset: &str, storage: Storage, wasm: &[u8]) {
 }
 
 #[test]
+fn system_mint_competes_with_parent_reserve_without_issuer_rights() {
+  use pallet_deos_actors::{ActorContract, FundingSourcePolicy, OnUnfunded};
+  use polkadot_sdk::{
+    cumulus_pallet_parachain_system::Event as ParaEvent, pallet_assets, sp_keyring::Sr25519Keyring,
+  };
+  use primitives::AssetKind;
+
+  let signer = Sr25519Keyring::Alice.pair();
+  let recipient = crate::AccountId::new([9; 32]);
+  let wire = VersionedXcm::from(reserve_deposit(&recipient, u128::MAX)).encode();
+  let registry = crate::configs::assets_config::AssetRegistryAccount::get();
+  for preset in crate::genesis_config_presets::preset_names() {
+    let genesis = preset_genesis_storage(&[], &preset);
+    for configured in [false, true] {
+      let (storage, class, actor, account) = externalities_with_bound_code(genesis.clone())
+        .execute_with(|| {
+          let class = assert_preset_assets(&preset);
+          let actor = Actors::next_actor_id();
+          let account = Actors::sovereign_account_id_system(actor);
+          assert_ne!(account, registry);
+          if configured {
+            // Prepared authority, not a signed change to the preset.
+            assert_ok!(Actors::create_system_actor(
+              RuntimeOrigin::root(),
+              Sr25519Keyring::Alice.to_account_id(),
+              Mutability::Mutable,
+              Some(ActorContract {
+                trigger: Trigger::at_time(1),
+                cooldown_blocks: 0,
+                window: None,
+                steps: vec![StepOf::<Runtime> {
+                  precondition: None,
+                  task: Task::Mint {
+                    asset: AssetKind::Foreign(class),
+                    amount: AmountResolution::Fixed(1),
+                  },
+                  on_error: StepErrorPolicy::AbortCycle,
+                }]
+                .try_into()
+                .unwrap(),
+                on_unfunded: OnUnfunded::Close,
+                close_when: None,
+                parked_balance_activation: None,
+                funding: FundingSourcePolicy::RuntimePolicy,
+                auto_close_at_cycle_nonce: None,
+              }),
+            ));
+          }
+          (current_top_storage(), class, actor, account)
+        });
+      let mut chain = ParentChain::new(&preset, storage, &[]);
+      for number in 1..=5 {
+        let incoming = (number == 3).then_some(wire.as_slice());
+        chain.advance(&signer, "Parent mint competition", incoming, |_, _| {
+          let details = pallet_assets::Asset::<Runtime>::get(class).unwrap();
+          assert_eq!(details.owner, registry);
+          assert_eq!(details.issuer, registry);
+          assert_eq!(Actors::pending_signal(actor), configured && number == 2);
+          let mut intake = false;
+          let mut minted = false;
+          for record in System::events() {
+            match record.event {
+              RuntimeEvent::ParachainSystem(ParaEvent::DownwardMessagesProcessed { .. }) => {
+                intake = true;
+              }
+              RuntimeEvent::Actors(Event::MintExecuted {
+                actor_id,
+                asset,
+                amount,
+                ..
+              }) if actor_id == actor => {
+                assert!(intake && !minted);
+                assert_eq!((asset, amount), (AssetKind::Foreign(class), 1));
+                minted = true;
+              }
+              _ => (),
+            }
+          }
+          assert_eq!(minted, configured && number == 3);
+          let issued = u128::from(configured && number >= 3);
+          let paid = !configured && number >= 4;
+          let credit = if paid { u128::MAX } else { 0 };
+          assert_eq!(Assets::balance(class, &account), issued);
+          assert_eq!(Assets::balance(class, &recipient), credit);
+          assert_eq!(details.supply, credit + issued);
+          assert_parent_backing(class, 0);
+          assert_parent_receipt(
+            (!configured && number == 4).then(|| BlakeTwo256::hash(&wire)),
+            &preset,
+            u128::MAX - issued,
+            number,
+          );
+          if number < 3 || paid {
+            assert_pending(0, &[]);
+          } else {
+            assert_pending(0, &[&wire]);
+          }
+        });
+      }
+    }
+  }
+}
+
+#[test]
 fn signed_issuer_can_consume_linked_capacity_but_not_preset_parent_room() {
   use crate::tests::common::{create_test_asset, mint_tokens};
   use polkadot_sdk::{frame_support::assert_ok, pallet_assets, sp_keyring::Sr25519Keyring};
