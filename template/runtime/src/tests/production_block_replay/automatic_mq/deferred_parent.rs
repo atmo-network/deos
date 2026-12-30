@@ -408,6 +408,37 @@ fn assert_retained(head: H256, class: u32, first: &AccountId) {
   assert_eq!(Assets::balance(class, first), 1);
 }
 
+// Compare transport observations with local custody in the same imported block.
+// No new relay delivery does not imply an empty relay queue or settled obligations.
+fn assert_idle_transport(block: &Block, expected: H256) {
+  let RuntimeCall::ParachainSystem(parachain_system::Call::set_validation_data {
+    data,
+    inbound_messages_data,
+  }) = &block.extrinsics[0].function
+  else {
+    panic!("expected validation data")
+  };
+  let (full, hashes) = inbound_messages_data.downward_messages.messages();
+  assert!(full.is_empty() && hashes.is_empty());
+  let proof = RelayChainStateProof::new(
+    crate::PARACHAIN_ID.into(),
+    data.validation_data.relay_parent_storage_root,
+    data.relay_chain_state.clone(),
+  )
+  .unwrap();
+  let host = proof.read_abridged_host_configuration().unwrap();
+  let snapshot = proof.read_messaging_state_snapshot(&host).unwrap();
+  assert_eq!(snapshot.dmq_mqc_head, expected);
+  assert_eq!(
+    parachain_system::ProcessedDownwardMessages::<Runtime>::get(),
+    0
+  );
+  assert_eq!(
+    parachain_system::LastDmqMqcHead::<Runtime>::get().head(),
+    expected
+  );
+}
+
 // Follow only ordinary automatic service across an idle or replenished Parent queue.
 // Each newly offered body joins the FIFO *after* this block's service decisions.
 fn follow_rotation(
@@ -488,6 +519,27 @@ fn follow_rotation(
         1 + total * (SPLIT_FEE + PRINCIPAL)
       );
       crate::tests::common::assert_parent_backing(class, 0);
+      if !replenish {
+        assert_idle_transport(&block.block, next);
+        if at == thaw {
+          // Before administrative repair: one retained wakeup even when Parent is empty.
+          assert!(!released);
+          if same {
+            assert_eq!(count(AggregateMessageOrigin::Parent), 1);
+            assert!(receipts().is_empty());
+          } else {
+            parent_dmp::assert_pending(0, &[]);
+          }
+        }
+        if at == end {
+          assert_eq!(total, 2);
+          assert!(receipts().is_empty());
+          assert_eq!(crate::configs::retained_parent(), None);
+          for origin in [AggregateMessageOrigin::Parent, AggregateMessageOrigin::Here] {
+            assert_eq!(MessageQueue::footprint(origin), Default::default());
+          }
+        }
+      }
       if at == thaw {
         assert_eq!(delivered, if replenish { 3 } else { u128::from(!same) });
         // Only this boundary prepares administrative recovery and reanchors the parent.
