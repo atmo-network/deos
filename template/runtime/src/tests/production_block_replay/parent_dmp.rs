@@ -18,6 +18,7 @@ use polkadot_sdk::{
   staging_xcm::{VersionedAssets, VersionedXcm, latest::prelude::*},
 };
 
+mod credited_head;
 mod grant_link;
 pub(super) mod overclaim;
 pub(crate) mod queue_layers;

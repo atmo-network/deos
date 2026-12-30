@@ -118,7 +118,11 @@
 -            validation_code: ValidationCode(vec![1]),
 +            genesis_head: HeadData(if n == DEST { b"fixture-head".to_vec() } else { vec![1] }),
 +            validation_code: ValidationCode(if n == DEST { b"fixture-code".to_vec() } else { vec![1] }),
-@@ -423,2 +423,37 @@
+@@ -271 +271,2 @@
+-    let new_head = HeadData(vec![9, 8, 7]);
++    mod fixture { include!("credited_head.rs"); }
++    let new_head = HeadData(fixture::CREDITED_HEAD.to_vec());
+@@ -423,2 +424,37 @@
 -    assert_eq!(pending(), vec![receipt]);
 -    assert_eq!(paras::Heads::<Runtime>::get(para), Some(HeadData(vec![1])));
 +    assert_eq!(pending(), vec![receipt.clone()]);
@@ -158,7 +162,7 @@
 +      assert!(included().is_empty());
 +      assert_eq!(snapshot(), (bodies.clone(), mqc));
 +    });
-@@ -436 +471,26 @@
+@@ -436 +472,31 @@
 -    assert_eq!(paras::Heads::<Runtime>::get(para), Some(new_head.clone()));
 +    assert_eq!(paras::Heads::<Runtime>::get(para), Some(new_head.clone()));
 +    assert!(rococo_runtime::Paras::split_available());
@@ -166,6 +170,11 @@
 +    let enacted = vec![(receipt.to_plain(), new_head.clone(), CoreIndex(0), polkadot_primitives::GroupIndex(0))];
 +    assert_eq!(System::block_number(), 4);
 +    assert_eq!(included(), enacted);
++    let events = included();
++    let (candidate, head, _, _) = &events[0];
++    assert_eq!(candidate.descriptor.para_id(), para);
++    assert_eq!(candidate.descriptor.para_head(), head.hash());
++    assert_eq!(head.0.as_slice(), fixture::CREDITED_HEAD);
 +    let context = || paras::MostRecentContext::<Runtime>::get(para);
 +    let code = paras::CurrentCodeHash::<Runtime>::get(para).unwrap();
 +    assert_eq!(context(), Some(pvd.relay_parent_number));

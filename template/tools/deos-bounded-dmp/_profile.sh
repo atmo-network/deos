@@ -259,6 +259,7 @@ check_split_overlay() (
     printf 'rococo-runtime = { path = "%s" }\n' "$runtime" >> Cargo.toml
     sed -i '/^name = "rococo-runtime"$/,+3 { /^source = /d; /^checksum = /d; }' Cargo.lock
     git apply --unidiff-zero --whitespace=error "$profile/split-funded.patch"
+    cp "$profile/../../runtime/src/tests/production_block_replay/parent_dmp/credited_head.rs" .
     cp "$profile/split_funded.rs" polkadot/runtime/parachains/src/dmp/
     cp "$profile/tests/split_funded.rs" .
     printf '\ninclude!("split_funded.rs");\n' >> signed_sender.rs

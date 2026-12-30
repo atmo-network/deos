@@ -585,6 +585,24 @@ fn check_right_witness(
     TrieError::<Layout>::IncompleteDatabase(hash) if hash == BlakeTwo256::hash(&bytes))
   );
   if *header.number() == 5 {
+    use super::credited_head::CREDITED_HEAD;
+    use codec::DecodeAll;
+    // The isolated relay enacts this exact pre-seal fixture, not our sibling.
+    let select = |mut bytes: &[u8]| {
+      if bytes != CREDITED_HEAD {
+        return None;
+      }
+      Header::decode_all(&mut bytes).ok()
+    };
+    let selected = select(&CREDITED_HEAD).unwrap();
+    assert_eq!(selected.encode(), CREDITED_HEAD);
+    assert!(select(&CREDITED_HEAD[..CREDITED_HEAD.len() - 1]).is_none());
+    assert!(select(&[CREDITED_HEAD.as_slice(), &[0]].concat()).is_none());
+    let mut different = selected.clone();
+    different.set_parent_hash(H256::zero());
+    assert_eq!(different.state_root(), selected.state_root());
+    assert!(select(&different.encode()).is_none());
+    assert_eq!(select(&header.encode()).is_some(), sibling.is_none());
     if let Some((other, witness)) = sibling {
       assert_eq!(other.number(), header.number());
       assert_ne!(other.state_root(), header.state_root());
@@ -593,7 +611,15 @@ fn check_right_witness(
           TrieError::<Layout>::InvalidStateRoot(root) if root == *selected.state_root()));
       }
     } else {
-      *sibling = Some((header.clone(), proof));
+      assert_eq!(&selected, header);
+      // A state proof alone cannot distinguish the altered ancestry.
+      for candidate in [&selected, &different] {
+        assert_eq!(
+          read(candidate, &proof).unwrap(),
+          Some(SplitRight::Credited(links[0]).encode())
+        );
+      }
+      *sibling = Some((selected, proof));
     }
   }
 }
