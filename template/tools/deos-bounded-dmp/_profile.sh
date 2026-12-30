@@ -263,7 +263,8 @@ check_split_overlay() (
     cp "$profile/tests/split_funded.rs" .
     printf '\ninclude!("split_funded.rs");\n' >> signed_sender.rs
     cases+=(signed_fixed_split one_grant_at_two_free_slots signed_split_distinguishes_routability_from_installation
-      validation_code_change_closes_only_unused_permission offboarding_closes_before_dmp_cleanup)
+      validation_code_change_closes_only_unused_permission offboarding_closes_before_dmp_cleanup
+      outstanding_split_blocks_cleanup_even_after_transport_pruning)
   fi
   run_published_suite "$stage" bounded_dmp 12 ''
   run_published_suite "$stage" signed_sender "${#cases[@]}" '' --exact 2 "${cases[@]}"

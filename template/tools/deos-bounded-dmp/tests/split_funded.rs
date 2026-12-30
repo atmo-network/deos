@@ -413,6 +413,82 @@ fn send_fixed(pair: &sr25519::Pair, payer: &AccountId, nonce: u32) -> sp_runtime
 }
 
 #[test]
+fn outstanding_split_blocks_cleanup_even_after_transport_pruning() {
+  use frame_support::storage::{TransactionOutcome, with_transaction};
+  use polkadot_runtime_parachains::schedule_para_cleanup;
+  use rococo_runtime::{Dmp, Paras, ParasShared, Registrar};
+  use sp_runtime::{DispatchError, StateVersion};
+
+  let para = Id::from(DEST);
+  let peer = Id::from(DEST + 1);
+  sp_io::TestExternalities::default().execute_with(|| {
+    let (pair, payer, sovereign) = funded_sender_with(|| {
+      install_fixture(HEAD, CODE);
+      paras::GenesisConfig::<Runtime> {
+        paras: vec![(peer, fixture_args(&[1], &[1]))],
+        ..Default::default()
+      }
+      .build();
+    });
+    let target = ParasShared::scheduled_session();
+    let refuse = || {
+      let root = || sp_io::storage::root(StateVersion::V1);
+      let before = root();
+      // No outer storage layer to hide partial writes in the shared scheduler.
+      assert_eq!(schedule_para_cleanup::<Runtime>(para), Err(()));
+      assert_eq!(root(), before);
+      assert!(ParasSudoWrapper::sudo_schedule_para_cleanup(RuntimeOrigin::root(), para).is_err());
+      assert_eq!(root(), before);
+      assert!(Registrar::deregister(RuntimeOrigin::root(), para).is_err());
+      assert_eq!(root(), before);
+      assert!(Paras::is_valid_para(para));
+      assert!(!paras::ActionsQueue::<Runtime>::get(target).contains(&para));
+    };
+    // Inject the exact transient state, not a second API or a reachable callback.
+    let before = sp_io::storage::root(StateVersion::V1);
+    with_transaction(|| {
+      sp_io::storage::set(
+        &frame_support::storage::storage_prefix(b"Paras", b"SplitAvailable"),
+        &false.encode(),
+      );
+      sp_io::storage::set(
+        &frame_support::storage::storage_prefix(b"Dmp", b"SplitUse"),
+        &None::<polkadot_primitives::Hash>.encode(),
+      );
+      assert!(!Paras::split_available());
+      assert_eq!(Dmp::split_use(), Some(None));
+      refuse();
+      TransactionOutcome::Rollback(Ok::<_, DispatchError>(()))
+    })
+    .unwrap();
+    assert_eq!(sp_io::storage::root(StateVersion::V1), before);
+    assert!(Paras::split_available());
+    assert_eq!(Dmp::split_use(), None);
+    assert_eq!(send_fixed(&pair, &payer, 0), Ok(()));
+    let link = head();
+    assert_eq!(snapshot().len(), 1);
+    assert_eq!(Dmp::split_use(), Some(Some(link)));
+    refuse();
+    assert_ok!(ParasSudoWrapper::sudo_schedule_para_cleanup(
+      RuntimeOrigin::root(),
+      peer
+    ));
+    assert!(Paras::is_offboarding(peer));
+    assert_eq!(paras::ActionsQueue::<Runtime>::get(target), vec![peer]);
+    // Use the SDK queue primitive directly; this is not candidate inclusion or a delivery receipt.
+    dmp::inbound_downward_queue::InboundDownwardQueue::<Runtime>::drop_front_n(para, 1).unwrap();
+    assert!(snapshot().is_empty());
+    assert_eq!(head(), link);
+    refuse();
+    fill_queue(1);
+    assert_ne!(head(), link);
+    refuse();
+    assert_eq!(Dmp::split_use(), Some(Some(link)));
+    assert_eq!(Balances::free_balance(&sovereign), FEE + PRINCIPAL);
+  });
+}
+
+#[test]
 fn offboarding_closes_before_dmp_cleanup() {
   use frame_support::{
     storage::{TransactionOutcome, with_transaction},
@@ -423,193 +499,181 @@ fn offboarding_closes_before_dmp_cleanup() {
   use sp_runtime::{DispatchError, StateVersion};
 
   let para = Id::from(DEST);
-  for spent in [false, true] {
-    sp_io::TestExternalities::default().execute_with(|| {
-      let (pair, payer, sovereign) = funded_sender_with(|| install_fixture(HEAD, CODE));
-      assert!(Paras::split_available());
-      if spent {
-        assert_eq!(send_fixed(&pair, &payer, 0), Ok(()));
-      } else {
-        fill_queue(1);
-      }
-      let queue = snapshot();
-      assert_eq!(queue.len(), 1);
-      let link = head();
-      let evidence = spent.then_some(Some(link));
-      let backing = if spent { FEE + PRINCIPAL } else { 0 };
-      let target = ParasShared::scheduled_session();
-      let schedule = || {
-        assert_ok!(ParasSudoWrapper::sudo_schedule_para_cleanup(
-          RuntimeOrigin::root(),
-          para
-        ));
-        assert!(Paras::is_offboarding(para));
-        assert!(!Paras::is_valid_para(para));
-        assert_eq!(paras::ActionsQueue::<Runtime>::get(target), vec![para]);
-        assert!(!Paras::split_available());
-        assert_eq!(Dmp::split_use(), evidence);
-        assert_eq!(snapshot(), queue);
-        assert_eq!(head(), link);
-        assert_ok!(Dmp::can_queue_downward_message(
-          &configuration::ActiveConfig::<Runtime>::get(),
-          &para,
-          &queue[0].1
-        ));
-      };
-      let before = sp_io::storage::root(StateVersion::V1);
-      with_transaction(|| {
-        schedule();
-        TransactionOutcome::Rollback(Ok::<_, DispatchError>(()))
-      })
-      .unwrap();
-      assert_eq!(sp_io::storage::root(StateVersion::V1), before);
-      assert_eq!(Paras::split_available(), !spent);
-      assert!(Paras::is_valid_para(para));
-      schedule();
-      let denied = |nonce| {
-        let balance = Balances::free_balance(&payer);
-        let reason = if spent {
-          "split spent"
-        } else {
-          "split inactive"
-        };
-        assert_eq!(
-          send_fixed(&pair, &payer, nonce),
-          Err(DispatchError::Other(reason))
-        );
-        assert_eq!(
-          Balances::free_balance(&payer),
-          balance - transaction_fee(&payer)
-        );
-        assert_eq!(System::account_nonce(&payer), nonce + 1);
-        assert_eq!(Balances::free_balance(&sovereign), backing);
-        assert_eq!(Dmp::split_use(), evidence);
-      };
-      denied(u32::from(spent));
-      // Supply the session index directly, then run the ordinary buffered
-      // Initializer session handler and finalization, not a full relay block.
-      let advance = |session: u32| {
-        let at = 2 + session;
-        System::set_block_number(at);
-        Initializer::on_initialize(at);
-        sp_io::storage::set(
-          &frame_support::storage::storage_prefix(b"Session", b"CurrentIndex"),
-          &session.encode(),
-        );
-        assert_eq!(Session::current_index(), session);
-        <Initializer as OneSessionHandler<AccountId>>::on_new_session(
-          true,
-          std::iter::empty(),
-          std::iter::empty(),
-        );
-        assert_eq!(shared::CurrentSessionIndex::<Runtime>::get(), session - 1);
-
-        if session <= target {
-          assert!(Paras::is_offboarding(para));
-          assert_eq!(snapshot(), queue);
-          assert_eq!(head(), link);
-        } else {
-          assert_eq!(
-            Paras::lifecycle(para),
-            Some(paras::ParaLifecycle::Onboarding)
-          );
-          assert!(!paras::Heads::<Runtime>::contains_key(para));
-        }
-        Initializer::on_finalize(at);
-        assert_eq!(shared::CurrentSessionIndex::<Runtime>::get(), session);
-        assert!(!Paras::split_available());
-        assert_eq!(Dmp::split_use(), evidence);
-        assert_eq!(Balances::free_balance(&sovereign), backing);
-      };
-      assert_eq!(target, 2);
-      for session in 1..=target {
-        advance(session);
-      }
-      assert_eq!(Paras::lifecycle(para), None);
-      assert!(Paras::can_schedule_para_initialize(&para));
-      assert!(!paras::Heads::<Runtime>::contains_key(para));
-      assert!(!paras::CurrentCodeHash::<Runtime>::contains_key(para));
-      assert!(snapshot().is_empty());
-      assert!(!dmp::DownwardMessageQueueMeta::<Runtime>::contains_key(
+  sp_io::TestExternalities::default().execute_with(|| {
+    let (pair, payer, sovereign) = funded_sender_with(|| install_fixture(HEAD, CODE));
+    assert!(Paras::split_available());
+    fill_queue(1);
+    let queue = snapshot();
+    assert_eq!(queue.len(), 1);
+    let link = head();
+    let target = ParasShared::scheduled_session();
+    let schedule = || {
+      assert_ok!(ParasSudoWrapper::sudo_schedule_para_cleanup(
+        RuntimeOrigin::root(),
         para
       ));
-      let key = polkadot_primitives::well_known_keys::dmq_mqc_head(para);
-      assert!(sp_io::storage::get(&key).is_none());
-
-      // Re-enter through scheduled onboarding, never by rebuilding genesis.
-      let args = fixture_args(HEAD, CODE);
-      let code_hash = args.validation_code.hash();
-      assert_eq!(
-        paras::CodeByHash::<Runtime>::get(code_hash),
-        Some(args.validation_code.clone())
-      );
-      let ready = ParasShared::scheduled_session();
-      assert_eq!(ready, 4);
-      assert_ok!(ParasSudoWrapper::sudo_schedule_para_initialize(
-        RuntimeOrigin::root(),
-        para,
-        args.clone()
-      ));
-      assert_eq!(paras::ActionsQueue::<Runtime>::get(ready), vec![para]);
-      assert_eq!(
-        paras::CurrentCodeHash::<Runtime>::get(para),
-        Some(code_hash)
-      );
-      let preflight = || {
-        Dmp::can_queue_downward_message(
-          &configuration::ActiveConfig::<Runtime>::get(),
-          &para,
-          &queue[0].1,
-        )
-      };
-      for session in target + 1..=ready {
-        assert!(!Paras::is_valid_para(para));
-        assert!(matches!(
-          preflight(),
-          Err(dmp::QueueDownwardMessageError::Unroutable)
-        ));
-        advance(session);
-      }
-      assert!(Paras::is_valid_para(para));
-      assert_eq!(paras::Heads::<Runtime>::get(para), Some(args.genesis_head));
-      assert_eq!(
-        paras::CurrentCodeHash::<Runtime>::get(para),
-        Some(code_hash)
-      );
-      assert_eq!(
-        paras::CodeByHash::<Runtime>::get(code_hash),
-        Some(args.validation_code)
-      );
-      assert_ok!(preflight());
-      System::initialize(
-        &7,
-        &polkadot_primitives::Hash::from_low_u64_be(6),
-        &Default::default(),
-      );
-      denied(u32::from(spent) + 1);
-      assert!(snapshot().is_empty() && sp_io::storage::get(&key).is_none());
-      let notice = VersionedXcm::from(Xcm::<()>(vec![SetTopic([7; 32])]));
-      assert_ok!(ParasSudoWrapper::sudo_queue_downward_xcm(
-        RuntimeOrigin::root(),
-        para,
-        Box::new(notice.clone())
-      ));
-      assert_eq!(snapshot(), vec![(7, notice.encode())]);
-      use sp_runtime::traits::{BlakeTwo256, Hash as _};
-      assert_eq!(
-        head(),
-        BlakeTwo256::hash_of(&(
-          polkadot_primitives::Hash::default(),
-          7u32,
-          BlakeTwo256::hash_of(&notice.encode())
-        ))
-      );
-      assert_ne!(head(), link);
+      assert!(Paras::is_offboarding(para));
+      assert!(!Paras::is_valid_para(para));
+      assert_eq!(paras::ActionsQueue::<Runtime>::get(target), vec![para]);
       assert!(!Paras::split_available());
-      assert_eq!(Dmp::split_use(), evidence);
-      assert_eq!(Balances::free_balance(&sovereign), backing);
-    });
-  }
+      assert_eq!(Dmp::split_use(), None);
+      assert_eq!(snapshot(), queue);
+      assert_eq!(head(), link);
+      assert_ok!(Dmp::can_queue_downward_message(
+        &configuration::ActiveConfig::<Runtime>::get(),
+        &para,
+        &queue[0].1
+      ));
+    };
+    let before = sp_io::storage::root(StateVersion::V1);
+    with_transaction(|| {
+      schedule();
+      TransactionOutcome::Rollback(Ok::<_, DispatchError>(()))
+    })
+    .unwrap();
+    assert_eq!(sp_io::storage::root(StateVersion::V1), before);
+    assert!(Paras::split_available());
+    assert!(Paras::is_valid_para(para));
+    schedule();
+    let denied = |nonce| {
+      let balance = Balances::free_balance(&payer);
+      let reason = "split inactive";
+      assert_eq!(
+        send_fixed(&pair, &payer, nonce),
+        Err(DispatchError::Other(reason))
+      );
+      assert_eq!(
+        Balances::free_balance(&payer),
+        balance - transaction_fee(&payer)
+      );
+      assert_eq!(System::account_nonce(&payer), nonce + 1);
+      assert_eq!(Balances::free_balance(&sovereign), 0);
+      assert_eq!(Dmp::split_use(), None);
+    };
+    denied(0);
+    // Supply the session index directly, then run the ordinary buffered
+    // Initializer session handler and finalization, not a full relay block.
+    let advance = |session: u32| {
+      let at = 2 + session;
+      System::set_block_number(at);
+      Initializer::on_initialize(at);
+      sp_io::storage::set(
+        &frame_support::storage::storage_prefix(b"Session", b"CurrentIndex"),
+        &session.encode(),
+      );
+      assert_eq!(Session::current_index(), session);
+      <Initializer as OneSessionHandler<AccountId>>::on_new_session(
+        true,
+        std::iter::empty(),
+        std::iter::empty(),
+      );
+      assert_eq!(shared::CurrentSessionIndex::<Runtime>::get(), session - 1);
+
+      if session <= target {
+        assert!(Paras::is_offboarding(para));
+        assert_eq!(snapshot(), queue);
+        assert_eq!(head(), link);
+      } else {
+        assert_eq!(
+          Paras::lifecycle(para),
+          Some(paras::ParaLifecycle::Onboarding)
+        );
+        assert!(!paras::Heads::<Runtime>::contains_key(para));
+      }
+      Initializer::on_finalize(at);
+      assert_eq!(shared::CurrentSessionIndex::<Runtime>::get(), session);
+      assert!(!Paras::split_available());
+      assert_eq!(Dmp::split_use(), None);
+      assert_eq!(Balances::free_balance(&sovereign), 0);
+    };
+    assert_eq!(target, 2);
+    for session in 1..=target {
+      advance(session);
+    }
+    assert_eq!(Paras::lifecycle(para), None);
+    assert!(Paras::can_schedule_para_initialize(&para));
+    assert!(!paras::Heads::<Runtime>::contains_key(para));
+    assert!(!paras::CurrentCodeHash::<Runtime>::contains_key(para));
+    assert!(snapshot().is_empty());
+    assert!(!dmp::DownwardMessageQueueMeta::<Runtime>::contains_key(
+      para
+    ));
+    let key = polkadot_primitives::well_known_keys::dmq_mqc_head(para);
+    assert!(sp_io::storage::get(&key).is_none());
+
+    // Re-enter through scheduled onboarding, never by rebuilding genesis.
+    let args = fixture_args(HEAD, CODE);
+    let code_hash = args.validation_code.hash();
+    assert_eq!(
+      paras::CodeByHash::<Runtime>::get(code_hash),
+      Some(args.validation_code.clone())
+    );
+    let ready = ParasShared::scheduled_session();
+    assert_eq!(ready, 4);
+    assert_ok!(ParasSudoWrapper::sudo_schedule_para_initialize(
+      RuntimeOrigin::root(),
+      para,
+      args.clone()
+    ));
+    assert_eq!(paras::ActionsQueue::<Runtime>::get(ready), vec![para]);
+    assert_eq!(
+      paras::CurrentCodeHash::<Runtime>::get(para),
+      Some(code_hash)
+    );
+    let preflight = || {
+      Dmp::can_queue_downward_message(
+        &configuration::ActiveConfig::<Runtime>::get(),
+        &para,
+        &queue[0].1,
+      )
+    };
+    for session in target + 1..=ready {
+      assert!(!Paras::is_valid_para(para));
+      assert!(matches!(
+        preflight(),
+        Err(dmp::QueueDownwardMessageError::Unroutable)
+      ));
+      advance(session);
+    }
+    assert!(Paras::is_valid_para(para));
+    assert_eq!(paras::Heads::<Runtime>::get(para), Some(args.genesis_head));
+    assert_eq!(
+      paras::CurrentCodeHash::<Runtime>::get(para),
+      Some(code_hash)
+    );
+    assert_eq!(
+      paras::CodeByHash::<Runtime>::get(code_hash),
+      Some(args.validation_code)
+    );
+    assert_ok!(preflight());
+    System::initialize(
+      &7,
+      &polkadot_primitives::Hash::from_low_u64_be(6),
+      &Default::default(),
+    );
+    denied(1);
+    assert!(snapshot().is_empty() && sp_io::storage::get(&key).is_none());
+    let notice = VersionedXcm::from(Xcm::<()>(vec![SetTopic([7; 32])]));
+    assert_ok!(ParasSudoWrapper::sudo_queue_downward_xcm(
+      RuntimeOrigin::root(),
+      para,
+      Box::new(notice.clone())
+    ));
+    assert_eq!(snapshot(), vec![(7, notice.encode())]);
+    use sp_runtime::traits::{BlakeTwo256, Hash as _};
+    assert_eq!(
+      head(),
+      BlakeTwo256::hash_of(&(
+        polkadot_primitives::Hash::default(),
+        7u32,
+        BlakeTwo256::hash_of(&notice.encode())
+      ))
+    );
+    assert_ne!(head(), link);
+    assert!(!Paras::split_available());
+    assert_eq!(Dmp::split_use(), None);
+    assert_eq!(Balances::free_balance(&sovereign), 0);
+  });
 }
 
 #[test]

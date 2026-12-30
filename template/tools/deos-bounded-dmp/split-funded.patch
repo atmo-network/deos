@@ -49,6 +49,10 @@
 +		let inbound = InboundDownwardQueue::<T>::push_back(para, msg)
 --- a/polkadot/runtime/parachains/src/paras/mod.rs
 +++ b/polkadot/runtime/parachains/src/paras/mod.rs
+@@ -681 +681,2 @@
+-		type OnNewHead: OnNewHead;
++		type OnNewHead: OnNewHead;
++		type OutstandingSplit: frame_support::traits::Contains<ParaId>;
 @@ -954,0 +955,5 @@
 +	/// Direct genesis only. Absence and a closed first decision both deny.
 +	#[pallet::storage]
@@ -86,6 +90,13 @@
 -		Heads::<T>::insert(&para, new_head);
 +		Self::close_split(para);
 +		Heads::<T>::insert(&para, new_head);
+@@ -2123 +2150,5 @@
+-	pub(crate) fn schedule_para_cleanup(id: ParaId) -> DispatchResult {
++	pub(crate) fn schedule_para_cleanup(id: ParaId) -> DispatchResult {
++		ensure!(
++			!<T::OutstandingSplit as frame_support::traits::Contains<ParaId>>::contains(&id),
++			Error::<T>::CannotOffboard
++		);
 @@ -2147 +2173,2 @@
 -				ParaLifecycles::<T>::insert(&id, ParaLifecycle::OffboardingParathread);
 +				Self::close_split(id);
@@ -119,6 +130,10 @@
 +    assert_eq!(Dmp::split_use(), None);
 --- a/rococo-runtime-43.0.0/src/lib.rs
 +++ b/rococo-runtime-43.0.0/src/lib.rs
+@@ -1064 +1064,2 @@
+-	type OnNewHead = Registrar;
++	type OnNewHead = Registrar;
++	type OutstandingSplit = Dmp;
 @@ -1122 +1122,3 @@
  impl parachains_dmp::Config for Runtime {
 +	type SplitTreasury = xcm_config::TreasuryAccount;

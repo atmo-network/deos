@@ -9,6 +9,13 @@ use frame_support::{
 use sp_runtime::{DispatchError, DispatchResult, traits::AccountIdConversion};
 use xcm::{VersionedXcm, latest::prelude::*};
 
+// This trial has no authenticated release. Pending and committed uses both block cleanup.
+impl<T: Config> frame_support::traits::Contains<polkadot_primitives::Id> for Pallet<T> {
+  fn contains(para: &polkadot_primitives::Id) -> bool {
+    u32::from(*para) == BOUNDED_DMP_DESTINATION && SplitUse::<T>::exists()
+  }
+}
+
 pub(super) fn settle<T: Config>(payer: T::AccountId, max_delivery: u128) -> DispatchResult {
   use codec::Encode;
   // Fixed //Alice public account, not an assertion about production grant authority.
