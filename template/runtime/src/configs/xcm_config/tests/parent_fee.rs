@@ -152,7 +152,11 @@ fn run_service(price: Balance, defer_shortfall: bool, window: Option<Weight>) ->
 }
 
 pub(crate) fn with_split_cover<T>(run: impl FnOnce() -> T) -> T {
-  with_trial(SPLIT_FEE + 1, false, Some(parent_split::attempt()), run).0
+  with_split_window(SPLIT_FEE + 1, parent_split::attempt(), run)
+}
+
+pub(crate) fn with_split_window<T>(price: Balance, window: Weight, run: impl FnOnce() -> T) -> T {
+  with_trial(price, false, Some(window), run).0
 }
 
 fn with_trial<T>(

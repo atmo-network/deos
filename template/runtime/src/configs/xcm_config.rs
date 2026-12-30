@@ -670,7 +670,9 @@ use tests::claim_identity::ForeignClassLookup;
 pub(crate) mod parent_split;
 
 #[cfg(all(test, not(feature = "runtime-benchmarks")))]
-pub(crate) use tests::parent_fee::{deferred::retained as retained_parent, with_split_cover};
+pub(crate) use tests::parent_fee::{
+  deferred::retained as retained_parent, with_split_cover, with_split_window,
+};
 #[cfg(all(test, not(feature = "runtime-benchmarks")))]
 pub(super) use tests::parent_fee::{
   deferred::{admits_deferred, process_deferred},

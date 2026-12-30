@@ -80,7 +80,7 @@ pub use xcm_config::{
   ActorAwareAssetTransactor, NativeLocation, RelayLocation, XcmOriginToTransactDispatchOrigin,
 };
 #[cfg(all(test, not(feature = "runtime-benchmarks")))]
-pub(crate) use xcm_config::{retained_parent, with_split_cover};
+pub(crate) use xcm_config::{retained_parent, with_split_cover, with_split_window};
 
 parameter_types! {
   pub const Version: RuntimeVersion = VERSION;

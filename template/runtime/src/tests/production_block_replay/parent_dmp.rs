@@ -1673,6 +1673,10 @@ pub(crate) fn assert_fee_custody(id: u32, fees_in: u32, credited: u32) {
 }
 
 pub(super) fn with_batch(run: impl FnOnce()) {
+  with_stamps(|| crate::configs::with_split_cover(run));
+}
+
+fn with_stamps(run: impl FnOnce()) {
   use crate::configs::close_binding::parent_batch::BatchSplits;
   struct Reset;
   impl Drop for Reset {
@@ -1686,7 +1690,7 @@ pub(super) fn with_batch(run: impl FnOnce()) {
   assert!(!BatchSplits::get());
   BatchSplits::set(true);
   let _reset = Reset;
-  crate::configs::with_split_cover(run);
+  run();
 }
 
 #[test]

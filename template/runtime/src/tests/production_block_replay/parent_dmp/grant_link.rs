@@ -123,6 +123,123 @@ fn check_exact_split(
   }
 }
 
+#[test]
+fn exact_split_cover_and_authorization_are_independent() {
+  use crate::configs::{
+    close_binding::parent_batch::{RequireSplitUse, SplitRight, right},
+    with_split_cover, with_split_window,
+  };
+  use polkadot_sdk::frame_support::weights::Weight;
+
+  let signer = sr25519::Pair::from_seed(&[0; 32]);
+  let split = fixed_split();
+  let link = MessageQueueChain::default().extend_downward(&split).head();
+  let stamped = [link.as_bytes(), split.msg.as_slice()].concat();
+  let key = storage_prefix(b"Dmp", b"SplitUse");
+  let sink = <Runtime as pallet_deos_actors::Config>::FeeSink::get();
+  const PRINCIPAL: u128 = 3_000_000_000_000;
+  let check = |n, grant: Option<H256>, settlement: Option<u32>| {
+    let paid = settlement.is_some_and(|at| n >= at);
+    let first = settlement == Some(n);
+    let class = AssetRegistry::location_to_asset(Location::parent()).unwrap();
+    let count = u128::from(paid);
+    assert_eq!(Assets::balance(class, &sink), count * SPLIT_FEE);
+    assert_eq!(
+      Assets::balance(class, &crate::AccountId::new([9; 32])),
+      count * PRINCIPAL
+    );
+    assert_eq!(
+      Assets::total_issuance(class),
+      count * (SPLIT_FEE + PRINCIPAL)
+    );
+    assert_parent_backing(class, 0);
+    assert_parent_receipt(first.then_some(link), "fixed split", 0, n);
+    assert_eq!(
+      right(),
+      grant.map(if paid {
+        SplitRight::Credited
+      } else {
+        SplitRight::Ready
+      })
+    );
+    assert_eq!(crate::configs::retained_parent(), None);
+    assert_eq!(
+      MessageQueue::footprint(AggregateMessageOrigin::Here),
+      Default::default()
+    );
+    if paid {
+      assert_pending(0, &[]);
+    } else {
+      assert_pending(0, &[&stamped]);
+    }
+  };
+  with_stamps(|| {
+    for preset in crate::genesis_config_presets::preset_names() {
+      for grant in [None, Some(link)] {
+        RequireSplitUse::set(true);
+        let mut intake = ParentChain::new(&preset, preset_genesis_storage(&[], &preset), &[]);
+        with_split_cover(|| {
+          intake.advance(&signer, "before fixed split", [], |_, _| {});
+          let data = inherent_with_entries(
+            &intake.parent,
+            2,
+            &mut intake.dmq,
+            [split.clone()],
+            vec![(key.to_vec(), grant.encode())],
+          );
+          let authored = intake.author_with_data(&signer, data);
+          intake.accept(authored, "fixed split", |_| {
+            assert_eq!(right(), grant.map(SplitRight::Ready));
+            assert_pending(0, &[&stamped]);
+          });
+        });
+
+        // Each fork starts from the same accepted header and exact stamped page.
+        // Disable the grant check only on a clone with no right (pending use).
+        let mut inputs = None;
+        for bound in [true, false] {
+          if !bound && grant.is_some() {
+            continue;
+          }
+          RequireSplitUse::set(bound);
+          for (price, windows, earliest) in [
+            (SPLIT_FEE + 1, [false, true], 4),
+            (SPLIT_FEE + 1, [true, true], 3),
+            (SPLIT_FEE, [false, false], 3),
+          ] {
+            let settlement = (!bound || grant.is_some()).then_some(earliest);
+            let mut chain = ParentChain {
+              storage: intake.storage.clone(),
+              parent: intake.parent.clone(),
+              dmq: intake.dmq.clone(),
+              ..intake
+            };
+            for (n, covered) in (3..=4).zip(windows) {
+              let service = || {
+                chain.advance(&signer, "fixed terms", [], |block, _| {
+                  if n == 3 {
+                    assert_eq!(*block.header.parent_hash(), intake.parent.hash());
+                    assert_eq!(
+                      block.header.extrinsics_root(),
+                      inputs.get_or_insert(*block.header.extrinsics_root())
+                    );
+                  }
+                  check(n, grant, settlement);
+                })
+              };
+              if covered {
+                with_split_cover(service);
+              } else {
+                with_split_window(price, Weight::zero(), service);
+              }
+            }
+          }
+        }
+      }
+    }
+  });
+}
+
 // Remove only the external V1 use node. The same root still proves transport.
 fn without_use_node(proof: &StorageProof, root: H256, used: H256, head: H256) -> StorageProof {
   let mut nodes = proof.clone().into_nodes();
