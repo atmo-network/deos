@@ -15,6 +15,28 @@ fn fixed_split() -> InboundDownwardMessage {
   InboundDownwardMessage { sent_at: 2, msg }
 }
 
+// Remove only the external V1 use node. The same root still proves transport.
+fn without_use_node(proof: &StorageProof, root: H256, used: H256, head: H256) -> StorageProof {
+  let mut nodes = proof.clone().into_nodes();
+  assert!(nodes.remove(&Some(used).encode()));
+  let reduced = StorageProof::new(nodes);
+  let relay = RelayChainStateProof::new(crate::PARACHAIN_ID.into(), root, reduced.clone()).unwrap();
+  let host = relay.read_abridged_host_configuration().unwrap();
+  assert_eq!(
+    relay
+      .read_messaging_state_snapshot(&host)
+      .unwrap()
+      .dmq_mqc_head,
+    head
+  );
+  let key = storage_prefix(b"Dmp", b"SplitUse");
+  assert!(matches!(
+    relay.read_optional_entry::<Option<H256>>(&key),
+    Err(ProofError::ReadOptionalEntry(ReadEntryErr::Proof))
+  ));
+  reduced
+}
+
 #[test]
 fn parent_intake_distinguishes_intermediate_link_from_grant_authority() {
   let notice = |i| VersionedXcm::from(Xcm::<()>(vec![SetTopic([i; 32])])).encode();
@@ -103,22 +125,7 @@ fn parent_intake_distinguishes_intermediate_link_from_grant_authority() {
           .position(|(link, msg)| Some(*link) == used.flatten() && msg.msg == bodies[31]);
         assert_eq!(selected, expected);
         if expected.is_some() {
-          // Remove only the external V1 value node, without changing the root.
-          let mut nodes = proof.clone().into_nodes();
-          assert!(nodes.remove(&Some(links[31]).encode()));
-          let partial = RelayChainStateProof::new(para, root, StorageProof::new(nodes)).unwrap();
-          let host = partial.read_abridged_host_configuration().unwrap();
-          assert_eq!(
-            partial
-              .read_messaging_state_snapshot(&host)
-              .unwrap()
-              .dmq_mqc_head,
-            observed[32]
-          );
-          assert!(matches!(
-            partial.read_optional_entry::<Option<H256>>(&key),
-            Err(ProofError::ReadOptionalEntry(ReadEntryErr::Proof))
-          ));
+          without_use_node(proof, root, links[31], observed[32]);
         }
         assert_fee_custody(
           AssetRegistry::location_to_asset(Location::parent()).unwrap(),
@@ -281,6 +288,110 @@ fn same_root_use_survives_handoff_and_commits_only_with_credit() {
   with_batch(|| {
     crate::configs::close_binding::parent_batch::RequireSplitUse::set(true);
     compare_service(Service::Bound);
+  });
+}
+
+#[test]
+fn same_root_use_rejects_incomplete_proof_and_ignores_unmatched_intake() {
+  use crate::configs::close_binding::parent_batch::{RequireSplitUse, right};
+  use polkadot_sdk::{sp_io::storage, sp_runtime::transaction_validity::InvalidTransaction};
+  let signer = sr25519::Pair::from_seed(&[0; 32]);
+  let key = storage_prefix(b"Dmp", b"SplitUse");
+  let split = fixed_split();
+  let link = MessageQueueChain::default().extend_downward(&split).head();
+  let mut other = split.clone();
+  other.msg = RELAY_SPLIT_PAYLOAD.to_vec();
+  assert_ne!(other.msg, split.msg);
+  let other_link = MessageQueueChain::default().extend_downward(&other).head();
+  with_batch(|| {
+    RequireSplitUse::set(true);
+    for preset in crate::genesis_config_presets::preset_names() {
+      let mut base = ParentChain::new(&preset, preset_genesis_storage(&[], &preset), &[]);
+      base.advance(&signer, "empty before use", [], |_, _| {});
+      let mut alternate = None;
+      for (body, record) in [
+        (&split, None),
+        (&split, Some(None)),
+        (&split, Some(Some(other_link))),
+        (&other, Some(Some(other_link))),
+        (&split, Some(Some(link))),
+      ] {
+        let mut chain = ParentChain {
+          parent: base.parent.clone(),
+          storage: base.storage.clone(),
+          dmq: base.dmq.clone(),
+          ..base
+        };
+        let entries = record
+          .into_iter()
+          .map(|value| (key.to_vec(), value.encode()))
+          .collect();
+        let data = inherent_with_entries(&chain.parent, 2, &mut chain.dmq, [body.clone()], entries);
+        let authored = chain.author_with_data(&signer, data);
+        let RuntimeCall::ParachainSystem(Call::set_validation_data { data, .. }) =
+          &authored.block.extrinsics[0].function
+        else {
+          unreachable!()
+        };
+        if record == Some(Some(link)) {
+          // Keep the accepted root fixed. Neither another complete witness for the
+          // same transport head nor a partial witness can substitute for this one.
+          let reduced = without_use_node(
+            &data.relay_chain_state,
+            data.validation_data.relay_parent_storage_root,
+            link,
+            link,
+          );
+          externalities_with_bound_code(authored.pre_state.clone()).execute_with(|| {
+            Executive::initialize_block(&authored.block.header);
+            let before = storage::root(crate::VERSION.state_version());
+            for witness in [reduced, alternate.take().unwrap()] {
+              let mut xt = authored.block.extrinsics[0].clone();
+              let RuntimeCall::ParachainSystem(Call::set_validation_data { data, .. }) =
+                &mut xt.function
+              else {
+                unreachable!()
+              };
+              data.relay_chain_state = witness;
+              assert_eq!(
+                apply_shared_candidate(xt),
+                Err(InvalidTransaction::BadMandatory.into())
+              );
+              assert_eq!(storage::root(crate::VERSION.state_version()), before);
+              assert_eq!(right(), None);
+              assert_pending(0, &[]);
+            }
+            assert_eq!(
+              apply_shared_candidate(authored.block.extrinsics[0].clone()),
+              Ok(Ok(()))
+            );
+            assert_eq!(
+              right(),
+              Some(crate::configs::close_binding::parent_batch::SplitRight::Ready(link))
+            );
+          });
+          continue;
+        }
+        if record == Some(Some(other_link)) && body == &split {
+          alternate = Some(data.relay_chain_state.clone());
+        }
+        let stamped = [chain.dmq.head().as_bytes(), body.msg.as_slice()].concat();
+        let unpaid = || {
+          assert_eq!(right(), None);
+          assert_pending(0, &[&stamped]);
+          assert_fee_custody(
+            AssetRegistry::location_to_asset(Location::parent()).unwrap(),
+            0,
+            0,
+          );
+        };
+        chain.accept(authored, "unmatched use", |_| unpaid());
+        chain.advance(&signer, "no unbound credit", [], |_, _| {
+          unpaid();
+          assert_parent_receipt(None, &preset, 0, 3);
+        });
+      }
+    }
   });
 }
 
@@ -578,6 +689,38 @@ fn compare_service(service: Service) {
             assert_eq!(current.custody, other.custody);
             assert_eq!(current.events, other.events);
           }
+        }
+      }
+      if matches!(service, Service::Bound) {
+        // Reoffer the old use and then claim a new matching link for the same
+        // fixed allocation. Neither may replace even an unspent Ready right.
+        let original = chain.storage.top[USE_KEY].clone();
+        for n in 6..=8 {
+          let mut message = split.clone();
+          message.sent_at = n;
+          let next = chain.dmq.clone().extend_downward(&message).head();
+          let entries = match n {
+            6 => vec![(key.to_vec(), Some(authorized).encode())],
+            7 => vec![(key.to_vec(), Some(next).encode())],
+            _ => vec![],
+          };
+          let data = inherent_with_entries(&chain.parent, n, &mut chain.dmq, [message], entries);
+          let authored = chain.author_with_data(&signer, data);
+          chain.accept(authored, "no replacement or replay", |_| {
+            assert_parent_receipt(None, &preset, 0, n);
+            let class = AssetRegistry::location_to_asset(Location::parent()).unwrap();
+            assert_eq!(
+              Assets::total_issuance(class),
+              limit as u128 * (PRINCIPAL + SPLIT_FEE)
+            );
+            assert_eq!(
+              MessageQueue::footprint(AggregateMessageOrigin::Parent)
+                .storage
+                .count,
+              u64::from(n - 3) - limit as u64
+            );
+          });
+          assert_eq!(chain.storage.top[USE_KEY], original);
         }
       }
       DeferHead::reset();
