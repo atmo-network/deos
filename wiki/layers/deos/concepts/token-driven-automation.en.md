@@ -35,7 +35,7 @@ related:
 
 DEOS models protocol behavior as a token-driven economic automaton. Instead of centering everything on admin calls, it tries to express recurring economic actions as bounded state transitions coordinated by balance ingress and timers and carried out through typed Actor Contracts.
 
-The main execution system for that model is `pallet-deos-actors`, which hosts both system actors and user actors.
+The main execution system for that model is `pallet-deos-actors`, which hosts both System Actors and User Actors.
 
 ## The Core Coordination Rule
 

@@ -266,13 +266,28 @@ function inlineCodeRanges(text) {
   return ranges;
 }
 
-function headingAnchor(text) {
-  return text
-    .toLowerCase()
-    .replace(/[^\p{L}\p{N} _-]/gu, "")
-    .trim()
-    .replace(/\s+/g, "-")
-    .replace(/-+/g, "-");
+const anchorsByFile = new Map();
+function headingAnchors(file) {
+  if (anchorsByFile.has(file)) return anchorsByFile.get(file);
+  const anchors = new Map();
+  for (const { line, outsideFence } of markdownLines(read(file))) {
+    const heading = outsideFence && line.match(/^ {0,3}#{1,6} +(.+)$/);
+    if (!heading) continue;
+    // Punctuation can leave two adjacent spaces. GitHub keeps both hyphens.
+    const base = heading[1]
+      .replace(/ +#+ *$/, "")
+      .trim()
+      .toLowerCase()
+      .replace(/[^\p{L}\p{M}\p{N} _-]/gu, "")
+      .replaceAll(" ", "-");
+    let slug = base;
+    let suffix = anchors.get(base) ?? 0;
+    while (anchors.has(slug)) slug = `${base}-${++suffix}`;
+    anchors.set(slug, 0);
+    anchors.set(base, suffix);
+  }
+  anchorsByFile.set(file, anchors);
+  return anchors;
 }
 
 progress("--- ABCd CONTEXT PROTOCOL VALIDATOR ---\n");
@@ -434,11 +449,7 @@ for (const file of mdFiles) {
         }
         continue;
       }
-      const anchors = read(target)
-        .split(/\r?\n/)
-        .filter((l) => /^#{1,6} /.test(l))
-        .map((l) => headingAnchor(l.replace(/^#{1,6} /, "")));
-      if (!anchors.includes(anchor)) {
+      if (!headingAnchors(target).has(anchor)) {
         fail(`Broken anchor: #${anchor} in ${rel(file)}`);
         broken = true;
       }

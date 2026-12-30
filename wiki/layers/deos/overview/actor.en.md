@@ -65,7 +65,7 @@ The specification distinguishes two broad classes:
 - `User Actors`: user-fee model and owner-slot rules;
 - `System Actors`: governance-created actors used for protocol automation.
 
-In the current reference line, actors support liquidity provisioning, burning/buyback flows, treasury split routing, bucket hold or unwind behavior, and user-defined bounded task pipelines. Most protocol-owned execution is realized as System actors.
+In the current reference line, actors support liquidity provisioning, burning/buyback flows, treasury split routing, bucket hold or unwind behavior, and user-defined bounded task pipelines. Most protocol-owned execution is realized as System Actors.
 
 ## Triggers and Actor Contract Shapes
 

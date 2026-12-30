@@ -25,6 +25,9 @@ const invalidLineRefRoot = createInvalidLineRefFixture();
 const tableRoot = createTableFixture();
 const listRoot = createListFixture();
 const indexRoot = createLinkFixture("# Document\n");
+const headingRoot = createLinkFixture(
+  "## C — Alternative Index\n\n## C — Alternative Index\n\n[First](#c--alternative-index) [Second](#c--alternative-index-1)\n",
+);
 const mathBacktickRoot = createLinkFixture(
   "# Document\n\n## Target Heading\n\nMath: `(G + A + [t>0](48 + 2t - 1))*650` stays prose.\n",
 );
@@ -44,6 +47,19 @@ const linkScanOverrideRoot = createLinkFixture(
   "# Document\n\n## Target Heading\n\n[Missing](./absent.md)\n",
 );
 try {
+  const headings = run([headingRoot], { withoutRootEnv: true });
+  assert(headings.status === 0, "heading fragments preserve both spaces and repeated headings");
+  fs.writeFileSync(
+    path.join(headingRoot, "docs/document.md"),
+    "## C — Alternative Index\n\n~~~\n## Example\n~~~\n\n[Short](#c-alternative-index) [Fenced](#example)\n",
+  );
+  const missingHeadings = run([headingRoot], { withoutRootEnv: true });
+  for (const fragment of ["c-alternative-index", "example"]) {
+    assert(
+      missingHeadings.status !== 0 && missingHeadings.stdout.includes(`Broken anchor: #${fragment} `),
+      `invalid heading fragment #${fragment} rejected`,
+    );
+  }
   const invalidLineRefOutput = run([invalidLineRefRoot], {
     withoutRootEnv: true,
   });
@@ -140,6 +156,7 @@ try {
   fs.rmSync(listRoot, { recursive: true, force: true });
   fs.rmSync(indexRoot, { recursive: true, force: true });
   for (const root of [
+    headingRoot,
     mathBacktickRoot,
     mathDoubleBacktickRoot,
     missingPathRoot,
