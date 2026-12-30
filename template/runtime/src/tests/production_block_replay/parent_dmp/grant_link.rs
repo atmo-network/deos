@@ -15,6 +15,114 @@ fn fixed_split() -> InboundDownwardMessage {
   InboundDownwardMessage { sent_at: 2, msg }
 }
 
+#[cfg(not(feature = "benchmark-authority-scaffolding"))]
+#[test]
+#[ignore = "requires DEOS_PRODUCTION_WASM"]
+fn exact_split_retention_wasm() {
+  let wasm = production_wasm();
+  check_wasm_presets(&wasm, |id, storage| {
+    check_exact_split(&id.to_owned(), storage, &wasm);
+  });
+}
+
+#[test]
+fn exact_split_retention() {
+  for preset in crate::genesis_config_presets::preset_names() {
+    check_exact_split(&preset, preset_genesis_storage(&[], &preset), &[]);
+  }
+}
+
+// Supply a matching synthetic relay use without installing any trial binding.
+fn check_exact_split(
+  preset: &polkadot_sdk::sp_genesis_builder::PresetId,
+  genesis: Storage,
+  wasm: &[u8],
+) {
+  use crate::configs::close_binding::parent_batch::{BatchSplits, RequireSplitUse, USE_KEY};
+  use polkadot_sdk::{pallet_message_queue as mq, sp_io::storage};
+  assert!(!BatchSplits::get() && !RequireSplitUse::get());
+  let split = fixed_split();
+  let link = MessageQueueChain::default().extend_downward(&split).head();
+  let key = storage_prefix(b"Dmp", b"SplitUse");
+  let page = mq::Pages::<Runtime>::hashed_key_for(AggregateMessageOrigin::Parent, 0u32);
+  let signer = sr25519::Pair::from_seed(&[0; 32]);
+  let mut chain = ParentChain::new(preset, genesis, wasm);
+  #[cfg(not(feature = "benchmark-authority-scaffolding"))]
+  let guest = (!wasm.is_empty()).then(|| guest::Guest::new(wasm));
+  for n in 1..=3 {
+    let intake = n == 2;
+    let authored = if intake {
+      let data = inherent_with_entries(
+        &chain.parent,
+        n,
+        &mut chain.dmq,
+        [split.clone()],
+        vec![(key.to_vec(), Some(link).encode())],
+      );
+      chain.author_with_data(&signer, data)
+    } else {
+      chain.author(&signer, [])
+    };
+    let sealed = assert_complete_block_replays_with_aura(&authored);
+    assert_eq!(*sealed.parent_hash(), chain.parent.hash());
+    #[cfg(not(feature = "benchmark-authority-scaffolding"))]
+    if let Some(guest) = &guest {
+      let (bytes, _) =
+        guest.check_intake(preset, &chain.parent, &authored, &sealed, u32::from(intake));
+      println!(
+        "exact_split preset={preset} block={n} intake={intake} state={:?} validation_bytes={bytes}",
+        sealed.state_root()
+      );
+    }
+    let mut ext = externalities_with_bound_code(authored.post_state.clone());
+    assert_eq!(ext.backend.root(), sealed.state_root());
+    let proof = crate::tests::common::record_parent(&mut ext, || {
+      let _ = storage::get(&page);
+      let _ = storage::get(USE_KEY);
+    });
+    assert_eq!(proof.value(USE_KEY), None);
+    assert_eq!(
+      proof.value(&page),
+      (n >= 2).then(|| authored.post_state.top[&page].clone())
+    );
+    ext.execute_with(|| {
+      if intake {
+        let RuntimeCall::ParachainSystem(Call::set_validation_data { data, .. }) =
+          &authored.block.extrinsics[0].function
+        else {
+          unreachable!()
+        };
+        let relay = RelayChainStateProof::new(
+          crate::PARACHAIN_ID.into(),
+          data.validation_data.relay_parent_storage_root,
+          data.relay_chain_state.clone(),
+        )
+        .unwrap();
+        assert_eq!(
+          relay.read_entry::<Option<H256>>(&key, None).unwrap(),
+          Some(link)
+        );
+        assert_transport(&authored.block, H256::zero(), &[&split.msg], 2, 0);
+      } else if n == 3 {
+        assert_pending(0, &[&split.msg]);
+        assert_eq!(
+          authored.pre_state.top[&page],
+          authored.post_state.top[&page]
+        );
+      }
+      assert_eq!(LastDmqMqcHead::<Runtime>::get().head(), chain.dmq.head());
+      assert_parent_receipt(None, preset, 0, n);
+      assert_fee_custody(
+        AssetRegistry::location_to_asset(Location::parent()).unwrap(),
+        0,
+        0,
+      );
+    });
+    chain.parent = sealed;
+    chain.storage = authored.post_state;
+  }
+}
+
 // Remove only the external V1 use node. The same root still proves transport.
 fn without_use_node(proof: &StorageProof, root: H256, used: H256, head: H256) -> StorageProof {
   let mut nodes = proof.clone().into_nodes();
