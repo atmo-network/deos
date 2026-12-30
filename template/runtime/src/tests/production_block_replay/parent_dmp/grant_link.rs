@@ -355,6 +355,96 @@ fn assert_signed_distribution(
 }
 
 #[test]
+fn exact_split_router_guard_does_not_reserve_against_system_mint() {
+  use crate::configs::{
+    assets_config::AssetRegistryAccount, close_binding::parent_batch::ProtectRouterSplit,
+    with_split_cover, with_split_window,
+  };
+  use polkadot_sdk::{
+    frame_support::{traits::fungibles::Mutate, weights::Weight},
+    pallet_assets,
+    sp_keyring::Sr25519Keyring,
+  };
+  use primitives::AssetKind;
+
+  let signer = Sr25519Keyring::Alice.pair();
+  let split = fixed_split();
+  let link = MessageQueueChain::default().extend_downward(&split).head();
+  let stamped = [link.as_bytes(), split.msg.as_slice()].concat();
+  let holder = crate::AccountId::new([76; 32]);
+  let registry = AssetRegistryAccount::get();
+  with_stamps(|| {
+    ProtectRouterSplit::set(true);
+    for preset in crate::genesis_config_presets::preset_names() {
+      // Only a prepared System Actor can spend the extra unit in this comparison.
+      for (configured, spare) in [(false, 0u128), (true, 1), (true, 0)] {
+        let opening = u128::MAX - PRINCIPAL - SPLIT_FEE - spare;
+        let genesis = preset_genesis_storage(&[], &preset);
+        let (storage, class, actor, account) =
+          externalities_with_bound_code(genesis).execute_with(|| {
+            let class = assert_preset_assets(&preset);
+            let (actor, account) = prepare_system_mint(class, configured);
+            assert_eq!(Assets::mint_into(class, &holder, opening), Ok(opening));
+            (current_top_storage(), class, actor, account)
+          });
+        let mut chain = fixed_intake(ParentChain::new(&preset, storage, &[]), &split, Some(link));
+        externalities_with_bound_code(chain.storage.clone()).execute_with(|| {
+          assert_eq!(Actors::pending_signal(actor), configured);
+          assert_eq!(Assets::balance(class, &account), 0);
+          assert_fixed_state(&stamped, Some(link), opening, false);
+        });
+        let issued = u128::from(configured);
+        for n in 3..=5 {
+          let advance = || {
+            chain.advance(&signer, "System Mint with Router guard", [], |block, _| {
+              assert_eq!(*block.header.number(), n);
+              assert!(ProtectRouterSplit::get());
+              let details = pallet_assets::Asset::<Runtime>::get(class).unwrap();
+              assert_eq!(details.owner, registry);
+              assert_eq!(details.issuer, registry);
+              let mints: Vec<_> = System::events()
+                .into_iter()
+                .filter_map(|record| match record.event {
+                  RuntimeEvent::Actors(Event::MintExecuted {
+                    actor_id,
+                    asset,
+                    amount,
+                    ..
+                  }) if actor_id == actor => Some((asset, amount)),
+                  _ => None,
+                })
+                .collect();
+              assert_eq!(
+                mints,
+                (configured && n == 3)
+                  .then_some((AssetKind::Foreign(class), 1))
+                  .as_slice()
+              );
+              assert_eq!(Assets::balance(class, &holder), opening);
+              assert_eq!(Assets::balance(class, &account), issued);
+              let paid = n >= 4 && issued <= spare;
+              assert_fixed_state(&stamped, Some(link), opening + issued, paid);
+              assert_eq!(
+                receipts(),
+                (paid && n == 4)
+                  .then_some((AggregateMessageOrigin::Parent, link, true))
+                  .as_slice()
+              );
+            });
+          };
+          if n == 3 {
+            // Keep Ready on Parent until the independent writer has run.
+            with_split_window(SPLIT_FEE + 1, Weight::zero(), advance);
+          } else {
+            with_split_cover(advance);
+          }
+        }
+      }
+    }
+  });
+}
+
+#[test]
 fn exact_split_router_counts_ready_parent_once_and_not_again_after_credit() {
   use crate::configs::{
     close_binding::parent_batch::ProtectRouterSplit, with_split_cover, with_split_window,

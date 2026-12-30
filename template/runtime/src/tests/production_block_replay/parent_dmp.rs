@@ -313,9 +313,47 @@ fn replay_mixed_reserve(preset: &str, storage: Storage, wasm: &[u8]) {
   replay_pending(preset, storage, wasm, &[&payload], "mixed reserve");
 }
 
+fn prepare_system_mint(class: u32, configured: bool) -> (ActorId, crate::AccountId) {
+  use pallet_deos_actors::{ActorContract, FundingSourcePolicy, OnUnfunded};
+  use polkadot_sdk::sp_keyring::Sr25519Keyring;
+  use primitives::AssetKind;
+  let registry = crate::configs::assets_config::AssetRegistryAccount::get();
+  let actor = Actors::next_actor_id();
+  let account = Actors::sovereign_account_id_system(actor);
+  assert_ne!(account, registry);
+  if configured {
+    // Prepared authority, not a signed change to the preset.
+    assert_ok!(Actors::create_system_actor(
+      RuntimeOrigin::root(),
+      Sr25519Keyring::Alice.to_account_id(),
+      Mutability::Mutable,
+      Some(ActorContract {
+        trigger: Trigger::at_time(1),
+        cooldown_blocks: 0,
+        window: None,
+        steps: vec![StepOf::<Runtime> {
+          precondition: None,
+          task: Task::Mint {
+            asset: AssetKind::Foreign(class),
+            amount: AmountResolution::Fixed(1),
+          },
+          on_error: StepErrorPolicy::AbortCycle,
+        }]
+        .try_into()
+        .unwrap(),
+        on_unfunded: OnUnfunded::Close,
+        close_when: None,
+        parked_balance_activation: None,
+        funding: FundingSourcePolicy::RuntimePolicy,
+        auto_close_at_cycle_nonce: None,
+      }),
+    ));
+  }
+  (actor, account)
+}
+
 #[test]
 fn system_mint_competes_with_parent_reserve_without_issuer_rights() {
-  use pallet_deos_actors::{ActorContract, FundingSourcePolicy, OnUnfunded};
   use polkadot_sdk::{
     cumulus_pallet_parachain_system::Event as ParaEvent, pallet_assets, sp_keyring::Sr25519Keyring,
   };
@@ -331,37 +369,7 @@ fn system_mint_competes_with_parent_reserve_without_issuer_rights() {
       let (storage, class, actor, account) = externalities_with_bound_code(genesis.clone())
         .execute_with(|| {
           let class = assert_preset_assets(&preset);
-          let actor = Actors::next_actor_id();
-          let account = Actors::sovereign_account_id_system(actor);
-          assert_ne!(account, registry);
-          if configured {
-            // Prepared authority, not a signed change to the preset.
-            assert_ok!(Actors::create_system_actor(
-              RuntimeOrigin::root(),
-              Sr25519Keyring::Alice.to_account_id(),
-              Mutability::Mutable,
-              Some(ActorContract {
-                trigger: Trigger::at_time(1),
-                cooldown_blocks: 0,
-                window: None,
-                steps: vec![StepOf::<Runtime> {
-                  precondition: None,
-                  task: Task::Mint {
-                    asset: AssetKind::Foreign(class),
-                    amount: AmountResolution::Fixed(1),
-                  },
-                  on_error: StepErrorPolicy::AbortCycle,
-                }]
-                .try_into()
-                .unwrap(),
-                on_unfunded: OnUnfunded::Close,
-                close_when: None,
-                parked_balance_activation: None,
-                funding: FundingSourcePolicy::RuntimePolicy,
-                auto_close_at_cycle_nonce: None,
-              }),
-            ));
-          }
+          let (actor, account) = prepare_system_mint(class, configured);
           (current_top_storage(), class, actor, account)
         });
       let mut chain = ParentChain::new(&preset, storage, &[]);

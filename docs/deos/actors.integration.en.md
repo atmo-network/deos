@@ -5075,6 +5075,16 @@ A rolled-back preview supplies the exact retry body. Direct Root cannot append i
 
 **Evidence faults.** On disposable pre-swap replays with either waiting Parent or retained Here, removing the right or appending one byte to its encoding produces `DispatchError::Corruption` with that branch's full root unchanged. Only the Here branch additionally checks a zero link and a premature `Credited` against the retained transfer. Without a retained record the guard trusts the right, not an independent reconstruction from Parent pages. These are direct injected faults, not signed mutations.
 
+**Independent System Actor writer.** [The native System Mint comparison](../../template/runtime/src/tests/production_block_replay/parent_dmp/grant_link.rs) keeps `ProtectRouterSplit` enabled on both presets. It prepares near-ceiling supply directly, without a Parent curve or a swap. Block 2 holds the stamped page and `Ready`. Only the [Root-prepared one-shot Contract](../../template/runtime/src/tests/production_block_replay/parent_dmp.rs) has a pending signal for this Actor. Block 3 withholds shortfall cover to keep the transfer on Parent. [System Mint](../../template/runtime/src/configs/actor_config.rs) calls the ledger trait directly, not the Router adapter. The configured Actor receives one unit in block 3 with a matching `MintExecuted`; the registry remains owner and issuer.
+
+| Actor policy | Initial free room | With cover restored in blocks 4–5 |
+| --- | --- | --- |
+| Preset, no added Contract | R | No competing issue; both legs pay once in block 4 |
+| Root-prepared Mint(1) | R + 1 | R remains after Mint; same single payment |
+| Root-prepared Mint(1) | R | R − 1 remains; identical stamped page and `Ready` persist, neither leg pays |
+
+The last branch disproves ledger-wide protection by the Router check. It demonstrates configured autonomous execution, not a signed ability to install the Contract or a Parent writer in the presets. No Here handoff, thaw or burn intervenes.
+
 **Limit.** This control tests the arithmetic and rollback of one direct mint route. It cannot enforce admission on direct TMC calls, other mint writers or fresh XCM issue. The [writer inventory](#unissued-supply-and-competing-writers) and pre-commit protection remain necessary. Do not infer universal reservation, a production error or Actor retry policy from a signed test refusal.
 
 **Relay effect and falsifier.** Match only a committed `SplitUse` link. Record terminal disposition once while preserving the original spent link and keeping issuance permission closed. A duplicate cannot return funds, replenish capacity or authorize another transfer. Reject mismatched terms, another identical-body occurrence, a missing proof node, proved absence and rolled-back or handoff-only state. Do not add a release API, history index or proof transport until the trusted writer, proof availability and independent backing condition are established.
