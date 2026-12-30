@@ -88,13 +88,6 @@ pub(crate) fn for_each_parent_preset(
 #[test]
 fn named_presets_open_without_parent_supply_queue_or_claims() {
   use polkadot_sdk::{
-    cumulus_pallet_parachain_system as parachain,
-    cumulus_primitives_core::AggregateMessageOrigin,
-    frame_support::{
-      storage::{StoragePrefixedMap, unhashed::contains_prefixed_key},
-      traits::QueueFootprintQuery,
-    },
-    pallet_message_queue as mq, pallet_xcm,
     sp_genesis_builder::{DEV_RUNTIME_PRESET, LOCAL_TESTNET_RUNTIME_PRESET},
     sp_io::TestExternalities,
   };
@@ -106,37 +99,53 @@ fn named_presets_open_without_parent_supply_queue_or_claims() {
   for preset in presets {
     let storage = super::production_block_replay::preset_genesis_storage(&[], &preset);
     TestExternalities::new(storage).execute_with(|| {
-      let class = assert_preset_assets(&preset);
-      super::common::assert_parent_backing(class, 0);
-      assert_eq!(
-        u32::from(crate::ParachainInfo::parachain_id()),
-        crate::PARACHAIN_ID
-      );
-      assert!(!parachain::LastDmqMqcHead::<Runtime>::exists());
-      assert!(!parachain::LastProcessedDownwardMessage::<Runtime>::exists());
-      assert!(!parachain::ProcessedDownwardMessages::<Runtime>::exists());
-      assert!(!mq::ServiceHead::<Runtime>::exists());
-      for origin in [AggregateMessageOrigin::Parent, AggregateMessageOrigin::Here] {
-        assert_eq!(crate::MessageQueue::footprint(origin), Default::default());
-      }
-
-      // Check every origin and claimer, including records absent from ready-ring
-      // accounting or the Parent-only balance check. No decoding or historical scan.
-      #[allow(deprecated)] // The SDK can still redeem pre-trap-account claims.
-      let legacy = pallet_xcm::LegacyAssetTraps::<Runtime>::final_prefix();
-      for prefix in [
-        mq::BookStateFor::<Runtime>::final_prefix(),
-        mq::Pages::<Runtime>::final_prefix(),
-        pallet_xcm::HeldAssetTraps::<Runtime>::final_prefix(),
-        pallet_xcm::HeldNonFungibleAssetTraps::<Runtime>::final_prefix(),
-        legacy,
-      ] {
-        assert!(!contains_prefixed_key(&prefix), "{preset}: {prefix:?}");
-      }
+      assert_parent_opening(&preset);
       // Separate native trial control, not a production custody owner.
       assert_eq!(crate::configs::retained_parent(), None);
     });
   }
+}
+
+#[cfg(not(feature = "runtime-benchmarks"))]
+pub(super) fn assert_parent_opening(preset: &str) -> u32 {
+  use polkadot_sdk::{
+    cumulus_pallet_parachain_system as parachain,
+    cumulus_primitives_core::AggregateMessageOrigin,
+    frame_support::{
+      storage::{StoragePrefixedMap, unhashed::contains_prefixed_key},
+      traits::QueueFootprintQuery,
+    },
+    pallet_message_queue as mq, pallet_xcm,
+  };
+
+  let class = assert_preset_assets(preset);
+  super::common::assert_parent_backing(class, 0);
+  assert_eq!(
+    u32::from(crate::ParachainInfo::parachain_id()),
+    crate::PARACHAIN_ID
+  );
+  assert!(!parachain::LastDmqMqcHead::<Runtime>::exists());
+  assert!(!parachain::LastProcessedDownwardMessage::<Runtime>::exists());
+  assert!(!parachain::ProcessedDownwardMessages::<Runtime>::exists());
+  assert!(!mq::ServiceHead::<Runtime>::exists());
+  for origin in [AggregateMessageOrigin::Parent, AggregateMessageOrigin::Here] {
+    assert_eq!(crate::MessageQueue::footprint(origin), Default::default());
+  }
+
+  // Check every origin and claimer, including records absent from ready-ring
+  // accounting or the Parent-only balance check. No decoding or historical scan.
+  #[allow(deprecated)] // The SDK can still redeem pre-trap-account claims.
+  let legacy = pallet_xcm::LegacyAssetTraps::<Runtime>::final_prefix();
+  for prefix in [
+    mq::BookStateFor::<Runtime>::final_prefix(),
+    mq::Pages::<Runtime>::final_prefix(),
+    pallet_xcm::HeldAssetTraps::<Runtime>::final_prefix(),
+    pallet_xcm::HeldNonFungibleAssetTraps::<Runtime>::final_prefix(),
+    legacy,
+  ] {
+    assert!(!contains_prefixed_key(&prefix), "{preset}: {prefix:?}");
+  }
+  class
 }
 
 // Use the actual named presets, not new_test_ext or a hand-registered relay class.

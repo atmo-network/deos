@@ -4356,6 +4356,11 @@ fn check_wasm_presets(wasm: &[u8], mut check: impl FnMut(&str, Storage)) {
     let bytes = result.unwrap_or_else(|e| panic!("{method}: {e}"));
     (bytes, ext.into_storages())
   };
+  // sc-chain-spec derives the genesis trie layout from the supplied guest.
+  let (bytes, _) = call("Core_version", &[]);
+  let version =
+    polkadot_sdk::sp_version::RuntimeVersion::decode_all(&mut bytes.as_slice()).unwrap();
+  assert_eq!(version.state_version(), crate::VERSION.state_version());
   let (bytes, _) = call("GenesisBuilder_preset_names", &[]);
   let names = Vec::<PresetId>::decode_all(&mut bytes.as_slice()).unwrap();
   assert_eq!(names, crate::genesis_config_presets::preset_names());
@@ -4414,11 +4419,20 @@ fn check_wasm_presets(wasm: &[u8], mut check: impl FnMut(&str, Storage)) {
     let mut ext = externalities_with_bound_code(guest.clone());
     let root = *ext.backend.root();
     assert_eq!(root, *externalities_with_bound_code(native).backend.root());
+    // Local block-zero header, not a head recovered from relay registration.
+    let head = parent_header_for(guest.clone(), wasm, 0);
+    assert_eq!(*head.state_root(), root);
+    assert_eq!(
+      *head.extrinsics_root(),
+      BlakeTwo256::trie_root(Vec::new(), version.state_version())
+    );
     let parent =
-      ext.execute_with(|| super::asset_registry_integration_tests::assert_preset_assets(&id));
+      ext.execute_with(|| super::asset_registry_integration_tests::assert_parent_opening(&id));
     println!(
-      "GenesisBuilder preset={id} code_hash={:?} keys={count} root={root:?} parent={parent:#010x} native_fallback=false",
-      BlakeTwo256::hash(wasm)
+      "GenesisBuilder preset={id} code_hash={:?} keys={count} root={root:?} parent={parent:#010x} native_fallback=false head_hash={:?} head_scale=0x{}",
+      BlakeTwo256::hash(wasm),
+      head.hash(),
+      polkadot_sdk::sp_core::hexdisplay::HexDisplay::from(&head.encode())
     );
     check(&id, guest);
   }
