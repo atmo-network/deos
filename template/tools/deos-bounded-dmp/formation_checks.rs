@@ -243,7 +243,12 @@ fn availability_inherent_prunes_only_the_included_prefix() {
     PersistedValidationData, SigningContext, UncheckedSignedAvailabilityBitfield, ValidatorIndex,
     ValidatorPair, ValidityAttestation,
   };
-  use polkadot_runtime_parachains::{inclusion, paras::AssignCoretime, scheduler, shared};
+  use polkadot_runtime_parachains::{
+    hrmp::{HrmpChannelDigests, HrmpWatermarks},
+    inclusion,
+    paras::AssignCoretime,
+    scheduler, shared,
+  };
   use rococo_runtime::{Header, ParaInherent};
   use sp_runtime::{app_crypto::Pair, traits::Header as _};
 
@@ -264,18 +269,37 @@ fn availability_inherent_prunes_only_the_included_prefix() {
     assert_ok!(rococo_runtime::ParaScheduler::assign_coretime(para));
     fill_to(DEPTH - 1);
     let new_head = HeadData(vec![9, 8, 7]);
-    let outputs = CandidateCommitments {
-      processed_downward_messages: 2,
-      hrmp_watermark: 1,
-      head_data: new_head.clone(),
-      ..Default::default()
+    // The historical 2609/2611 profiles retain their original positive control.
+    let check_hrmp = rococo_runtime::VERSION.spec_version == 1_027_001;
+    let check_outputs = |hrmp_watermark, accepted: bool| {
+      let outputs = CandidateCommitments {
+        processed_downward_messages: 2,
+        hrmp_watermark,
+        head_data: new_head.clone(),
+        ..Default::default()
+      };
+      let root = sp_io::storage::root(StateVersion::V1);
+      let reply = rococo_runtime::api::dispatch(
+        "ParachainHost_check_validation_outputs",
+        &(para, &outputs).encode(),
+      )
+      .unwrap(); // deos-bypass: panic-owner: relay fixture requires the validation API
+      assert_eq!(
+        bool::decode_all(&mut &reply[..]).unwrap(), // deos-bypass: panic-owner: exact API reply
+        accepted,
+        "relay parent {}, HRMP watermark {hrmp_watermark}",
+        System::block_number()
+      );
+      assert_eq!(sp_io::storage::root(StateVersion::V1), root);
+      outputs
     };
-    let reply = rococo_runtime::api::dispatch(
-      "ParachainHost_check_validation_outputs",
-      &(para, &outputs).encode(),
-    )
-    .unwrap();
-    assert!(bool::decode_all(&mut &reply[..]).unwrap());
+    if check_hrmp {
+      assert_eq!(System::block_number(), 1);
+      assert_eq!(HrmpWatermarks::<Runtime>::get(para), None);
+      assert!(HrmpChannelDigests::<Runtime>::get(para).is_empty());
+      check_outputs(0, false);
+    }
+    let outputs = check_outputs(1, true);
     let data = rococo_runtime::api::dispatch(
       "ParachainHost_persisted_validation_data",
       &(para, OccupiedCoreAssumption::Free).encode(),
@@ -398,13 +422,35 @@ fn availability_inherent_prunes_only_the_included_prefix() {
     assert_eq!(snapshot(), (bodies.clone(), mqc));
     assert_eq!(pending(), vec![receipt]);
     assert_eq!(paras::Heads::<Runtime>::get(para), Some(HeadData(vec![1])));
+    if check_hrmp {
+      // The pending receipt proposes 1 but has not established it yet.
+      assert_eq!(System::block_number(), 3);
+      assert_eq!(HrmpWatermarks::<Runtime>::get(para), None);
+      assert!(HrmpChannelDigests::<Runtime>::get(para).is_empty());
+      check_outputs(1, false);
+      check_outputs(3, true);
+    }
 
     enter(&[2]); // Third distinct vote: ordinary inclusion enacts exactly this receipt.
     assert!(pending().is_empty());
-    assert_eq!(paras::Heads::<Runtime>::get(para), Some(new_head));
+    assert_eq!(paras::Heads::<Runtime>::get(para), Some(new_head.clone()));
+    if check_hrmp {
+      assert_eq!(HrmpWatermarks::<Runtime>::get(para), Some(1));
+    }
     let expected = (bodies[2..].to_vec(), mqc);
     assert_eq!(snapshot(), expected);
     enter(&[]);
+    if check_hrmp {
+      // Only the included watermark can be retained below the current parent
+      // with no HRMP digest. Both DMP messages fit the remaining queue.
+      assert_eq!(System::block_number(), 5);
+      assert_eq!(HrmpWatermarks::<Runtime>::get(para), Some(1));
+      assert!(HrmpChannelDigests::<Runtime>::get(para).is_empty());
+      check_outputs(1, true);
+      check_outputs(0, false);
+      check_outputs(2, false);
+      check_outputs(5, true);
+    }
     assert_eq!(
       snapshot(),
       expected,

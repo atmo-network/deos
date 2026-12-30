@@ -49,12 +49,17 @@ impl ProcessMessage for CloseBinding {
     meter: &mut WeightMeter,
     id: &mut [u8; 32],
   ) -> Result<bool, ProcessMessageError> {
-    let stamped = SingleHead::get() && ExecuteNotices::get();
+    let batch = super::parent_batch::BatchSplits::get();
+    let stamped = batch || (SingleHead::get() && ExecuteNotices::get());
     if stamped
       && let Some(result) =
         crate::configs::xcm_config::process_deferred(&origin, message, meter, id)
     {
       return result;
+    }
+    if batch && origin == AggregateMessageOrigin::Parent {
+      // No stock fallback for an unrecognized or unfunded private envelope.
+      return Err(ProcessMessageError::Yield);
     }
     if !stamped || origin != AggregateMessageOrigin::Parent {
       if origin == AggregateMessageOrigin::Parent

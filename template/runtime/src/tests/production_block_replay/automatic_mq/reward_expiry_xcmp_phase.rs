@@ -58,6 +58,24 @@ fn check_root_reconstruction(
   );
 }
 
+fn input_header(authored: &AuthoredBlock, parent: &Header) -> Header {
+  assert_eq!(authored.block.header.parent_hash(), &parent.hash());
+  assert_eq!(authored.block.extrinsics.len(), 3);
+  assert!(matches!(
+    authored.block.extrinsics[0].function,
+    RuntimeCall::ParachainSystem(parachain_system::Call::set_validation_data { .. })
+  ));
+  Header::new(
+    *authored.block.header.number(),
+    Default::default(),
+    Default::default(),
+    parent.hash(),
+    Digest {
+      logs: vec![authored.block.header.digest().logs[0].clone()],
+    },
+  )
+}
+
 // Disposable replay of only the context extrinsic on a fresh state. No recorder,
 // no root assertion, and no comparison against a derived price.
 pub(super) fn context_weight_increment(
@@ -67,21 +85,7 @@ pub(super) fn context_weight_increment(
 ) -> Weight {
   let version = crate::VERSION.state_version();
   assert_eq!(version, StateVersion::V1);
-  assert_eq!(authored.block.header.parent_hash(), &parent.hash());
-  assert_eq!(authored.block.extrinsics.len(), 3);
-  assert!(matches!(
-    authored.block.extrinsics[0].function,
-    RuntimeCall::ParachainSystem(parachain_system::Call::set_validation_data { .. })
-  ));
-  let input_header = Header::new(
-    *authored.block.header.number(),
-    Default::default(),
-    Default::default(),
-    parent.hash(),
-    Digest {
-      logs: vec![authored.block.header.digest().logs[0].clone()],
-    },
-  );
+  let input_header = input_header(authored, parent);
   let mut ext =
     TestExternalities::new_with_code_and_state(&[], authored.pre_state.clone(), version);
   assert_eq!(*ext.as_backend().root(), *parent.state_root());
@@ -115,21 +119,7 @@ pub(super) fn capture(
   let original_root = *parent.state_root();
   let version = crate::VERSION.state_version();
   assert_eq!(version, StateVersion::V1);
-  assert_eq!(authored.block.header.parent_hash(), &parent.hash());
-  assert_eq!(authored.block.extrinsics.len(), 3);
-  assert!(matches!(
-    authored.block.extrinsics[0].function,
-    RuntimeCall::ParachainSystem(parachain_system::Call::set_validation_data { .. })
-  ));
-  let input_header = Header::new(
-    *authored.block.header.number(),
-    Default::default(),
-    Default::default(),
-    parent.hash(),
-    Digest {
-      logs: vec![authored.block.header.digest().logs[0].clone()],
-    },
-  );
+  let input_header = input_header(authored, parent);
   let mut ext =
     TestExternalities::new_with_code_and_state(&[], authored.pre_state.clone(), version);
   assert_eq!(*ext.as_backend().root(), original_root);

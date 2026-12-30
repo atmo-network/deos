@@ -19,6 +19,7 @@ use polkadot_sdk::{
 };
 
 pub(super) mod overclaim;
+pub(crate) mod queue_layers;
 mod relay_wire;
 pub(crate) use relay_wire::{RELAY_SPLIT_PAYLOAD, ROOT_FEE_RETRY_PAYLOAD};
 
@@ -105,17 +106,16 @@ impl<'a> ParentChain<'a> {
     }
   }
 
-  fn advance<'b>(
+  // Consume the pre-state. The caller selects the verified header for a
+  // successor, or branches from this common intake without advancing again.
+  fn author<'b>(
     &mut self,
     signer: &sr25519::Pair,
-    case: &str,
     bodies: impl IntoIterator<Item = &'b [u8]>,
-    inspect: impl FnOnce(&Block, H256),
-  ) {
+  ) -> AuthoredBlock {
     let number = *self.parent.number() + 1;
-    let previous = self.dmq.head();
     let data = inherent(&self.parent, number, &mut self.dmq, bodies);
-    let authored = author_complete_block_after_with_context(
+    author_complete_block_after_with_context(
       core::mem::take(&mut self.storage),
       self.wasm,
       &self.parent,
@@ -126,7 +126,18 @@ impl<'a> ParentChain<'a> {
       &BTreeMap::new(),
       &[],
       data,
-    );
+    )
+  }
+
+  fn advance<'b>(
+    &mut self,
+    signer: &sr25519::Pair,
+    case: &str,
+    bodies: impl IntoIterator<Item = &'b [u8]>,
+    inspect: impl FnOnce(&Block, H256),
+  ) {
+    let previous = self.dmq.head();
+    let authored = self.author(signer, bodies);
     check_custody_block(&authored, self.wasm, &self.parent, self.preset, case);
     let mut post = externalities_with_bound_code(authored.post_state.clone());
     assert_eq!(post.backend.root(), authored.block.header.state_root());
@@ -1180,33 +1191,50 @@ fn assert_transport(
 }
 
 pub(super) fn assert_pending(page_index: u32, queued: &[&[u8]]) {
-  use polkadot_sdk::pallet_message_queue::Pages;
-  let count = u32::try_from(queued.len()).unwrap();
-  let mut heap = Vec::new();
-  let mut size = 0u32;
-  let mut last = 0u32;
-  for body in queued {
-    last = u32::try_from(heap.len()).unwrap();
-    let len = u32::try_from(body.len()).unwrap();
-    (len, false).encode_to(&mut heap);
-    heap.extend_from_slice(body);
-    size += len;
-  }
-  let origin = AggregateMessageOrigin::Parent;
-  let queue = MessageQueue::footprint(origin.clone());
-  let page = Pages::<Runtime>::get(origin, page_index);
+  let queue = MessageQueue::footprint(AggregateMessageOrigin::Parent);
   if queued.is_empty() {
     assert_eq!(queue, Default::default());
-    assert!(page.is_none());
+    assert!(
+      !polkadot_sdk::pallet_message_queue::Pages::<Runtime>::contains_key(
+        AggregateMessageOrigin::Parent,
+        page_index
+      )
+    );
   } else {
-    assert_eq!(queue.storage.count, u64::from(count));
-    assert_eq!(queue.storage.size, u64::from(size));
-    // The full beneficiary instruction survives, but neither sent_at nor a link is stamped.
+    let (count, size) = assert_parent_page(page_index, queued, 0);
     assert_eq!(
-      page.unwrap().encode(),
-      (count, size, 0u32, 0u32, last, heap).encode()
+      (queue.storage.count, queue.storage.size),
+      (u64::from(count), u64::from(size))
     );
   }
+}
+
+/// Compare the entire heap, including the processed prefix that still occupies its page.
+pub(super) fn assert_parent_page(index: u32, bodies: &[&[u8]], processed: usize) -> (u32, u32) {
+  use polkadot_sdk::pallet_message_queue::Pages;
+  assert!(processed < bodies.len());
+  let mut heap = Vec::new();
+  let (mut size, mut first, mut last) = (0u32, 0u32, 0u32);
+  for (i, body) in bodies.iter().enumerate() {
+    last = heap.len().try_into().unwrap();
+    let len = u32::try_from(body.len()).unwrap();
+    (len, i < processed).encode_to(&mut heap);
+    heap.extend_from_slice(body);
+    if i == processed {
+      first = last;
+    }
+    if i >= processed {
+      size += len;
+    }
+  }
+  let count = u32::try_from(bodies.len() - processed).unwrap();
+  let page = Pages::<Runtime>::get(AggregateMessageOrigin::Parent, index).unwrap();
+  assert_eq!(
+    page.encode(),
+    (count, size, processed as u32, first, last, heap).encode(),
+    "page {index}"
+  );
+  (count, size)
 }
 
 // Remove only the distinct principal leg. This models an independently

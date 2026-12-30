@@ -11,6 +11,9 @@ use polkadot_sdk::{
 
 #[path = "hashed_tail.rs"]
 mod hashed_tail;
+#[cfg(not(feature = "benchmark-authority-scaffolding"))]
+#[path = "joint_ingress.rs"]
+mod joint_ingress;
 #[path = "packet_occupancy.rs"]
 mod packet_occupancy;
 
@@ -164,8 +167,8 @@ fn funded_genesis_for_peers(
 ) -> (Storage, Weight) {
   type X = <Runtime as polkadot_sdk::cumulus_pallet_xcmp_queue::Config>::WeightInfo;
   let alice = crate::AccountId::from(signer.public());
-  // Only horizontal *ingress* gets the existing cold singleton quote. Without it stock
-  // can advance the head without an MQ entry. Old MQ service and its processor are stock.
+  // Only ingress gets the cold singleton quote. Stock zero ProofSize leaves the
+  // page pending, so use the override to exercise handoff to ordinary MQ service.
   let ingress = X::uncached_enqueue_xcmp_messages()
     + X::enqueue_xcmp_messages(
       0,
@@ -174,7 +177,7 @@ fn funded_genesis_for_peers(
         size_in_bytes: body.len().try_into().unwrap(),
         new_pages_count: 1,
       },
-      false,
+      true,
     );
   let ingress = ingress * u64::try_from(peers.len()).unwrap();
   TestExternalities::new(reference_genesis_storage(&[])).execute_with(|| {

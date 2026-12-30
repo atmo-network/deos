@@ -40,18 +40,7 @@ fn prepare_external_phase(
   let mut ext = TestExternalities::new(fixture.storage);
   ext.register_extension(ReadRuntimeVersionExt::new(RejectRuntimeVersionRead));
   ext.execute_with(|| {
-    let header = Header::new(
-      2,
-      Default::default(),
-      Default::default(),
-      parent.hash(),
-      Digest {
-        logs: vec![DigestItem::PreRuntime(
-          polkadot_sdk::sp_consensus_aura::AURA_ENGINE_ID,
-          2u64.encode(),
-        )],
-      },
-    );
+    let header = context_header(&parent, 2);
     Executive::initialize_block(&header);
     assert!(Actors::block_resource_state().is_none());
     let inherents = inherent_data_for(&parent, 2).create_extrinsics();
@@ -139,7 +128,8 @@ fn signed_assets_transfer_all_at_max_issuance() {
   use crate::configs::address_event_ingress::AddressEventIngressExtension;
   use polkadot_sdk::{
     frame_support::assert_noop,
-    pallet_assets,
+    pallet_assets, pallet_transaction_payment,
+    sp_arithmetic::FixedPointNumber,
     sp_core::Blake2Hasher,
     sp_runtime::{ArithmeticError, TokenError},
   };
@@ -285,6 +275,29 @@ fn signed_assets_transfer_all_at_max_issuance() {
         System::block_weight().get(info.class).ref_time() - frame_before.get(info.class).ref_time(),
         charged
       );
+      // Payment charges decoding in the base fee. Only the dispatch component
+      // is adjusted by the multiplier, and the length fee is independent.
+      let base = crate::configs::RuntimeBlockWeights::get().get(info.class).base_extrinsic;
+      let decoding = Weight::from_parts(124_515 * len as u64, 0);
+      let base_fee = crate::TransactionPayment::weight_to_fee(base.checked_add(&decoding).unwrap());
+      let length_fee = crate::configs::TransactionByteFee::get() * len as u128;
+      let dispatch_fee = pallet_transaction_payment::NextFeeMultiplier::<Runtime>::get()
+        .saturating_mul_int(crate::TransactionPayment::weight_to_fee(
+          info.total_weight().checked_sub(&refund).unwrap(),
+        ));
+      assert!(base_fee > crate::TransactionPayment::weight_to_fee(base));
+      assert_eq!(paid, base_fee + length_fee + dispatch_fee);
+      let payments: Vec<_> = System::events()
+        .into_iter()
+        .filter_map(|record| match record.event {
+          RuntimeEvent::TransactionPayment(pallet_transaction_payment::Event::TransactionFeePaid {
+            who, actual_fee, tip,
+          }) => Some((who, actual_fee, tip)),
+          _ => None,
+        })
+        .collect();
+      assert_eq!(payments, [(alice.clone(), paid, 0)]);
+      println!("SIGNED_ASSETS_FEES len={len} blocked={blocked} base={base_fee} length={length_fee} dispatch={dispatch_fee} paid={paid}");
       assert_eq!(System::events().iter().filter(|record| matches!(
         &record.event,
         RuntimeEvent::Assets(pallet_assets::Event::Transferred { asset_id, from, to, amount: 100 })

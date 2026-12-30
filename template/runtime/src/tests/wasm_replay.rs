@@ -42,7 +42,7 @@ type ReplayHostFunctions = (
   sp_io::SubstrateHostFunctions,
   cumulus_primitives_proof_size_hostfunction::storage_proof_size::HostFunctions,
 );
-type ReplayExecutor = WasmExecutor<ReplayHostFunctions>;
+pub(super) type ReplayExecutor = WasmExecutor<ReplayHostFunctions>;
 const EXECUTE_BLOCK: &str = "Core_execute_block";
 const IMPORT_CONTEXT: CallContext = CallContext::Onchain { import: true };
 

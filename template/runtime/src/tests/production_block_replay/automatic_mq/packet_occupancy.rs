@@ -2,6 +2,55 @@
 use super::*;
 use polkadot_sdk::{cumulus_primitives_core::XcmpMessageHandler, pallet_message_queue::Event};
 
+fn tagged_payment(amount: crate::Balance, bob: &crate::AccountId, tag: u8) -> ([u8; 32], Vec<u8>) {
+  let (mut topic, mut program) = paid_transfer(amount, bob);
+  topic[4] = tag;
+  *program.0.last_mut().unwrap() = SetTopic(topic);
+  (topic, VersionedXcm::from(program).encode())
+}
+
+fn paid_receipts(origin: &AggregateMessageOrigin) -> Vec<[u8; 32]> {
+  System::events()
+    .into_iter()
+    .filter_map(|record| match record.event {
+      RuntimeEvent::MessageQueue(Event::Processed {
+        id,
+        origin: actual,
+        success,
+        ..
+      }) => {
+        assert!(success);
+        assert_eq!(&actual, origin);
+        Some(id.0)
+      }
+      RuntimeEvent::MessageQueue(
+        Event::OverweightEnqueued { .. } | Event::ProcessingFailed { .. },
+      ) => {
+        panic!("a supported program did not execute automatically")
+      }
+      _ => None,
+    })
+    .collect()
+}
+
+fn payment_balances(peer: ParaId, bob: &crate::AccountId) -> [crate::Balance; 3] {
+  let sovereign: crate::AccountId = Sibling::from(peer).into_account_truncating();
+  let sink = crate::configs::actor_config::ActorFeeRecipient::get();
+  [&sovereign, bob, &sink].map(Balances::free_balance)
+}
+
+fn assert_payment(
+  [funding, recipient, fees]: [crate::Balance; 3],
+  [remaining, credited, collected]: [crate::Balance; 3],
+  amount: crate::Balance,
+) -> crate::Balance {
+  assert_eq!(funding.checked_sub(remaining), Some(amount));
+  assert!(credited > recipient && collected > fees);
+  let payout = credited - recipient;
+  assert_eq!(payout + (collected - fees), amount);
+  payout
+}
+
 #[test]
 fn one_or_eight_hrmp_packets_admit_the_same_ordered_paid_programs() {
   type Xcmp = <Runtime as polkadot_sdk::cumulus_pallet_xcmp_queue::Config>::WeightInfo;
@@ -16,16 +65,11 @@ fn one_or_eight_hrmp_packets_admit_the_same_ordered_paid_programs() {
   let origin = AggregateMessageOrigin::Sibling(para);
   let amount = 10_000 * crate::EXISTENTIAL_DEPOSIT;
   let payloads: Vec<_> = (0..COUNT)
-    .map(|index| {
-      let (mut topic, mut program) = paid_transfer(amount, &bob);
-      topic[4] = index.try_into().unwrap();
-      *program.0.last_mut().unwrap() = SetTopic(topic);
-      (topic, VersionedXcm::from(program).encode())
-    })
+    .map(|index| tagged_payment(amount, &bob, index.try_into().unwrap()))
     .collect();
   let total_bytes = payloads.iter().map(|(_, body)| body.len()).sum::<usize>();
   let (genesis, _) = funded_genesis(&signer, para, amount * COUNT as u128, &payloads[0].1);
-  // Both arms send `ConcatenatedOpaqueVersionedXcm` (`Double`) pages. The selected 0.36
+  // Both arms send `ConcatenatedOpaqueVersionedXcm` (`Double`) pages. The selected 0.37
   // handler splits those pages with `take_first_concatenated_opaque_xcm`, which carries no
   // decoder weight, then prices each decoded batch through `enqueue_xcmp_messages`. The
   // cold `uncached_enqueue_xcmp_messages` charge is paid once for the first page of the
@@ -71,7 +115,7 @@ fn one_or_eight_hrmp_packets_admit_the_same_ordered_paid_programs() {
   let ingress = packed_ledger.max(split_ledger);
   let (genesis, balance) = TestExternalities::new(genesis).execute_with(|| {
     parachain_system::ReservedXcmpWeightOverride::<Runtime>::put(ingress);
-    (current_top_storage(), Balances::free_balance(&bob))
+    (current_top_storage(), payment_balances(para, &bob))
   });
   let parent = parent_header_for(genesis.clone(), &[], 0);
   let author = |state, header: &Header, number, data| {
@@ -178,11 +222,8 @@ fn one_or_eight_hrmp_packets_admit_the_same_ordered_paid_programs() {
         parachain_system::LastHrmpMqcHeads::<Runtime>::get()[&para].head(),
         head
       );
-      assert!(!System::events().iter().any(|record| matches!(
-        record.event,
-        RuntimeEvent::MessageQueue(Event::Processed { .. })
-      )));
-      assert_eq!(Balances::free_balance(&bob), balance);
+      assert!(paid_receipts(&origin).is_empty());
+      assert_eq!(payment_balances(para, &bob), balance);
     });
     let context = context_with_hrmp_packets(
       &admitted.block.header,
@@ -195,29 +236,8 @@ fn one_or_eight_hrmp_packets_admit_the_same_ordered_paid_programs() {
     let drained = author(admitted.post_state, &admitted.block.header, 2, context);
     assert_complete_block_replays_with_aura(&drained);
     let payout = TestExternalities::new(drained.post_state).execute_with(|| {
-      let mut processed = Vec::new();
-      for record in System::events() {
-        match record.event {
-          RuntimeEvent::MessageQueue(Event::Processed {
-            id,
-            origin: actual,
-            success,
-            ..
-          }) => {
-            assert!(success);
-            assert_eq!(actual, origin);
-            processed.push(id.0);
-          }
-          RuntimeEvent::MessageQueue(
-            Event::OverweightEnqueued { .. } | Event::ProcessingFailed { .. },
-          ) => {
-            panic!("a supported program did not execute automatically");
-          }
-          _ => (),
-        }
-      }
       assert!(
-        processed
+        paid_receipts(&origin)
           .into_iter()
           .eq(payloads.iter().map(|(topic, _)| *topic))
       );
@@ -229,9 +249,11 @@ fn one_or_eight_hrmp_packets_admit_the_same_ordered_paid_programs() {
         parachain_system::LastHrmpMqcHeads::<Runtime>::get()[&para].head(),
         head
       );
-      let payout = Balances::free_balance(&bob) - balance;
-      assert!(payout > 0);
-      payout
+      assert_payment(
+        balance,
+        payment_balances(para, &bob),
+        amount * COUNT as u128,
+      )
     });
     packet_results.push((packets.len(), packet_bytes, head, payout));
   }
@@ -246,4 +268,173 @@ fn one_or_eight_hrmp_packets_admit_the_same_ordered_paid_programs() {
   assert_eq!(split_bytes - packed_bytes, COUNT - 1);
   assert_ne!(packed_head, split_head);
   assert_eq!(packed_payout, split_payout);
+}
+
+#[test]
+fn same_height_hrmp_reoffer_preserves_distinct_paid_pages() {
+  use parachain_system::{
+    HrmpWatermark, LastHrmpMqcHeads, LastProcessedHrmpMessage, ReservedXcmpWeightOverride,
+    parachain_inherent::InboundHrmpMessageId::Specific,
+  };
+  use polkadot_sdk::pallet_message_queue::Pages;
+  type X = <Runtime as polkadot_sdk::cumulus_pallet_xcmp_queue::Config>::WeightInfo;
+  let signer = polkadot_sdk::sp_keyring::Sr25519Keyring::Alice.pair();
+  let bob = polkadot_sdk::sp_keyring::Sr25519Keyring::Bob.to_account_id();
+  let amount = 10_000 * crate::EXISTENTIAL_DEPOSIT;
+  let peer = ParaId::from(1000u32);
+  let origin = AggregateMessageOrigin::Sibling(peer);
+  let payloads = [1, 2].map(|tag| tagged_payment(amount, &bob, tag));
+  let pages = payloads
+    .each_ref()
+    .map(|(_, body)| (peer, opaque_hrmp_packet(1, [body.as_slice()])));
+  assert_ne!(pages[0], pages[1]);
+  assert_eq!(pages[0].1.data.len(), pages[1].1.data.len());
+  let mut chain = MessageQueueChain::default();
+  let heads = pages
+    .each_ref()
+    .map(|(_, page)| chain.extend_hrmp(page).head());
+  let (genesis, ingress) = funded_genesis(&signer, peer, 2 * amount, &payloads[0].1);
+  assert_eq!(
+    ingress,
+    X::uncached_enqueue_xcmp_messages()
+      + X::enqueue_xcmp_messages(
+        0,
+        &BatchFootprint {
+          msgs_count: 1,
+          size_in_bytes: payloads[0].1.len(),
+          new_pages_count: 1
+        },
+        true,
+      )
+  );
+
+  // Local SDK ordering control only. Keep the ordinary relay fixture's strict
+  // height order. Here two distinct pages deliberately share one sender and height.
+  for diagnostic in [false, true] {
+    let (mut state, mut balances) = TestExternalities::new(genesis.clone()).execute_with(|| {
+      if !diagnostic {
+        ReservedXcmpWeightOverride::<Runtime>::kill();
+        assert_eq!(crate::configs::ReservedXcmpWeight::get().proof_size(), 0);
+      }
+      (current_top_storage(), payment_balances(peer, &bob))
+    });
+    let mut parent = parent_header_for(state.clone(), &[], 0);
+    for number in 1..=if diagnostic { 3 } else { 1 } {
+      let mut data = inherent_data_for(&parent, number);
+      let mut input = data
+        .get_data::<ParachainInherentData>(&INHERENT_IDENTIFIER)
+        .unwrap()
+        .unwrap();
+      let mut relay = RelayStateSproofBuilder {
+        para_id: crate::PARACHAIN_ID.into(),
+        current_slot: u64::from(number).into(),
+        included_para_head: Some(input.validation_data.parent_head.clone()),
+        ..Default::default()
+      };
+      let channel = relay.upsert_inbound_channel(peer);
+      channel.max_capacity = 8;
+      channel.max_total_size = 8192;
+      channel.max_message_size = 65_536;
+      channel.mqc_head = Some(heads[1]);
+      if number <= 2 {
+        // Reoffer the entire original group. Only the SDK may remove the prefix.
+        input.horizontal_messages.insert(
+          peer,
+          pages.each_ref().map(|(_, page)| page.clone()).to_vec(),
+        );
+        channel.msg_count = 2;
+        channel.total_size = (2 * pages[0].1.data.len()).try_into().unwrap();
+        assert!(channel.total_size <= channel.max_total_size);
+      }
+      (
+        input.validation_data.relay_parent_storage_root,
+        input.relay_chain_state,
+      ) = relay.into_state_root_and_proof();
+      data.replace_data(INHERENT_IDENTIFIER, &input);
+      let authored = author_complete_block_after_with_context(
+        state,
+        &[],
+        &parent,
+        number,
+        UserDemand::ActorOnly,
+        &signer,
+        0,
+        &BTreeMap::new(),
+        &[],
+        data,
+      );
+      let RuntimeCall::ParachainSystem(parachain_system::Call::set_validation_data {
+        inbound_messages_data,
+        data,
+        ..
+      }) = &authored.block.extrinsics[0].function
+      else {
+        panic!("expected context first")
+      };
+      assert_eq!(data.validation_data.parent_head, HeadData(parent.encode()));
+      let (full, hashes) = inbound_messages_data.horizontal_messages.messages();
+      assert!(hashes.is_empty());
+      assert_eq!(full, &pages[(number - 1) as usize..]);
+      let sealed = assert_complete_block_replays_with_aura(&authored);
+      assert_eq!(sealed.parent_hash(), &parent.hash());
+      parent = sealed;
+      state = authored.post_state;
+      TestExternalities::new(state.clone()).execute_with(|| {
+        let accepted = if diagnostic { number.min(2) } else { 0 };
+        let persisted = LastHrmpMqcHeads::<Runtime>::get();
+        assert_eq!(persisted.len(), usize::from(diagnostic));
+        if diagnostic {
+          assert_eq!(persisted[&peer].head(), heads[(accepted - 1) as usize]);
+        }
+        let cursor = if diagnostic {
+          Specific {
+            sent_at: 1,
+            sender: peer,
+            reverse_idx: 2 - accepted,
+          }
+        } else {
+          Specific {
+            sent_at: 0,
+            sender: 0u32.into(),
+            reverse_idx: u32::MAX,
+          }
+        };
+        assert_eq!(LastProcessedHrmpMessage::<Runtime>::get(), Some(cursor));
+        assert_eq!(
+          HrmpWatermark::<Runtime>::get(),
+          if number == 3 {
+            3
+          } else {
+            u32::from(accepted == 2)
+          }
+        );
+        let queued = crate::MessageQueue::footprint(origin.clone());
+        if diagnostic && number <= 2 {
+          let body = &payloads[(number - 1) as usize].1;
+          let len = u32::try_from(body.len()).unwrap();
+          let mut heap = (len, false).encode();
+          heap.extend_from_slice(body);
+          assert_eq!(queued.storage.count, 1);
+          assert_eq!(
+            Pages::<Runtime>::get(origin.clone(), number - 1)
+              .unwrap()
+              .encode(),
+            (1u32, len, 0u32, 0u32, 0u32, heap).encode()
+          );
+        } else {
+          assert_eq!(queued, Default::default());
+        }
+        let receipts = paid_receipts(&origin);
+        let after = payment_balances(peer, &bob);
+        if number == 1 {
+          assert!(receipts.is_empty());
+          assert_eq!(after, balances);
+        } else {
+          assert_eq!(receipts, [payloads[(number - 2) as usize].0]);
+          assert_payment(balances, after, amount);
+        }
+        balances = after;
+      });
+    }
+  }
 }

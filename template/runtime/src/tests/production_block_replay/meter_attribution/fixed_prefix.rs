@@ -533,9 +533,8 @@ fn simple_and_signal_cold_refusals_preserve_complete_import_witness() {
   for tag in [0, 1] {
     assert_cold_ingress_complete_import(Some(XcmpMessageFormat::Signals), Some(tag));
   }
-  // `polkadot-stable2611` raises a FRAME defensive assertion for an undecodable signal tag
-  // (`cumulus-pallet-xcmp-queue-0.36.0/src/lib.rs::handle_signals_page`), which panics in debug
-  // before the packet is dropped. Capture exactly that assertion instead of the page model.
+  // An undecodable signal triggers a FRAME defensive assertion in handle_signals_page.
+  // Check that exact assertion in debug and the completed drop in release.
   if cfg!(debug_assertions) {
     let failure = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
       assert_cold_ingress_complete_import(Some(XcmpMessageFormat::Signals), Some(255));
@@ -563,10 +562,8 @@ fn outer_format_refusals_preserve_complete_import_witness() {
       "Blob messages are unhandled - dropping",
     ),
   ] {
-    // `polkadot-stable2611` logs and drops an unknown outer format and an encoded blob page
-    // (`cumulus-pallet-xcmp-queue-0.36.0/src/lib.rs`, the `XcmpMessageFormat` match arms) instead
-    // of raising a FRAME defensive assertion, so the refused page completes the same
-    // import/root/commit path in both profiles with no queue custody.
+    // Both XcmpMessageFormat arms log and drop the page in both profiles.
+    // They complete the import/root/commit path without queue custody.
     assert_cold_ingress_complete_import(format, None);
     println!(
       "OUTER_FORMAT_DEBUG_DEFENSIVE_V1 {}",

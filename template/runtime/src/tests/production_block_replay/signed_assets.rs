@@ -9,7 +9,7 @@ use polkadot_sdk::{
   sp_runtime::{ArithmeticError, TokenError},
 };
 
-fn signed_receipt<'a>(
+pub(super) fn signed_receipt<'a>(
   records: &'a [polkadot_sdk::frame_system::EventRecord<RuntimeEvent, H256>],
   index: usize,
   payer: &crate::AccountId,
@@ -378,6 +378,204 @@ fn preset_issuer_and_veto_ballots_wasm() {
   });
 }
 
+#[test]
+fn prepared_supply_growth_changes_signed_pass_authorization() {
+  for preset in crate::genesis_config_presets::preset_names() {
+    check_prepared_supply_growth(&preset, &preset_genesis_storage(&[], &preset), &[]);
+  }
+}
+
+// Neither preset has a funded Veto writer. The proposal, direct mints and Alice's
+// ballot belong to a synthetic parent. Only Bob's signed Pass is in the block.
+fn check_prepared_supply_growth(preset: &str, genesis: &Storage, wasm: &[u8]) {
+  use crate::{
+    Governance, Preimage,
+    configs::governance_config::{
+      StrategicRuntimeUpgradePayload, governance_vote_power_custody_account,
+    },
+  };
+  use pallet_governance::{self as g, ProposalVoteKind, U256};
+  use polkadot_sdk::{frame_support::traits::fungibles::Mutate, sp_keyring::Sr25519Keyring};
+
+  let signer = Sr25519Keyring::Bob.pair();
+  let [alice, bob, charlie] = [
+    Sr25519Keyring::Alice,
+    Sr25519Keyring::Bob,
+    Sr25519Keyring::Charlie,
+  ]
+  .map(|key| key.to_account_id());
+  let asset = primitives::ecosystem::protocol_tokens::VETO_ASSET_ID;
+  let (domain, item_id) = (0, 134);
+  let cap = u64::MAX / 7;
+  let high = u128::from(cap - 1);
+  let supply = u128::from(cap) + 2;
+  let code_hash = H256::repeat_byte(22);
+  let pass = RuntimeCall::Governance(g::Call::cast_vote {
+    domain,
+    item_id,
+    vote: ProposalVoteKind::Pass,
+  });
+  for (case, grow_after, frozen) in [
+    ("growth_before_alice", false, cap - 3),
+    ("growth_after_alice", true, cap - 1),
+  ] {
+    let mut ext = externalities_with_bound_code(genesis.clone());
+    let (storage, ordinary) = ext.execute_with(|| {
+      System::set_block_number(1);
+      assert_eq!(Assets::total_supply(asset), 0);
+      let payload = StrategicRuntimeUpgradePayload { code_hash }.encode();
+      let hash = BlakeTwo256::hash(&payload);
+      assert_ok!(Preimage::note_preimage(
+        RuntimeOrigin::signed(alice.clone()),
+        payload
+      ));
+      assert_ok!(Governance::submit_proposal(
+        RuntimeOrigin::root(),
+        domain,
+        item_id,
+        alice.clone(),
+        g::ProposalCadenceMode::Ordinary,
+        g::ProposalPayloadKind::L1RootAction,
+        hash,
+      ));
+      let ordinary = Governance::proposal_timing(domain, item_id)
+        .unwrap()
+        .ordinary_primary_close_epoch;
+      assert_ok!(Assets::mint_into(asset, &alice, high));
+      assert_ok!(Assets::mint_into(asset, &bob, 1));
+      let grow = || {
+        assert_ok!(Assets::mint_into(asset, &bob, 1));
+        assert_ok!(Assets::mint_into(asset, &charlie, 1));
+      };
+      if !grow_after {
+        grow();
+      }
+      assert_ok!(Governance::cast_vote(
+        RuntimeOrigin::signed(alice.clone()),
+        domain,
+        item_id,
+        ProposalVoteKind::Pass
+      ));
+      if grow_after {
+        grow();
+      }
+      let votes = Governance::proposal_votes(domain, item_id).unwrap();
+      assert_eq!(votes.passes.len(), 1);
+      assert_eq!(votes.passes[0].account, alice);
+      assert_eq!(votes.passes[0].raw_power, frozen);
+      assert_eq!(votes.passes[0].exact_backing, None);
+      assert_eq!(Assets::total_supply(asset), supply);
+      assert_eq!(Assets::balance(asset, &bob), 2);
+      assert_eq!(Assets::balance(asset, &charlie), 1);
+      assert_eq!(
+        Governance::proposal_scheduled_maturity_epoch(domain, item_id),
+        Some(ordinary)
+      );
+      assert!(System::authorized_upgrade().is_none());
+      assert_eq!(System::account_nonce(&bob), 0);
+      (current_top_storage(), ordinary)
+    });
+    let parent = parent_header_for(storage.clone(), wasm, 1);
+    let authored = author_complete_block_after_with_expected_dispatch(
+      storage,
+      wasm,
+      &parent,
+      2,
+      UserDemand::ActorOnly,
+      &signer,
+      0,
+      &BTreeMap::new(),
+      &[(&signer, 0, &pass)],
+      inherent_data_for(&parent, 2),
+      Some(&[Ok(())]),
+    );
+    let index = authored.block.extrinsics.len() - 1;
+    let header = assert_complete_block_replays_with_aura(&authored);
+    assert_eq!(*header.parent_hash(), parent.hash());
+    #[cfg(not(feature = "benchmark-authority-scaffolding"))]
+    if !wasm.is_empty() {
+      let sealed = Block {
+        header,
+        extrinsics: authored.block.extrinsics,
+      };
+      guest::Guest::new(wasm).check_signed_block(
+        &preset.to_owned(),
+        (
+          authored.pre_state,
+          authored.post_state.clone(),
+          &parent,
+          sealed,
+          authored.inherent_data,
+        ),
+        index.try_into().unwrap(),
+        &bob,
+        0,
+        &format!("prepared_signed_pass case={case}"),
+      );
+    }
+    externalities_with_bound_code(authored.post_state).execute_with(|| {
+      let records = System::events();
+      let (events, _) = signed_receipt(&records, index, &bob, &Ok(()));
+      assert_eq!(System::account_nonce(&bob), 1);
+      assert_eq!(Assets::total_supply(asset), supply);
+      assert_eq!(
+        Assets::balance(asset, &governance_vote_power_custody_account()),
+        supply - 1
+      );
+      for (holder, amount) in [(&alice, high), (&bob, 2)] {
+        assert_eq!(Assets::balance(asset, holder), 0);
+        assert_eq!(
+          Governance::vote_power_custody(holder, asset)
+            .unwrap()
+            .amount,
+          amount
+        );
+      }
+      assert_eq!(Assets::balance(asset, &charlie), 1);
+      assert!(Governance::vote_power_custody(&charlie, asset).is_none());
+      let mut urgent = events.into_iter().filter(|event| {
+        matches!(
+          event,
+          RuntimeEvent::Governance(g::Event::ProposalUrgentAuthorized { .. })
+        )
+      });
+      let expected = RuntimeEvent::Governance(g::Event::ProposalUrgentAuthorized {
+        domain,
+        item_id,
+        authorization_epoch: 2,
+        pass_weight: U256::from(cap),
+        total_protection_supply: U256::from(cap),
+      });
+      assert_eq!(
+        urgent.next(),
+        grow_after.then_some(&expected),
+        "{preset} {case}"
+      );
+      assert!(urgent.next().is_none());
+      if grow_after {
+        assert_eq!(
+          Governance::authorized_runtime_upgrade(),
+          Some(g::AuthorizedRuntimeUpgrade {
+            code_hash,
+            check_version: true
+          })
+        );
+        assert!(Governance::proposal_votes(domain, item_id).is_none());
+      } else {
+        assert!(System::authorized_upgrade().is_none());
+        assert_eq!(
+          Governance::proposal_scheduled_maturity_epoch(domain, item_id),
+          Some(ordinary)
+        );
+        let votes = Governance::proposal_votes(domain, item_id).unwrap();
+        assert_eq!(votes.passes.len(), 2);
+        assert_eq!(votes.passes[1].account, bob);
+        assert_eq!(votes.passes[1].raw_power, 1);
+      }
+    });
+  }
+}
+
 // A prepared System Actor exercises signed control without enabling User creation.
 // Its Root installation and initial funding precede the block under test.
 fn check_signed_policy_close(preset: &str, storage: Storage, wasm: &[u8], expired_transfer: bool) {
@@ -643,13 +841,15 @@ fn signed_assets_diagnostic_wasm() {
     std::fs::create_dir(output).expect("new fixture directory");
   }
   for preset in crate::genesis_config_presets::preset_names() {
+    let genesis = preset_genesis_storage(&wasm, &preset);
+    check_prepared_supply_growth(&preset, &genesis, &wasm);
     let signer = sr25519::Pair::from_seed(&[66; 32]);
     let alice = crate::AccountId::from(signer.public());
     let bob = super::super::common::BOB;
     let empty = super::super::common::CHARLIE;
     let sink = crate::configs::actor_config::ActorFeeRecipient::get();
     let (ordinary, all, retained, blocked, unknown) = (4244, 4245, 4246, 4247, 4248);
-    let mut ext = externalities_with_bound_code(preset_genesis_storage(&wasm, &preset));
+    let mut ext = externalities_with_bound_code(genesis);
     let (pre_state, refs, bob_refs, payer_before, sink_before, blocked_before) =
       ext.execute_with(|| {
         assert_ok!(Balances::force_set_balance(

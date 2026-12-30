@@ -1,6 +1,8 @@
 //! Native closed Relay profile. Keep notice custody, execution and acknowledgment separate.
 mod drain;
 #[cfg(not(feature = "runtime-benchmarks"))]
+pub(crate) mod parent_batch;
+#[cfg(not(feature = "runtime-benchmarks"))]
 mod router;
 #[cfg(not(feature = "runtime-benchmarks"))]
 pub(crate) use router::{DeliveryProbeAccount, DeliveryProbeBalance, GuardSends, RefuseDelivery};
@@ -205,6 +207,10 @@ impl HandleMessage for CloseBinding {
   type MaxMessageLen = <Parent as HandleMessage>::MaxMessageLen;
 
   fn handle_message(message: BoundedSlice<u8, Self::MaxMessageLen>) {
+    #[cfg(not(feature = "runtime-benchmarks"))]
+    if parent_batch::BatchSplits::get() {
+      return parent_batch::enqueue(core::iter::once(message));
+    }
     if SingleHead::get() {
       if !accept(message.as_ref()) {
         return;
@@ -226,6 +232,10 @@ impl HandleMessage for CloseBinding {
   fn handle_messages<'a>(
     mut messages: impl Iterator<Item = BoundedSlice<'a, u8, Self::MaxMessageLen>>,
   ) {
+    #[cfg(not(feature = "runtime-benchmarks"))]
+    if parent_batch::BatchSplits::get() {
+      return parent_batch::enqueue(messages);
+    }
     if !SingleHead::get() {
       return Parent::handle_messages(messages);
     }

@@ -19,6 +19,8 @@ use polkadot_sdk::{
 
 #[cfg(test)]
 pub(crate) mod single_head;
+#[cfg(all(test, not(feature = "runtime-benchmarks")))]
+use super::close_binding::parent_batch;
 
 /// Count-only admission; payload/proof bytes and caller overhead retain separate owners.
 pub(crate) fn validate_inbound_messages_geometry(
@@ -52,6 +54,12 @@ pub(crate) fn validate_inbound_messages_geometry(
     horizontal_hashed_count,
     0,
   ))?;
+  #[cfg(all(test, not(feature = "runtime-benchmarks")))]
+  if parent_batch::BatchSplits::get()
+    && !parent_batch::admits(&inbound_messages_data.downward_messages)
+  {
+    return Err(pallet_deos_actors::BlockResourceError::ContextGeometryExceeded);
+  }
   let mut horizontal_channels = BTreeSet::new();
   for sender in horizontal_full
     .iter() // deos-bypass: bounded-iter — aggregate HRMP geometry is validated above and the channel set rejects at runtime maximum plus one.
@@ -89,6 +97,8 @@ impl ValidateUnsigned for RuntimeUnsignedValidator {
       RuntimeCall::ParachainSystem(call) => {
         if let polkadot_sdk::cumulus_pallet_parachain_system::Call::set_validation_data {
           inbound_messages_data,
+          #[cfg(all(test, not(feature = "runtime-benchmarks")))]
+          data,
           ..
         } = call
         {
@@ -97,8 +107,16 @@ impl ValidateUnsigned for RuntimeUnsignedValidator {
             if single_head::SingleHead::get() {
               return InvalidTransaction::BadMandatory;
             }
+            #[cfg(all(test, not(feature = "runtime-benchmarks")))]
+            if parent_batch::BatchSplits::get() {
+              return InvalidTransaction::BadMandatory;
+            }
             InvalidTransaction::ExhaustsResources
           })?;
+          #[cfg(all(test, not(feature = "runtime-benchmarks")))]
+          if parent_batch::BatchSplits::get() {
+            parent_batch::prepare(data, &inbound_messages_data.downward_messages)?;
+          }
         }
         ParachainSystem::is_inherent(call)
       }

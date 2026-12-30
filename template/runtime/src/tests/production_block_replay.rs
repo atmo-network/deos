@@ -84,6 +84,12 @@ mod bare_accounting;
 #[path = "production_block_replay/signed_assets.rs"]
 mod signed_assets;
 
+#[cfg(all(
+  not(feature = "runtime-benchmarks"),
+  not(feature = "benchmark-authority-scaffolding")
+))]
+mod guest;
+
 #[cfg(not(feature = "runtime-benchmarks"))]
 pub(crate) mod parent_dmp;
 
@@ -196,8 +202,8 @@ const CONTROL_ATTRIBUTION_BLOCKS: u32 = 9;
 /// Exact-Wasm profiles fail closed on other bytes. This identity is not a certificate of
 /// complete Weight/resource, host or release acceptance.
 pub(super) const ACCEPTED_PRODUCTION_WASM_SHA256: [u8; 32] = [
-  0x24, 0xf8, 0x4d, 0x70, 0x13, 0x13, 0xfb, 0x90, 0xb7, 0xd4, 0x81, 0x22, 0xf9, 0x58, 0x74, 0xcc,
-  0x00, 0x6d, 0x39, 0xa3, 0x3b, 0x93, 0x14, 0x07, 0x91, 0x67, 0x4c, 0x86, 0xb0, 0xe6, 0xb2, 0xb0,
+  0x75, 0x51, 0x66, 0x4d, 0x18, 0x01, 0xe5, 0x7f, 0xfa, 0x95, 0xaf, 0x3a, 0xad, 0x0d, 0xd8, 0x11,
+  0xa1, 0xd5, 0xb3, 0x5c, 0xc9, 0x17, 0xc7, 0xaf, 0xa1, 0xb2, 0xb1, 0xc8, 0xd9, 0xc7, 0x3d, 0xad,
 ];
 const REFERENCE_ACTIVE_SYSTEM_ACTORS: u32 = 3;
 const REFERENCE_SYSTEM_ACTOR_IDENTITIES: u32 = 15;
@@ -937,6 +943,21 @@ fn aura_on_new_session_truncates_authority_change_to_max_and_encodes_649_bytes()
   });
 }
 
+fn assert_empty_security_rewards() {
+  use polkadot_sdk::{frame_support::storage::StoragePrefixedMap, sp_io::storage};
+
+  for prefix in [
+    pallet_staking::NativeSecurityRewardPots::<Runtime>::final_prefix(),
+    pallet_staking::NativeSecurityEpochSnapshots::<Runtime>::final_prefix(),
+    pallet_staking::NativeSecurityRewardClaims::<Runtime>::final_prefix(),
+  ] {
+    assert!(!storage::exists(&prefix));
+    assert!(storage::next_key(&prefix).is_none_or(|key| !key.starts_with(&prefix)));
+  }
+  assert!(crate::Staking::active_native_security_epoch_snapshot().is_none());
+  assert_eq!(crate::Staking::native_security_reward_liability(), 0);
+}
+
 #[test]
 fn trusted_genesis_session_callbacks_preserve_empty_security_obligations() {
   use crate::{Session, SessionRotation, Staking};
@@ -944,25 +965,11 @@ fn trusted_genesis_session_callbacks_preserve_empty_security_obligations() {
 
   for preset in crate::genesis_config_presets::preset_names() {
     TestExternalities::new(preset_genesis_storage(&[], &preset)).execute_with(|| {
-      let assert_empty = || {
-        assert!(
-          pallet_staking::NativeSecurityRewardPots::<Runtime>::iter_keys()
-            .next()
-            .is_none()
-        );
-        assert!(
-          pallet_staking::NativeSecurityEpochSnapshots::<Runtime>::iter_keys()
-            .next()
-            .is_none()
-        );
-        assert!(Staking::active_native_security_epoch_snapshot().is_none());
-        assert_eq!(Staking::native_security_reward_liability(), 0);
-      };
       assert_eq!(
         Staking::native_security_mode(),
         pallet_staking::NativeSecurityMode::TrustedSet
       );
-      assert_empty();
+      assert_empty_security_rewards();
       let genesis_session = (
         Session::validators(),
         Session::queued_keys(),
@@ -982,7 +989,7 @@ fn trusted_genesis_session_callbacks_preserve_empty_security_obligations() {
         ),
         genesis_session,
       );
-      assert_empty();
+      assert_empty_security_rewards();
       assert_noop!(
         Staking::open_native_security_epoch(0, &[]),
         pallet_staking::Error::<Runtime>::NativeSecurityModeInactive,
@@ -1007,7 +1014,7 @@ fn trusted_genesis_session_callbacks_preserve_empty_security_obligations() {
         reward_account.clone().into(),
         crate::EXISTENTIAL_DEPOSIT,
       ));
-      assert_empty();
+      assert_empty_security_rewards();
       let rotation_prefixes =
         [b"System".as_slice(), b"Session", b"Aura"].map(polkadot_sdk::sp_io::hashing::twox_128);
       let preserved_state = || {
@@ -1032,7 +1039,25 @@ fn trusted_genesis_session_callbacks_preserve_empty_security_obligations() {
         System::set_block_number(block);
         assert_ne!(SessionRotation::on_initialize(block), Weight::zero());
         assert_eq!(Session::current_index(), epoch);
-        assert_empty();
+        assert_empty_security_rewards();
+        if epoch == horizon || epoch == horizon + 1 {
+          use pallet_staking::Error as StakingError;
+          let alice = polkadot_sdk::sp_keyring::Sr25519Keyring::Alice.to_account_id();
+          assert_eq!(Staking::settle_due_native_security_reward(), Ok(None));
+          assert_noop!(
+            Staking::claim_native_security_reward(RuntimeOrigin::signed(alice.clone()), 0),
+            StakingError::<Runtime>::NativeSecurityEpochNotOpen,
+          );
+          let expected = if epoch == horizon {
+            StakingError::<Runtime>::NativeSecurityRewardExpiryInvalid
+          } else {
+            StakingError::<Runtime>::NativeSecurityEpochNotOpen
+          };
+          assert_noop!(
+            Staking::expire_native_security_reward(RuntimeOrigin::signed(alice), 0),
+            expected,
+          );
+        }
         assert_eq!(preserved_state(), state_before);
         assert_eq!(
           polkadot_sdk::pallet_session::Validators::<Runtime>::get(),
@@ -1051,6 +1076,53 @@ fn trusted_genesis_session_callbacks_preserve_empty_security_obligations() {
         Balances::free_balance(&reward_account),
         balance_before + crate::EXISTENTIAL_DEPOSIT
       );
+    });
+  }
+}
+
+#[cfg(not(feature = "runtime-benchmarks"))]
+#[test]
+fn trusted_expiry_signed_failure_replays_at_prepared_session_index() {
+  use polkadot_sdk::pallet_transaction_payment::Event::TransactionFeePaid;
+
+  let signer = polkadot_sdk::sp_keyring::Sr25519Keyring::Alice.pair();
+  let account = crate::AccountId::from(signer.public());
+  let session = crate::configs::staking_config::SecurityRewardClaimHorizon::get() + 1;
+  for preset in crate::genesis_config_presets::preset_names() {
+    // Prepare the age guard only. Session rotation chronology is covered separately.
+    let mut storage = preset_genesis_storage(&[], &preset);
+    storage.top.insert(
+      polkadot_sdk::pallet_session::CurrentIndex::<Runtime>::hashed_key().to_vec(),
+      session.encode(),
+    );
+    let parent = parent_header_for(storage.clone(), &[], 0);
+    let call =
+      RuntimeCall::Staking(pallet_staking::Call::expire_native_security_reward { epoch: 0 });
+    let authored = author_complete_block_after_with_expected_dispatch(
+      storage,
+      &[],
+      &parent,
+      1,
+      UserDemand::ActorOnly,
+      &signer,
+      0,
+      &BTreeMap::new(),
+      &[(&signer, 0, &call)],
+      inherent_data_for(&parent, 1),
+      Some(&[Err(
+        pallet_staking::Error::<Runtime>::NativeSecurityEpochNotOpen.into(),
+      )]),
+    );
+    assert_complete_block_replays_natively(&authored, &[]);
+    TestExternalities::new(authored.post_state).execute_with(|| {
+      assert_eq!(crate::Session::current_index(), session);
+      assert_empty_security_rewards();
+      assert_eq!(System::account_nonce(&account), 1);
+      assert!(System::events().iter().any(|record| matches!(
+        &record.event,
+        RuntimeEvent::TransactionPayment(TransactionFeePaid { who, actual_fee, .. })
+          if who == &account && *actual_fee > 0
+      )));
     });
   }
 }
@@ -1774,6 +1846,29 @@ fn empty_message_hooks_preserve_construction_domain_through_complete_native_bloc
   }
 }
 
+// ValueQuery defaults would hide absent writes on empty or fully drained blocks.
+fn checked_pending_ump() -> Vec<Vec<u8>> {
+  use polkadot_sdk::cumulus_pallet_parachain_system::{
+    PendingUpwardMessages, PendingUpwardMessagesSize,
+  };
+  let pending = PendingUpwardMessages::<Runtime>::get();
+  let payload = pending
+    .iter()
+    .map(|message| message.len() as u64)
+    .sum::<u64>();
+  assert_eq!(
+    polkadot_sdk::sp_io::storage::get(&PendingUpwardMessages::<Runtime>::hashed_key())
+      .expect("pending FIFO written")[..],
+    pending.encode()
+  );
+  assert_eq!(
+    polkadot_sdk::sp_io::storage::get(&PendingUpwardMessagesSize::<Runtime>::hashed_key())
+      .expect("payload byte counter written")[..],
+    payload.encode()
+  );
+  pending
+}
+
 #[test]
 fn xcm_discovery_failed_prefix_then_ump_success_has_distinct_storage_owners() {
   use codec::Decode;
@@ -1811,7 +1906,7 @@ fn xcm_discovery_failed_prefix_then_ump_success_has_distinct_storage_owners() {
     let returned = crate::PolkadotXcm::on_initialize(1);
     assert_eq!(returned, <Runtime as polkadot_sdk::frame_system::Config>::DbWeight::get().reads_writes(2, 2));
     assert_eq!(System::block_weight(), before);
-    let messages = polkadot_sdk::cumulus_pallet_parachain_system::PendingUpwardMessages::<Runtime>::get();
+    let messages = checked_pending_ump();
     assert_eq!(messages.len(), 1);
     let message = VersionedXcm::<()>::decode(&mut &messages[0][..]).expect("UMP contains versioned XCM");
     let message: Xcm<()> = message.try_into().expect("UMP subscription converts to current XCM");
@@ -1849,6 +1944,146 @@ fn selected_parachain_inherent_proof_ceiling_binds_one_sixth_constructor_limit()
 }
 
 #[test]
+fn parachain_inherent_forces_first_unprocessed_bodies_and_shares_unused_dmp_bytes() {
+  use cumulus_primitives_parachain_inherent::{HashedMessage, MessageQueueChain};
+  use polkadot_sdk::{
+    cumulus_pallet_parachain_system::{
+      self as ps,
+      parachain_inherent::{InboundHrmpMessageId, InboundMessageId},
+    },
+    cumulus_primitives_core::{InboundDownwardMessage, InboundHrmpMessage, ParaId},
+    frame_support::inherent::ProvideInherent,
+  };
+
+  // Synthetic constructor inputs only. No relay admission or inherent execution.
+  let state = reference_genesis_storage(&[]);
+  let parent = parent_header_for(state.clone(), &[], 2);
+  TestExternalities::new(state).execute_with(|| {
+    let (a, b) = (ParaId::from(1000u32), ParaId::from(1001u32));
+    let packet = |sent_at, byte, len| InboundHrmpMessage {
+      sent_at,
+      data: vec![byte; len],
+    };
+    // The cursor stops at (1, a). Channel-major order would put (2, a) before (1, b).
+    let hrmp = [
+      (a, packet(1, 0, 9)),
+      (b, packet(1, 1, 1)),
+      (a, packet(2, 2, 1)),
+      (b, packet(2, 3, 1)),
+      (a, packet(3, 4, 2)),
+      (b, packet(3, 5, 1)),
+    ];
+    ps::LastProcessedHrmpMessage::<Runtime>::put(InboundHrmpMessageId::Specific {
+      sent_at: 1,
+      sender: a,
+      reverse_idx: 0,
+    });
+    let mut previous = MessageQueueChain::default();
+    previous.extend_hrmp(&hrmp[0].1);
+    ps::LastHrmpMqcHeads::<Runtime>::put(BTreeMap::from([(a, previous)]));
+    let mut data = inherent_data_for(&parent, 3);
+    let mut context = data
+      .get_data::<ParachainInherentData>(&INHERENT_IDENTIFIER)
+      .unwrap()
+      .unwrap();
+    let mut relay = RelayStateSproofBuilder {
+      para_id: crate::PARACHAIN_ID.into(),
+      current_slot: 3u64.into(),
+      included_para_head: Some(context.validation_data.parent_head.clone()),
+      ..Default::default()
+    };
+    for (sender, msg) in &hrmp {
+      context
+        .horizontal_messages
+        .entry(*sender)
+        .or_default()
+        .push(msg.clone());
+    }
+    for (&sender, messages) in &context.horizontal_messages {
+      let channel = relay.upsert_inbound_channel(sender);
+      channel.max_capacity = 8;
+      channel.max_total_size = 8192;
+      channel.max_message_size = 1024;
+      let mut chain = MessageQueueChain::default();
+      for msg in messages {
+        chain.extend_hrmp(msg);
+        channel.msg_count += 1;
+        channel.total_size += msg.data.len() as u32;
+      }
+      channel.mqc_head = Some(chain.head());
+    }
+
+    // Remaining proof, first live DMP length, DMP reverse index, expected full counts.
+    for (room, first, reverse_idx, d, h) in [
+      (0, 3, 3, 1, 1), // Both first bodies forced.
+      (2, 3, 3, 1, 2), // DMP overruns. HRMP still gets its own two bytes.
+      (3, 3, 3, 1, 3),
+      (4, 3, 3, 1, 4), // One unused DMP byte makes 1 + 1 + 1 + 2 fit exactly.
+      (4, 4, 3, 1, 3), // One more DMP byte removes that carry.
+      (5, 3, 3, 2, 4),
+      (6, 3, 3, 3, 5),
+      (0, 3, 0, 0, 1),
+      (3, 3, 0, 0, 5), // All DMP processed. HRMP receives six bytes.
+    ] {
+      context.downward_messages.clear();
+      let mut dmq = MessageQueueChain::default();
+      let lengths = [9, first, 2, 1];
+      let processed = lengths.len() - reverse_idx as usize;
+      for (byte, len) in lengths.into_iter().enumerate() {
+        let msg = InboundDownwardMessage {
+          sent_at: 1,
+          msg: vec![byte as u8; len],
+        };
+        dmq.extend_downward(&msg);
+        context.downward_messages.push(msg);
+        if context.downward_messages.len() == processed {
+          ps::LastDmqMqcHead::<Runtime>::put(&dmq);
+        }
+      }
+      ps::LastProcessedDownwardMessage::<Runtime>::put(InboundMessageId {
+        sent_at: 1,
+        reverse_idx,
+      });
+      relay.dmq_mqc_head = Some(dmq.head());
+      (
+        context.validation_data.relay_parent_storage_root,
+        context.relay_chain_state,
+      ) = relay.clone().into_state_root_and_proof();
+      data.replace_data(INHERENT_IDENTIFIER, &context);
+      let used = crate::MAXIMUM_BLOCK_WEIGHT.proof_size() - room;
+      System::set_block_consumed_resources(Weight::from_parts(0, used), 0);
+      assert_eq!(
+        System::remaining_block_weight().remaining().proof_size(),
+        room
+      );
+      let Some(ps::Call::set_validation_data {
+        inbound_messages_data: inbound,
+        ..
+      }) = crate::ParachainSystem::create_inherent(&data)
+      else {
+        panic!("expected parachain context")
+      };
+      let case = (room, first, reverse_idx);
+      let live = &context.downward_messages[processed..];
+      let (full, hashes) = inbound.downward_messages.messages();
+      assert_eq!(full, &live[..d], "DMP {case:?}");
+      let expected = live[d..]
+        .iter()
+        .map(HashedMessage::from)
+        .collect::<Vec<_>>();
+      assert_eq!(hashes, expected, "DMP {case:?}");
+      let (full, hashes) = inbound.horizontal_messages.messages();
+      assert_eq!(full, &hrmp[1..1 + h], "HRMP {case:?}");
+      let expected = hrmp[1 + h..]
+        .iter()
+        .map(|(id, msg)| (*id, HashedMessage::from(msg)))
+        .collect::<Vec<_>>();
+      assert_eq!(hashes, expected, "HRMP {case:?}");
+    }
+  });
+}
+
+#[test]
 fn selected_parachain_inherent_config_binds_v2_offsets_without_v3_scheduling() {
   use crate::cumulus_primitives_core::VerifySchedulingSignature;
   use polkadot_sdk::frame_support::traits::Get;
@@ -1882,7 +2117,7 @@ fn ump_relay_capacity_is_not_a_local_pending_queue_bound() {
         message: Box::new(VersionedXcm::from(message.clone())),
       }).dispatch(RuntimeOrigin::signed(sender.clone())));
     }
-    let pending = polkadot_sdk::cumulus_pallet_parachain_system::PendingUpwardMessages::<Runtime>::get();
+    let pending = checked_pending_ump();
     let total_bytes = pending.iter().map(Vec::len).sum::<usize>();
     assert_eq!(pending.len(), count_limit as usize + 1);
     assert!(total_bytes > byte_limit as usize);
@@ -1911,18 +2146,7 @@ fn ump_signed_send_is_refused_before_direct_dispatch() {
   let state = reference_genesis_storage(&[]);
   let parent = parent_header_for(state.clone(), &[], 0);
   TestExternalities::new(state).execute_with(|| {
-    let header = Header::new(
-      1,
-      Default::default(),
-      Default::default(),
-      parent.hash(),
-      Digest {
-        logs: vec![DigestItem::PreRuntime(
-          polkadot_sdk::sp_consensus_aura::AURA_ENGINE_ID,
-          1u64.encode(),
-        )],
-      },
-    );
+    let header = context_header(&parent, 1);
     Executive::initialize_block(&header);
     for xt in inherent_data_for(&parent, 1).create_extrinsics() {
       Executive::apply_extrinsic(xt).unwrap().unwrap();
@@ -1973,7 +2197,7 @@ fn ump_signed_send_is_refused_before_direct_dispatch() {
     storage::start_transaction();
     let balance = Balances::free_balance(&sender);
     assert_ok!(call.dispatch(RuntimeOrigin::signed(sender.clone())));
-    assert_eq!(PendingUpwardMessages::<Runtime>::get().len(), 1);
+    assert_eq!(checked_pending_ump().len(), 1);
     assert!(Balances::free_balance(&sender) < balance);
     storage::rollback_transaction();
     assert_eq!(storage::root(crate::VERSION.state_version()), before);
@@ -3060,12 +3284,12 @@ fn check_ump_fifo_work(
   factor: &mut u128,
 ) {
   let mut bytes = 0;
-  let mut visits = 0;
+  let mut appends = 0;
   let mut increases = 0;
   for (i, body) in exported.iter().chain(pending).enumerate() {
     bytes += body.len();
     if i >= old {
-      visits += i + 1;
+      appends += 1;
       if bytes > threshold {
         assert!(body.len() < 1024);
         *factor = *factor * 105 / 100;
@@ -3083,8 +3307,8 @@ fn check_ump_fifo_work(
     4 if number == 5 => (0, 26, 1155, 0, false),
     1 => (0, 0, 1, 0, true),
     2 => (1, 1, 1, 0, true),
-    3 => (171, 19, 599, 7, false),
-    4 => (374, 31, 1155, 17, false),
+    3 => (18, 19, 599, 7, false),
+    4 => (17, 31, 1155, 17, false),
     5 => (0, 26, 925, 0, false),
     6 => (0, 21, 695, 0, false),
     7 => (0, 16, 465, 0, true),
@@ -3095,7 +3319,7 @@ fn check_ump_fifo_work(
   };
   assert_eq!(
     (
-      visits,
+      appends,
       final_visits,
       pending.encoded_size(),
       increases,
@@ -3184,31 +3408,50 @@ fn check_subscription_history(route: SubscriptionRoute) {
         host.max_upward_queue_size - relay.iter().sum::<usize>() as u32,
       )
     });
-    let proof_builder = RelayStateSproofBuilder {
-      para_id: crate::PARACHAIN_ID.into(),
-      current_slot: u64::from(number).into(),
-      included_para_head: Some(context.validation_data.parent_head.clone()),
-      dmq_mqc_head: Some(dmq.head()),
-      relay_dispatch_queue_remaining_capacity: capacity,
-      ..Default::default()
+    let mut replay = |storage, remaining| {
+      let proof_builder = RelayStateSproofBuilder {
+        para_id: crate::PARACHAIN_ID.into(),
+        current_slot: u64::from(number).into(),
+        included_para_head: Some(context.validation_data.parent_head.clone()),
+        dmq_mqc_head: Some(dmq.head()),
+        relay_dispatch_queue_remaining_capacity: remaining,
+        ..Default::default()
+      };
+      let (root, proof) = proof_builder.into_state_root_and_proof();
+      context.validation_data.relay_parent_storage_root = root;
+      context.relay_chain_state = proof;
+      data.replace_data(INHERENT_IDENTIFIER, &context);
+      let authored = author_complete_block_after_with_context(
+        storage,
+        &[],
+        &parent,
+        number,
+        UserDemand::ActorOnly,
+        &signer,
+        0,
+        &profiles,
+        &[],
+        data.clone(),
+      );
+      assert_complete_block_replays_natively(&authored, &[]);
+      authored
     };
-    let (root, proof) = proof_builder.into_state_root_and_proof();
-    context.validation_data.relay_parent_storage_root = root;
-    context.relay_chain_state = proof;
-    data.replace_data(INHERENT_IDENTIFIER, &context);
-    let authored = author_complete_block_after_with_context(
-      storage,
-      &[],
-      &parent,
-      number,
-      UserDemand::ActorOnly,
-      &signer,
-      0,
-      &profiles,
-      &[],
-      data,
-    );
-    assert_complete_block_replays_natively(&authored, &[]);
+    if constrained && number == 5 {
+      // Sibling proofs isolate byte admission from the zero-slot history below.
+      // Neither child contributes to the synthetic relay occupancy book.
+      assert_eq!(previous_pending[0].len(), 45);
+      for (bytes, count) in [(44, 0), (45, 1)] {
+        let child = replay(storage.clone(), Some((2, bytes)));
+        TestExternalities::new(child.post_state).execute_with(|| {
+          assert_eq!(
+            parachain_system::UpwardMessages::<Runtime>::get(),
+            previous_pending[..count]
+          );
+          assert_eq!(checked_pending_ump(), previous_pending[count..]);
+        });
+      }
+    }
+    let authored = replay(storage, capacity);
     let (pending, exported, sent, started, processed, stored_factor) =
       TestExternalities::new(authored.post_state.clone()).execute_with(|| {
         assert_eq!(
@@ -3252,7 +3495,7 @@ fn check_subscription_history(route: SubscriptionRoute) {
           }
         }
         (
-          parachain_system::PendingUpwardMessages::<Runtime>::get(),
+          checked_pending_ump(),
           parachain_system::UpwardMessages::<Runtime>::get(),
           sent,
           started,
@@ -5204,6 +5447,23 @@ fn parent_header_for(storage: Storage, wasm: &[u8], parent_number: u32) -> Heade
   )
 }
 
+// Ordinary native authoring pairs the Aura slot with the block number.
+// Other digests and imported headers keep their own construction.
+fn context_header(parent: &Header, number: u32) -> Header {
+  Header::new(
+    number,
+    Default::default(),
+    Default::default(),
+    parent.hash(),
+    Digest {
+      logs: vec![DigestItem::PreRuntime(
+        polkadot_sdk::sp_consensus_aura::AURA_ENGINE_ID,
+        u64::from(number).encode(),
+      )],
+    },
+  )
+}
+
 fn inherent_data_for(parent: &Header, block_number: u32) -> InherentData {
   inherent_data_for_para(parent, block_number, crate::PARACHAIN_ID.into())
 }
@@ -5784,25 +6044,11 @@ fn author_complete_block_after_with_expected_dispatch(
   ext.register_extension(ProofSizeExt::new(proof_size.clone()));
   let execution_recorder = recorder.clone();
   let (block, metrics) = ext.execute_with_recorder(recorder, || {
-    let header = Header::new(
-      block_number,
-      Default::default(),
-      Default::default(),
-      parent.hash(),
-      Digest {
-        logs: vec![DigestItem::PreRuntime(
-          polkadot_sdk::sp_consensus_aura::AURA_ENGINE_ID,
-          u64::from(block_number).encode(),
-        )],
-      },
-    );
+    let header = context_header(parent, block_number);
     Executive::initialize_block(&header);
-    let mut extrinsics = if crate::configs::unsigned::single_head::SingleHead::get() {
-      use polkadot_sdk::sp_block_builder::runtime_decl_for_block_builder::BlockBuilder;
-      <Runtime as BlockBuilder<Block>>::inherent_extrinsics(inherent_data.clone())
-    } else {
-      inherent_data.create_extrinsics()
-    };
+    use polkadot_sdk::sp_block_builder::runtime_decl_for_block_builder::BlockBuilder;
+    let mut extrinsics =
+      <Runtime as BlockBuilder<Block>>::inherent_extrinsics(inherent_data.clone());
     assert!(
       extrinsics.len() >= 3,
       "runtime inherent order must include parachain context, timestamp, and Actor Prepass"
@@ -6153,15 +6399,25 @@ fn seal_complete_native_block(block: &Block) -> Block {
 
 #[cfg(not(feature = "runtime-benchmarks"))]
 fn assert_complete_block_replays_with_aura(authored: &AuthoredBlock) -> Header {
+  import_with_aura(
+    &authored.pre_state,
+    &authored.post_state,
+    &authored.block,
+    &authored.inherent_data,
+  )
+}
+
+#[cfg(not(feature = "runtime-benchmarks"))]
+fn import_with_aura(pre: &Storage, post: &Storage, block: &Block, data: &InherentData) -> Header {
   use polkadot_sdk::{cumulus_pallet_aura_ext::BlockExecutor, frame_support::traits::ExecuteBlock};
   assert!(
-    authored.pre_state.children_default.is_empty(),
+    pre.children_default.is_empty() && post.children_default.is_empty(),
     "TOP-only fixtures require no initial child storage"
   );
   let fresh = || {
     TestExternalities::new_with_code_and_state(
-      &authored.pre_state.top[well_known_keys::CODE],
-      authored.pre_state.clone(),
+      &pre.top[well_known_keys::CODE],
+      pre.clone(),
       crate::VERSION.state_version(),
     )
   };
@@ -6172,14 +6428,9 @@ fn assert_complete_block_replays_with_aura(authored: &AuthoredBlock) -> Header {
   let mut checks = fresh();
   assert_eq!(checks.backend.root(), replay.backend.root());
   let (sealed, verified) = checks.execute_with(|| {
-    let sealed = seal_complete_native_block(&authored.block);
-    crate::apis::validate_context_inherent_geometry(&authored.inherent_data).unwrap();
-    assert!(
-      authored
-        .inherent_data
-        .check_extrinsics(&sealed.clone().into())
-        .ok()
-    );
+    let sealed = seal_complete_native_block(block);
+    crate::apis::validate_context_inherent_geometry(data).unwrap();
+    assert!(data.check_extrinsics(&sealed.clone().into()).ok());
     let mut verified = sealed.clone().into();
     <Executor as ExecuteBlock<Block>>::verify_and_remove_seal(&mut verified);
     (sealed, verified)
@@ -6191,7 +6442,7 @@ fn assert_complete_block_replays_with_aura(authored: &AuthoredBlock) -> Header {
   replay.execute_with_recorder(recorder, || {
     <Executor as ExecuteBlock<Block>>::execute_verified_block(verified);
   });
-  replay.execute_with(|| assert_eq!(current_top_storage().top, authored.post_state.top));
+  replay.execute_with(|| assert_eq!(current_top_storage().top, post.top));
   assert_no_auxiliary_block_overlay(&replay);
   replay.commit_all().unwrap();
   assert_eq!(replay.backend.root(), sealed.header.state_root());
@@ -6780,18 +7031,7 @@ fn positive_parked_review_reclaims_interior_holes_through_complete_native_blocks
         )));
         let (before_keys, after_keys, prepass_raw_increment) =
           replay.execute_with_recorder(recorder.clone(), || {
-            let header = Header::new(
-              number,
-              Default::default(),
-              Default::default(),
-              parent.hash(),
-              Digest {
-                logs: vec![DigestItem::PreRuntime(
-                  polkadot_sdk::sp_consensus_aura::AURA_ENGINE_ID,
-                  u64::from(number).encode(),
-                )],
-              },
-            );
+            let header = context_header(&parent, number);
             Executive::initialize_block(&header);
             let mut before = None;
             let mut after = None;
@@ -9614,7 +9854,22 @@ fn replay_signed_l2_admission_with_pvf(
   wasm: &[u8],
   pvf_output: Option<&std::path::Path>,
 ) -> (Storage, Header) {
-  replay_signed_admission_with_pvf(signer, preset, domain, end, wasm, pvf_output, None)
+  replay_signed_admission_with_pvf(
+    signer,
+    preset,
+    domain,
+    end,
+    wasm,
+    pvf_output.map(PreparationProof::Export),
+    None,
+  )
+}
+
+#[cfg(not(feature = "runtime-benchmarks"))]
+enum PreparationProof<'a> {
+  Export(&'a std::path::Path),
+  #[cfg(not(feature = "benchmark-authority-scaffolding"))]
+  Check(&'a guest::Guest<'a>),
 }
 
 #[cfg(not(feature = "runtime-benchmarks"))]
@@ -9624,14 +9879,14 @@ fn replay_signed_admission_with_pvf(
   domain: u32,
   end: SignedAdmissionReplayEnd,
   wasm: &[u8],
-  pvf_output: Option<&std::path::Path>,
+  proof: Option<PreparationProof<'_>>,
   intent: Option<&IntentCleanupScript>,
 ) -> (Storage, Header) {
   super::common::ensure_artifact_profile().expect("signed history preparation profile");
   use pallet_governance::{
     ProposalCadenceMode, ProposalEnactmentOutcome, ProposalPayloadKind, ProposalVoteKind,
   };
-  assert!(pvf_output.is_none() || end == SignedAdmissionReplayEnd::SealedPreparation);
+  assert!(proof.is_none() || end == SignedAdmissionReplayEnd::SealedPreparation);
   if intent.is_some() {
     assert!(
       !wasm.is_empty(),
@@ -9730,8 +9985,8 @@ fn replay_signed_admission_with_pvf(
     } else {
       None
     };
-    let (calls, export_this_block) =
-      signed_admission_block_input(intent, call, number, pvf_output.is_some()).unwrap();
+    let (calls, prove_block) =
+      signed_admission_block_input(intent, call, number, proof.is_some()).unwrap();
     if let Some(window) = &hash_window {
       window.assert_parent(&mut author, &parent);
     } else {
@@ -9739,23 +9994,12 @@ fn replay_signed_admission_with_pvf(
     }
     measure_phase(0);
     let data = inherent_data_for(&parent, number);
-    let pvf_pre_state = export_this_block.then(|| author.execute_with(current_top_storage));
+    let pvf_pre_state = prove_block.then(|| author.execute_with(current_top_storage));
     let recorder = Recorder::<polkadot_sdk::sp_core::Blake2Hasher>::default();
     let proof_size = RecordingProofSizeProvider::new(recorder.clone());
     author.register_extension(ProofSizeExt::new(proof_size.clone()));
     let (block, first_signed_index) = author.execute_with_recorder(recorder.clone(), || {
-      let header = Header::new(
-        number,
-        Default::default(),
-        Default::default(),
-        parent.hash(),
-        Digest {
-          logs: vec![DigestItem::PreRuntime(
-            polkadot_sdk::sp_consensus_aura::AURA_ENGINE_ID,
-            u64::from(number).encode(),
-          )],
-        },
-      );
+      let header = context_header(&parent, number);
       Executive::initialize_block(&header);
       let mut extrinsics = data.create_extrinsics();
       assert!(extrinsics.len() >= 3);
@@ -9862,24 +10106,35 @@ fn replay_signed_admission_with_pvf(
         .unwrap();
       intent_previous = Some(post);
     }
-    if export_this_block {
-      let output = pvf_output.unwrap();
-      let block_output = output.join(number.to_string());
-      if !block_output.exists() {
-        std::fs::create_dir(&block_output).unwrap();
+    if let Some(pre) = pvf_pre_state {
+      let states = (
+        pre,
+        importer.execute_with(current_top_storage),
+        &parent,
+        block.clone(),
+        data.clone(),
+      );
+      match proof.as_ref().unwrap() {
+        PreparationProof::Export(output) => {
+          let block_output = output.join(number.to_string());
+          if !block_output.exists() {
+            std::fs::create_dir(&block_output).unwrap();
+          }
+          pvf_fixture::export(&block_output, preset, states).unwrap();
+        }
+        #[cfg(not(feature = "benchmark-authority-scaffolding"))]
+        PreparationProof::Check(guest) => {
+          assert!(intent.is_none());
+          guest.check_signed_block(
+            preset,
+            states,
+            first_signed_index.unwrap(),
+            &owner,
+            number - 1,
+            "signed_preparation",
+          );
+        }
       }
-      pvf_fixture::export(
-        &block_output,
-        preset,
-        (
-          pvf_pre_state.unwrap(),
-          importer.execute_with(current_top_storage),
-          &parent,
-          block.clone(),
-          data.clone(),
-        ),
-      )
-      .unwrap();
     }
     if end == SignedAdmissionReplayEnd::SealedPreparation {
       importer.execute_with(|| {
@@ -9893,7 +10148,7 @@ fn replay_signed_admission_with_pvf(
         assert_eq!(System::parent_hash(), parent.hash());
         assert_eq!(System::block_hash(number - 1), parent.hash());
       });
-      if intent.is_none() || export_this_block {
+      if intent.is_none() || prove_block {
         let label = if intent.is_some() {
           "Intent cleanup"
         } else {
@@ -10083,9 +10338,38 @@ fn signed_intent_cleanup_exports_single_pvf_fixture() {
     0,
     SignedAdmissionReplayEnd::SealedPreparation,
     &wasm,
-    Some(&output),
+    Some(PreparationProof::Export(&output)),
     Some(&script),
   );
+}
+
+/// Compare one signed extrinsic per block on the parent used for the sealed candidate.
+#[cfg(all(
+  not(feature = "runtime-benchmarks"),
+  not(feature = "benchmark-authority-scaffolding")
+))]
+#[test]
+#[ignore = "requires DEOS_PRODUCTION_WASM matching the current replay guard"]
+fn signed_l2_admission_preparation_matches_guest_validation_and_import() {
+  assert!(
+    !cfg!(feature = "try-runtime"),
+    "use default runtime features"
+  );
+  let wasm = production_wasm();
+  let guest = guest::Guest::new(&wasm);
+  let signer = sr25519::Pair::from_string("//Alice", None).unwrap();
+  check_wasm_presets(&wasm, |name, _| {
+    let (_, last) = replay_signed_admission_with_pvf(
+      &signer,
+      &name.to_owned().into(),
+      0,
+      SignedAdmissionReplayEnd::SealedPreparation,
+      &wasm,
+      Some(PreparationProof::Check(&guest)),
+      None,
+    );
+    assert_eq!(*last.number(), 4);
+  });
 }
 
 /// Export the same four signed preparation blocks with code bound at named genesis.
@@ -15627,18 +15911,7 @@ fn assert_frozen_ingress_candidate_rejected_by_full_executive(
       );
     }
     let block = Block {
-      header: Header::new(
-        block_number,
-        Default::default(),
-        Default::default(),
-        parent.hash(),
-        Digest {
-          logs: vec![DigestItem::PreRuntime(
-            polkadot_sdk::sp_consensus_aura::AURA_ENGINE_ID,
-            u64::from(block_number).encode(),
-          )],
-        },
-      ),
+      header: context_header(parent, block_number),
       extrinsics,
     };
     let before = polkadot_sdk::sp_io::storage::root(crate::VERSION.state_version());
@@ -20639,18 +20912,7 @@ fn full_executive_prepass_prefix_excludes_its_provisional_reservation() {
     let parent = parent_header_for(fixture.storage.clone(), &[], 1);
     let mut ext = TestExternalities::new(fixture.storage);
     ext.execute_with(|| {
-      let header = Header::new(
-        2,
-        Default::default(),
-        Default::default(),
-        parent.hash(),
-        Digest {
-          logs: vec![DigestItem::PreRuntime(
-            polkadot_sdk::sp_consensus_aura::AURA_ENGINE_ID,
-            2u64.encode(),
-          )],
-        },
-      );
+      let header = context_header(&parent, 2);
       Executive::initialize_block(&header);
       let extrinsics = inherent_data_for(&parent, 2).create_extrinsics();
       let mut witnessed = false;
@@ -20804,18 +21066,7 @@ fn full_executive_freeze_join_requires_authorship_finalize_owner() {
   let pre_state = fixture.storage.clone();
   let mut ext = TestExternalities::new(fixture.storage);
   let block = ext.execute_with(|| {
-    let header = Header::new(
-      2,
-      Default::default(),
-      Default::default(),
-      parent.hash(),
-      Digest {
-        logs: vec![DigestItem::PreRuntime(
-          polkadot_sdk::sp_consensus_aura::AURA_ENGINE_ID,
-          2u64.encode(),
-        )],
-      },
-    );
+    let header = context_header(&parent, 2);
     Executive::initialize_block(&header);
     let author_key = polkadot_sdk::frame_support::storage::storage_prefix(
       <crate::Authorship as PalletInfoAccess>::name().as_bytes(),
@@ -21380,7 +21631,10 @@ fn assert_control_phase_attribution_campaign(wasm: &[u8], replay_wasm: bool) {
 /// Author a first block from the complete reference preset, without synthetic
 /// timestamp/validation/resource writes or direct Actor-hook invocation.
 fn author_reference_first_block(wasm: &[u8]) -> (Storage, Block, InherentData) {
-  let storage = reference_genesis_storage(wasm);
+  author_first_block_from(reference_genesis_storage(wasm), wasm)
+}
+
+fn author_first_block_from(storage: Storage, wasm: &[u8]) -> (Storage, Block, InherentData) {
   let parent = parent_header_for(storage.clone(), wasm, 0);
   let profiles = BTreeMap::new();
   let authored = author_complete_block(
@@ -21395,32 +21649,75 @@ fn author_reference_first_block(wasm: &[u8]) -> (Storage, Block, InherentData) {
   (authored.pre_state, authored.block, authored.inherent_data)
 }
 
+fn standard_omni_inputs(data: &InherentData) -> (InherentData, InherentData) {
+  let mut timestamp_only = InherentData::new();
+  let time = polkadot_sdk::sp_timestamp::INHERENT_IDENTIFIER;
+  timestamp_only
+    .put_data(time, &data.get_data::<u64>(&time).unwrap().unwrap())
+    .unwrap();
+  let mut authoring = timestamp_only.clone();
+  authoring
+    .put_data(
+      INHERENT_IDENTIFIER,
+      &data
+        .get_data::<ParachainInherentData>(&INHERENT_IDENTIFIER)
+        .unwrap()
+        .unwrap(),
+    )
+    .unwrap();
+  (authoring, timestamp_only)
+}
+
+fn invalid_prepass_markers(
+  data: &InherentData,
+) -> [(InherentData, pallet_deos_actors::ActorPrepassInherentError); 3] {
+  use pallet_deos_actors::{ACTOR_PREPASS_INHERENT_IDENTIFIER, ActorPrepassInherentError};
+  let mut unsupported = data.clone();
+  unsupported.replace_data(ACTOR_PREPASS_INHERENT_IDENTIFIER, &2u8);
+  let mut malformed = data.clone();
+  malformed.replace_data(ACTOR_PREPASS_INHERENT_IDENTIFIER, &());
+  let mut trailing = data.clone();
+  trailing.replace_data(ACTOR_PREPASS_INHERENT_IDENTIFIER, &[1u8, 0u8]);
+  [
+    (unsupported, ActorPrepassInherentError::UnsupportedVersion),
+    (malformed, ActorPrepassInherentError::MissingData),
+    (trailing, ActorPrepassInherentError::MissingData),
+  ]
+}
+
+fn without_prepass(mut block: Block) -> Block {
+  let count = block.extrinsics.len();
+  block.extrinsics.retain(|xt| {
+    !matches!(
+      xt.function,
+      RuntimeCall::Actors(pallet_deos_actors::Call::actor_prepass {})
+    )
+  });
+  assert_eq!(block.extrinsics.len() + 1, count);
+  block
+}
+
+fn assert_prepass_error(
+  checked: polkadot_sdk::sp_inherents::CheckInherentsResult,
+  expected: pallet_deos_actors::ActorPrepassInherentError,
+) {
+  assert!(checked.fatal_error());
+  assert_eq!(
+    checked.into_errors().collect::<Vec<_>>(),
+    [(
+      pallet_deos_actors::ACTOR_PREPASS_INHERENT_IDENTIFIER,
+      expected.encode()
+    )],
+  );
+}
+
 #[test]
 fn runtime_prepass_api_accepts_standard_omni_inherent_data_without_storage_mutation() {
   use polkadot_sdk::sp_block_builder::runtime_decl_for_block_builder::BlockBuilder;
 
   let (storage, block, data) = author_reference_first_block(&[]);
   TestExternalities::new(storage).execute_with(|| {
-    let mut timestamp_only = InherentData::new();
-    timestamp_only
-      .put_data(
-        polkadot_sdk::sp_timestamp::INHERENT_IDENTIFIER,
-        &data
-          .get_data::<u64>(&polkadot_sdk::sp_timestamp::INHERENT_IDENTIFIER)
-          .unwrap()
-          .unwrap(),
-      )
-      .unwrap();
-    let mut authoring = timestamp_only.clone();
-    authoring
-      .put_data(
-        INHERENT_IDENTIFIER,
-        &data
-          .get_data::<ParachainInherentData>(&INHERENT_IDENTIFIER)
-          .unwrap()
-          .unwrap(),
-      )
-      .unwrap();
+    let (authoring, timestamp_only) = standard_omni_inputs(&data);
     let before = polkadot_sdk::sp_io::storage::root(polkadot_sdk::sp_runtime::StateVersion::V1);
     let generated = <Runtime as BlockBuilder<Block>>::inherent_extrinsics(authoring);
     assert_eq!(generated, data.create_extrinsics());
@@ -21444,72 +21741,102 @@ fn runtime_prepass_api_accepts_standard_omni_inherent_data_without_storage_mutat
 
 #[test]
 fn runtime_prepass_api_preserves_explicit_invalid_provider_rejection() {
-  use pallet_deos_actors::{ACTOR_PREPASS_INHERENT_IDENTIFIER, ActorPrepassInherentError};
   use polkadot_sdk::sp_block_builder::runtime_decl_for_block_builder::BlockBuilder;
 
   let (storage, block, data) = author_reference_first_block(&[]);
   TestExternalities::new(storage).execute_with(|| {
-    let mut unsupported = data.clone();
-    unsupported.replace_data(ACTOR_PREPASS_INHERENT_IDENTIFIER, &2u8);
-    let mut malformed = data.clone();
-    malformed.replace_data(ACTOR_PREPASS_INHERENT_IDENTIFIER, &());
-    let mut trailing = data;
-    trailing.replace_data(ACTOR_PREPASS_INHERENT_IDENTIFIER, &[1u8, 0u8]);
-    for (provided, expected) in [
-      (unsupported, ActorPrepassInherentError::UnsupportedVersion),
-      (malformed, ActorPrepassInherentError::MissingData),
-      (trailing, ActorPrepassInherentError::MissingData),
-    ] {
+    let expected_extrinsics = without_prepass(block.clone()).extrinsics;
+    for (provided, expected) in invalid_prepass_markers(&data) {
       let generated = <Runtime as BlockBuilder<Block>>::inherent_extrinsics(provided.clone());
-      assert!(generated.iter().all(|xt| !matches!(
-        xt.function,
-        RuntimeCall::Actors(pallet_deos_actors::Call::actor_prepass {})
-      )));
+      assert_eq!(generated, expected_extrinsics);
       let checked =
         <Runtime as BlockBuilder<Block>>::check_inherents(block.clone().into(), provided);
-      assert_eq!(
-        checked
-          .into_errors()
-          .find(|(identifier, _)| identifier == &ACTOR_PREPASS_INHERENT_IDENTIFIER)
-          .map(|(_, error)| error),
-        Some(expected.encode()),
-      );
+      assert_prepass_error(checked, expected);
     }
   });
 }
 
 #[test]
 fn runtime_prepass_api_keeps_missing_call_fatal_with_standard_omni_data() {
-  use pallet_deos_actors::{ACTOR_PREPASS_INHERENT_IDENTIFIER, ActorPrepassInherentError};
   use polkadot_sdk::sp_block_builder::runtime_decl_for_block_builder::BlockBuilder;
 
-  let (storage, mut block, data) = author_reference_first_block(&[]);
+  let (storage, block, data) = author_reference_first_block(&[]);
   TestExternalities::new(storage).execute_with(|| {
-    block.extrinsics.retain(|xt| {
-      !matches!(
-        xt.function,
-        RuntimeCall::Actors(pallet_deos_actors::Call::actor_prepass {})
-      )
-    });
-    let mut timestamp_only = InherentData::new();
-    timestamp_only
-      .put_data(
-        polkadot_sdk::sp_timestamp::INHERENT_IDENTIFIER,
-        &data
-          .get_data::<u64>(&polkadot_sdk::sp_timestamp::INHERENT_IDENTIFIER)
-          .unwrap()
-          .unwrap(),
-      )
-      .unwrap();
-    let checked = <Runtime as BlockBuilder<Block>>::check_inherents(block.into(), timestamp_only);
-    assert!(checked.fatal_error());
-    assert_eq!(
-      checked
-        .into_errors()
-        .find(|(identifier, _)| identifier == &ACTOR_PREPASS_INHERENT_IDENTIFIER)
-        .map(|(_, error)| error),
-      Some(ActorPrepassInherentError::MissingCall.encode()),
+    let (_, timestamp_only) = standard_omni_inputs(&data);
+    let checked = <Runtime as BlockBuilder<Block>>::check_inherents(
+      without_prepass(block).into(),
+      timestamp_only,
     );
+    assert_prepass_error(
+      checked,
+      pallet_deos_actors::ActorPrepassInherentError::MissingCall,
+    );
+  });
+}
+
+#[cfg(all(
+  not(feature = "runtime-benchmarks"),
+  not(feature = "benchmark-authority-scaffolding")
+))]
+#[test]
+#[ignore = "requires DEOS_PRODUCTION_WASM matching the current replay guard"]
+fn runtime_prepass_api_matches_production_wasm_on_named_presets() {
+  use codec::DecodeAll;
+  use polkadot_sdk::sp_inherents::CheckInherentsResult;
+
+  let wasm = production_wasm();
+  let guest = guest::Guest::new(&wasm);
+  check_wasm_presets(&wasm, |preset, storage| {
+    let (pre, block, data) = author_first_block_from(storage, &wasm);
+    assert_eq!(pre.top[well_known_keys::CODE], wasm);
+    assert!(!pre.top.contains_key(well_known_keys::HEAP_PAGES));
+    let mut ext = externalities_with_bound_code(pre);
+    let mut call = |method: &str, input: Vec<u8>| {
+      let reply = guest.call(&mut ext.ext(), method, &input);
+      assert!(
+        ext.overlayed_changes().is_empty(),
+        "{preset} {method} wrote state"
+      );
+      assert_no_auxiliary_block_overlay(&ext);
+      reply
+    };
+    let (authoring, timestamp_only) = standard_omni_inputs(&data);
+    let missing = without_prepass(block.clone());
+    // Compare the entire returned prefix with the independently authored first block.
+    for supplied in [&data, &authoring] {
+      assert_eq!(
+        call("BlockBuilder_inherent_extrinsics", supplied.encode()),
+        block.extrinsics.encode()
+      );
+    }
+    let check = |bytes: Vec<u8>| CheckInherentsResult::decode_all(&mut bytes.as_slice()).unwrap();
+    for supplied in [&data, &timestamp_only] {
+      assert!(
+        check(call(
+          "BlockBuilder_check_inherents",
+          (&block, supplied).encode()
+        ))
+        .ok()
+      );
+    }
+    assert_prepass_error(
+      check(call(
+        "BlockBuilder_check_inherents",
+        (&missing, &timestamp_only).encode(),
+      )),
+      pallet_deos_actors::ActorPrepassInherentError::MissingCall,
+    );
+    for (bad, expected) in invalid_prepass_markers(&data) {
+      assert_eq!(
+        call("BlockBuilder_inherent_extrinsics", bad.encode()),
+        missing.extrinsics.encode()
+      );
+      assert_prepass_error(
+        check(call("BlockBuilder_check_inherents", (&block, bad).encode())),
+        expected,
+      );
+    }
+    println!("prepass preset={preset} construction=5 validation=6 native_fallback=false");
   });
 }
 
@@ -23761,7 +24088,7 @@ fn signed_correction_prefix(
   (ext, frame, length)
 }
 
-// Counterfactual provider debt, not a reachable proof estimate or a dispatch limit.
+// Counterfactual provider debt and growth, not a reachable proof estimate or a dispatch limit.
 // Keep the signed call, parent, Prepass and block-2 XCMP-first rotation unchanged.
 #[cfg(not(feature = "runtime-benchmarks"))]
 fn check_signed_drain_thresholds(authored: &AuthoredBlock, split: usize) {
@@ -23775,28 +24102,34 @@ fn check_signed_drain_thresholds(authored: &AuthoredBlock, split: usize) {
   let h = W::scheduler_on_idle_base() + W::block_resource_finalize();
   let q = crate::XcmpQueue::on_idle_weight();
   let joint = h.checked_add(&q).unwrap();
-  assert!(h.all_lt(q));
+  assert_eq!(h, Weight::from_parts(604_333_000, 3_218));
+  assert_eq!(q, Weight::from_parts(717_000_000, 109_281));
   assert_eq!(authored.block.header.number, 2);
   let (inherents, signed) = authored.block.extrinsics.split_at(split);
   let remark = &signed[0];
   let bytes = remark.encoded_size() as u64;
   let mut reference = None;
-  for (room, succeeds) in [
-    (0, false),
-    (h.proof_size() - 1, false),
-    (h.proof_size(), true),
-    (q.proof_size() - 1, true),
-    (q.proof_size(), false),
-    (joint.proof_size() - 1, false),
-    (joint.proof_size(), true),
+  let mut crossing = None;
+  for (room_if_flat, growth, succeeds) in [
+    (0, 0, false),
+    (h.proof_size() - 1, 0, false),
+    (h.proof_size(), 0, true),
+    (q.proof_size(), 0, false),
+    (q.proof_size(), 1, true),
+    (q.proof_size() - 1, 0, true),
+    (joint.proof_size() - 1, 0, false),
+    (joint.proof_size(), 0, true),
   ] {
     let (mut ext, frame, length) = signed_correction_prefix(authored, inherents);
-    let estimate = maximum
+    let coverage = frame.proof_size().checked_sub(length).unwrap();
+    let start = maximum
       .proof_size()
-      .checked_sub(room + length + bytes)
+      .checked_sub(room_if_flat + length + bytes)
       .unwrap();
-    let debt = estimate.checked_sub(frame.proof_size() - length).unwrap();
-    let samples = [usize::try_from(estimate).unwrap(); 2];
+    assert!(start > coverage);
+    let debt = start - coverage;
+    let room = room_if_flat - growth;
+    let samples = [start, start + growth].map(|n| usize::try_from(n).unwrap());
     let provider = RecordingProofSizeProvider::new(ReplayProofSizeProvider::from_recorded(
       RecordedProofSizeEstimations(samples.into()),
     ));
@@ -23809,7 +24142,7 @@ fn check_signed_drain_thresholds(authored: &AuthoredBlock, split: usize) {
       let head = Actors::service_header().cursor.unwrap();
       assert_eq!(reference.get_or_insert((state, head)), &(state, head));
       let used = System::block_weight().total();
-      assert_eq!(used.proof_size() - frame.proof_size(), bytes + debt);
+      assert_eq!(used.proof_size() - frame.proof_size(), bytes + debt + growth);
       assert_eq!(
         used.ref_time() - frame.ref_time(),
         state.usage().user_dispatch_used().ref_time()
@@ -23824,7 +24157,8 @@ fn check_signed_drain_thresholds(authored: &AuthoredBlock, split: usize) {
       assert_eq!(argument, expected);
       assert_eq!(provider.recorded_estimations(), samples);
       if succeeds {
-        assert_eq!(result.unwrap().number, 2);
+        let header = result.unwrap();
+        assert_eq!(header.number, 2);
         let final_state = Actors::finalized_block_resource_telemetry().unwrap();
         assert_eq!(final_state.budget(), state.budget().unwrap());
         let control = final_state
@@ -23833,6 +24167,10 @@ fn check_signed_drain_thresholds(authored: &AuthoredBlock, split: usize) {
           .checked_sub(&state.usage().actor_control_used())
           .unwrap();
         if room == q.proof_size() - 1 {
+          // One byte of signed growth or one more byte of initial debt must
+          // leave the same FRAME ledger, invocation and finalized header.
+          let outcome = (samples[1], used, argument, header);
+          assert_eq!(crossing.get_or_insert_with(|| outcome.clone()), &outcome);
           // XCMP declines, so Actors can inspect the next head but cannot buy the full turn.
           let inspection = W::service_round_begin_populated()
             + W::service_round_probe_eligible()
@@ -23862,7 +24200,7 @@ fn check_signed_drain_thresholds(authored: &AuthoredBlock, split: usize) {
         );
       }
       println!(
-        "Synthetic Drain: room={room} debt={debt} argument={expected:?} finalized={succeeds}"
+        "Synthetic Drain: room={room} debt={debt} growth={growth} coverage={coverage} bytes={bytes} samples={samples:?} argument={argument:?} finalized={succeeds}"
       );
     });
   }

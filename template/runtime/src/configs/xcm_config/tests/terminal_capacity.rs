@@ -127,6 +127,7 @@ impl ExecuteXcm<RuntimeCall> for ScopedExecutor {
   type Prepared = Prepared;
 
   fn prepare(message: Xcm<RuntimeCall>, limit: Weight) -> Result<Self::Prepared, InstructionError> {
+    crate::tests::production_block_replay::parent_dmp::queue_layers::observe_prepare();
     let claim = recovery_amount(&message);
     Ok(Prepared {
       stock: Stock::prepare(message, limit)?,

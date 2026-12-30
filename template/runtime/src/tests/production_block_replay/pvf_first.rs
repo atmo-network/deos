@@ -209,18 +209,7 @@ fn run(preset: &PresetId, case: Case) {
     recorder.clone(),
   )));
   let mut extrinsics = author.execute_with_recorder(recorder.clone(), || {
-    let header = Header::new(
-      2,
-      Default::default(),
-      Default::default(),
-      parent.hash(),
-      Digest {
-        logs: vec![DigestItem::PreRuntime(
-          polkadot_sdk::sp_consensus_aura::AURA_ENGINE_ID,
-          2u64.encode(),
-        )],
-      },
-    );
+    let header = context_header(&parent, 2);
     Executive::initialize_block(&header);
     let extrinsics = data.create_extrinsics();
     for xt in &extrinsics {

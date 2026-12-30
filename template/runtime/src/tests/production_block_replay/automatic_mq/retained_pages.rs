@@ -1493,7 +1493,7 @@ fn raw_signal_pages_and_mixed_payloads_share_xcmp_meter() {
         (denied_payload.0, denied_payload.1, denied_payload.3),
         (1, srs, 0)
       );
-      // SDK 0.36 commits the opaque capability flag before page weight exhaustion, so assert
+      // The handler commits the opaque capability flag before page weight exhaustion, so assert
       // repeatable refusal without claiming the refused page leaves the root untouched.
       let denied_repeat = run(&[signals_srs.as_slice(), payload.as_slice()], srs);
       assert_eq!(denied_payload.2, denied_repeat.2);

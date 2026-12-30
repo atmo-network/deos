@@ -113,29 +113,39 @@ fn reject(authored: &AuthoredBlock, replacement: AbridgedInboundDownwardMessages
   let mut block = authored.block.clone();
   inbound(&mut block.extrinsics[0]).downward_messages = replacement;
   TestExternalities::new(authored.pre_state.clone()).execute_with(|| {
-    let checked = <Runtime as BlockBuilder<Block>>::check_inherents(
-      block.clone().into(),
-      authored.inherent_data.clone(),
-    );
-    assert!(checked.fatal_error());
-    assert_eq!(
-      checked
-        .get_error::<()>(&crate::apis::CONTEXT_GEOMETRY_INHERENT_IDENTIFIER)
-        .unwrap(),
-      Some(())
-    );
-    Executive::initialize_block(&block.header);
-    let root = polkadot_sdk::sp_io::storage::root(StateVersion::V1);
-    assert_eq!(
-      apply_shared_candidate(block.extrinsics[0].clone()),
-      Err(InvalidTransaction::BadMandatory.into())
-    );
-    assert_eq!(polkadot_sdk::sp_io::storage::root(StateVersion::V1), root);
-    assert!(!parachain_system::ValidationData::<Runtime>::exists());
+    assert_geometry_refusal(block, authored.inherent_data.clone());
   });
 }
 
+fn assert_geometry_refusal(block: Block, data: InherentData) {
+  let checked = <Runtime as BlockBuilder<Block>>::check_inherents(block.clone().into(), data);
+  assert!(checked.fatal_error());
+  assert_eq!(
+    checked
+      .get_error::<()>(&crate::apis::CONTEXT_GEOMETRY_INHERENT_IDENTIFIER)
+      .unwrap(),
+    Some(())
+  );
+  Executive::initialize_block(&block.header);
+  let root = polkadot_sdk::sp_io::storage::root(StateVersion::V1);
+  assert_eq!(
+    apply_shared_candidate(block.extrinsics[0].clone()),
+    Err(InvalidTransaction::BadMandatory.into())
+  );
+  assert_eq!(polkadot_sdk::sp_io::storage::root(StateVersion::V1), root);
+  assert!(!parachain_system::ValidationData::<Runtime>::exists());
+}
+
 fn author(state: Storage, parent: &Header, at: u32, data: InherentData) -> AuthoredBlock {
+  author_with_seal(state, parent, at, data).0
+}
+
+fn author_with_seal(
+  state: Storage,
+  parent: &Header,
+  at: u32,
+  data: InherentData,
+) -> (AuthoredBlock, Header) {
   let signer = polkadot_sdk::sp_keyring::Sr25519Keyring::Alice.pair();
   let authored = author_complete_block_after_with_context(
     state,
@@ -149,16 +159,14 @@ fn author(state: Storage, parent: &Header, at: u32, data: InherentData) -> Autho
     &[],
     data,
   );
-  assert_eq!(
-    replay_and_regenerate(&authored).encode(),
-    authored.block.extrinsics[0].encode()
-  );
-  authored
+  let (sealed, regenerated) = replay_and_regenerate(&authored);
+  assert_eq!(regenerated.encode(), authored.block.extrinsics[0].encode());
+  (authored, sealed)
 }
 
-fn replay_and_regenerate(authored: &AuthoredBlock) -> crate::UncheckedExtrinsic {
-  assert_complete_block_replays_with_aura(authored);
-  TestExternalities::new(authored.pre_state.clone()).execute_with(|| {
+fn replay_and_regenerate(authored: &AuthoredBlock) -> (Header, crate::UncheckedExtrinsic) {
+  let sealed = assert_complete_block_replays_with_aura(authored);
+  let regenerated = TestExternalities::new(authored.pre_state.clone()).execute_with(|| {
     assert!(
       <Runtime as BlockBuilder<Block>>::check_inherents(
         authored.block.clone().into(),
@@ -167,7 +175,22 @@ fn replay_and_regenerate(authored: &AuthoredBlock) -> crate::UncheckedExtrinsic 
       .ok()
     );
     <Runtime as BlockBuilder<Block>>::inherent_extrinsics(authored.inherent_data.clone()).remove(0)
-  })
+  });
+  (sealed, regenerated)
+}
+
+fn assert_parent_link(parent: &Header, pre: &Storage, child: &Header, block: &Block) {
+  let RuntimeCall::ParachainSystem(parachain_system::Call::set_validation_data { data, .. }) =
+    &block.extrinsics[0].function
+  else {
+    panic!("context first")
+  };
+  assert_eq!(child.parent_hash(), &parent.hash());
+  assert_eq!(data.validation_data.parent_head, HeadData(parent.encode()));
+  assert_eq!(
+    externalities_with_bound_code(pre.clone()).backend.root(),
+    parent.state_root()
+  );
 }
 
 #[test]
@@ -405,7 +428,8 @@ fn check_claim_reoffer(repeat_blocked: bool) {
     assert_eq!(pair[0] == pair[1], repeat_blocked);
     let mut receipts = BTreeSet::new();
     let mut retired = Vec::new();
-    reoffer_pair(state, &pair, |at, prior, links| {
+    reoffer_pair(state, &pair, |header, prior, links| {
+      let at = *header.number();
       if at == 1 {
         retired.clear();
       }
@@ -523,7 +547,7 @@ fn check_claim_reoffer(repeat_blocked: bool) {
 fn reoffer_pair(
   genesis: Storage,
   pair: &[InboundDownwardMessage],
-  mut inspect: impl FnMut(u32, usize, &[H256]),
+  mut inspect: impl FnMut(&Header, usize, &[H256]),
 ) {
   use parachain_system::{
     LastDmqMqcHead, LastProcessedDownwardMessage, ProcessedDownwardMessages,
@@ -550,18 +574,19 @@ fn reoffer_pair(
         .unwrap();
       input.validation_data.parent_head = HeadData(parent.encode());
       data.replace_data(INHERENT_IDENTIFIER, &input);
-      let build = || author(state, &parent, at, data);
+      let build = || author_with_seal(state, &parent, at, data);
       let cut = at == 1 && keep == 1;
-      let block = if cut {
-        let shortened = with_single_head(build);
-        // Stock import of the exact cut is separate from stock authorship.
+      let (block, sealed) = if cut {
+        let (shortened, _) = with_single_head(build);
+        // Re-import the cut with the ordinary authoring rule restored.
         assert!(!SingleHead::get());
-        let mut stock = replay_and_regenerate(&shortened);
+        let (sealed, mut stock) = replay_and_regenerate(&shortened);
         assert_eq!(inbound(&mut stock).downward_messages, split(pair, 2));
-        shortened
+        (shortened, sealed)
       } else {
         build()
       };
+      assert_parent_link(&parent, &block.pre_state, &sealed, &block.block);
       let mut xt = block.block.extrinsics[0].clone();
       let actual = &inbound(&mut xt).downward_messages;
       assert_eq!(*actual, split(&pair[links.len()..], keep));
@@ -578,7 +603,7 @@ fn reoffer_pair(
       }
       assert_eq!(chain.head(), end);
       state = block.post_state;
-      parent = block.block.header;
+      parent = sealed;
       TestExternalities::new(state.clone()).execute_with(|| {
         assert_eq!(UnincludedSegment::<Runtime>::get().len(), index + 1);
         let snapshot = RelevantMessagingState::<Runtime>::get().unwrap();
@@ -588,7 +613,7 @@ fn reoffer_pair(
         assert_eq!((cursor.sent_at, cursor.reverse_idx), (1, u32::from(cut)));
         assert_eq!(ProcessedDownwardMessages::<Runtime>::get(), keep as u32);
 
-        inspect(at, prior, &links);
+        inspect(&parent, prior, &links);
       });
     }
     assert_eq!(links, [first, end]);

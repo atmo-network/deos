@@ -15,24 +15,36 @@ const MAX_BODY: usize = 12_283;
 /// The stock SDK already applied its cursor and split. Only shorten the full
 /// prefix. The pre-existing hash suffix must follow the newly compressed links.
 pub(crate) fn prepare(data: &mut InboundMessagesData) {
-  if !SingleHead::get() {
-    return;
-  }
   let (full, hashes) = data.downward_messages.messages();
-  if full.len() <= 1 || full.len().saturating_add(hashes.len()) > MAX_ENTRIES {
+  if full.len() <= 1 {
     return;
   }
-  // Leave inadmissible inputs intact for the shared guard, never truncate them.
-  if full.iter().any(|m| !(1..=MAX_BODY).contains(&m.msg.len())) {
+  let keep = if SingleHead::get() {
+    // Leave inadmissible inputs intact for the shared guard.
+    if full.len().saturating_add(hashes.len()) > MAX_ENTRIES
+      || full
+        .iter() // deos-bypass: bounded-iter: MAX_ENTRIES above
+        .any(|m| !(1..=MAX_BODY).contains(&m.msg.len()))
+    {
+      return;
+    }
+    1
+  } else {
+    #[cfg(feature = "runtime-benchmarks")]
     return;
-  }
-  let tail = full[1..]
+    #[cfg(not(feature = "runtime-benchmarks"))]
+    match super::parent_batch::prefix(&data.downward_messages) {
+      Some(n) => n,
+      None => return,
+    }
+  };
+  let tail = full[keep..]
     .iter()
     .map(InboundMessage::to_compressed)
     .chain(hashes.iter().cloned())
     .collect::<Vec<_>>();
-  // SDK 0.33 exposes the two slices, but no constructor accepting an existing suffix.
-  let bytes = (&full[..1], tail).encode();
+  // SDK 0.34 exposes both slices without a constructor for an existing suffix.
+  let bytes = (&full[..keep], tail).encode();
   data.downward_messages = AbridgedInboundDownwardMessages::decode_all(&mut &bytes[..])
     .expect("the SDK's two SCALE vectors must round-trip");
 }

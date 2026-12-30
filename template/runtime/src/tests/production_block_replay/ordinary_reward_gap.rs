@@ -179,18 +179,7 @@ fn replay_quiet_interval(
       recorder.clone(),
     )));
     let block = author.execute_with_recorder(recorder.clone(), || {
-      let header = Header::new(
-        number,
-        Default::default(),
-        Default::default(),
-        parent.hash(),
-        Digest {
-          logs: vec![DigestItem::PreRuntime(
-            polkadot_sdk::sp_consensus_aura::AURA_ENGINE_ID,
-            u64::from(number).encode(),
-          )],
-        },
-      );
+      let header = context_header(&parent, number);
       Executive::initialize_block(&header);
       let extrinsics = data.create_extrinsics();
       assert_eq!(extrinsics.len(), 3);

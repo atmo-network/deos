@@ -1,11 +1,148 @@
-//! Hold the bytes presented for body hashing constant while varying the number of DMP links.
+//! Compare DMP page occupancy and the work of checking deferred message commitments.
 use super::*;
 use cumulus_primitives_parachain_inherent::HashedMessage;
 
 #[path = "dmp_frontier.rs"]
 mod dmp_frontier;
+#[cfg(not(feature = "benchmark-authority-scaffolding"))]
+#[path = "joint_dmp.rs"]
+mod joint_dmp;
 #[path = "single_head.rs"]
 mod single_head;
+
+fn check_downward_registration(count: u32) -> Weight {
+  let declared = Weight::from_parts(501_735_000 + 25_300_108 * u64::from(count), 8_013);
+  let charges: Vec<_> = System::events()
+    .into_iter()
+    .filter_map(|record| match record.event {
+      RuntimeEvent::ParachainSystem(parachain_system::Event::DownwardMessagesProcessed {
+        weight_used,
+        ..
+      }) => Some(weight_used),
+      _ => None,
+    })
+    .collect();
+  assert_eq!(charges, [declared]);
+  assert_eq!(
+    parachain_system::ProcessedDownwardMessages::<Runtime>::get(),
+    count
+  );
+  declared
+}
+
+fn alternating_bodies(count: u32) -> Vec<InboundDownwardMessage> {
+  let max = polkadot_sdk::pallet_message_queue::MaxMessageLenOf::<Runtime>::get() as usize;
+  (0..count)
+    .map(|i| sized_message(i as u8, if i % 2 == 0 { 256 } else { max }))
+    .collect()
+}
+
+#[test]
+fn alternating_dmp_bodies_fill_33_authored_or_99_supplied_parent_pages() {
+  use parachain_system::parachain_inherent::InboundDownwardMessages;
+  use polkadot_sdk::{
+    frame_support::traits::Get,
+    pallet_message_queue::{Config, MaxMessageLenOf},
+  };
+  let heap = <Runtime as Config>::HeapSize::get();
+  let max = MaxMessageLenOf::<Runtime>::get();
+  assert_eq!((heap, max, heap - max), (105_472, 105_467, 5));
+  let limit = crate::MAXIMUM_BLOCK_WEIGHT.proof_size() as usize / 6;
+  assert_eq!(limit, 1_747_626);
+  let genesis = reference_genesis_storage(&[]);
+  let parent = parent_header_for(genesis.clone(), &[], 0);
+  // Consensus read, empty segment pruning and the no-HRMP branch.
+  let caller = <Runtime as polkadot_sdk::frame_system::Config>::DbWeight::get().reads_writes(4, 3);
+  for (offered, count) in [(33u32, 33u32), (99, 33), (99, 99)] {
+    // Both sizes are typed, individually tagged XCM. Each large item fills its heap.
+    let messages = alternating_bodies(offered);
+    let bodies = &messages[..count as usize];
+    let bytes = bodies.iter().map(|m| m.msg.len()).sum::<usize>();
+    assert_eq!(bytes, if count == 33 { 1_691_824 } else { 5_180_683 });
+    let mut prefix = MessageQueueChain::default();
+    for msg in bodies {
+      prefix.extend_downward(msg);
+    }
+    let mut relay = RelayQueues::default();
+    let data = context_with_hrmp_packets(
+      &parent,
+      (1, 2),
+      messages.clone(),
+      Vec::new(),
+      &mut relay,
+      &[],
+    );
+    TestExternalities::new(genesis.clone()).execute_with(|| {
+      let header = context_header(&parent, 1);
+      Executive::initialize_block(&header);
+      let origin = AggregateMessageOrigin::Parent;
+      assert_eq!(
+        crate::MessageQueue::footprint(origin.clone()),
+        Default::default()
+      );
+      let mut extrinsics = <Runtime as BlockBuilder<Block>>::inherent_extrinsics(data.clone());
+      let RuntimeCall::ParachainSystem(parachain_system::Call::set_validation_data {
+        inbound_messages_data,
+        ..
+      }) = &mut extrinsics[0].function
+      else {
+        panic!("expected context first")
+      };
+      let down = &mut inbound_messages_data.downward_messages;
+      let (full, hashes) = down.messages();
+      assert_eq!(full, &messages[..33]);
+      assert_eq!(
+        hashes,
+        messages[33..]
+          .iter()
+          .map(HashedMessage::from)
+          .collect::<Vec<_>>()
+      );
+      if count == 99 {
+        // Supplied full vector only. The stock constructor deferred 66 bodies
+        // from this same synthetic offer. No relay formation claim.
+        assert!(bytes > limit);
+        let mut budget = bytes;
+        *down = InboundDownwardMessages::new(messages.clone()).into_abridged(&mut budget);
+        assert_eq!(budget, 0);
+      } else {
+        assert!(bytes < limit);
+      }
+      let block = Block { header, extrinsics };
+      let xt = &block.extrinsics[0];
+      let class = xt.get_dispatch_info().class;
+      let cap = *crate::configs::RuntimeBlockLength::get().max.get(class);
+      assert_eq!(cap, 5_242_880);
+      let len = xt.encoded_size();
+      assert!(System::block_size() as usize + len <= cap as usize);
+      assert!(<Runtime as BlockBuilder<Block>>::check_inherents(block.clone().into(), data).ok());
+      let before = System::block_weight().total();
+      apply_context(xt.clone());
+      let charged = System::block_weight().total().checked_sub(&before).unwrap();
+      let downward = check_downward_registration(count);
+      let overhead = frame_overhead(class, len);
+      let other = charged.checked_sub(&downward).unwrap().checked_sub(&overhead).unwrap();
+      assert_eq!(other, caller);
+      let max = crate::MAXIMUM_BLOCK_WEIGHT;
+      assert_eq!(charged.ref_time() > max.ref_time() / 4, count == 99);
+      assert_eq!(charged.proof_size() > max.proof_size() / 4, count == 99);
+      println!("DMP_PAGE_LEDGER offered={offered} full={count} wire={len} charge={charged:?} dmp={downward:?} overhead={overhead:?} other={other:?}");
+      let queue = crate::MessageQueue::footprint(origin.clone());
+      assert_eq!((queue.pages, queue.ready_pages), (count, count));
+      assert_eq!(
+        (queue.storage.count, queue.storage.size),
+        (u64::from(count), bytes as u64)
+      );
+      for (i, body) in bodies.iter().enumerate() {
+        parent_dmp::assert_parent_page(i as u32, &[&body.msg], 0);
+      }
+      let cursor = parachain_system::LastProcessedDownwardMessage::<Runtime>::get().unwrap();
+      assert_eq!((cursor.sent_at, cursor.reverse_idx), (2, offered - count));
+      assert_eq!(parachain_system::LastDmqMqcHead::<Runtime>::get().head(), prefix.head());
+      assert_eq!(prefix.head() == relay.downward.head(), offered == count);
+    });
+  }
+}
 
 #[test]
 fn deferred_dmp_links_do_not_change_delivered_messages() {
@@ -127,21 +264,7 @@ fn deferred_dmp_links_do_not_change_delivered_messages() {
         parachain_system::LastDmqMqcHead::<Runtime>::get().head(),
         delivered.head()
       );
-      assert_eq!(
-        parachain_system::ProcessedDownwardMessages::<Runtime>::get(),
-        26
-      );
-      let charges: Vec<_> = System::events()
-        .into_iter()
-        .filter_map(|r| match r.event {
-          RuntimeEvent::ParachainSystem(parachain_system::Event::DownwardMessagesProcessed {
-            weight_used,
-            ..
-          }) => Some(weight_used),
-          _ => None,
-        })
-        .collect();
-      assert_eq!(charges.len(), 1);
+      let charge = check_downward_registration(26);
       let cursor = parachain_system::LastProcessedDownwardMessage::<Runtime>::get().unwrap();
       assert_eq!(
         (cursor.sent_at, cursor.reverse_idx),
@@ -151,7 +274,7 @@ fn deferred_dmp_links_do_not_change_delivered_messages() {
         root,
         parent,
         sibling,
-        charges[0],
+        charge,
         side.encode(),
         stored.ingress_channels.encode(),
         stored.egress_channels.encode(),

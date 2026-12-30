@@ -506,18 +506,7 @@ fn first_mixed_calendar_block_binds_the_one_item_prework_screen() {
     ext.register_extension(ProofSizeExt::new(RecordingProofSizeProvider::new(
       recorder.clone(),
     )));
-    let header = Header::new(
-      FIRST,
-      Default::default(),
-      Default::default(),
-      parent.hash(),
-      Digest {
-        logs: vec![DigestItem::PreRuntime(
-          polkadot_sdk::sp_consensus_aura::AURA_ENGINE_ID,
-          u64::from(FIRST).encode(),
-        )],
-      },
-    );
+    let header = context_header(&parent, FIRST);
     ext.execute_with_recorder(recorder.clone(), || Executive::initialize_block(&header));
     let nodes_before: BTreeSet<Vec<u8>> =
       recorder.to_storage_proof().iter_nodes().cloned().collect();

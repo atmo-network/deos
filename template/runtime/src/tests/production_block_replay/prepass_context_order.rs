@@ -4,21 +4,6 @@ use super::*;
 use pallet_deos_actors::ActorPrepassContext;
 use polkadot_sdk::sp_block_builder::runtime_decl_for_block_builder::BlockBuilder;
 
-fn context_header(parent: &Header, number: u32) -> Header {
-  Header::new(
-    number,
-    Default::default(),
-    Default::default(),
-    parent.hash(),
-    Digest {
-      logs: vec![DigestItem::PreRuntime(
-        polkadot_sdk::sp_consensus_aura::AURA_ENGINE_ID,
-        u64::from(number).encode(),
-      )],
-    },
-  )
-}
-
 #[test]
 fn prepass_timestamp_order_rejects_stale_context() {
   // Both valid context orders, then each required context missing at the Prepass boundary.

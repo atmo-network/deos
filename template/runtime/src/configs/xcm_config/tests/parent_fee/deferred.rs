@@ -1,4 +1,4 @@
-//! Single-full native trial only. One retained instruction, one local wakeup.
+//! Native split trials only. One retained instruction, one local wakeup.
 //! No reserve instruction executes until the original split can settle atomically.
 use super::*;
 use crate::configs::parent_service::reserve_shortfall;
@@ -12,13 +12,14 @@ use polkadot_sdk::sp_io::{hashing::blake2_256, storage};
 
 const KEY: &[u8] = b":test:deferred-parent";
 const WAKE: [u8; 8] = *b"DMPRETRY";
+const MAX_DEFERRED_BODY: u32 = 256;
 
 #[derive(Encode, Decode)]
 struct Pending {
   head: crate::Hash,
   class: u32,
   quote: Balance,
-  body: BoundedVec<u8, ConstU32<256>>,
+  body: BoundedVec<u8, ConstU32<MAX_DEFERRED_BODY>>,
 }
 
 fn pending() -> Option<Pending> {
@@ -27,6 +28,24 @@ fn pending() -> Option<Pending> {
 
 pub(crate) fn retained() -> Option<(crate::Hash, u32, Vec<u8>)> {
   pending().map(|p| (p.head, p.class, p.body.into_inner()))
+}
+
+// This adapter has no surplus settlement owner. Keep its three accounts distinct
+// even on the first attempt, before there is any deferred record.
+fn supported(offer: Balance, principal: Balance, who: &AccountId, price: Balance) -> bool {
+  offer <= price
+    && offer.checked_add(principal).is_some()
+    && *who != sink()
+    && *who != crate::configs::fixture_trap_account()
+}
+
+pub(in crate::configs) fn admits_deferred(body: &[u8]) -> bool {
+  body.len() <= MAX_DEFERRED_BODY as usize
+    && TRIAL.get().is_some_and(|trial| {
+      trial.window.is_some()
+        && parent_split::split(body)
+          .is_some_and(|(offer, principal, who)| supported(offer, principal, &who, trial.price))
+    })
 }
 
 // Admission must leave room to issue both legs once. Delivery of an already
@@ -98,14 +117,13 @@ pub(in crate::configs) fn process_deferred(
   let Some((offer, principal, who)) = parent_split::split(body) else {
     return if stored.is_some() { retry } else { None };
   };
-  let blocked =
-    Assets::can_deposit(class, &who, principal, Provenance::Extant) == DepositConsequence::Blocked;
-  // No Actor-dependent effects, sink aliases or new surplus tickets in this trial.
-  if (stored.is_some() || blocked)
-    && (who == sink() || crate::Actors::sovereign_index(&who).is_some() || offer > trial.price)
+  if !supported(offer, principal, &who, trial.price)
+    || crate::Actors::sovereign_index(&who).is_some()
   {
     return retry;
   }
+  let blocked =
+    Assets::can_deposit(class, &who, principal, Provenance::Extant) == DepositConsequence::Blocked;
   if let Some(p) = &stored {
     let Some((fee, amount, prior)) = parent_split::split(&p.body) else {
       return retry;
@@ -122,8 +140,17 @@ pub(in crate::configs) fn process_deferred(
       || !room(class, 0, offer, principal)
       || MessageQueue::footprint(here.clone()) != Default::default()
       || meter.try_consume(CHECK).is_err()
-      || reserve_shortfall::<QueueWeights>(meter, budget, CHECK, COLLECTION, execution()).is_none()
     {
+      return retry;
+    }
+    // Keep the full synthetic debit for a handoff. Only a short offer
+    // needs the additional window check, as on immediate delivery and wake.
+    let admitted = if offer < trial.price {
+      reserve_shortfall::<QueueWeights>(meter, budget, CHECK, COLLECTION, execution()).is_some()
+    } else {
+      meter.try_consume(COLLECTION + execution()).is_ok()
+    };
+    if !admitted {
       return retry;
     }
     let Ok(body) = BoundedVec::try_from(body.to_vec()) else {
@@ -150,5 +177,10 @@ pub(in crate::configs) fn process_deferred(
     return Some(Ok(false));
   }
   *id = blake2_256(body);
-  parent_split::process::<TrialQuote>(&parent, body, meter, id, budget).queue_result()
+  let result = parent_split::process::<TrialQuote>(&parent, body, meter, id, budget).queue_result();
+  if result == Some(Ok(true)) {
+    // The XCM topic can repeat. Queue retirement identifies the local occurrence.
+    *id = head.into();
+  }
+  result
 }

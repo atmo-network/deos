@@ -117,18 +117,7 @@ fn canonical_prepass_entry_prototype_rejects_unowned_normalization() {
   use polkadot_sdk::sp_runtime::traits::{TransactionExtension, ValidateUnsigned};
   let fixture = prepare_actor_fixture(&[], 0, WorkloadSchedule::ManualOnly);
   let parent = parent_header_for(fixture.storage.clone(), &[], 1);
-  let header = Header::new(
-    2,
-    Default::default(),
-    Default::default(),
-    parent.hash(),
-    Digest {
-      logs: vec![DigestItem::PreRuntime(
-        polkadot_sdk::sp_consensus_aura::AURA_ENGINE_ID,
-        2u64.encode(),
-      )],
-    },
-  );
+  let header = context_header(&parent, 2);
   let mut ext = TestExternalities::new(fixture.storage);
   ext.execute_with(|| {
     Executive::initialize_block(&header);
