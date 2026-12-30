@@ -45,6 +45,39 @@ fn parent_queue_layers_in_automatic_and_signed_manual_service_wasm() {
   });
 }
 
+// This proof is a separate read of the oracle state under the sealed output root.
+// ValidationResult itself carries neither account values nor a split disposition.
+fn check_delivery_state(
+  state: &Storage,
+  sealed: &Header,
+  recipient: &crate::AccountId,
+  paid: bool,
+) {
+  use crate::configs::close_binding::parent_batch::USE_KEY;
+  use polkadot_sdk::pallet_assets;
+  let mut ext = externalities_with_bound_code(state.clone());
+  assert_eq!(ext.backend.root(), sealed.state_root());
+  let id = ext.execute_with(|| AssetRegistry::location_to_asset(Location::parent()).unwrap());
+  let class = pallet_assets::Asset::<Runtime>::hashed_key_for(id);
+  let account = pallet_assets::Account::<Runtime>::hashed_key_for(id, recipient);
+  let proof = crate::tests::common::record_parent(&mut ext, || {
+    for key in [class.as_slice(), account.as_slice(), USE_KEY] {
+      let _ = storage::get(key);
+    }
+  });
+  assert_eq!(proof.value(&class), Some(state.top[&class].clone()));
+  assert_eq!(
+    proof.value(&account),
+    paid.then(|| state.top[&account].clone())
+  );
+  assert_eq!(proof.value(USE_KEY), None);
+  ext.execute_with(|| {
+    let amount = if paid { 100 } else { 0 };
+    assert_eq!(Assets::total_issuance(id), amount);
+    assert_eq!(Assets::balance(id, recipient), amount);
+  });
+}
+
 fn check_service(preset: &PresetId, genesis: Storage, wasm: &[u8]) {
   let signer = Sr25519Keyring::Alice.pair();
   let recipient = crate::AccountId::new([77; 32]);
@@ -68,6 +101,7 @@ fn check_service(preset: &PresetId, genesis: Storage, wasm: &[u8]) {
   if let Some(guest) = &guest {
     guest.check_intake(preset, &chain.parent, &intake, &header, 1);
   }
+  check_delivery_state(&intake.post_state, &header, &recipient, false);
   let origin = AggregateMessageOrigin::Parent;
   let weight_limit = crate::configs::MessageQueueServiceWeight::get();
   let call = RuntimeCall::MessageQueue(Call::execute_overweight {
@@ -188,7 +222,7 @@ fn check_service(preset: &PresetId, genesis: Storage, wasm: &[u8]) {
       let replay = replay_authored_block(&authored, wasm, "Parent queue service");
       assert_eq!(replay.pre_state_root, *parent.state_root());
       let block = Block {
-        header: sealed,
+        header: sealed.clone(),
         extrinsics: authored.block.extrinsics,
       };
       let mut fee = 0;
@@ -218,6 +252,7 @@ fn check_service(preset: &PresetId, genesis: Storage, wasm: &[u8]) {
         replay.pre_state_root, replay.post_state_root
       );
     }
+    check_delivery_state(&authored.post_state, &sealed, &recipient, true);
     externalities_with_bound_code(authored.post_state).execute_with(|| {
       assert!(!storage::exists(TRANSACTION_LEVEL_KEY));
       assert_eq!(
@@ -226,8 +261,6 @@ fn check_service(preset: &PresetId, genesis: Storage, wasm: &[u8]) {
       );
       assert_pending(0, &[]);
       let asset = AssetRegistry::location_to_asset(Location::parent()).unwrap();
-      assert_eq!(Assets::total_issuance(asset), 100);
-      assert_eq!(Assets::balance(asset, &recipient), 100);
       assert_parent_backing(asset, 0);
     });
   }
