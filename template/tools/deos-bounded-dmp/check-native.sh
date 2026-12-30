@@ -4,6 +4,8 @@ set -euo pipefail
 usage() {
   printf '%s\n' 'Usage: check-native.sh [--hrmp-benchmarks] CACHE_DIR' \
     '       check-native.sh --check-{2611,2612}-{source,lock,native,hrmp-benchmarks} CACHE_DIR' \
+    '       check-native.sh --check-2612-split-refusal CACHE_DIR' \
+    'split-refusal tests an isolated deny-only append overlay, not the qualified relay or a funded writer.' \
     'The default retains the 2609 harness. Each published profile accepts exactly one check.' \
     'source verifies the archive and all formation patch preimages and postimages without Cargo.' \
     'lock also verifies the Rococo archive and derives the exact offline native lock.' \
@@ -17,6 +19,10 @@ bench=0
 check=
 if [[ ${1:-} == --hrmp-benchmarks ]]; then
   bench=1
+  shift
+elif [[ ${1:-} == --check-2612-split-refusal ]]; then
+  generation=2612
+  check=split-refusal
   shift
 elif [[ ${1:-} =~ ^--check-(2611|2612)-(source|lock|native|hrmp-benchmarks)$ ]]; then
   generation=${BASH_REMATCH[1]}

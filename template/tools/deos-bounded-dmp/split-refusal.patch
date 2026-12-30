@@ -1,0 +1,12 @@
+--- a/polkadot/runtime/parachains/src/dmp.rs
++++ b/polkadot/runtime/parachains/src/dmp.rs
+@@ -68,2 +68,3 @@
+ pub mod inbound_downward_queue;
++mod split_refusal;
+ pub mod migration;
+@@ -316 +317,4 @@
+-		Self::can_queue_downward_message(config, &para, &msg)?;
++		Self::can_queue_downward_message(config, &para, &msg)?;
++		if u32::from(para) == BOUNDED_DMP_DESTINATION && split_refusal::matches(&msg) {
++			return Err(QueueDownwardMessageError::Unroutable);
++		}

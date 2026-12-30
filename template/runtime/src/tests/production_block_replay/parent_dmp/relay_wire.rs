@@ -8,12 +8,6 @@ pub(crate) const RELAY_SPLIT_PAYLOAD: &[u8] = &[
   117, 18,
 ];
 
-// Raw Rococo router delivery of the same split without a supplied topic.
-pub(crate) const ROUTER_SPLIT_TOPIC: [u8; 32] = [
-  43, 216, 143, 153, 241, 233, 208, 215, 185, 255, 107, 134, 153, 69, 68, 66, 45, 71, 103, 1, 184,
-  96, 86, 137, 38, 8, 72, 237, 224, 121, 21, 55,
-];
-
 // Bare Parent retry queued by ParasSudoWrapper::sudo_queue_downward_xcm.
 pub(crate) const ROOT_FEE_RETRY_PAYLOAD: &[u8] = &[
   5, 16, 47, 0, 1, 1, 0, 24, 4, 1, 0, 0, 7, 0, 228, 11, 84, 2, 0, 0, 13, 1, 2, 4, 0, 1, 1, 0, 9, 9,

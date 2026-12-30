@@ -170,7 +170,7 @@ check_published_lock() (
   cp "$profile/native-check-$relay_generation.toml" Cargo.toml
   cp "$profile/formation_checks.rs" .
   cp "$profile/tests/signed_sender.rs" .
-  cp "$profile/../../runtime/src/tests/production_block_replay/parent_dmp/relay_wire.rs" .
+  cp "$profile/../../runtime/src/tests/production_block_replay/parent_dmp/"{relay_wire,router_topic}.rs .
   derive_published_lock "$derived_lock_sha"
 )
 
@@ -208,10 +208,17 @@ run_published_suite() (
   local -a flags=()
   [[ -z $features ]] || flags=(--features "$features")
   local log="$stage/$target.log"
-  cargo +1.94.1 test --locked --offline "${flags[@]}" --test "$target" -- --test-threads=1 >"$log" 2>&1 || { tail -80 "$log" >&2; exit 1; }
+  local -a selection=()
+  local filtered=0
+  if [[ ${1:-} == --exact ]]; then
+    filtered=$2
+    shift 2
+    selection=(--exact "$1")
+  fi
+  cargo +1.94.1 test --locked --offline "${flags[@]}" --test "$target" -- --test-threads=1 "${selection[@]}" >"$log" 2>&1 || { tail -80 "$log" >&2; exit 1; }
   grep -E 'test .*\.\.\.|test result:' "$log" || { tail -80 "$log" >&2; exit 1; }
   [[ $(grep -cE '^test result: ' "$log") == 1 ]] || { echo 'unexpected relay test result summaries' >&2; tail -80 "$log" >&2; exit 1; }
-  grep -qE "^test result: ok\. $count passed; 0 failed; 0 ignored; [0-9]+ measured; 0 filtered out; finished in [0-9.]+s$" "$log" || { echo 'unexpected relay test result count' >&2; tail -80 "$log" >&2; exit 1; }
+  grep -qE "^test result: ok\. $count passed; 0 failed; 0 ignored; [0-9]+ measured; $filtered filtered out; finished in [0-9.]+s$" "$log" || { echo 'unexpected relay test result count' >&2; tail -80 "$log" >&2; exit 1; }
   [[ $(grep -cE '^test .* \.\.\. ok$' "$log") == "$count" ]] || { echo 'unexpected relay passed test lines' >&2; tail -80 "$log" >&2; exit 1; }
   if (($#)); then
     local actual expected
@@ -220,6 +227,28 @@ run_published_suite() (
     [[ $actual == "$expected" ]] || { echo 'unexpected relay passed test names' >&2; tail -80 "$log" >&2; exit 1; }
   fi
   cargo +1.94.1 clippy --locked --offline "${flags[@]}" --all-targets -- -D warnings
+)
+
+# Diagnostic only. Apply after source and lock checks, never in the producer.
+check_published_split_refusal() (
+  local profile=$1 archives=$2 stage=$3
+  check_published_lock "$profile" "$archives" "$stage"
+  cd "$stage"
+  # The staged packages have the same Cargo identities but different sources.
+  # Never reuse the baseline's test executables or patched dependencies.
+  if [[ -n ${CARGO_TARGET_DIR:-} ]]; then
+    export CARGO_TARGET_DIR="$CARGO_TARGET_DIR/split-refusal"
+  fi
+  git apply --unidiff-zero --whitespace=error "$profile/split-refusal.patch"
+  local detector=polkadot/runtime/parachains/src/dmp/split_refusal.rs
+  cp "$profile/split_refusal.rs" "$detector"
+  # Compile the destination's two pure predicates, not a second wire specification.
+  sed -n '/^pub(super) fn parent_amount(/,/^}/p; /^pub(super) fn parent_split</,/^}/p' \
+    "$profile/../../runtime/src/configs/xcm_config/queue.rs" >> "$detector"
+  cp "$profile/tests/split_refusal.rs" .
+  printf '\ninclude!("split_refusal.rs");\n' >> signed_sender.rs
+  run_published_suite "$stage" bounded_dmp 12 ''
+  run_published_suite "$stage" signed_sender 1 '' --exact 2 split_refusal_at_final_append
 )
 
 # Native probe. Reuses source and lock verification, then runs the shipped

@@ -22,6 +22,7 @@ const FUND: u128 = 1_000_000_000_000_000;
 
 // The offline profile stages the destination's pinned VersionedXcm bodies beside this test.
 include!("relay_wire.rs");
+include!("router_topic.rs");
 
 fn prepare_relay() {
   System::set_block_number(1);
