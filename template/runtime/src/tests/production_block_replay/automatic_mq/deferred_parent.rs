@@ -19,19 +19,7 @@ fn with_deferral(run: impl FnOnce()) {
   with_execution(|| with_split_cover(run));
 }
 
-fn with_batch(run: impl FnOnce()) {
-  use crate::configs::close_binding::parent_batch::BatchSplits;
-  struct Reset;
-  impl Drop for Reset {
-    fn drop(&mut self) {
-      BatchSplits::reset();
-    }
-  }
-  assert!(!BatchSplits::get());
-  BatchSplits::set(true);
-  let _reset = Reset;
-  with_split_cover(run);
-}
+use parent_dmp::with_batch;
 
 fn admin() -> RuntimeOrigin {
   RuntimeOrigin::signed(AssetRegistryAccount::get())

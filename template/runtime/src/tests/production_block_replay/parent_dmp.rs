@@ -1671,6 +1671,20 @@ pub(crate) fn assert_fee_custody(id: u32, fees_in: u32, credited: u32) {
   );
 }
 
+pub(super) fn with_batch(run: impl FnOnce()) {
+  use crate::configs::close_binding::parent_batch::BatchSplits;
+  struct Reset;
+  impl Drop for Reset {
+    fn drop(&mut self) {
+      BatchSplits::reset();
+    }
+  }
+  assert!(!BatchSplits::get());
+  BatchSplits::set(true);
+  let _reset = Reset;
+  crate::configs::with_split_cover(run);
+}
+
 #[test]
 fn covered_parent_splits_drain_one_per_block_without_resubmission() {
   // One configuration across both presets, all blocks and both authoring and import.

@@ -264,3 +264,111 @@ fn stock_parent_reoffer_matches_only_the_full_granted_occurrence() {
     }
   }
 }
+
+#[test]
+fn deferred_split_receipts_distinguish_position_not_grant_authority() {
+  crate::configs::with_split_cover(|| compare_service(false));
+  with_batch(|| compare_service(true));
+}
+
+fn compare_service(stamped: bool) {
+  let signer = sr25519::Pair::from_seed(&[0; 32]);
+  let split = fixed_split();
+  let mut relay = MessageQueueChain::default();
+  let links = [(); 2].map(|_| relay.extend_downward(&split).head());
+  assert_ne!(links[0], links[1]);
+  let key = storage_prefix(b"Dmp", b"SplitUse");
+  let queued = links.map(|link| {
+    if stamped {
+      [link.as_bytes(), split.msg.as_slice()].concat()
+    } else {
+      split.msg.clone()
+    }
+  });
+  let bodies = queued.each_ref().map(Vec::as_slice);
+  let fee_sink = <Runtime as pallet_deos_actors::Config>::FeeSink::get();
+  let recipient = crate::AccountId::new([9; 32]);
+  const PRINCIPAL: u128 = 3_000_000_000_000;
+  for preset in crate::genesis_config_presets::preset_names() {
+    for authorized in links {
+      let mut chain = ParentChain::new(&preset, preset_genesis_storage(&[], &preset), &[]);
+      chain.advance(&signer, "empty before pair", [], |_, _| {});
+      let pair = [split.clone(), split.clone()];
+      let data = inherent_with_entries(
+        &chain.parent,
+        2,
+        &mut chain.dmq,
+        pair.clone(),
+        vec![(key.to_vec(), Some(authorized).encode())],
+      );
+      let authored = chain.author_with_data(&signer, data);
+      chain.accept(authored, "one use for identical pair", |block| {
+        let RuntimeCall::ParachainSystem(Call::set_validation_data {
+          data,
+          inbound_messages_data,
+        }) = &block.extrinsics[0].function
+        else {
+          unreachable!()
+        };
+        let (full, hashes) = inbound_messages_data.downward_messages.messages();
+        assert_eq!(full, &pair);
+        assert!(hashes.is_empty());
+        let proof = RelayChainStateProof::new(
+          crate::PARACHAIN_ID.into(),
+          data.validation_data.relay_parent_storage_root,
+          data.relay_chain_state.clone(),
+        )
+        .unwrap();
+        let host = proof.read_abridged_host_configuration().unwrap();
+        assert_eq!(
+          proof
+            .read_messaging_state_snapshot(&host)
+            .unwrap()
+            .dmq_mqc_head,
+          links[1]
+        );
+        assert_eq!(
+          proof.read_entry::<Option<H256>>(&key, None).unwrap(),
+          Some(authorized)
+        );
+        assert_pending(0, &bodies);
+        assert_fee_custody(
+          AssetRegistry::location_to_asset(Location::parent()).unwrap(),
+          0,
+          0,
+        );
+      });
+      // No new bodies or evidence. Neither trial consults the use value.
+      for n in 3..=5 {
+        chain.advance(&signer, "service identical copies", [], |_, _| {
+          let count = (n - 2).min(2);
+          let class = AssetRegistry::location_to_asset(Location::parent()).unwrap();
+          let paid = u128::from(count);
+          assert_eq!(Assets::balance(class, &recipient), paid * PRINCIPAL);
+          assert_eq!(Assets::balance(class, &fee_sink), paid * SPLIT_FEE);
+          assert_eq!(
+            Assets::total_issuance(class),
+            paid * (PRINCIPAL + SPLIT_FEE)
+          );
+          assert_parent_backing(class, 0);
+          if n == 3 {
+            assert_eq!(
+              assert_parent_page(0, &bodies, 1),
+              (1, bodies[1].len() as u32)
+            );
+          } else {
+            assert_pending(0, &[]);
+          }
+          let receipt = links.get((n - 3) as usize).map(|link| {
+            if stamped {
+              *link
+            } else {
+              H256::from(ROUTER_SPLIT_TOPIC)
+            }
+          });
+          assert_parent_receipt(receipt, &preset, 0, n);
+        });
+      }
+    }
+  }
+}
