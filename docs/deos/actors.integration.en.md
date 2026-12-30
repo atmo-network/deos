@@ -4979,6 +4979,23 @@ A rolled-back preview supplies the exact retry body. Direct Root cannot append i
 
 **Limit.** One funded sender can prevent retirement indefinitely in this trial. This is not a production liveness solution or permission to activate the route. Even a future delivery receipt cannot free backing still required by issued supply.
 
+#### Parent disposition evidence
+
+**Decision.** Separate permission to delete the outstanding transfer from permission to retire its backing. For one fixed, all-or-nothing split, the smallest useful new fact is a durable affirmative statement by the destination custody owner: *this exact use settled both legs with no remainder*. It can discharge the transfer veto only. If offboarding would abandon issued balances, redemption rights or their reserve, require independently protected continuity or extinction of those liabilities as well. Without both conditions keep retirement closed. No existing fixture proves both.
+
+| Existing owner | Evidence available | Missing fact |
+| --- | --- | --- |
+| [Stamped service](../../template/runtime/src/configs/xcm_config/tests/parent_fee/deferred.rs) | The same link can label a Parent handoff or a successful local wakeup | Handoff is not credit; the adapter does not authorize the grant |
+| [Queue and claim controls](../../template/runtime/src/tests/production_block_replay/parent_dmp.rs) | Per-block events, balances, issuance, held rights and exact pages | Aggregate snapshots cannot attribute both credits to one authorized use |
+| [Destination proof reader](../../template/runtime/src/tests/common.rs) | `record_parent` authenticates pre-operation keys and distinguishes absent from incomplete | A settlement read needs the committed post-state, not the proof used to execute that settlement |
+| SDK 2612 `inclusion/mod.rs` and `paras/mod.rs` | Candidate enactment calls `note_new_head` with opaque `HeadData` | `para_latest_head_data` can include pending candidates; stored heads can also be forced. Neither proves trusted execution by itself |
+
+**One fixed commitment to test.** Bind the receipt to the trusted registration lifetime, ParaId, allocation, ordered MQC link and complete immutable terms. Those terms must determine the original authority, local class, fee and principal destinations and exact amounts. With a fixed full fee collection and full principal credit, the terminal outcome fixes both remainders at zero; a domain-separated commitment to that tuple suffices without a second balance ledger. Do not infer settlement for surplus, partial claims, re-traps or a changed class. A caller-supplied digest or success flag is not an issuer.
+
+**Commit and proof boundary.** Only the trusted destination transition that consumes the matched right and commits both credits may seal the outcome, in that transaction. Retain it across later blocks. For the diagnostic, open a fresh reader on the committed state, check its root against the corresponding DEOS header and prove the exact expected key and value. The relay would need an independently authenticated, finalized inclusion lineage for that lifetime and trusted code, strict header decoding and bounded witness verification. Do not use the DMP relay-parent root as the destination root, accept a pending or administratively substituted head, or rely on observing one transient event. The current native inclusion fixture uses synthetic head bytes, not a DEOS proof.
+
+**Relay effect and falsifier.** Match only a committed `SplitUse` link. Record terminal disposition once while preserving the original spent link and keeping issuance permission closed. A duplicate cannot return funds, replenish capacity or authorize another transfer. Reject mismatched terms, another identical-body occurrence, a missing proof node, proved absence and rolled-back or handoff-only state. First test which existing post-state facts distinguish those cases. Do not add a release API, history index or proof transport until the trusted writer, proof availability and independent backing condition are established.
+
 #### Registry relocation and outstanding claims
 
 **Local class at settlement.** `ExactClaims` compares XCM locations and amounts. In `staging-xcm-builder 33`, `ConvertedConcreteId::matches_fungibles` consults the current mapping on both issue and withdrawal. The credit in holding uses the XCM location. `ActorAwareAssetTransactor::deposit_held` resolves it again at deposit. Neither the XCM location nor the SDK's held amount identifies the class that originally backed a pending claim.
