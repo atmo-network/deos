@@ -648,6 +648,23 @@ fn funded_signed_extrinsic_admits_split_parent_transfer() {
       alice.clone(),
       System::account_nonce(&alice),
     );
+    // Reuse the exact signed bytes. Direct Root is a call, not a second extrinsic.
+    let root_first = frame_support::storage::with_transaction(|| {
+      let events = System::events();
+      assert_ok!(direct(RuntimeOrigin::root()));
+      assert_eq!(System::events(), events);
+      assert_eq!(snapshot(), direct_queue);
+      assert_eq!(Balances::free_balance(&sovereign), before_sovereign);
+      assert_ok!(Executive::apply_extrinsic(xt.clone()).unwrap());
+      assert_eq!(System::account(&sovereign), topped_up);
+      frame_support::storage::TransactionOutcome::Rollback(Ok::<_, sp_runtime::DispatchError>((
+        snapshot(),
+        head(),
+        System::events(),
+      )))
+    })
+    .unwrap();
+    assert_eq!(sp_io::storage::root(sp_runtime::StateVersion::V1), before);
     let result = Executive::apply_extrinsic(xt);
     assert!(matches!(result, Ok(Ok(()))), "dispatch: {result:?}");
     let after_alice = Balances::free_balance(&alice);
@@ -691,5 +708,19 @@ fn funded_signed_extrinsic_admits_split_parent_transfer() {
       }
       other => panic!("unexpected split message: {other:?}"),
     }
+
+    let events = System::events();
+    let sent = System::read_events_for_pallet::<pallet_xcm::Event<Runtime>>()
+      .into_iter()
+      .filter(|e| matches!(e, pallet_xcm::Event::Sent { .. }))
+      .count();
+    assert_eq!(sent, 1);
+    assert_ok!(direct(RuntimeOrigin::root()));
+    assert_eq!(System::events(), events);
+    assert_eq!(System::account(&sovereign), topped_up);
+    let mut twice = queue;
+    twice.push(twice.last().unwrap().clone());
+    assert_eq!(snapshot(), twice);
+    assert_eq!(root_first, (twice, head(), events));
   });
 }
