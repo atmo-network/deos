@@ -725,24 +725,66 @@ fn funded_signed_extrinsic_admits_split_parent_transfer() {
     .unwrap();
     assert_eq!(sp_io::storage::root(sp_runtime::StateVersion::V1), before);
 
-    // A raw router ticket authenticates neither the executor path nor the reserve deposits.
+    // Root preserves the untagged program. The router normalizes it from the same relay state.
+    let wire = VersionedXcm::<()>::decode_all(&mut &RELAY_SPLIT_PAYLOAD[..]).unwrap();
+    let tagged = Xcm::<()>::try_from(wire).unwrap();
+    let mut bare = tagged.clone();
+    let Some(SetTopic(topic)) = bare.0.pop() else {
+      panic!("expected relay topic")
+    };
     frame_support::storage::with_transaction(|| {
-      use rococo_runtime::xcm_config::XcmRouter;
-      let wire = VersionedXcm::<()>::decode_all(&mut &RELAY_SPLIT_PAYLOAD[..]).unwrap();
-      let mut body = Some(Xcm::<()>::try_from(wire).unwrap());
-      let mut dest = Some(Location::new(0, [Parachain(DEST)]));
-      let (ticket, price) = XcmRouter::validate(&mut dest, &mut body).unwrap();
-      assert!(!price.inner().is_empty());
-      assert_eq!(snapshot(), before_queue);
-      assert_ok!(XcmRouter::deliver(ticket));
-      assert_eq!(snapshot(), direct_queue);
-      assert_eq!(head(), direct_head);
-      assert_eq!(Balances::free_balance(&alice), before_alice);
+      let untagged = VersionedXcm::from(bare.clone());
+      let mut expected = before_queue.clone();
+      expected.push((System::block_number(), untagged.encode()));
+      assert_ok!(ParasSudoWrapper::sudo_queue_downward_xcm(
+        RuntimeOrigin::root(),
+        DEST.into(),
+        Box::new(untagged),
+      ));
+      assert_eq!(snapshot(), expected);
+      assert_ne!(head(), direct_head);
       assert_eq!(Balances::free_balance(&sovereign), before_sovereign);
       frame_support::storage::TransactionOutcome::Rollback(Ok::<_, sp_runtime::DispatchError>(()))
     })
     .unwrap();
     assert_eq!(sp_io::storage::root(sp_runtime::StateVersion::V1), before);
+
+    // A raw router ticket authenticates neither the executor path nor the reserve deposits.
+    assert_ne!(topic, ROUTER_SPLIT_TOPIC);
+    for (program, id) in [(tagged, topic), (bare.clone(), ROUTER_SPLIT_TOPIC)] {
+      frame_support::storage::with_transaction(|| {
+        use rococo_runtime::xcm_config::XcmRouter;
+        use sp_runtime::traits::{BlakeTwo256, Hash as _};
+        let mut dest = Some(Location::new(0, [Parachain(DEST)]));
+        let (ticket, price) = XcmRouter::validate(&mut dest, &mut Some(program)).unwrap();
+        assert!(!price.inner().is_empty());
+        assert_eq!(snapshot(), before_queue);
+        let key = polkadot_primitives::well_known_keys::dmq_mqc_head(DEST.into());
+        assert!(!sp_io::storage::exists(&key));
+        let old_head = polkadot_primitives::Hash::default();
+        assert_eq!(XcmRouter::deliver(ticket).unwrap(), id);
+        let mut normalized = bare.clone();
+        normalized.0.push(SetTopic(id));
+        let bytes = VersionedXcm::from(normalized).encode();
+        let mut expected = before_queue.clone();
+        expected.push((System::block_number(), bytes.clone()));
+        assert_eq!(snapshot(), expected);
+        assert_eq!(
+          head(),
+          BlakeTwo256::hash_of(&(
+            old_head,
+            System::block_number(),
+            BlakeTwo256::hash_of(&bytes)
+          ))
+        );
+        assert_eq!(head() == direct_head, id == topic);
+        assert_eq!(Balances::free_balance(&alice), before_alice);
+        assert_eq!(Balances::free_balance(&sovereign), before_sovereign);
+        frame_support::storage::TransactionOutcome::Rollback(Ok::<_, sp_runtime::DispatchError>(()))
+      })
+      .unwrap();
+      assert_eq!(sp_io::storage::root(sp_runtime::StateVersion::V1), before);
+    }
 
     // A real funded signed extrinsic validates, pays its fee and backs the split transfer.
     let xt = signed_extrinsic(

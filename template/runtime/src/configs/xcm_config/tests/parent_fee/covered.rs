@@ -12,6 +12,26 @@ fn relay_split() -> Xcm<()> {
   msg
 }
 
+#[test]
+fn parent_split_recognizes_terms_not_topic_or_funding() {
+  let mut msg = relay_split();
+  let terms = Some((SPLIT_FEE, PRINCIPAL, AccountId::new([9; 32])));
+  assert_eq!(queue::parent_split(&msg), terms);
+  assert_eq!(split(RELAY_SPLIT_PAYLOAD), terms);
+  assert!(matches!(msg.0.pop(), Some(SetTopic(_))));
+  let bare = VersionedXcm::V5(msg.clone()).encode();
+  assert_eq!(bare.len(), 76);
+  assert_eq!(queue::parent_split(&msg), terms);
+  assert_eq!(split(&bare), None);
+  msg.0.push(SetTopic(
+    crate::tests::production_block_replay::parent_dmp::ROUTER_SPLIT_TOPIC,
+  ));
+  assert_eq!(queue::parent_split(&msg), terms);
+  assert_eq!(split(&VersionedXcm::V5(msg.clone()).encode()), terms);
+  msg.0.push(SetTopic([8; 32]));
+  assert_eq!(queue::parent_split(&msg), None);
+}
+
 fn small_split() -> Xcm<()> {
   let mut msg = relay_split();
   let fee: Asset = (Location::parent(), 1u128).into();

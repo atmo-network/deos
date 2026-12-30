@@ -21,7 +21,7 @@ use polkadot_sdk::{
 pub(super) mod overclaim;
 pub(crate) mod queue_layers;
 mod relay_wire;
-pub(crate) use relay_wire::{RELAY_SPLIT_PAYLOAD, ROOT_FEE_RETRY_PAYLOAD};
+pub(crate) use relay_wire::{RELAY_SPLIT_PAYLOAD, ROOT_FEE_RETRY_PAYLOAD, ROUTER_SPLIT_TOPIC};
 
 // The synthetic relay proof must retain the previous head on an empty suffix.
 pub(super) fn inherent<'a>(
