@@ -63,6 +63,8 @@ See the [framework distribution and support guide](docs/deos/framework-distribut
 
 ## Optional browser and Wiki workspaces
 
+These workspace links follow `main` in the full repository.
+
 - **[Experimental browser client](https://github.com/atmo-network/deos/tree/main/web-client):** Uses framework metadata through its optional PAPI descriptor workflow. Setup, validation and advisory results are separate from the framework's.
 - **[Wiki workspace](https://github.com/atmo-network/deos/tree/main/wiki):** Owns the bilingual corpus and standalone mdBook site. Run `./scripts/validate-local.sh wiki` in the full repository to validate it without framework builds.
 
