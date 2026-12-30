@@ -18,7 +18,9 @@ pub(super) fn settle<T: Config>(payer: T::AccountId, max_delivery: u128) -> Disp
   ];
   ensure!(payer.encode() == ALICE, DispatchError::BadOrigin);
   ensure!(!SplitUse::<T>::exists(), "split spent");
-  // Fail closed on nested entry. FRAME rolls this write back on any dispatch error.
+  ensure!(crate::paras::SplitAvailable::<T>::get(), "split inactive");
+  // FRAME rolls both the eligibility debit and pending use back on dispatch error.
+  crate::paras::SplitAvailable::<T>::put(false);
   SplitUse::<T>::put(None::<polkadot_primitives::Hash>);
   let fee = Asset::from((Location::parent(), 10_000_000_000u128));
   let principal = Asset::from((Location::parent(), 3_000_000_000_000u128));

@@ -15,7 +15,7 @@
 +		)>;
 +	}
 +
-+	/// One fixed diagnostic allocation: absent is unused, pending is transaction-local.
++	/// Use evidence only. Absence does not grant permission.
 +	#[pallet::storage]
 +	#[pallet::getter(fn split_use)]
 +	pub(super) type SplitUse<T: Config> = StorageValue<_, Option<Hash>, OptionQuery>;
@@ -47,6 +47,30 @@
 +		let serialized_len = msg.len();
 +
 +		let inbound = InboundDownwardQueue::<T>::push_back(para, msg)
+--- a/polkadot/runtime/parachains/src/paras/mod.rs
++++ b/polkadot/runtime/parachains/src/paras/mod.rs
+@@ -954,0 +955,5 @@
++	/// Direct genesis only. Absence and a closed first decision both deny.
++	#[pallet::storage]
++	#[pallet::getter(fn split_available)]
++	pub(crate) type SplitAvailable<T: Config> = StorageValue<_, bool, ValueQuery>;
++
+@@ -971 +976,14 @@
++				let first = u32::from(*id) == crate::dmp::BOUNDED_DMP_DESTINATION
++					&& !SplitAvailable::<T>::exists()
++					&& !Heads::<T>::contains_key(id)
++					&& !ParaLifecycles::<T>::contains_key(id)
++					&& !CurrentCodeHash::<T>::contains_key(id);
+-				Pallet::<T>::initialize_para_now(&mut parachains, *id, genesis_args);
++				Pallet::<T>::initialize_para_now(&mut parachains, *id, genesis_args);
++				if u32::from(*id) == crate::dmp::BOUNDED_DMP_DESTINATION {
++					SplitAvailable::<T>::put(
++						first && genesis_args.para_kind == ParaKind::Parathread
++							&& genesis_args.genesis_head.0 == b"fixture-head"
++							&& genesis_args.validation_code.0 == b"fixture-code",
++					);
++				}
++
 --- a/rococo-runtime-43.0.0/src/lib.rs
 +++ b/rococo-runtime-43.0.0/src/lib.rs
 @@ -1122 +1122,3 @@

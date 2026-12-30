@@ -1,3 +1,22 @@
+// Synthetic registration inputs, not executable DEOS code or a real genesis header.
+const HEAD: &[u8] = b"fixture-head";
+const CODE: &[u8] = b"fixture-code";
+
+fn install_fixture(head: &[u8], code: &[u8]) {
+  paras::GenesisConfig::<Runtime> {
+    paras: vec![(
+      DEST.into(),
+      paras::ParaGenesisArgs {
+        genesis_head: polkadot_primitives::HeadData(head.to_vec()),
+        validation_code: polkadot_primitives::ValidationCode(code.to_vec()),
+        para_kind: paras::ParaKind::Parathread,
+      },
+    )],
+    ..Default::default()
+  }
+  .build();
+}
+
 // Only the funded overlay defines this dispatchable. Setup is not signed reachability.
 #[test]
 fn signed_fixed_split() {
@@ -24,7 +43,7 @@ fn signed_fixed_split() {
     Case::OtherSigner,
   ] {
     sp_io::TestExternalities::default().execute_with(|| {
-      let (pair, alice, sovereign) = funded_sender();
+      let (pair, alice, sovereign) = funded_sender_with(|| install_fixture(HEAD, CODE));
       let (pair, payer) = if case == Case::OtherSigner {
         let bob = sr25519::Pair::from_string("//Bob", None).unwrap();
         let account = MultiSigner::from(bob.public()).into_account();
@@ -108,6 +127,7 @@ fn signed_fixed_split() {
       }
       if !matches!(case, Case::Exact | Case::Surplus) {
         assert_eq!(Dmp::split_use(), None);
+        assert!(rococo_runtime::Paras::split_available());
         assert_eq!(Balances::free_balance(&payer), initial - paid);
         assert_eq!(Balances::free_balance(&sovereign), backing);
         assert_eq!(Balances::free_balance(&treasury), revenue);
@@ -171,35 +191,77 @@ fn signed_split_distinguishes_routability_from_installation() {
   enum Setup {
     Absent,
     RootHead,
+    Placeholder,
+    WrongHead,
+    WrongCode,
+    Rebuilt,
+    RolledBack,
     Genesis,
   }
   let para = Id::from(DEST);
-  let mut registered = None;
-  for setup in [Setup::Genesis, Setup::Absent, Setup::RootHead] {
+  for setup in [
+    Setup::Genesis,
+    Setup::Absent,
+    Setup::RootHead,
+    Setup::Placeholder,
+    Setup::WrongHead,
+    Setup::WrongCode,
+    Setup::Rebuilt,
+    Setup::RolledBack,
+  ] {
     sp_io::TestExternalities::default().execute_with(|| {
-      let placeholder = HeadData(vec![1]);
+      let expected_head = HeadData(if matches!(setup, Setup::Placeholder | Setup::WrongHead) {
+        vec![1]
+      } else {
+        HEAD.to_vec()
+      });
+      let expected_code =
+        ValidationCode(if matches!(setup, Setup::Placeholder | Setup::WrongCode) {
+          vec![1]
+        } else {
+          CODE.to_vec()
+        });
       let (pair, payer, sovereign) = funded_sender_with(|| match setup {
         Setup::Absent => (),
         Setup::RootHead => {
           assert_ok!(Paras::force_set_current_head(
             RuntimeOrigin::root(),
             para,
-            placeholder.clone()
+            expected_head.clone()
           ));
         }
-        Setup::Genesis => register_destination(),
+        Setup::Placeholder => register_destination(),
+        Setup::Rebuilt => {
+          // Direct fixture reconstruction only, not a session offboard/re-onboard.
+          register_destination();
+          assert!(!Paras::split_available());
+          install_fixture(HEAD, CODE);
+        }
+        Setup::RolledBack => {
+          use frame_support::storage::{TransactionOutcome, with_transaction};
+          let before = sp_io::storage::root(sp_runtime::StateVersion::V1);
+          with_transaction(|| {
+            install_fixture(HEAD, CODE);
+            assert!(Paras::split_available());
+            TransactionOutcome::Rollback(Ok::<_, DispatchError>(()))
+          })
+          .unwrap();
+          assert_eq!(sp_io::storage::root(sp_runtime::StateVersion::V1), before);
+        }
+        _ => install_fixture(&expected_head.0, &expected_code.0),
       });
-      let installed = setup == Setup::Genesis;
-      let routable = setup != Setup::Absent;
+      let routable = !matches!(setup, Setup::Absent | Setup::RolledBack);
+      let installed = routable && setup != Setup::RootHead;
+      assert_eq!(Paras::split_available(), setup == Setup::Genesis);
       assert_eq!(Paras::is_valid_para(para), installed);
       assert_eq!(Paras::can_schedule_para_initialize(&para), !installed);
       assert_eq!(
         paras::Heads::<Runtime>::get(para),
-        routable.then_some(placeholder)
+        routable.then_some(expected_head)
       );
       assert_eq!(
         paras::CurrentCodeHash::<Runtime>::get(para),
-        installed.then(|| ValidationCode(vec![1]).hash())
+        installed.then(|| expected_code.hash())
       );
       let cfg = configuration::ActiveConfig::<Runtime>::get();
       let probe = VersionedXcm::from(Xcm::<()>(vec![SetTopic([0; 32])]));
@@ -241,8 +303,9 @@ fn signed_split_distinguishes_routability_from_installation() {
         Balances::free_balance(&payer),
         FUND - paid - reserve - delivery
       );
-      if !routable {
-        assert_eq!(result, Err(DispatchError::Other("split routing")));
+      assert!(!Paras::split_available());
+      if setup != Setup::Genesis {
+        assert_eq!(result, Err(DispatchError::Other("split inactive")));
         assert_eq!((delivery, reserve), (0, 0));
         assert_eq!(Dmp::split_use(), None);
         assert!(snapshot().is_empty() && sp_io::storage::get(&key).is_none());
@@ -263,13 +326,7 @@ fn signed_split_distinguishes_routability_from_installation() {
       ));
       assert_eq!(head(), link);
       assert_eq!(Dmp::split_use(), Some(Some(link)));
-      let observed = (queue, link, delivery, reserve, paid);
-      if installed {
-        registered = Some(observed);
-      } else {
-        assert_eq!(Some(observed), registered);
-        assert!(!Paras::is_valid_para(para));
-      }
+      assert!(Paras::is_valid_para(para));
     });
   }
 }
@@ -285,7 +342,7 @@ fn one_grant_at_two_free_slots() {
   };
 
   sp_io::TestExternalities::default().execute_with(|| {
-    let (pair, alice, sovereign) = funded_sender();
+    let (pair, alice, sovereign) = funded_sender_with(|| install_fixture(HEAD, CODE));
     let para = Id::from(DEST);
     let treasury = rococo_runtime::xcm_config::TreasuryAccount::get();
     fill_queue(31);
@@ -342,6 +399,7 @@ fn one_grant_at_two_free_slots() {
       0
     );
     assert_eq!(Dmp::split_use(), None);
+    assert!(rococo_runtime::Paras::split_available());
     assert_eq!(snapshot(), prefix);
     assert_eq!(head(), previous);
     assert_eq!(Dmp::get_fee_factor(para), factor);
