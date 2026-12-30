@@ -125,7 +125,7 @@ fn check_exact_split(
 
 // Return the accepted block-2 state before varying either service or supply.
 fn fixed_intake<'a>(
-  preset: &'a polkadot_sdk::sp_genesis_builder::PresetId,
+  mut intake: ParentChain<'a>,
   split: &InboundDownwardMessage,
   grant: Option<H256>,
 ) -> ParentChain<'a> {
@@ -133,7 +133,6 @@ fn fixed_intake<'a>(
   let signer = sr25519::Pair::from_seed(&[0; 32]);
   let key = storage_prefix(b"Dmp", b"SplitUse");
   RequireSplitUse::set(true);
-  let mut intake = ParentChain::new(preset, preset_genesis_storage(&[], preset), &[]);
   crate::configs::with_split_cover(|| {
     intake.advance(&signer, "before fixed split", [], |_, _| {});
     let data = inherent_with_entries(
@@ -200,12 +199,168 @@ fn exact_split_here_survives_competing_issue_after_handoff() {
   check_split_capacity(true);
 }
 
+// Both handoff fixtures start with one unit in the blocked recipient account.
+fn assert_here_state(class: u32, link: H256, body: &[u8], before_payment: u128, paid: bool) {
+  use crate::configs::close_binding::parent_batch::{SplitRight, right};
+  let sink = <Runtime as pallet_deos_actors::Config>::FeeSink::get();
+  let recipient = crate::AccountId::new([9; 32]);
+  let count = u128::from(paid);
+  assert_pending(0, &[]);
+  assert_eq!(
+    Assets::total_issuance(class),
+    before_payment + count * (PRINCIPAL + SPLIT_FEE)
+  );
+  assert_eq!(Assets::balance(class, &recipient), 1 + count * PRINCIPAL);
+  assert_eq!(Assets::balance(class, &sink), count * SPLIT_FEE);
+  assert_parent_backing(class, 0);
+  let wake = MessageQueue::footprint(AggregateMessageOrigin::Here);
+  if paid {
+    assert_eq!(right(), Some(SplitRight::Credited(link)));
+    assert_eq!(crate::configs::retained_parent(), None);
+    assert_eq!(wake, Default::default());
+  } else {
+    assert_eq!(right(), Some(SplitRight::Ready(link)));
+    assert_eq!(
+      crate::configs::retained_parent(),
+      Some((link, class, body.to_vec()))
+    );
+    assert_eq!(wake.storage.count, 1);
+  }
+}
+
+#[test]
+fn exact_split_here_competes_with_signed_router_after_handoff() {
+  use crate::configs::{
+    assets_config::AssetRegistryAccount, deos_router_config::LiquidityActorAccount,
+    with_split_cover,
+  };
+  use polkadot_sdk::{
+    frame_support::{assert_ok, traits::fungibles::Mutate},
+    frame_system::Phase,
+    pallet_assets,
+    sp_keyring::Sr25519Keyring,
+  };
+  use primitives::ecosystem::params::{PRECISION, TMC_USER_ALLOCATION};
+
+  let signer = Sr25519Keyring::Alice.pair();
+  let alice = crate::AccountId::from(signer.public());
+  let split = fixed_split();
+  let link = MessageQueueChain::default().extend_downward(&split).head();
+  let recipient = crate::AccountId::new([9; 32]);
+  let holder = crate::AccountId::new([76; 32]);
+  let admin = || RuntimeOrigin::signed(AssetRegistryAccount::get());
+  let required = PRINCIPAL + SPLIT_FEE;
+  with_stamps(|| {
+    for preset in crate::genesis_config_presets::preset_names() {
+      for (configured, extra) in [(false, 1u128), (true, 0), (true, 1)] {
+        let genesis = preset_genesis_storage(&[], &preset);
+        let (storage, class, call, output, opening) = externalities_with_bound_code(genesis)
+          .execute_with(|| {
+            let class = assert_preset_assets(&preset);
+            let call = parent_swap(class, configured, alice.clone(), 3);
+            let output = PRECISION - crate::DeosRouter::calculate_router_fee(PRECISION);
+            assert!(output > 1);
+            // Prepared supply includes one unit for the blocked beneficiary.
+            let opening = u128::MAX - required - output + extra;
+            assert_eq!(
+              Assets::mint_into(class, &holder, opening - 1),
+              Ok(opening - 1)
+            );
+            assert_eq!(Assets::mint_into(class, &recipient, 1), Ok(1));
+            assert_ok!(Assets::block(admin(), class, recipient.clone().into()));
+            (current_top_storage(), class, call, output, opening)
+          });
+        let mut chain = fixed_intake(ParentChain::new(&preset, storage, &[]), &split, Some(link));
+        let issued = if configured { output } else { 0 };
+        let check = |paid: bool| {
+          assert_eq!(Assets::balance(class, &holder), opening - 1);
+          assert_here_state(class, link, &split.msg, opening + issued, paid);
+        };
+        with_split_cover(|| {
+          let result = if configured {
+            Ok(())
+          } else {
+            Err(pallet_deos_router::Error::<Runtime>::NoRouteFound.into())
+          };
+          chain.advance_signed(&signer, None, 0, call, result, |n| {
+            assert_eq!(n, 3);
+            assert_eq!(receipts(), [(AggregateMessageOrigin::Parent, link, false)]);
+            let phases: Vec<_> = System::events()
+              .into_iter()
+              .filter_map(|record| match &record.event {
+                RuntimeEvent::MessageQueue(QueueEvent::Processed { .. })
+                | RuntimeEvent::TokenMintingCurve(pallet_tmc::Event::ZapAllocationDistributed {
+                  ..
+                }) => Some(record.phase),
+                _ => None,
+              })
+              .collect();
+            let mut expected = vec![Phase::Initialization];
+            if configured {
+              expected.push(Phase::ApplyExtrinsic(3));
+            }
+            assert_eq!(phases, expected);
+            assert_eq!(
+              pallet_assets::Asset::<Runtime>::get(class).unwrap().issuer,
+              AssetRegistryAccount::get()
+            );
+            let user = TMC_USER_ALLOCATION.mul_floor(issued);
+            assert_eq!(Assets::balance(class, &alice), user);
+            assert_eq!(
+              Assets::balance(class, &LiquidityActorAccount::get()),
+              issued - user
+            );
+            assert_eq!(
+              Assets::balance(0xF000_0001, &alice),
+              (1u128 << 60) - PRECISION * u128::from(configured)
+            );
+            check(false);
+          });
+          let wake = polkadot_sdk::pallet_message_queue::Pages::<Runtime>::hashed_key_for(
+            AggregateMessageOrigin::Here,
+            0u32,
+          );
+          let original = chain.storage.top[&wake].clone();
+          // Direct administrative thaw is a prepared boundary, not a signed recovery.
+          chain.storage = externalities_with_bound_code(core::mem::take(&mut chain.storage))
+            .execute_with(|| {
+              assert_ok!(Assets::thaw(admin(), class, recipient.clone().into()));
+              current_top_storage()
+            });
+          chain.parent = parent_header_for(chain.storage.clone(), &[], 3);
+          let paid = !configured || extra == 0;
+          for n in 4..=5 {
+            chain.advance(&signer, "Here after signed swap", [], |block, _| {
+              assert_eq!(*block.header.number(), n);
+              check(paid);
+              assert_eq!(
+                polkadot_sdk::sp_io::storage::get(&wake).as_deref(),
+                (!paid).then_some(original.as_slice())
+              );
+              assert_eq!(
+                receipts(),
+                (paid && n == 4)
+                  .then_some((AggregateMessageOrigin::Here, link, true))
+                  .as_slice()
+              );
+            });
+          }
+        });
+      }
+    }
+  });
+}
+
 fn check_split_capacity(handoff: bool) {
   let split = fixed_split();
   let link = MessageQueueChain::default().extend_downward(&split).head();
   with_stamps(|| {
     for preset in crate::genesis_config_presets::preset_names() {
-      let intake = fixed_intake(&preset, &split, Some(link));
+      let intake = fixed_intake(
+        ParentChain::new(&preset, preset_genesis_storage(&[], &preset), &[]),
+        &split,
+        Some(link),
+      );
       for excess in [0, 1] {
         let mut ext = externalities_with_bound_code(intake.storage.clone());
         assert_eq!(ext.backend.root(), intake.parent.state_root());
@@ -221,10 +376,7 @@ fn check_split_capacity(handoff: bool) {
 
 // Prepared ledger and queue calls after intake, not signed issuer access or authored blocks.
 fn service_at_capacity(link: H256, body: &[u8], handoff: bool, excess: u128) {
-  use crate::configs::{
-    assets_config::AssetRegistryAccount,
-    close_binding::parent_batch::{SplitRight, right},
-  };
+  use crate::configs::assets_config::AssetRegistryAccount;
   use polkadot_sdk::{
     frame_support::{
       assert_ok,
@@ -243,7 +395,6 @@ fn service_at_capacity(link: H256, body: &[u8], handoff: bool, excess: u128) {
   let class = AssetRegistry::location_to_asset(Location::parent()).unwrap();
   let holder = crate::AccountId::new([76; 32]);
   let recipient = crate::AccountId::new([9; 32]);
-  let sink = <Runtime as pallet_deos_actors::Config>::FeeSink::get();
   let admin = || RuntimeOrigin::signed(AssetRegistryAccount::get());
   let service = || {
     MessageQueue::service_queues(crate::configs::MessageQueueServiceWeight::get());
@@ -283,29 +434,12 @@ fn service_at_capacity(link: H256, body: &[u8], handoff: bool, excess: u128) {
       assert_parent_receipt(paid.then_some(link), "fixed split", u128::MAX - outside, 2);
       return;
     }
-    assert_pending(0, &[]);
-    let count = u128::from(paid);
-    assert_eq!(Assets::balance(class, &recipient), seed + count * PRINCIPAL);
-    assert_eq!(Assets::balance(class, &sink), count * SPLIT_FEE);
-    assert_eq!(
-      Assets::total_issuance(class),
-      outside + seed + count * REQUIRED
-    );
-    assert_parent_backing(class, 0);
+    assert_here_state(class, link, body, outside + seed, paid);
     let mut expected = vec![(parent.clone(), link, false)];
     if paid {
       expected.push((here.clone(), link, true));
-      assert_eq!(right(), Some(SplitRight::Credited(link)));
-      assert_eq!(crate::configs::retained_parent(), None);
-      assert_eq!(MessageQueue::footprint(here.clone()), Default::default());
       assert_eq!(wake(), None);
     } else {
-      assert_eq!(right(), Some(SplitRight::Ready(link)));
-      assert_eq!(
-        crate::configs::retained_parent(),
-        Some((link, class, body.to_vec()))
-      );
-      assert_eq!(MessageQueue::footprint(here.clone()).storage.count, 1);
       assert_eq!(wake(), original);
     }
     assert_eq!(receipts(), expected);
@@ -362,7 +496,11 @@ fn exact_split_cover_and_authorization_are_independent() {
   with_stamps(|| {
     for preset in crate::genesis_config_presets::preset_names() {
       for grant in [None, Some(link)] {
-        let intake = fixed_intake(&preset, &split, grant);
+        let intake = fixed_intake(
+          ParentChain::new(&preset, preset_genesis_storage(&[], &preset), &[]),
+          &split,
+          grant,
+        );
 
         // Each fork starts from the same accepted header and exact stamped page.
         // Disable the grant check only on a clone with no right (pending use).

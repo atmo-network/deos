@@ -410,6 +410,35 @@ fn system_mint_competes_with_parent_reserve_without_issuer_rights() {
   }
 }
 
+// Only the curve is Root-prepared. The caller must submit the swap through Executive.
+fn parent_swap(
+  class: u32,
+  configured: bool,
+  recipient: crate::AccountId,
+  deadline: u32,
+) -> RuntimeCall {
+  use primitives::{AssetKind, ecosystem::params::PRECISION};
+  let from = AssetKind::Foreign(0xF000_0001);
+  let to = AssetKind::Foreign(class);
+  if configured {
+    assert_ok!(crate::TokenMintingCurve::create_curve(
+      RuntimeOrigin::root(),
+      to,
+      from,
+      PRECISION,
+      0,
+    ));
+  }
+  RuntimeCall::DeosRouter(pallet_deos_router::Call::swap {
+    from,
+    to,
+    amount_in: PRECISION,
+    min_amount_out: 1,
+    recipient,
+    deadline,
+  })
+}
+
 #[test]
 fn signed_router_mint_competes_only_with_a_parent_output_curve() {
   use crate::configs::{
@@ -425,7 +454,6 @@ fn signed_router_mint_competes_only_with_a_parent_output_curve() {
   let alice = crate::AccountId::from(signer.public());
   let recipient = crate::AccountId::new([9; 32]);
   let demo = 0xF000_0001;
-  let from = AssetKind::Foreign(demo);
   for preset in crate::genesis_config_presets::preset_names() {
     let genesis = preset_genesis_storage(&[], &preset);
     let (class, output) = externalities_with_bound_code(genesis.clone()).execute_with(|| {
@@ -437,30 +465,13 @@ fn signed_router_mint_competes_only_with_a_parent_output_curve() {
     let to = AssetKind::Foreign(class);
     // Hold the signed swap fixed across both sides of the remaining issue limit.
     for (configured, extra) in [(false, 1), (true, 0), (true, 1)] {
-      let mut storage = genesis.clone();
-      if configured {
-        storage = externalities_with_bound_code(storage).execute_with(|| {
-          assert_ok!(crate::TokenMintingCurve::create_curve(
-            RuntimeOrigin::root(),
-            to,
-            from,
-            PRECISION,
-            0,
-          ));
-          current_top_storage()
-        });
-      }
+      let (storage, call) = externalities_with_bound_code(genesis.clone()).execute_with(|| {
+        let call = parent_swap(class, configured, alice.clone(), 2);
+        (current_top_storage(), call)
+      });
       let mut chain = ParentChain::new(&preset, storage, &[]);
       let demand = u128::MAX - output + extra;
       let wire = VersionedXcm::from(reserve_deposit(&recipient, demand)).encode();
-      let call = RuntimeCall::DeosRouter(pallet_deos_router::Call::swap {
-        from,
-        to,
-        amount_in: PRECISION,
-        min_amount_out: 1,
-        recipient: alice.clone(),
-        deadline: 2,
-      });
       let result = if configured {
         Ok(())
       } else {
