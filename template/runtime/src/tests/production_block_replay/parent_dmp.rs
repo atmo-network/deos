@@ -141,6 +141,39 @@ impl<'a> ParentChain<'a> {
     )
   }
 
+  fn advance_signed(
+    &mut self,
+    signer: &sr25519::Pair,
+    incoming: Option<&[u8]>,
+    nonce: crate::Nonce,
+    call: RuntimeCall,
+    result: polkadot_sdk::sp_runtime::DispatchResult,
+    inspect: impl FnOnce(u32),
+  ) {
+    let number = *self.parent.number() + 1;
+    let data = inherent(&self.parent, number, &mut self.dmq, incoming);
+    let authored = author_complete_block_after_with_expected_dispatch(
+      core::mem::take(&mut self.storage),
+      self.wasm,
+      &self.parent,
+      number,
+      UserDemand::ActorOnly,
+      signer,
+      nonce,
+      &BTreeMap::new(),
+      &[(signer, nonce, &call)],
+      data,
+      Some(&[result]),
+    );
+    self.accept(authored, "signed Parent competition", |block| {
+      let payer = crate::AccountId::from(signer.public());
+      let index = block.extrinsics.len() - 1;
+      signed_assets::signed_receipt(&System::events(), index, &payer, &result);
+      assert_eq!(System::account_nonce(&payer), nonce + 1);
+      inspect(number);
+    });
+  }
+
   fn advance<'b>(
     &mut self,
     signer: &sr25519::Pair,
@@ -150,12 +183,16 @@ impl<'a> ParentChain<'a> {
   ) {
     let previous = self.dmq.head();
     let authored = self.author(signer, bodies);
+    self.accept(authored, case, |block| inspect(block, previous));
+  }
+
+  fn accept(&mut self, authored: AuthoredBlock, case: &str, inspect: impl FnOnce(&Block)) {
     check_custody_block(&authored, self.wasm, &self.parent, self.preset, case);
     let mut post = externalities_with_bound_code(authored.post_state.clone());
     assert_eq!(post.backend.root(), authored.block.header.state_root());
     post.execute_with(|| {
       assert_eq!(LastDmqMqcHead::<Runtime>::get().head(), self.dmq.head());
-      inspect(&authored.block, previous);
+      inspect(&authored.block);
     });
     self.parent = authored.block.header;
     self.storage = authored.post_state;
@@ -354,6 +391,119 @@ fn system_mint_competes_with_parent_reserve_without_issuer_rights() {
 }
 
 #[test]
+fn signed_router_mint_competes_only_with_a_parent_output_curve() {
+  use crate::configs::{
+    assets_config::AssetRegistryAccount, deos_router_config::LiquidityActorAccount,
+  };
+  use polkadot_sdk::{pallet_assets, sp_keyring::Sr25519Keyring};
+  use primitives::{
+    AssetKind,
+    ecosystem::params::{PRECISION, TMC_USER_ALLOCATION},
+  };
+
+  let signer = Sr25519Keyring::Alice.pair();
+  let alice = crate::AccountId::from(signer.public());
+  let recipient = crate::AccountId::new([9; 32]);
+  let demo = 0xF000_0001;
+  let from = AssetKind::Foreign(demo);
+  for preset in crate::genesis_config_presets::preset_names() {
+    let genesis = preset_genesis_storage(&[], &preset);
+    let (class, output) = externalities_with_bound_code(genesis.clone()).execute_with(|| {
+      let class = assert_preset_assets(&preset);
+      let fee = crate::DeosRouter::calculate_router_fee(PRECISION);
+      assert!(fee > 0 && fee < PRECISION);
+      (class, PRECISION - fee)
+    });
+    let to = AssetKind::Foreign(class);
+    // Hold the signed swap fixed across both sides of the remaining issue limit.
+    for (configured, extra) in [(false, 1), (true, 0), (true, 1)] {
+      let mut storage = genesis.clone();
+      if configured {
+        storage = externalities_with_bound_code(storage).execute_with(|| {
+          assert_ok!(crate::TokenMintingCurve::create_curve(
+            RuntimeOrigin::root(),
+            to,
+            from,
+            PRECISION,
+            0,
+          ));
+          current_top_storage()
+        });
+      }
+      let mut chain = ParentChain::new(&preset, storage, &[]);
+      let demand = u128::MAX - output + extra;
+      let wire = VersionedXcm::from(reserve_deposit(&recipient, demand)).encode();
+      let call = RuntimeCall::DeosRouter(pallet_deos_router::Call::swap {
+        from,
+        to,
+        amount_in: PRECISION,
+        min_amount_out: 1,
+        recipient: alice.clone(),
+        deadline: 2,
+      });
+      let result = if configured {
+        Ok(())
+      } else {
+        Err(pallet_deos_router::Error::<Runtime>::NoRouteFound.into())
+      };
+      let issued = if configured { output } else { 0 };
+      let user = TMC_USER_ALLOCATION.mul_floor(issued);
+      let check = |number| {
+        let paid = number >= 2 && (!configured || extra == 0);
+        let credit = if paid { demand } else { 0 };
+        let details = pallet_assets::Asset::<Runtime>::get(class).unwrap();
+        assert_eq!(details.issuer, AssetRegistryAccount::get());
+        assert_eq!(details.supply, issued + credit);
+        assert_eq!(Assets::balance(class, &recipient), credit);
+        assert_eq!(Assets::balance(class, &alice), user);
+        let sink = LiquidityActorAccount::get();
+        assert_eq!(Assets::balance(class, &sink), issued - user);
+        assert_eq!(Assets::balance(demo, &sink), issued);
+        assert_eq!(Assets::total_issuance(demo), 1u128 << 60);
+        assert_eq!(
+          Assets::balance(demo, &alice),
+          (1u128 << 60) - PRECISION * u128::from(configured)
+        );
+        let events = System::events();
+        let mut distributions = events.iter().filter_map(|record| match &record.event {
+          RuntimeEvent::TokenMintingCurve(event) => Some(event),
+          _ => None,
+        });
+        let distribution = pallet_tmc::Event::ZapAllocationDistributed {
+          token_asset: to,
+          user_allocation: user,
+          zap_allocation: issued - user,
+          foreign_amount: issued,
+        };
+        assert_eq!(
+          distributions.next(),
+          (configured && number == 1).then_some(&distribution)
+        );
+        assert_eq!(distributions.next(), None);
+        assert_parent_backing(class, 0);
+        assert_parent_receipt(
+          (paid && number == 2).then(|| BlakeTwo256::hash(&wire)),
+          &preset,
+          u128::MAX - issued,
+          number,
+        );
+        if paid {
+          assert_pending(0, &[]);
+        } else {
+          assert_pending(0, &[&wire]);
+        }
+      };
+      chain.advance_signed(&signer, Some(&wire), 0, call, result, check);
+      for _ in 0..2 {
+        chain.advance(&signer, "Parent curve capacity", None, |block, _| {
+          check(*block.header.number())
+        });
+      }
+    }
+  }
+}
+
+#[test]
 fn signed_issuer_can_consume_linked_capacity_but_not_preset_parent_room() {
   use crate::tests::common::{create_test_asset, mint_tokens};
   use polkadot_sdk::{frame_support::assert_ok, pallet_assets, sp_keyring::Sr25519Keyring};
@@ -429,47 +579,14 @@ fn signed_issuer_can_consume_linked_capacity_but_not_preset_parent_room() {
           assert_pending(0, &[&wire]);
         }
       };
-      let apply = |chain: &mut ParentChain<'_>, nonce, call: RuntimeCall, result| {
-        let number = *chain.parent.number() + 1;
-        let incoming = (number == 1).then_some(wire.as_slice());
-        let data = inherent(&chain.parent, number, &mut chain.dmq, incoming);
-        let authored = author_complete_block_after_with_expected_dispatch(
-          core::mem::take(&mut chain.storage),
-          chain.wasm,
-          &chain.parent,
-          number,
-          UserDemand::ActorOnly,
-          &signer,
-          nonce,
-          &BTreeMap::new(),
-          &[(&signer, nonce, &call)],
-          data,
-          Some(&[result]),
-        );
-        check_custody_block(
-          &authored,
-          chain.wasm,
-          &chain.parent,
-          &preset,
-          "linked issuer",
-        );
-        let index = authored.block.extrinsics.len() - 1;
-        chain.storage = authored.post_state;
-        chain.parent = authored.block.header;
-        externalities_with_bound_code(chain.storage.clone()).execute_with(|| {
-          signed_assets::signed_receipt(&System::events(), index, &alice, &result);
-          assert_eq!(System::account_nonce(&alice), nonce + 1);
-          assert_eq!(LastDmqMqcHead::<Runtime>::get().head(), chain.dmq.head());
-          check(number);
-        });
-      };
-      apply(&mut chain, 0, call, expected);
+      chain.advance_signed(&signer, Some(&wire), 0, call, expected, check);
       for number in 2..=settle_at + 1 {
         if number == 4 {
           // Automatic service has already refused. The burn cannot retroactively
           // settle the page or supply a second copy of the message.
-          apply(
-            &mut chain,
+          chain.advance_signed(
+            &signer,
+            None,
             1,
             RuntimeCall::Assets(pallet_assets::Call::burn {
               id: linked,
@@ -477,6 +594,7 @@ fn signed_issuer_can_consume_linked_capacity_but_not_preset_parent_room() {
               amount: 1,
             }),
             Ok(()),
+            check,
           );
         } else {
           chain.advance(&signer, "linked capacity", None, |block, _| {
