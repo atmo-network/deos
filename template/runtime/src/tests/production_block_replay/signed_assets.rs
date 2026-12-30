@@ -84,8 +84,11 @@ fn check_issuer_rights(preset: &str, storage: Storage, wasm: &[u8]) {
       beneficiary: alice.clone().into(),
     })
   };
-  let id = externalities_with_bound_code(storage.clone())
-    .execute_with(|| super::super::asset_registry_integration_tests::assert_preset_assets(preset));
+  let id = externalities_with_bound_code(storage.clone()).execute_with(|| {
+    let id = super::super::asset_registry_integration_tests::assert_preset_assets(preset);
+    assert_no_preset_curve_actor_or_pool_output(id);
+    id
+  });
   let calls = [
     set_team(id),
     mint(id, u128::MAX - 199),
@@ -121,6 +124,7 @@ fn check_issuer_rights(preset: &str, storage: Storage, wasm: &[u8]) {
     for (offset, expected) in results.iter().enumerate() {
       let _ = signed_receipt(&events, start + offset, &alice, expected);
     }
+    assert_no_preset_curve_actor_or_pool_output(id);
     for protected in [id, veto] {
       let class = pallet_assets::Asset::<Runtime>::get(protected).unwrap();
       assert_eq!(class.owner, registry);
@@ -136,20 +140,25 @@ fn check_issuer_rights(preset: &str, storage: Storage, wasm: &[u8]) {
 }
 
 fn assert_preset_veto_writers(veto: u32) {
+  assert_eq!(Assets::total_supply(veto), 0);
+  assert_eq!(crate::AssetRegistry::asset_to_location(veto), None);
+  assert_ne!(veto & primitives::MASK_TYPE, primitives::TYPE_FOREIGN);
+  assert_no_preset_curve_actor_or_pool_output(veto);
+}
+
+fn assert_no_preset_curve_actor_or_pool_output(class: u32) {
   use crate::configs::actor_config::ActorsPalletId;
   use polkadot_sdk::sp_runtime::traits::AccountIdConversion;
   use primitives::AssetKind;
 
-  assert_eq!(Assets::total_supply(veto), 0);
-  assert_eq!(crate::AssetRegistry::asset_to_location(veto), None);
-  assert_ne!(veto & primitives::MASK_TYPE, primitives::TYPE_FOREIGN);
-  assert_ne!(crate::Staking::staked_asset_id(0).unwrap(), veto);
-  assert_ne!(veto, 0);
+  let native = crate::configs::staking_config::NativeStakingAssetId::get();
+  assert_ne!(crate::Staking::staked_asset_id(native).unwrap(), class);
+  assert_ne!(class, native);
   assert!(
     polkadot_sdk::pallet_asset_conversion::Pools::<Runtime>::iter_values()
-      .all(|pool| pool.lp_token != veto)
+      .all(|pool| pool.lp_token != class)
   );
-  for token in [AssetKind::Local(veto), AssetKind::Foreign(veto)] {
+  for token in [AssetKind::Local(class), AssetKind::Foreign(class)] {
     assert!(!pallet_tmc::TokenCurves::<Runtime>::contains_key(token));
   }
   let control: crate::AccountId = ActorsPalletId::get().into_account_truncating();
@@ -166,7 +175,7 @@ fn assert_preset_veto_writers(veto: u32) {
       active += 1;
       for step in &contract.steps {
         if let Task::Mint { asset, .. } = &step.task {
-          assert_ne!(asset.ledger_key(), AssetKind::Local(veto).ledger_key());
+          assert_ne!(asset.ledger_key(), AssetKind::Local(class).ledger_key());
         }
       }
     }
