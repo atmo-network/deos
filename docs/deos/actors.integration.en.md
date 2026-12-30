@@ -4961,6 +4961,22 @@ A rolled-back preview supplies the exact retry body. Direct Root cannot append i
 
 **Live cut excluded.** A future switch would first have to stop old commitments, establish a common finalized boundary accounting for in-flight candidates and unaccepted suffixes, and prove bounded settlement or an enforceable successor for each earlier obligation. Include local queued work, retained wakeups, traps, partial claims, outstanding grants and backing for existing issuance without double counting. New policy cannot retroactively authenticate old messages. A same-root funding receipt would still need guaranteed availability through full reoffer and would not discharge earlier rights. No empty-queue heuristic or historical scan substitutes for that accounting.
 
+#### Parent offboarding admission
+
+**Decision for the isolated trial.** Refuse to schedule offboarding of the protected ParaId while its fixed allocation has a pending or committed use without proven disposition. The fixture has no authenticated release, so any existing `Dmp::SplitUse` key blocks scheduling, including encoded pending `None`. Check presence, not a decoded link alone. Do not infer use from `SplitAvailable = false`: that also describes an unarmed or revoked allocation. No new counter, queue scan, timeout or administrative override is needed.
+
+**Enforcement point (SDK 2612 source review).** Both `ParasSudoWrapper::sudo_schedule_para_cleanup` and the parathread branch of `Registrar::do_deregister` reach `paras::Pallet::schedule_para_cleanup`. Check the protected destination there before changing eligibility, lifecycle or `ActionsQueue`. Refusal must leave the entire pre-state intact. With no use, close eligibility atomically with successful scheduling so no fixed transfer can enter before session cleanup. Preserve the existing transaction boundary for late failures such as nonempty UMP. Other destinations retain ordinary checks.
+
+**Why not wait for deletion?** Once offboarding is scheduled, the para is already invalid and session processing removes registration before DMP cleanup. A veto only at queue deletion cannot restore the old service path. Conversely, an empty relay queue can follow successful transport pruning while the destination still owes delivery. Retain the block on scheduling even after pruning. The [custody contract](xcm-custody.contract.en.md#progress-at-capacity) decides release, not the current MQC.
+
+| Alternative | Required evidence | Decision |
+| --- | --- | --- |
+| Refuse scheduling | Existing use marker and exclusive fixed writer from activation | Smallest safety control; potentially indefinite |
+| Authenticated release | Final disposition of this lifetime and occurrence, both legs and any remainder, applied once | No such receipt in the trial; never clear spent history to reopen funding |
+| Successor custody | Atomic transfer of the intact obligation, authority, protected backing and independent service before deletion | A balance and link cannot reconstruct the program; defer until a concrete successor exists |
+
+**Limit and falsifier.** One funded sender could prevent retirement indefinitely. This is not a production liveness solution or permission to activate the route. Test refusal with the body queued and after its prefix is pruned, plus rollback of a pending attempt, successful unused retirement and unrelated para cleanup. Preserve the earlier destructive control as a counterexample, not as an enabled bypass. Even a future delivery receipt cannot free backing still required by issued supply.
+
 #### Registry relocation and outstanding claims
 
 **Local class at settlement.** `ExactClaims` compares XCM locations and amounts. In `staging-xcm-builder 33`, `ConvertedConcreteId::matches_fungibles` consults the current mapping on both issue and withdrawal. The credit in holding uses the XCM location. `ActorAwareAssetTransactor::deposit_held` resolves it again at deposit. Neither the XCM location nor the SDK's held amount identifies the class that originally backed a pending claim.
