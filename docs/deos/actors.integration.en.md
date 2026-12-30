@@ -5089,6 +5089,16 @@ The last branch disproves ledger-wide protection by the Router check. It demonst
 
 **Effect refusal versus Task outcome.** On a disposable copy of the no-spare block-2 state, direct adapter calls with either physical alias return permanent `Exhausted` and preserve the entire root. The authored foreign Mint instead runs through [Actor execution](../../template/pallets/actors/src/execution.rs): cycle 1 Step 0 emits `StepFailed` with that classification, no `MintExecuted`, and the authored `AbortCycle` produces one failed summary with one failed Step, zero committed effects and no suspension. The Actor receives nothing. Adapter rollback does not roll back cycle control. The trial follows the adapter's ledger failure classification; it does not select retry policy for production.
 
+**Two writers in one block.** [The joint replay](../../template/runtime/src/tests/production_block_replay/parent_dmp/grant_link.rs) combines the Root-prepared one-shot Contract and flat curve on both native presets. Block 2 ends with the Actor signal pending and the stamped split `Ready`. Block 3 withholds shortfall cover. The ordered events put `MintExecuted` at `ApplyExtrinsic(2)` (Actor Prepass), before Alice's signed swap at `ApplyExtrinsic(3)`, not in a later idle drain. The Actor completes with one effect and keeps its unit in every branch. This is observed execution order, not a priority rule for System Actors.
+
+| Initial free room | Checks enabled | Signed outcome after Mint(1) | Parent after cover returns |
+| --- | --- | --- | --- |
+| R + X + 1 | Both | Full distribution X; R remains | Both legs pay in block 4 |
+| R + X | Both | `Exhausted`; X − 1 spare beyond R | Both legs pay in block 4 |
+| R + X | Actor only | Full distribution X; R − 1 remains | Unpaid stamped page and `Ready` through block 5 |
+
+The tighter branches fork the same accepted intake. The protected refusal preserves the entire post-Mint prefix root in isolated Router execution; signed replay keeps the Actor effect, advances Alice's nonce and records transaction payment without a swap debit or distribution. Neither paying branch repeats in block 5. A check using only opening supply would incorrectly admit both writers at R + X.
+
 **Limit.** Two opt-in call sites share an admission calculation, not a ledger-wide invariant. Neither check enforces admission on direct TMC calls, other mint writers or fresh XCM issue. The [writer inventory](#unissued-supply-and-competing-writers) and pre-commit protection remain necessary. Do not infer universal reservation, a production error or Actor retry policy from a signed test refusal.
 
 **Relay effect and falsifier.** Match only a committed `SplitUse` link. Record terminal disposition once while preserving the original spent link and keeping issuance permission closed. A duplicate cannot return funds, replenish capacity or authorize another transfer. Reject mismatched terms, another identical-body occurrence, a missing proof node, proved absence and rolled-back or handoff-only state. Do not add a release API, history index or proof transport until the trusted writer, proof availability and independent backing condition are established.

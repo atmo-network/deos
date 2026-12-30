@@ -371,7 +371,7 @@ fn check_system_mint_capacity(shared: bool) {
     close_binding::parent_batch::{ProtectActorSplit, ProtectRouterSplit},
     with_split_cover, with_split_window,
   };
-  use pallet_deos_actors::{AssetOps, RetryClass, TaskFailure};
+  use pallet_deos_actors::{AssetOps, TaskFailure};
   use polkadot_sdk::{
     frame_support::{traits::fungibles::Mutate, weights::Weight},
     pallet_assets,
@@ -431,73 +431,7 @@ fn check_system_mint_capacity(shared: bool) {
               assert_eq!(details.issuer, registry);
               assert_eq!(ProtectActorSplit::get(), shared);
               let attempted = configured && n == 3;
-              let mut mints = 0;
-              let mut failures = 0;
-              let mut summaries = 0;
-              for record in System::events() {
-                match record.event {
-                  RuntimeEvent::Actors(Event::MintExecuted {
-                    actor_id,
-                    cycle_nonce,
-                    step_index,
-                    asset,
-                    amount,
-                  }) if actor_id == actor => {
-                    assert_eq!(
-                      (cycle_nonce, step_index, asset, amount),
-                      (1, 0, AssetKind::Foreign(class), 1)
-                    );
-                    mints += 1;
-                  }
-                  RuntimeEvent::Actors(Event::StepFailed {
-                    actor_id,
-                    cycle_nonce,
-                    step_index,
-                    retry_class,
-                    error,
-                  }) if actor_id == actor => {
-                    assert_eq!((cycle_nonce, step_index), (1, 0));
-                    assert_eq!(
-                      (retry_class, error),
-                      (RetryClass::Permanent, DispatchError::Exhausted)
-                    );
-                    failures += 1;
-                  }
-                  RuntimeEvent::Actors(Event::CycleSummary {
-                    actor_id,
-                    cycle_nonce,
-                    result,
-                    outcomes,
-                  }) if actor_id == actor => {
-                    assert_eq!(cycle_nonce, 1);
-                    assert_eq!(
-                      result,
-                      if refused {
-                        CycleResult::Failed
-                      } else {
-                        CycleResult::Completed
-                      }
-                    );
-                    assert_eq!(outcomes.failed_steps, u32::from(refused));
-                    assert_eq!(outcomes.committed_effectful_tasks, u32::from(!refused));
-                    summaries += 1;
-                  }
-                  RuntimeEvent::Actors(Event::CycleSuspended { actor_id, .. })
-                    if actor_id == actor =>
-                  {
-                    panic!("AbortCycle cannot suspend")
-                  }
-                  _ => (),
-                }
-              }
-              assert_eq!(
-                (mints, failures, summaries),
-                (
-                  u32::from(attempted && !refused),
-                  u32::from(attempted && refused),
-                  u32::from(attempted)
-                )
-              );
+              assert_mint_outcome(actor, class, attempted, refused);
               assert_eq!(Assets::balance(class, &holder), opening);
               assert_eq!(Assets::balance(class, &account), issued);
               let paid = n >= 4 && issued <= spare;
@@ -516,6 +450,206 @@ fn check_system_mint_capacity(shared: bool) {
           } else {
             with_split_cover(advance);
           }
+        }
+      }
+    }
+  });
+}
+
+fn assert_mint_outcome(actor: ActorId, class: u32, attempted: bool, refused: bool) {
+  use pallet_deos_actors::RetryClass;
+  use polkadot_sdk::sp_runtime::DispatchError;
+  use primitives::AssetKind;
+  let mut mints = 0;
+  let mut failures = 0;
+  let mut summaries = 0;
+  for record in System::events() {
+    match record.event {
+      RuntimeEvent::Actors(Event::MintExecuted {
+        actor_id,
+        cycle_nonce,
+        step_index,
+        asset,
+        amount,
+      }) if actor_id == actor => {
+        assert_eq!(
+          (cycle_nonce, step_index, asset, amount),
+          (1, 0, AssetKind::Foreign(class), 1)
+        );
+        mints += 1;
+      }
+      RuntimeEvent::Actors(Event::StepFailed {
+        actor_id,
+        cycle_nonce,
+        step_index,
+        retry_class,
+        error,
+      }) if actor_id == actor => {
+        assert_eq!((cycle_nonce, step_index), (1, 0));
+        assert_eq!(
+          (retry_class, error),
+          (RetryClass::Permanent, DispatchError::Exhausted)
+        );
+        failures += 1;
+      }
+      RuntimeEvent::Actors(Event::CycleSummary {
+        actor_id,
+        cycle_nonce,
+        result,
+        outcomes,
+      }) if actor_id == actor => {
+        assert_eq!(cycle_nonce, 1);
+        assert_eq!(
+          result,
+          if refused {
+            CycleResult::Failed
+          } else {
+            CycleResult::Completed
+          }
+        );
+        assert_eq!(outcomes.failed_steps, u32::from(refused));
+        assert_eq!(outcomes.committed_effectful_tasks, u32::from(!refused));
+        summaries += 1;
+      }
+      RuntimeEvent::Actors(Event::CycleSuspended { actor_id, .. }) if actor_id == actor => {
+        panic!("AbortCycle cannot suspend")
+      }
+      _ => (),
+    }
+  }
+  assert_eq!(
+    (mints, failures, summaries),
+    (
+      u32::from(attempted && !refused),
+      u32::from(attempted && refused),
+      u32::from(attempted)
+    )
+  );
+}
+
+#[test]
+fn exact_split_joint_router_and_system_mint_share_current_room() {
+  use crate::configs::{
+    close_binding::parent_batch::{ProtectActorSplit, ProtectRouterSplit},
+    with_split_cover, with_split_window,
+  };
+  use polkadot_sdk::{
+    frame_support::{traits::fungibles::Mutate, weights::Weight},
+    frame_system::Phase,
+    sp_keyring::Sr25519Keyring,
+  };
+  use primitives::ecosystem::params::PRECISION;
+
+  let signer = Sr25519Keyring::Alice.pair();
+  let alice = crate::AccountId::from(signer.public());
+  let split = fixed_split();
+  let link = MessageQueueChain::default().extend_downward(&split).head();
+  let stamped = [link.as_bytes(), split.msg.as_slice()].concat();
+  let holder = crate::AccountId::new([76; 32]);
+  with_stamps(|| {
+    ProtectActorSplit::set(true);
+    for preset in crate::genesis_config_presets::preset_names() {
+      for spare in [1u128, 0] {
+        let genesis = preset_genesis_storage(&[], &preset);
+        let (storage, class, actor, account, call, output, opening) =
+          externalities_with_bound_code(genesis).execute_with(|| {
+            let class = assert_preset_assets(&preset);
+            let (actor, account) = prepare_system_mint(class, true);
+            let call = parent_swap(class, true, alice.clone(), 3);
+            let output = PRECISION - crate::DeosRouter::calculate_router_fee(PRECISION);
+            assert!(output > 1);
+            let opening = u128::MAX - PRINCIPAL - SPLIT_FEE - output - spare;
+            assert_eq!(Assets::mint_into(class, &holder, opening), Ok(opening));
+            (
+              current_top_storage(),
+              class,
+              actor,
+              account,
+              call,
+              output,
+              opening,
+            )
+          });
+        let intake = fixed_intake(ParentChain::new(&preset, storage, &[]), &split, Some(link));
+        externalities_with_bound_code(intake.storage.clone()).execute_with(|| {
+          assert!(Actors::pending_signal(actor));
+          assert_eq!(Assets::balance(class, &account), 0);
+          assert_fixed_state(&stamped, Some(link), opening, false);
+        });
+        // At the tighter boundary disable only the second writer's check on a sibling fork.
+        for shared in [true, false] {
+          if !shared && spare == 1 {
+            continue;
+          }
+          ProtectRouterSplit::set(shared);
+          let mut chain = ParentChain {
+            storage: intake.storage.clone(),
+            parent: intake.parent.clone(),
+            dmq: intake.dmq.clone(),
+            ..intake
+          };
+          let refused = shared && spare == 0;
+          let distributed = if refused { 0 } else { output };
+          let check = |n| {
+            let paid = n >= 4 && shared;
+            assert_eq!(Assets::balance(class, &holder), opening);
+            assert_eq!(Assets::balance(class, &account), 1);
+            assert_mint_outcome(actor, class, n == 3, false);
+            assert_fixed_state(&stamped, Some(link), opening + 1 + distributed, paid);
+            assert_eq!(
+              receipts(),
+              (paid && n == 4)
+                .then_some((AggregateMessageOrigin::Parent, link, true))
+                .as_slice()
+            );
+          };
+          with_split_window(SPLIT_FEE + 1, Weight::zero(), || {
+            let result = if refused {
+              Err(polkadot_sdk::sp_runtime::DispatchError::Exhausted)
+            } else {
+              Ok(())
+            };
+            chain.advance_signed(&signer, None, 0, call.clone(), result, |n| {
+              assert_eq!(n, 3);
+              assert_signed_distribution(class, &alice, distributed, false, refused);
+              let order: Vec<_> = System::events()
+                .into_iter()
+                .filter_map(|record| match record.event {
+                  RuntimeEvent::DeosRouter(pallet_deos_router::Event::SwapExecuted {
+                    who, ..
+                  }) if who == alice => Some(("swap", record.phase)),
+                  RuntimeEvent::System(polkadot_sdk::frame_system::Event::ExtrinsicFailed {
+                    ..
+                  }) => Some(("refusal", record.phase)),
+                  RuntimeEvent::Actors(Event::MintExecuted { actor_id, .. })
+                    if actor_id == actor =>
+                  {
+                    Some(("mint", record.phase))
+                  }
+                  _ => None,
+                })
+                .collect();
+              assert_eq!(
+                order,
+                [
+                  ("mint", Phase::ApplyExtrinsic(2)),
+                  (
+                    if refused { "refusal" } else { "swap" },
+                    Phase::ApplyExtrinsic(3)
+                  )
+                ]
+              );
+              check(n);
+            });
+          });
+          with_split_cover(|| {
+            for n in 4..=5 {
+              chain.advance(&signer, "Parent after joint issuance", [], |block, _| {
+                assert_eq!(*block.header.number(), n);
+                check(n);
+              });
+            }
+          });
         }
       }
     }
