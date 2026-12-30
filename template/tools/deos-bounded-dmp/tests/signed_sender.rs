@@ -563,8 +563,92 @@ fn check_split_capacity(pending: u8, refusal: Refusal) {
   });
 }
 
+fn check_signed_sudo_order() {
+  use rococo_runtime::{RuntimeEvent, SudoConfig};
+
+  sp_io::TestExternalities::default().execute_with(|| {
+    let (pair, alice, sovereign) = funded_sender();
+    let bob_pair = sr25519::Pair::from_string("//Bob", None).unwrap();
+    let bob: AccountId = MultiSigner::from(bob_pair.public()).into_account();
+    SudoConfig {
+      key: Some(bob.clone()),
+    }
+    .build();
+    assert_ok!(Balances::force_set_balance(
+      RuntimeOrigin::root(),
+      bob.clone().into(),
+      FUND,
+    ));
+    // Decode the pinned Rococo wire calls: Sudo::sudo(ParasSudoWrapper::sudo_queue_downward_xcm).
+    let mut call = ([255u8, 0, 250, 4], Id::from(DEST)).encode();
+    call.extend_from_slice(RELAY_SPLIT_PAYLOAD);
+    let sudo = signed_extrinsic(
+      RuntimeCall::decode_all(&mut &call[..]).unwrap(),
+      &bob_pair,
+      bob.clone(),
+      0,
+    );
+    let split = signed_extrinsic(
+      split_call(Refusal::Propagate, DEFAULT_LIMIT),
+      &pair,
+      alice.clone(),
+      0,
+    );
+    System::reset_events();
+    System::note_finished_initialize();
+    let backing = Balances::free_balance(&sovereign);
+    let before = sp_io::storage::root(sp_runtime::StateVersion::V1);
+    let run = |sudo_first: bool| {
+      let mut expected = snapshot();
+      for is_sudo in [sudo_first, !sudo_first] {
+        let tx = if is_sudo { &sudo } else { &split };
+        let balance = Balances::free_balance(&sovereign);
+        assert_ok!(Executive::apply_extrinsic(tx.clone()).unwrap());
+        expected.push((System::block_number(), RELAY_SPLIT_PAYLOAD.to_vec()));
+        assert_eq!(snapshot(), expected);
+        assert_eq!(
+          Balances::free_balance(&sovereign) - balance,
+          if is_sudo { 0 } else { FEE + PRINCIPAL }
+        );
+      }
+      assert_eq!(
+        Balances::free_balance(&sovereign),
+        backing + FEE + PRINCIPAL
+      );
+      assert_eq!(System::account_nonce(&alice), 1);
+      assert_eq!(System::account_nonce(&bob), 1);
+      let phases = System::events()
+        .into_iter()
+        .filter_map(|record| match record.event {
+          RuntimeEvent::Sudo(_) => Some((true, record.phase)),
+          RuntimeEvent::XcmPallet(pallet_xcm::Event::Sent { .. }) => Some((false, record.phase)),
+          _ => None,
+        })
+        .collect::<Vec<_>>();
+      assert_eq!(
+        phases,
+        [
+          (sudo_first, frame_system::Phase::ApplyExtrinsic(0)),
+          (!sudo_first, frame_system::Phase::ApplyExtrinsic(1))
+        ]
+      );
+      (expected, head(), System::account(&sovereign))
+    };
+    let sudo_first = frame_support::storage::with_transaction(|| {
+      let result = run(true);
+      frame_support::storage::TransactionOutcome::Rollback(Ok::<_, sp_runtime::DispatchError>(
+        result,
+      ))
+    })
+    .unwrap();
+    assert_eq!(sp_io::storage::root(sp_runtime::StateVersion::V1), before);
+    assert_eq!(run(false), sudo_first);
+  });
+}
+
 #[test]
 fn funded_signed_extrinsic_admits_split_parent_transfer() {
+  check_signed_sudo_order();
   check_split_capacity(32, Refusal::Propagate);
   check_split_capacity(33, Refusal::Propagate);
   check_split_capacity(33, Refusal::Clear);
