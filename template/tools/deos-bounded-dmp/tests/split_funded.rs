@@ -403,6 +403,176 @@ fn signed_split_distinguishes_routability_from_installation() {
 }
 
 #[test]
+fn validation_code_change_closes_only_unused_permission() {
+  use frame_support::{
+    storage::{TransactionOutcome, with_transaction},
+    traits::Hooks,
+  };
+  use polkadot_primitives::ValidationCode;
+  use rococo_runtime::{Dmp, Initializer, Paras};
+  use sp_runtime::{DispatchError, StateVersion};
+
+  #[derive(Clone, Copy)]
+  enum Change {
+    Immediate,
+    Authorized,
+    Scheduled,
+  }
+  let para = Id::from(DEST);
+  let old = ValidationCode(CODE.to_vec());
+  let new = ValidationCode(b"replacement-code".to_vec());
+  for change in [Change::Immediate, Change::Authorized, Change::Scheduled] {
+    for spent in [false, true] {
+      sp_io::TestExternalities::default().execute_with(|| {
+        let (pair, payer, sovereign) = funded_sender_with(|| install_fixture(HEAD, CODE));
+        let current = || paras::CurrentCodeHash::<Runtime>::get(para).unwrap();
+        let future = || paras::FutureCodeHash::<Runtime>::get(para);
+        let send = |nonce| {
+          let call = RuntimeCall::Dmp(dmp::Call::fixed_split {
+            max_delivery: BUFFER,
+          });
+          System::reset_events();
+          Executive::apply_extrinsic(signed_extrinsic(call, &pair, payer.clone(), nonce))
+            .expect("signed validation")
+        };
+        // Direct origins and isolated hooks, not full relay blocks or PVF approval.
+        // Record a synthetic parent hash for the ordinary mortal signed payload.
+        let start = |at: u32| {
+          System::initialize(
+            &at,
+            &polkadot_primitives::Hash::from_low_u64_be(u64::from(at - 1)),
+            &Default::default(),
+          );
+        };
+        match change {
+          Change::Immediate => {
+            assert_ok!(Paras::force_set_current_code(
+              RuntimeOrigin::root(),
+              para,
+              old.clone()
+            ));
+            start(3);
+          }
+          Change::Authorized => {
+            assert_ok!(Paras::authorize_force_set_current_code_hash(
+              RuntimeOrigin::root(),
+              para,
+              new.hash(),
+              10
+            ));
+            assert!(
+              Paras::apply_authorized_force_set_current_code(
+                RuntimeOrigin::none(),
+                para,
+                old.clone()
+              )
+              .is_err()
+            );
+          }
+          Change::Scheduled => {
+            configuration::ActiveConfig::<Runtime>::mutate(|cfg| {
+              cfg.max_code_size = 1024;
+              cfg.validation_upgrade_delay = 2;
+              cfg.minimum_validation_upgrade_delay = 1;
+            });
+            assert_ok!(Paras::add_trusted_validation_code(
+              RuntimeOrigin::root(),
+              new.clone()
+            ));
+            assert_ok!(Paras::force_schedule_code_upgrade(
+              RuntimeOrigin::root(),
+              para,
+              new.clone(),
+              2
+            ));
+            assert_eq!(future(), Some(new.hash()));
+            start(3);
+            Initializer::on_initialize(3);
+            assert_eq!(future(), Some(new.hash()));
+          }
+        }
+        assert_eq!(current(), old.hash());
+        assert!(Paras::split_available());
+        if spent {
+          assert_eq!(send(0), Ok(()));
+          assert_eq!(Balances::free_balance(&sovereign), FEE + PRINCIPAL);
+        }
+        let key = polkadot_primitives::well_known_keys::dmq_mqc_head(para);
+        let mqc = sp_io::storage::get(&key);
+        assert_eq!(mqc.is_some(), spent);
+        let evidence = spent.then(|| Some(head()));
+        assert_eq!(Dmp::split_use(), evidence);
+        let queue = snapshot();
+        let replace = || {
+          match change {
+            Change::Immediate => {
+              assert_ok!(Paras::force_set_current_code(
+                RuntimeOrigin::root(),
+                para,
+                new.clone()
+              ));
+            }
+            Change::Authorized => {
+              assert_ok!(Paras::apply_authorized_force_set_current_code(
+                RuntimeOrigin::none(),
+                para,
+                new.clone()
+              ));
+            }
+            Change::Scheduled => {
+              Initializer::on_finalize(3);
+              start(4);
+              Initializer::on_initialize(4);
+            }
+          }
+          assert_eq!(current(), new.hash());
+          assert_eq!(future(), None);
+          assert!(!Paras::split_available());
+          assert_eq!(Dmp::split_use(), evidence);
+        };
+        let before = sp_io::storage::root(StateVersion::V1);
+        with_transaction(|| {
+          replace();
+          TransactionOutcome::Rollback(Ok::<_, DispatchError>(()))
+        })
+        .unwrap();
+        assert_eq!(sp_io::storage::root(StateVersion::V1), before);
+        assert_eq!(current(), old.hash());
+        assert_eq!(Paras::split_available(), !spent);
+        replace();
+        let balance = Balances::free_balance(&payer);
+        let reason = if spent {
+          "split spent"
+        } else {
+          "split inactive"
+        };
+        assert_eq!(send(u32::from(spent)), Err(DispatchError::Other(reason)));
+        assert_eq!(
+          Balances::free_balance(&payer),
+          balance - transaction_fee(&payer)
+        );
+        assert_eq!(System::account_nonce(&payer), u32::from(spent) + 1);
+        System::set_block_number(System::block_number() + 1);
+        assert_ok!(Paras::force_set_current_code(
+          RuntimeOrigin::root(),
+          para,
+          old.clone()
+        ));
+        assert_eq!(current(), old.hash());
+        assert!(!Paras::split_available());
+        assert_eq!(snapshot(), queue);
+        assert_eq!(sp_io::storage::get(&key), mqc);
+        assert_eq!(Dmp::split_use(), evidence);
+        assert_eq!(
+          Balances::free_balance(&sovereign),
+          if spent { FEE + PRINCIPAL } else { 0 }
+        );
+      });
+    }
+  }
+}
+
+#[test]
 fn one_grant_at_two_free_slots() {
   use frame_support::storage::{TransactionOutcome, with_transaction};
   use polkadot_runtime_parachains::FeeTracker;
