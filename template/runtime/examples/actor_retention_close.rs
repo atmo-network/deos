@@ -3,6 +3,8 @@
 
 mod actor_retention_corpus;
 mod actor_retention_fixture;
+#[path = "actor_retention_fixture/close_request.rs"]
+mod close_request;
 #[path = "actor_retention_fixture/wide_contract.rs"]
 mod wide_contract;
 #[cfg(test)]
@@ -18,6 +20,7 @@ use actor_retention_fixture::{
   PREPARED_ACTIVE_ACTORS, PREPARED_IDENTITIES, Prepared, inherents, prepare, preset_storage,
   query_proof, recorded_keys, recorded_nodes, signed_lifecycle,
 };
+use actor_retention_native_api::ensure_artifact_profile;
 use codec::Encode;
 #[cfg(test)]
 use codec::MaxEncodedLen;
@@ -543,6 +546,44 @@ mod tests {
   }
 
   #[test]
+  fn step_payload_and_run_share_the_capture_step() {
+    use pallet_deos_actors::{ActorRunStateOf, CycleBalanceSnapshot};
+    use polkadot_sdk::sp_runtime::Perbill;
+
+    // The sibling header test bounds the canonical precondition. Only a
+    // CaptureCycleBalance Transfer can populate the current Contract's snapshot.
+    let steps = wide_close_steps(&[0, 1, 2, 3]);
+    let mut capture = steps[0].clone();
+    let asset = AssetKind::Local(u32::MAX);
+    capture.task = Task::Transfer {
+      to: AccountId::new([1; 32]),
+      asset,
+      amount: AmountResolution::CaptureCycleBalance {
+        percent: Perbill::from_percent(100),
+        share: Perbill::from_percent(50),
+      },
+    };
+    assert_eq!(asset.encoded_size(), AssetKind::max_encoded_len());
+    assert_eq!(capture.task.encoded_size(), 47);
+    assert_eq!(capture.encoded_size(), 210);
+    let snapshot = CycleBalanceSnapshot {
+      asset,
+      balance: u128::MAX,
+    };
+    let run = ActorRunStateOf::<Runtime>::max_encoded_len();
+    let absent = run - snapshot.encoded_size();
+    assert_eq!((run, absent), (214, 193));
+    let widest = steps[0].encoded_size();
+    assert_eq!(widest, 228);
+    // Structural bounds only. These totals exclude headers, resources and framing.
+    assert_eq!(steps.len() * widest + absent, 2929);
+    assert_eq!(
+      (steps.len() - 1) * widest + capture.encoded_size() + run,
+      2932
+    );
+  }
+
+  #[test]
   fn admitted_no_policy_resource_codec_stays_within_bound() {
     use pallet_deos_actors::{
       ActorBodyAuthority, ActorContractHeaderOf, ActorContractHeads, ActorRunStateOf,
@@ -600,6 +641,19 @@ mod tests {
           paired = AssetKind::Local(lp);
         }
         let contract = single_watch_wide_contract(&assets);
+        if !cfg!(feature = "benchmark-authority-scaffolding") {
+          let flags = Actors::machine_control_flags();
+          assert!(flags.user_creation_enabled && !flags.machine_frozen);
+          polkadot_sdk::frame_support::assert_noop!(
+            Actors::create_user_actor(
+              deos_runtime::RuntimeOrigin::signed(owner),
+              pallet_deos_actors::Mutability::Mutable,
+              Some(contract),
+            ),
+            pallet_deos_actors::Error::<Runtime>::UserAdmissionUnavailable
+          );
+          return;
+        }
         let actor = actor_retention_fixture::create_user(&owner, Some(contract.clone()));
         assert_eq!(Actors::actor_contract(actor).as_ref(), Some(&contract));
         let head = ActorContractHeads::<Runtime>::get(actor).unwrap();
@@ -688,47 +742,55 @@ mod tests {
   }
 }
 
-fn main() {
-  run_with_args(std::env::args().collect());
+fn main() -> Result<(), String> {
+  run_with_args(std::env::args().skip(1).collect())
 }
 
-fn run_with_args(args: Vec<String>) {
-  if args.len() == 2 && args[1] == "--help" {
+fn run_with_args(args: Vec<String>) -> Result<(), String> {
+  if args == ["--help"] || args == ["-h"] {
     println!(
-      "Fixed-corpus native public Close.\nUsage: actor_retention_close FIXED_PAGE_JSON [--api-import|--api-builder|--sdk-wasm PATH|--pvf-fixture PATH NEW_DIR]\nRuns both runtime-owned presets with one signed User Close, the configured watch bound and three body tails. The target joins maximum-width AddressEvent/funding allowlists, a present window and maximum cooldown with twelve maximum-encoded RemoveLiquidity Tasks and four maximum-width predicates each; ParkedBalance excludes policy/nonce terminals. Other Actors retain prior bodies. Reports native elapsed nanoseconds for signed call, finalization, memory commits and complete import, with setup/proof diagnostics outside timing. --api-import uses a generated SDK Core client and StateMachine to verify full native import and late invalid-root rollback with proof recording. --api-builder uses the SDK BlockBuilder through generated Core/BlockBuilder APIs. It checks injected executor and response-decode errors after actual Close, dirty-overlay/proof/diagnostic-extension rollback, successful retry, rejected duplicate and reused finalization; it requires corrected SDK transaction-depth restoration. SDK modes use compiled Rust by default. --sdk-wasm PATH selects actual Wasm for the same builder/provider/error checks, forbids native fallback and checks the complete runtime version; code is supplied externally to SDK execution. --pvf-fixture PATH NEW_DIR binds explicit code in parent storage and exports compact-proof-bound Aura-sealed inputs after complete native seal/state reconciliation; real PVF workers are a separate caller. The output directory must be new. Preparation and the independent expected state remain native and outside the encoded chain. No mode runs a live node. No full-history, complete resource maximum, tariff, compact PoV, physical RefTime or production-Wasm certificate is supplied."
+      "Usage: actor_retention_close FIXED_PAGE_JSON [--api-import | --api-builder | --sdk-wasm PATH | --pvf-fixture PATH NEW_DIR]\n\
+       Historical four-watch signed Close on both named presets. The current one-watch runtime\n\
+       refuses this corpus before file IO. Use actor_wide_close for the current model.\n\
+       --api-import checks full native Core import and late invalid-root rollback.\n\
+       --api-builder checks SDK construction, executor and decoder rollback, retry and duplicate\n\
+       refusal. --sdk-wasm selects the Wasm builder without native fallback.\n\
+       --pvf-fixture binds parent code and exports compact proofs, sealed candidates and expected\n\
+       results to a new directory. No mode runs a live node or certifies resource bounds."
     );
-    return;
+    return Ok(());
   }
-  let (api_mode, sdk_wasm, pvf_output) = match args.as_slice() {
-    [_, _] => (None, None, None),
-    [_, _, mode] if matches!(mode.as_str(), "--api-import" | "--api-builder") => {
-      (Some(mode.as_str()), None, None)
+  let (corpus, options) = args
+    .split_first()
+    .ok_or("missing fixed page JSON, see --help")?;
+  let (mut api_mode, selection) = match options {
+    [mode] if matches!(mode.as_str(), "--api-import" | "--api-builder") => {
+      (Some(mode.as_str()), close_request::parse(&[])?)
     }
-    [_, _, flag, path] if flag == "--sdk-wasm" => {
-      actor_retention_native_api::ensure_artifact_profile().expect("Wasm request profile");
-      let code = std::fs::read(path).expect("selected SDK diagnostic Wasm is readable");
-      println!(
-        "sdk_execution=wasm sdk_wasm_sha256={} sdk_wasm_bytes={} code_source=external",
-        digest(&code),
-        code.len()
-      );
-      (Some("--api-builder"), Some(code), None)
-    }
-    [_, _, flag, path, output] if flag == "--pvf-fixture" => {
-      actor_retention_native_api::ensure_artifact_profile().expect("PVF request profile");
-      let code = std::fs::read(path).expect("selected PVF diagnostic Wasm is readable");
-      let output = std::path::PathBuf::from(output);
-      std::fs::create_dir(&output).expect("PVF output must be a new directory");
+    _ => (None, close_request::parse(options)?),
+  };
+  actor_retention_corpus::check_watch_domain()?;
+  let pages = fixed_pages(corpus);
+  let close_request::Request {
+    wasm: sdk_wasm,
+    output: pvf_output,
+  } = selection.prepare(false)?;
+  if let Some(code) = &sdk_wasm {
+    if pvf_output.is_some() {
       println!(
         "pvf_wasm_sha256={} pvf_wasm_bytes={} code_source=parent_storage",
-        digest(&code),
+        digest(code),
         code.len()
       );
-      (None, Some(code), Some(output))
+    } else {
+      api_mode = Some("--api-builder");
+      println!(
+        "sdk_execution=wasm sdk_wasm_sha256={} sdk_wasm_bytes={} code_source=external",
+        digest(code),
+        code.len()
+      );
     }
-    _ => panic!("supply the fixed page JSON and optional SDK mode; see --help"),
-  };
-  let pages = fixed_pages(&args[1]);
+  }
   println!(
     "scope=native_synthetic_retention_public_close input_sha256={INPUT_SHA256} actors_lib_sha256={} cargo_lock_sha256={}",
     digest(include_bytes!("../../pallets/actors/src/lib.rs")),
@@ -748,44 +810,18 @@ fn run_with_args(args: Vec<String>) {
   println!(
     "Both prepared native public Close blocks reconciled. Full-history and production resource qualification remain separate."
   );
+  Ok(())
 }
 
-#[cfg(all(
-  test,
-  feature = "benchmark-authority-scaffolding",
-  not(feature = "runtime-benchmarks")
-))]
 #[test]
 fn native_fixture_requests_refuse_before_io() {
-  let output = std::env::temp_dir().join(format!(
-    "deos-denied-retention-request-{}",
-    std::process::id()
-  ));
-  assert!(!output.exists());
-  let missing = output.join("missing.wasm").to_string_lossy().into_owned();
-  for tail in [
-    vec!["--sdk-wasm".into(), missing.clone()],
-    vec![
-      "--pvf-fixture".into(),
-      missing.clone(),
-      output.to_string_lossy().into_owned(),
-    ],
-  ] {
-    let args = ["actor_retention_close".into(), missing.clone()]
-      .into_iter()
-      .chain(tail)
-      .collect();
-    let panic = std::panic::catch_unwind(|| run_with_args(args)).unwrap_err();
-    let message = panic
-      .downcast_ref::<String>()
-      .map(String::as_str)
-      .or_else(|| panic.downcast_ref::<&str>().copied())
-      .expect("guard panic has a message");
-    assert!(
-      message.contains("native admission fixture cannot"),
-      "wrong refusal: {message}"
+  assert!(run_with_args(Vec::new()).is_err());
+  let domain = actor_retention_corpus::check_watch_domain().unwrap_err();
+  close_request::check_requests(&["missing.json"], Some(domain));
+  for mode in ["--api-import", "--api-builder"] {
+    assert_eq!(
+      run_with_args(vec!["missing.json".into(), mode.into()]).unwrap_err(),
+      domain
     );
-    assert!(!output.exists(), "denied request must not create output");
   }
-  run_with_args(vec!["actor_retention_close".into(), "--help".into()]);
 }

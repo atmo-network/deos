@@ -3,11 +3,14 @@
 
 #[path = "actor_retention_fixture/block.rs"]
 mod actor_block_fixture;
+#[path = "actor_retention_fixture/close_request.rs"]
+mod close_request;
 #[path = "actor_retention_fixture/native_api.rs"]
 mod native_api;
 #[path = "actor_retention_fixture/pvf.rs"]
 mod pvf_fixture;
 use deos_runtime as pvf_runtime;
+use native_api::ensure_artifact_profile;
 
 use actor_block_fixture::{
   contract, create_user, inherents, native_transfer, preset_storage, signed_lifecycle,
@@ -331,7 +334,7 @@ fn main() -> Result<(), String> {
 fn run_with_args(mut arguments: Vec<String>) -> Result<(), String> {
   if arguments == ["--help"] || arguments == ["-h"] {
     println!(
-      "Usage: actor_finalization_close [--genesis-only] [--sdk-wasm PATH | --pvf-fixture PATH NEW_DIR]\n\nRuns both runtime-owned presets through a finite native-prepared finalization Close witness,\nactual SDK BlockBuilder with plain/recording proof-size providers, post-Close\nexecutor/response-decode errors in push and finalization, fresh Core recording/replay\nimports, and late invalid-root rollback.\nBy default the SDK executor uses compiled Rust. --sdk-wasm selects actual Wasm execution\nfor SDK authoring/import and checks the artifact's full runtime version; preparation\nand the independent expected block/state remain native. No native fallback is allowed.\n--pvf-fixture binds the selected code in parent storage and exports proof-bound,\nAura-sealed candidate inputs after an independent native seal/state check.\n--genesis-only instead runs one inherent-only block directly from each named genesis\npreset, without setup mutations or User admission. SDK plain/recording authoring,\nCore recording/replay and late-root rollback still run. This is NOT finalization Close,\nretention or lifecycle coverage. Relay inputs are synthetic; worker validation is separate.\nNeither mode authenticates relay history, runs a live node, replays public setup history\nor establishes a resource maximum."
+      "Usage: actor_finalization_close [--genesis-only] [--sdk-wasm PATH | --pvf-fixture PATH NEW_DIR]\n\nClose requires current User identity capacity. Ordinary builds refuse Close before file IO.\nThe native capacity model cannot execute Wasm or export PVF artifacts.\nWith capacity, runs both runtime-owned presets through a finite native-prepared finalization Close witness,\nactual SDK BlockBuilder with plain/recording proof-size providers, post-Close\nexecutor/response-decode errors in push and finalization, fresh Core recording/replay\nimports, and late invalid-root rollback.\nBy default the SDK executor uses compiled Rust. --sdk-wasm selects actual Wasm execution\nfor SDK authoring/import and checks the artifact's full runtime version; preparation\nand the independent expected block/state remain native. No native fallback is allowed.\n--pvf-fixture binds the selected code in parent storage and exports proof-bound,\nAura-sealed candidate inputs after an independent native seal/state check.\n--genesis-only instead runs one inherent-only block directly from each named genesis\npreset, without setup mutations or User admission. SDK plain/recording authoring,\nCore recording/replay and late-root rollback still run. This is NOT finalization Close,\nretention or lifecycle coverage. Relay inputs are synthetic; worker validation is separate.\nNeither mode authenticates relay history, runs a live node, replays public setup history\nor establishes a resource maximum."
     );
     return Ok(());
   }
@@ -339,68 +342,22 @@ fn run_with_args(mut arguments: Vec<String>) -> Result<(), String> {
   if genesis_only {
     arguments.remove(0);
   }
-  let (wasm, pvf_output) = match arguments.as_slice() {
-    [] => (None, None),
-    [flag, path] if flag == "--sdk-wasm" => {
-      native_api::ensure_artifact_profile()?;
-      let code = std::fs::read(path).map_err(|error| format!("cannot read Wasm: {error}"))?;
-      (Some(code), None)
-    }
-    [flag, path, output] if flag == "--pvf-fixture" => {
-      native_api::ensure_artifact_profile()?;
-      let code = std::fs::read(path).map_err(|error| format!("cannot read Wasm: {error}"))?;
-      let output = std::path::PathBuf::from(output);
-      std::fs::create_dir(&output)
-        .map_err(|error| format!("PVF output must be a new directory: {error}"))?;
-      (Some(code), Some(output))
-    }
-    _ => return Err("unexpected arguments; use --help".into()),
-  };
+  let close_request::Request { wasm, output } =
+    close_request::parse(&arguments)?.prepare(genesis_only)?;
   for preset in <Runtime as GenesisBuilder<Block>>::preset_names() {
     if genesis_only {
-      run_genesis(&preset, wasm.as_deref(), pvf_output.as_deref());
+      run_genesis(&preset, wasm.as_deref(), output.as_deref());
     } else {
-      run(&preset, wasm.as_deref(), pvf_output.as_deref());
+      run(&preset, wasm.as_deref(), output.as_deref());
     }
   }
   Ok(())
 }
 
-#[cfg(all(
-  test,
-  feature = "benchmark-authority-scaffolding",
-  not(feature = "runtime-benchmarks")
-))]
 #[test]
 fn native_fixture_requests_refuse_before_io() {
-  let output = std::env::temp_dir().join(format!(
-    "deos-denied-finalization-request-{}",
-    std::process::id()
-  ));
-  assert!(!output.exists());
-  let missing = output.join("missing.wasm").to_string_lossy().into_owned();
-  for request in [
-    vec!["--sdk-wasm".into(), missing.clone()],
-    vec![
-      "--pvf-fixture".into(),
-      missing,
-      output.to_string_lossy().into_owned(),
-    ],
-  ] {
-    for genesis_only in [false, true] {
-      let mut args = request.clone();
-      if genesis_only {
-        args.insert(0, "--genesis-only".into());
-      }
-      let error = run_with_args(args).unwrap_err();
-      assert!(
-        error.contains("native admission fixture cannot"),
-        "wrong refusal: {error}"
-      );
-      assert!(!output.exists(), "denied request must not create output");
-    }
-  }
-  assert!(run_with_args(vec!["--help".into()]).is_ok());
+  close_request::check_requests(&[], None);
+  close_request::check_requests(&["--genesis-only"], None);
 }
 
 #[cfg(all(

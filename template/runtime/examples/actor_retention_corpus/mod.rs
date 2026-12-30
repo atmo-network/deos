@@ -15,13 +15,17 @@ pub fn digest(bytes: &[u8]) -> String {
     .collect()
 }
 
+pub fn check_watch_domain() -> Result<(), &'static str> {
+  let configured = <<deos_runtime::Runtime as pallet_deos_actors::Config>::MaxParkedBalanceWatches
+    as polkadot_sdk::frame_support::traits::Get<u32>>::get();
+  if WATCHES as u32 != configured {
+    return Err("fixed corpus watch domain does not match the current runtime");
+  }
+  Ok(())
+}
+
 pub fn fixed_pages(path: &str) -> Vec<Vec<u64>> {
-  assert_eq!(
-    WATCHES as u32,
-    <<deos_runtime::Runtime as pallet_deos_actors::Config>::MaxParkedBalanceWatches
-      as polkadot_sdk::frame_support::traits::Get<u32>>::get(),
-    "fixed corpus watch domain does not match the current runtime"
-  );
+  check_watch_domain().expect("historical retention corpus unavailable");
   let mut input = Vec::new();
   File::open(path)
     .unwrap()
