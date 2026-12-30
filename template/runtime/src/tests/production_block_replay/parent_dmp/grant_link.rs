@@ -533,6 +533,71 @@ fn prove_service(chain: &ParentChain<'_>, intake: H256) -> ServiceProof {
   }
 }
 
+// Only proof nodes cross this boundary. The reader chooses the header and
+// expected occurrence separately; neither comes from the proof producer.
+fn right_witness(storage: &Storage) -> StorageProof {
+  use crate::configs::close_binding::parent_batch::USE_KEY;
+  use polkadot_sdk::{sp_core::Blake2Hasher, sp_trie::recorder::Recorder};
+  let mut ext = externalities_with_bound_code(storage.clone());
+  let recorder = Recorder::<Blake2Hasher>::default();
+  ext.execute_with_recorder(recorder.clone(), || {
+    let _ = polkadot_sdk::sp_io::storage::get(USE_KEY);
+  });
+  recorder.to_storage_proof()
+}
+
+fn check_right_witness(
+  chain: &ParentChain<'_>,
+  expected: Option<crate::configs::close_binding::parent_batch::SplitRight>,
+  links: [H256; 2],
+  sibling: &mut Option<(Header, StorageProof)>,
+) {
+  use crate::configs::close_binding::parent_batch::{SplitRight, USE_KEY};
+  use polkadot_sdk::{
+    sp_core::Blake2Hasher,
+    sp_trie::{LayoutV1, TrieError, read_trie_value},
+  };
+  type Layout = LayoutV1<Blake2Hasher>;
+  let read = |header: &Header, proof: &StorageProof| {
+    read_trie_value::<Layout, _>(
+      &proof.to_memory_db::<Blake2Hasher>(),
+      header.state_root(),
+      USE_KEY,
+      None,
+      None,
+    )
+  };
+  let header = &chain.parent;
+  let proof = right_witness(&chain.storage);
+  let value = read(header, &proof).unwrap();
+  assert_eq!(value, expected.as_ref().map(Encode::encode));
+  for link in links {
+    assert_eq!(
+      value.as_ref() == Some(&SplitRight::Credited(link).encode()),
+      expected == Some(SplitRight::Credited(link))
+    );
+  }
+  let Some(bytes) = value else { return };
+  let mut nodes = proof.clone().into_nodes();
+  assert!(nodes.remove(&bytes));
+  assert!(
+    matches!(*read(header, &StorageProof::new(nodes)).unwrap_err(),
+    TrieError::<Layout>::IncompleteDatabase(hash) if hash == BlakeTwo256::hash(&bytes))
+  );
+  if *header.number() == 5 {
+    if let Some((other, witness)) = sibling {
+      assert_eq!(other.number(), header.number());
+      assert_ne!(other.state_root(), header.state_root());
+      for (selected, swapped) in [(&*other, &proof), (header, &*witness)] {
+        assert!(matches!(*read(selected, swapped).unwrap_err(),
+          TrieError::<Layout>::InvalidStateRoot(root) if root == *selected.state_root()));
+      }
+    } else {
+      *sibling = Some((header.clone(), proof));
+    }
+  }
+}
+
 fn compare_service(service: Service) {
   use crate::configs::close_binding::DeferHead;
   let stamped = !matches!(service, Service::Plain);
@@ -555,10 +620,14 @@ fn compare_service(service: Service) {
   const PRINCIPAL: u128 = 3_000_000_000_000;
   for preset in crate::genesis_config_presets::preset_names() {
     let mut baseline: Vec<ServiceProof> = Vec::new();
+    let mut sibling = None;
     for authorized in links {
       assert_eq!(DeferHead::get(), None);
       let mut chain = ParentChain::new(&preset, preset_genesis_storage(&[], &preset), &[]);
       chain.advance(&signer, "empty before pair", [], |_, _| {});
+      if matches!(service, Service::Bound) {
+        check_right_witness(&chain, None, links, &mut sibling);
+      }
       let pair = [split.clone(), split.clone()];
       let data = inherent_with_entries(
         &chain.parent,
@@ -607,9 +676,11 @@ fn compare_service(service: Service) {
       let intake = chain.parent.hash();
       use crate::configs::close_binding::parent_batch::{SplitRight, USE_KEY};
       if matches!(service, Service::Bound) {
-        assert_eq!(
-          chain.storage.top[USE_KEY],
-          SplitRight::Ready(authorized).encode()
+        check_right_witness(
+          &chain,
+          Some(SplitRight::Ready(authorized)),
+          links,
+          &mut sibling,
         );
         if authorized == links[0] {
           check_handoff(&chain, authorized, &split.msg);
@@ -661,17 +732,12 @@ fn compare_service(service: Service) {
           assert_parent_receipt(receipt, &preset, 0, n);
         });
         if matches!(service, Service::Bound) {
-          let mut ext = externalities_with_bound_code(chain.storage.clone());
-          assert_eq!(ext.backend.root(), chain.parent.state_root());
-          let proof = crate::tests::common::record_parent(&mut ext, || {
-            let _ = polkadot_sdk::sp_io::storage::get(USE_KEY);
-          });
           let expected = if limit == 1 {
             SplitRight::Credited(authorized)
           } else {
             SplitRight::Ready(authorized)
           };
-          assert_eq!(proof.value(USE_KEY), Some(expected.encode()));
+          check_right_witness(&chain, Some(expected), links, &mut sibling);
         }
         if matches!(service, Service::Stamped) {
           let current = prove_service(&chain, intake);
