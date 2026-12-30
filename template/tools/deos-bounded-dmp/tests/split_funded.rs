@@ -243,6 +243,11 @@ fn one_grant_at_two_free_slots() {
     })
     .unwrap();
     assert_eq!(sp_io::storage::root(sp_runtime::StateVersion::V1), root);
+    assert_eq!(System::block_number(), 2);
+    let mut expected_body = RELAY_SPLIT_PAYLOAD.to_vec();
+    let topic_start = expected_body.len() - 32;
+    expected_body[topic_start..].copy_from_slice(&ROUTER_SPLIT_TOPIC);
+    assert_eq!(body, expected_body);
     let wire = VersionedXcm::<()>::decode_all(&mut &body[..]).unwrap();
     assert!(
       ParasSudoWrapper::sudo_queue_downward_xcm(RuntimeOrigin::root(), para, Box::new(wire))
@@ -265,6 +270,11 @@ fn one_grant_at_two_free_slots() {
     assert_eq!(snapshot(), expected);
     assert_eq!(head(), link);
     assert_eq!(Dmp::split_use(), Some(Some(link)));
+    let key = frame_support::storage::storage_prefix(b"Dmp", b"SplitUse");
+    assert_eq!(
+      sp_io::storage::get(&key).unwrap().as_ref(),
+      Some(link).encode().as_slice()
+    );
     let funded_factor = Dmp::get_fee_factor(para);
     // Capacity and payment still suffice; only the grant is exhausted.
     assert_ok!(Dmp::can_queue_downward_message(
