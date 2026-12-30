@@ -241,8 +241,17 @@ pub(super) fn check_router_rollback(authored: &AuthoredBlock, signer: &sr25519::
       assert_eq!(Executive::apply_extrinsic(xt.clone()), Ok(Ok(())));
     }
     let alice = crate::AccountId::from(signer.public());
-    let (link, class, body) = crate::configs::retained_parent().unwrap();
-    assert_here_state(class, link, &body, Assets::total_issuance(class), false);
+    let split = fixed_split();
+    let link = MessageQueueChain::default().extend_downward(&split).head();
+    let class = AssetRegistry::location_to_asset(Location::parent()).unwrap();
+    let supply = Assets::total_issuance(class);
+    let here = crate::configs::retained_parent().is_some();
+    if here {
+      assert_here_state(class, link, &split.msg, supply, false);
+    } else {
+      let stamped = [link.as_bytes(), split.msg.as_slice()].concat();
+      assert_fixed_state(&stamped, Some(link), supply, false);
+    }
     let from = AssetKind::Foreign(0xF000_0001);
     let to = AssetKind::Foreign(class);
     let quote = crate::DeosRouter::quote_exact_input(alice.clone(), from, to, PRECISION).unwrap();
@@ -269,30 +278,178 @@ pub(super) fn check_router_rollback(authored: &AuthoredBlock, signer: &sr25519::
     use crate::configs::close_binding::parent_batch::{SplitRight, USE_KEY};
     storage::clear(USE_KEY);
     reject(DispatchError::Corruption);
-    for invalid in [
-      [SplitRight::Ready(link).encode(), vec![0]].concat(),
-      SplitRight::Ready(H256::zero()).encode(),
-      SplitRight::Credited(link).encode(),
-    ] {
+    // Only the retained record independently binds the expected link here.
+    let mut faults = vec![[SplitRight::Ready(link).encode(), vec![0]].concat()];
+    if here {
+      faults.extend([
+        SplitRight::Ready(H256::zero()).encode(),
+        SplitRight::Credited(link).encode(),
+      ]);
+    }
+    for invalid in faults {
       storage::set(USE_KEY, &invalid);
       reject(DispatchError::Corruption);
     }
   });
 }
 
-#[test]
-fn exact_split_here_competes_with_signed_router_after_handoff() {
+fn assert_signed_distribution(
+  class: u32,
+  alice: &crate::AccountId,
+  issued: u128,
+  processed: bool,
+  refused: bool,
+) {
   use crate::configs::{
     assets_config::AssetRegistryAccount, deos_router_config::LiquidityActorAccount,
-    with_split_cover,
+  };
+  use polkadot_sdk::{frame_system::Phase, pallet_assets};
+  use primitives::ecosystem::params::{PRECISION, TMC_USER_ALLOCATION};
+  let swapped = issued != 0;
+  let phases: Vec<_> = System::events()
+    .into_iter()
+    .filter_map(|record| match &record.event {
+      RuntimeEvent::MessageQueue(QueueEvent::Processed { .. })
+      | RuntimeEvent::TokenMintingCurve(pallet_tmc::Event::ZapAllocationDistributed { .. }) => {
+        Some(record.phase)
+      }
+      _ => None,
+    })
+    .collect();
+  let mut expected = Vec::new();
+  if processed {
+    expected.push(Phase::Initialization);
+  }
+  if swapped {
+    expected.push(Phase::ApplyExtrinsic(3));
+  }
+  assert_eq!(phases, expected);
+  assert_eq!(
+    pallet_assets::Asset::<Runtime>::get(class).unwrap().issuer,
+    AssetRegistryAccount::get()
+  );
+  let user = TMC_USER_ALLOCATION.mul_floor(issued);
+  assert_eq!(Assets::balance(class, alice), user);
+  assert_eq!(
+    Assets::balance(class, &LiquidityActorAccount::get()),
+    issued - user
+  );
+  assert_eq!(
+    Assets::balance(0xF000_0001, alice),
+    (1u128 << 60) - PRECISION * u128::from(swapped)
+  );
+  if refused {
+    assert!(
+      !System::events()
+        .iter()
+        .any(|r| r.phase == Phase::ApplyExtrinsic(3)
+          && matches!(
+            r.event,
+            RuntimeEvent::DeosRouter(_)
+              | RuntimeEvent::Assets(_)
+              | RuntimeEvent::TokenMintingCurve(_)
+              | RuntimeEvent::Actors(_)
+          ))
+    );
+  }
+}
+
+#[test]
+fn exact_split_router_counts_ready_parent_once_and_not_again_after_credit() {
+  use crate::configs::{
+    close_binding::parent_batch::ProtectRouterSplit, with_split_cover, with_split_window,
   };
   use polkadot_sdk::{
+    frame_support::{traits::fungibles::Mutate, weights::Weight},
+    sp_keyring::Sr25519Keyring,
+    sp_runtime::DispatchError,
+  };
+  use primitives::ecosystem::params::PRECISION;
+
+  let signer = Sr25519Keyring::Alice.pair();
+  let alice = crate::AccountId::from(signer.public());
+  let split = fixed_split();
+  let link = MessageQueueChain::default().extend_downward(&split).head();
+  let stamped = [link.as_bytes(), split.msg.as_slice()].concat();
+  let holder = crate::AccountId::new([76; 32]);
+  with_stamps(|| {
+    ProtectRouterSplit::set(true);
+    for preset in crate::genesis_config_presets::preset_names() {
+      for short in [false, true] {
+        let genesis = preset_genesis_storage(&[], &preset);
+        let (storage, class, call, output, opening) = externalities_with_bound_code(genesis)
+          .execute_with(|| {
+            let class = assert_preset_assets(&preset);
+            let call = parent_swap(class, true, alice.clone(), 3);
+            let output = PRECISION - crate::DeosRouter::calculate_router_fee(PRECISION);
+            let opening = u128::MAX - PRINCIPAL - SPLIT_FEE - output + u128::from(short);
+            assert_eq!(Assets::mint_into(class, &holder, opening), Ok(opening));
+            (current_top_storage(), class, call, output, opening)
+          });
+        let intake = fixed_intake(ParentChain::new(&preset, storage, &[]), &split, Some(link));
+        let issued = if short { 0 } else { output };
+
+        for early in [false, true] {
+          let mut chain = ParentChain {
+            storage: intake.storage.clone(),
+            parent: intake.parent.clone(),
+            dmq: intake.dmq.clone(),
+            ..intake
+          };
+          let check = |paid, receipt: bool| {
+            assert_eq!(Assets::balance(class, &holder), opening);
+            assert_fixed_state(&stamped, Some(link), opening + issued, paid);
+            assert_eq!(
+              receipts(),
+              receipt
+                .then_some((AggregateMessageOrigin::Parent, link, true))
+                .as_slice()
+            );
+          };
+          let swap = || {
+            let result = match (short, early) {
+              (false, _) => Ok(()),
+              (true, false) => Err(DispatchError::Exhausted),
+              // After credit only the physical supply ceiling remains.
+              (true, true) => Err(polkadot_sdk::sp_runtime::ArithmeticError::Overflow.into()),
+            };
+            chain.advance_signed(&signer, None, 0, call.clone(), result, |n| {
+              assert_eq!(n, 3);
+              check(early, early);
+              assert_signed_distribution(class, &alice, issued, early, short);
+            });
+          };
+          if early {
+            with_split_cover(swap);
+          } else {
+            with_split_window(SPLIT_FEE + 1, Weight::zero(), swap);
+          }
+          with_split_cover(|| {
+            for n in 4..=5 {
+              chain.advance(&signer, "Parent after signed swap", [], |block, _| {
+                assert_eq!(*block.header.number(), n);
+                check(true, !early && n == 4);
+                assert_eq!(
+                  u128::MAX - Assets::total_issuance(class),
+                  if short { output - 1 } else { 0 }
+                );
+              });
+            }
+          });
+        }
+      }
+    }
+  });
+}
+
+#[test]
+fn exact_split_here_competes_with_signed_router_after_handoff() {
+  use crate::configs::{assets_config::AssetRegistryAccount, with_split_cover};
+  use polkadot_sdk::{
     frame_support::{assert_ok, traits::fungibles::Mutate},
-    frame_system::Phase,
-    pallet_assets,
     sp_keyring::Sr25519Keyring,
   };
-  use primitives::ecosystem::params::{PRECISION, TMC_USER_ALLOCATION};
+  use primitives::ecosystem::params::PRECISION;
 
   let signer = Sr25519Keyring::Alice.pair();
   let alice = crate::AccountId::from(signer.public());
@@ -349,49 +506,7 @@ fn exact_split_here_competes_with_signed_router_after_handoff() {
           chain.advance_signed(&signer, None, 0, call, result, |n| {
             assert_eq!(n, 3);
             assert_eq!(receipts(), [(AggregateMessageOrigin::Parent, link, false)]);
-            let phases: Vec<_> = System::events()
-              .into_iter()
-              .filter_map(|record| match &record.event {
-                RuntimeEvent::MessageQueue(QueueEvent::Processed { .. })
-                | RuntimeEvent::TokenMintingCurve(pallet_tmc::Event::ZapAllocationDistributed {
-                  ..
-                }) => Some(record.phase),
-                _ => None,
-              })
-              .collect();
-            let mut expected = vec![Phase::Initialization];
-            if swapped {
-              expected.push(Phase::ApplyExtrinsic(3));
-            }
-            assert_eq!(phases, expected);
-            assert_eq!(
-              pallet_assets::Asset::<Runtime>::get(class).unwrap().issuer,
-              AssetRegistryAccount::get()
-            );
-            let user = TMC_USER_ALLOCATION.mul_floor(issued);
-            assert_eq!(Assets::balance(class, &alice), user);
-            assert_eq!(
-              Assets::balance(class, &LiquidityActorAccount::get()),
-              issued - user
-            );
-            assert_eq!(
-              Assets::balance(0xF000_0001, &alice),
-              (1u128 << 60) - PRECISION * u128::from(swapped)
-            );
-            if refused {
-              assert!(
-                !System::events()
-                  .iter()
-                  .any(|r| r.phase == Phase::ApplyExtrinsic(3)
-                    && matches!(
-                      r.event,
-                      RuntimeEvent::DeosRouter(_)
-                        | RuntimeEvent::Assets(_)
-                        | RuntimeEvent::TokenMintingCurve(_)
-                        | RuntimeEvent::Actors(_)
-                    ))
-              );
-            }
+            assert_signed_distribution(class, &alice, issued, true, refused);
             check(false);
           });
           let wake = polkadot_sdk::pallet_message_queue::Pages::<Runtime>::hashed_key_for(
