@@ -109,7 +109,7 @@ impl<'a> Guest<'a> {
     assert_eq!(replay.pre_state_root, *parent.state_root());
     assert_eq!(replay.block_hash, unsealed.header.hash());
     assert_eq!(replay.post_state_root, *sealed.header.state_root());
-    let validation_bytes =
+    let (validation_bytes, _) =
       self.check_validation(preset, (pre, post, parent, sealed, data), 0, None);
     println!(
       "{case} preset={preset} block={number} fee={fee} parent={:?} state={:?} validation_bytes={validation_bytes} repeated=stale worker=false",
@@ -125,7 +125,7 @@ impl<'a> Guest<'a> {
     authored: &AuthoredBlock,
     sealed: &Header,
     downward: u32,
-  ) -> usize {
+  ) -> (usize, pvf_fixture::Candidate) {
     let replay = replay_authored_block(authored, self.wasm, "message intake");
     assert_eq!(replay.pre_state_root, *parent.state_root());
     let block = Block {
@@ -152,7 +152,7 @@ impl<'a> Guest<'a> {
     input: (Storage, Storage, &Header, Block, InherentData),
     expected_downward: u32,
     credit: Option<pvf_fixture::FirstCredit<'_>>,
-  ) -> usize {
+  ) -> (usize, pvf_fixture::Candidate) {
     let (pre, post, parent, sealed, _) = &input;
     for state in [pre, post] {
       assert_eq!(state.top[well_known_keys::CODE], self.wasm);
@@ -172,6 +172,6 @@ impl<'a> Guest<'a> {
     );
     let host = empty.into_storages();
     assert!(host.top.is_empty() && host.children_default.is_empty());
-    validated.len()
+    (validated.len(), candidate)
   }
 }

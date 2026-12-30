@@ -25,6 +25,8 @@ The wrapper still performs its declared prerequisites and host build before Rust
 
 Generate candidates with the runtime-owned `actor_finalization_close --pvf-fixture WASM NEW_DIR`, current `actor_wide_close --pvf-fixture WASM NEW_DIR`, or applicable `actor_retention_close` export. These Close fixtures retain their User-admission prerequisites; do not enable unsupported capacity to run them.
 
+For ordinary Parent delivery use the [runtime's opt-in paired export](../../README.md) (`DEOS_PARENT_PVF_OUTPUT`). Pass its four fixtures together and select the identical Wasm with `--wasm`. The producer checks sealed continuity; the host checks each candidate independently, not their order, shared history or relay inclusion.
+
 For an independent genesis-only diagnostic when User admission is unavailable, run from `template/`:
 
 ```bash

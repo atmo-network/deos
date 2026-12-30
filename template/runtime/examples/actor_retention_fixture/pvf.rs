@@ -21,7 +21,7 @@ use polkadot_sdk::{
 use std::{io::Write, path::Path};
 
 /// Only local validation of a first reserve delivery supplies this expectation.
-/// File exports always require the original class on both sides.
+/// Ordinary export still requires the original class on both sides.
 #[derive(Clone, Copy)]
 pub(super) struct FirstCredit<'a> {
   pub holder: &'a AccountId,
@@ -262,12 +262,19 @@ pub(super) fn export(
   preset: &PresetId,
   input: (Storage, Storage, &Header, Block, InherentData),
 ) -> Result<(), String> {
-  let Candidate {
+  write_candidate(output, preset, prepare(preset, input, 0, None)?)
+}
+
+pub(super) fn write_candidate(
+  output: &Path,
+  preset: &str,
+  Candidate {
     params,
     result,
     block,
     pvd,
-  } = prepare(preset, input, 0, None)?;
+  }: Candidate,
+) -> Result<(), String> {
   for (name, bytes) in [
     ("params.scale", params.encode()),
     ("pvd.scale", pvd.encode()),

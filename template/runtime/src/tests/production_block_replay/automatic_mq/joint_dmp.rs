@@ -187,7 +187,7 @@ fn replay(preset: &PresetId, genesis: Storage, wasm: &[u8]) {
       });
       let header = assert_complete_block_replays_with_aura(&block);
       if let Some(guest) = &guest {
-        let bytes = guest.check_intake(preset, &parent, &block, &header, full.len() as u32);
+        let (bytes, _) = guest.check_intake(preset, &parent, &block, &header, full.len() as u32);
         println!(
           "PARENT_INTAKE_GUEST preset={preset} prior={} block={number} dmp={} validation_bytes={bytes}",
           prior.len(),

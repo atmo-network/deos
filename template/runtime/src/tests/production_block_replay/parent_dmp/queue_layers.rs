@@ -31,7 +31,12 @@ pub(crate) fn observe_prepare() {
 #[test]
 fn parent_queue_layers_in_automatic_and_signed_manual_service() {
   for preset in crate::genesis_config_presets::preset_names() {
-    check_service(&preset, preset_genesis_storage(&[], &preset), &[]);
+    check_service(
+      &preset,
+      preset_genesis_storage(&[], &preset),
+      &[],
+      &mut Vec::new(),
+    );
   }
 }
 
@@ -40,9 +45,32 @@ fn parent_queue_layers_in_automatic_and_signed_manual_service() {
 #[ignore = "requires DEOS_PRODUCTION_WASM"]
 fn parent_queue_layers_in_automatic_and_signed_manual_service_wasm() {
   let wasm = production_wasm();
+  let output = std::env::var_os("DEOS_PARENT_PVF_OUTPUT").map(std::path::PathBuf::from);
+  if let Some(path) = &output {
+    assert!(
+      path.is_absolute() && !path.try_exists().unwrap(),
+      "expected a new absolute PVF directory"
+    );
+  }
+  let mut fixtures = Vec::new();
   check_wasm_presets(&wasm, |id, storage| {
-    check_service(&id.to_owned(), storage, &wasm)
+    let mut pair = Vec::new();
+    check_service(&id.to_owned(), storage, &wasm, &mut pair);
+    let [intake, service] = pair.as_slice() else {
+      panic!("expected exactly one automatic pair")
+    };
+    assert_eq!(service.params.parent_head, intake.result.head_data);
+    fixtures.push((id.to_owned(), pair));
   });
+  // No files until both presets and the non-exported manual controls pass.
+  if let Some(path) = output {
+    std::fs::create_dir(&path).unwrap();
+    for (preset, pair) in fixtures {
+      for (stage, candidate) in ["intake", "service"].into_iter().zip(pair) {
+        pvf_fixture::write_candidate(&path, &format!("{preset}-{stage}"), candidate).unwrap();
+      }
+    }
+  }
 }
 
 // This proof is a separate read of the oracle state under the sealed output root.
@@ -78,7 +106,12 @@ fn check_delivery_state(
   });
 }
 
-fn check_service(preset: &PresetId, genesis: Storage, wasm: &[u8]) {
+fn check_service(
+  preset: &PresetId,
+  genesis: Storage,
+  wasm: &[u8],
+  _pair: &mut Vec<pvf_fixture::Candidate>,
+) {
   let signer = Sr25519Keyring::Alice.pair();
   let recipient = crate::AccountId::new([77; 32]);
   let wire = VersionedXcm::from(Xcm::<RuntimeCall>(vec![
@@ -99,7 +132,8 @@ fn check_service(preset: &PresetId, genesis: Storage, wasm: &[u8]) {
   let guest = (!wasm.is_empty()).then(|| guest::Guest::new(wasm));
   #[cfg(not(feature = "benchmark-authority-scaffolding"))]
   if let Some(guest) = &guest {
-    guest.check_intake(preset, &chain.parent, &intake, &header, 1);
+    let (_, candidate) = guest.check_intake(preset, &chain.parent, &intake, &header, 1);
+    _pair.push(candidate);
   }
   check_delivery_state(&intake.post_state, &header, &recipient, false);
   let origin = AggregateMessageOrigin::Parent;
@@ -235,7 +269,7 @@ fn check_service(preset: &PresetId, genesis: Storage, wasm: &[u8]) {
           0,
         );
       }
-      let bytes = guest.check_validation(
+      let (bytes, candidate) = guest.check_validation(
         preset,
         (
           authored.pre_state,
@@ -247,6 +281,9 @@ fn check_service(preset: &PresetId, genesis: Storage, wasm: &[u8]) {
         0,
         Some(credit),
       );
+      if !manual {
+        _pair.push(candidate);
+      }
       println!(
         "parent_service preset={preset} manual={manual} native_depth={depth} fee={fee} parent={:?} state={:?} validation_bytes={bytes}",
         replay.pre_state_root, replay.post_state_root

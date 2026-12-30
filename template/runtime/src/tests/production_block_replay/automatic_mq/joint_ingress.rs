@@ -158,7 +158,7 @@ fn replay(preset: &PresetId, mut storage: Storage, wasm: &[u8], opaque: bool, ar
 
     let header = assert_complete_block_replays_with_aura(&authored);
     if let Some(guest) = &guest {
-      let bytes = guest.check_intake(preset, &parent, &authored, &header, count);
+      let (bytes, _) = guest.check_intake(preset, &parent, &authored, &header, count);
       println!(
         "joint_ingress preset={preset} block={number} opaque={opaque} arrival={arrival} processed_dmp={count} queued_dmp={} hrmp_watermark={watermark} validation_bytes={bytes}",
         if active { pair.len() } else { 0 }
