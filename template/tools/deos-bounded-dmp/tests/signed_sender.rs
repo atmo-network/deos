@@ -271,8 +271,118 @@ fn signed_retry_descends_but_root_dmp_preserves_parent() {
   check_retry_routes(false);
 }
 
+fn split_call() -> RuntimeCall {
+  RuntimeCall::XcmPallet(pallet_xcm::Call::execute {
+    message: Box::new(VersionedXcm::from(message())),
+    max_weight: Weight::from_parts(1_000_000_000_000, 1_000_000),
+  })
+}
+
+fn head() -> polkadot_primitives::Hash {
+  let key = polkadot_primitives::well_known_keys::dmq_mqc_head(DEST.into());
+  let bytes = sp_io::storage::get(&key).expect("queued message has an MQC head");
+  polkadot_primitives::Hash::decode_all(&mut &bytes[..]).unwrap()
+}
+
+fn check_split_capacity(pending: u8) {
+  sp_io::TestExternalities::default().execute_with(|| {
+    let (pair, alice, sovereign) = funded_sender();
+    let cfg = configuration::ActiveConfig::<Runtime>::get();
+    for i in 0..pending {
+      let body = VersionedXcm::from(Xcm::<()>(vec![SetTopic([i; 32])])).encode();
+      assert_ok!(rococo_runtime::Dmp::queue_downward_message(
+        &cfg,
+        DEST.into(),
+        body
+      ));
+    }
+    let mut expected = snapshot();
+    assert_eq!(expected.len(), usize::from(pending));
+    let old_head = head();
+    let sender = Balances::free_balance(&alice);
+    let backing = Balances::free_balance(&sovereign);
+    let treasury = rococo_runtime::xcm_config::TreasuryAccount::get();
+    let revenue = Balances::free_balance(&treasury);
+    System::reset_events();
+    let result =
+      Executive::apply_extrinsic(signed_extrinsic(split_call(), &pair, alice.clone(), 0))
+        .expect("funded extrinsic must pass transaction validation");
+    assert_eq!(System::account_nonce(&alice), 1);
+    let fees = System::read_events_for_pallet::<pallet_transaction_payment::Event<Runtime>>();
+    let [
+      pallet_transaction_payment::Event::TransactionFeePaid {
+        who,
+        actual_fee,
+        tip: 0,
+      },
+    ] = fees.as_slice()
+    else {
+      panic!("unexpected transaction fees: {fees:?}")
+    };
+    assert_eq!(who, &alice);
+    assert!(*actual_fee > 0);
+    let debit = sender - Balances::free_balance(&alice) - actual_fee;
+    let delivery = Balances::free_balance(&treasury) - revenue;
+    let events = System::read_events_for_pallet::<pallet_xcm::Event<Runtime>>();
+    if pending == 33 {
+      // Queue depth and body size share this SDK error. Only depth varies here.
+      assert_eq!(
+        result,
+        Err(
+          pallet_xcm::Error::<Runtime>::LocalExecutionIncompleteWithError {
+            index: 1,
+            error: pallet_xcm::ExecutionError::ExceedsMaxMessageSize,
+          }
+          .into()
+        )
+      );
+      assert_eq!(head(), old_head);
+      assert_eq!(Balances::free_balance(&sovereign), backing);
+      assert_eq!((debit, delivery), (0, 0));
+      assert!(events.is_empty());
+    } else {
+      assert_ok!(result);
+      expected.push((System::block_number(), RELAY_SPLIT_PAYLOAD.to_vec()));
+      use sp_runtime::traits::{BlakeTwo256, Hash as _};
+      assert_eq!(
+        head(),
+        BlakeTwo256::hash_of(&(
+          old_head,
+          System::block_number(),
+          BlakeTwo256::hash_of(&RELAY_SPLIT_PAYLOAD),
+        ))
+      );
+      assert_eq!(
+        Balances::free_balance(&sovereign),
+        backing + FEE + PRINCIPAL
+      );
+      assert_eq!(debit, FEE + PRINCIPAL + BUFFER);
+      assert!(delivery > 0 && delivery < BUFFER);
+      let traps = events
+        .iter()
+        .filter_map(|event| match event {
+          pallet_xcm::Event::AssetsTrapped { origin, assets, .. } => Some((origin, assets)),
+          _ => None,
+        })
+        .collect::<Vec<_>>();
+      let origin = Location::new(
+        0,
+        [AccountId32 {
+          network: Some(rococo_runtime::xcm_config::ThisNetwork::get()),
+          id: alice.into(),
+        }],
+      );
+      let remainder = Assets::from((Location::here(), BUFFER - delivery));
+      assert_eq!(traps, vec![(&origin, &remainder.into())]);
+    }
+    assert_eq!(snapshot(), expected);
+  });
+}
+
 #[test]
 fn funded_signed_extrinsic_admits_split_parent_transfer() {
+  check_split_capacity(32);
+  check_split_capacity(33);
   sp_io::TestExternalities::default().execute_with(|| {
     let (alice_pair, alice, sovereign) = funded_sender();
     let bob_pair = sr25519::Pair::from_string("//Bob", None).unwrap();
@@ -281,16 +391,9 @@ fn funded_signed_extrinsic_admits_split_parent_transfer() {
     let before_alice = Balances::free_balance(&alice);
     let before_sovereign = Balances::free_balance(&sovereign);
     let before_queue = snapshot();
-    let execute = || {
-      RuntimeCall::XcmPallet(pallet_xcm::Call::execute {
-        message: Box::new(VersionedXcm::from(message())),
-        max_weight: Weight::from_parts(1_000_000_000_000, 1_000_000),
-      })
-    };
-
     // An unfunded signed extrinsic is refused during transaction validation.
     let rejected =
-      Executive::apply_extrinsic(signed_extrinsic(execute(), &bob_pair, bob.clone(), 0));
+      Executive::apply_extrinsic(signed_extrinsic(split_call(), &bob_pair, bob.clone(), 0));
     assert!(matches!(
       rejected,
       Err(TransactionValidityError::Invalid(
@@ -312,10 +415,6 @@ fn funded_signed_extrinsic_admits_split_parent_transfer() {
     };
     assert!(direct(RuntimeOrigin::signed(alice.clone())).is_err());
     assert_eq!(snapshot(), before_queue);
-    let head = || {
-      let key = polkadot_primitives::well_known_keys::dmq_mqc_head(DEST.into());
-      sp_io::storage::get(&key).expect("queued message has an MQC head")
-    };
     let before = sp_io::storage::root(sp_runtime::StateVersion::V1);
     let unbacked = frame_support::storage::with_transaction(|| {
       assert_ok!(direct(RuntimeOrigin::root()));
@@ -331,7 +430,7 @@ fn funded_signed_extrinsic_admits_split_parent_transfer() {
 
     // A real funded signed extrinsic validates, pays its fee and backs the split transfer.
     let xt = signed_extrinsic(
-      execute(),
+      split_call(),
       &alice_pair,
       alice.clone(),
       System::account_nonce(&alice),
