@@ -1210,6 +1210,8 @@ fn service_at_capacity(link: H256, body: &[u8], handoff: bool, excess: u128) {
     check(exact, false);
   } else {
     use crate::configs::close_binding::parent_batch::{RefusedSplitFee, USE_KEY, right};
+    check_unbound_split(body, link, class, seed);
+    check(exact, false);
     // A valid prefix with trailing data cannot select the reserved executor.
     let valid = storage::get(USE_KEY).unwrap();
     let mut malformed = valid.to_vec();
@@ -1244,6 +1246,76 @@ fn service_at_capacity(link: H256, body: &[u8], handoff: bool, excess: u128) {
   burn(REQUIRED);
   service();
   check(exact - REQUIRED, true);
+}
+
+// Direct processor calls, not additional relay deliveries. Roll back each sibling
+// explicitly: Yield requests rollback from the queue, it does not perform it.
+fn check_unbound_split(body: &[u8], link: H256, class: u32, seed: u128) {
+  use crate::configs::close_binding::parent_batch::{
+    BatchSplits, ProtectXcmSplit, RequireSplitUse, SplitRight, right,
+  };
+  use polkadot_sdk::{
+    frame_support::{
+      storage::{TransactionOutcome, with_transaction},
+      traits::{ProcessMessage, ProcessMessageError},
+      weights::WeightMeter,
+    },
+    sp_io::storage,
+    sp_runtime::DispatchError,
+    staging_xcm::latest::Error as XcmError,
+  };
+  type Processor = <Runtime as polkadot_sdk::pallet_message_queue::Config>::MessageProcessor;
+  type Weights = <Runtime as polkadot_sdk::pallet_message_queue::Config>::WeightInfo;
+  let overhead = crate::configs::parent_service::single_head_control::<Weights>();
+  let sink = <Runtime as pallet_deos_actors::Config>::FeeSink::get();
+  let recipient = crate::AccountId::new([9; 32]);
+  let before = storage::root(crate::VERSION.state_version());
+  let stamped = [link.as_bytes(), body].concat();
+  for (batch, bytes) in [(false, body), (true, stamped.as_slice())] {
+    // After handoff the same Parent envelope is rejected before mint as a duplicate.
+    if batch && seed != 0 {
+      continue;
+    }
+    // Raw program with a live right, or identical envelope without right enforcement.
+    BatchSplits::set(batch);
+    RequireSplitUse::set(!batch);
+    for guarded in [false, true] {
+      ProtectXcmSplit::set(guarded);
+      with_transaction(|| {
+        let mut meter = WeightMeter::new();
+        meter.consume(overhead);
+        let mut id = link.into();
+        let events = System::events().len();
+        let result =
+          Processor::process_message(bytes, AggregateMessageOrigin::Parent, &mut meter, &mut id);
+        if guarded {
+          assert_eq!(result, Err(ProcessMessageError::Yield));
+          assert!(matches!(
+            &System::events()[events..],
+            [record] if matches!(record.event, RuntimeEvent::PolkadotXcm(
+              XcmEvent::ProcessXcmError { error: XcmError::NotDepositable, .. }
+            ))
+          ));
+        } else {
+          assert_eq!(result, Ok(true));
+        }
+        let paid = u128::from(!guarded);
+        assert_eq!(Assets::balance(class, &sink), paid * SPLIT_FEE);
+        assert_eq!(Assets::balance(class, &recipient), seed + paid * PRINCIPAL);
+        assert_eq!(
+          Assets::total_issuance(class),
+          u128::MAX - (1 - paid) * (SPLIT_FEE + PRINCIPAL)
+        );
+        assert_parent_backing(class, 0);
+        assert_eq!(right(), Some(SplitRight::Ready(link)));
+        TransactionOutcome::Rollback(Ok::<_, DispatchError>(()))
+      })
+      .unwrap();
+      assert_eq!(storage::root(crate::VERSION.state_version()), before);
+    }
+  }
+  BatchSplits::set(true);
+  RequireSplitUse::set(true);
 }
 
 #[test]
