@@ -675,7 +675,7 @@ pub(crate) use tests::parent_fee::{
 };
 #[cfg(all(test, not(feature = "runtime-benchmarks")))]
 pub(super) use tests::parent_fee::{
-  deferred::{admit_router_mint, admits_deferred, process_deferred},
+  deferred::{admit_independent_mint, admits_deferred, process_deferred},
   process_split,
 };
 

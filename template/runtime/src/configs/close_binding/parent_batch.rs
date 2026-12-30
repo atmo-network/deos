@@ -19,6 +19,7 @@ parameter_types! {
   pub(crate) static BatchSplits: bool = false;
   pub(crate) static RequireSplitUse: bool = false;
   pub(crate) static ProtectRouterSplit: bool = false;
+  pub(crate) static ProtectActorSplit: bool = false;
 }
 
 // One fixed synthetic allocation. No replenishment or relay release.

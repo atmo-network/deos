@@ -356,15 +356,28 @@ fn assert_signed_distribution(
 
 #[test]
 fn exact_split_router_guard_does_not_reserve_against_system_mint() {
+  check_system_mint_capacity(false);
+}
+
+#[test]
+fn exact_split_shared_guard_admits_only_spare_system_mint() {
+  check_system_mint_capacity(true);
+}
+
+fn check_system_mint_capacity(shared: bool) {
   use crate::configs::{
-    assets_config::AssetRegistryAccount, close_binding::parent_batch::ProtectRouterSplit,
+    actor_config::TmctolAssetOps,
+    assets_config::AssetRegistryAccount,
+    close_binding::parent_batch::{ProtectActorSplit, ProtectRouterSplit},
     with_split_cover, with_split_window,
   };
+  use pallet_deos_actors::{AssetOps, RetryClass, TaskFailure};
   use polkadot_sdk::{
     frame_support::{traits::fungibles::Mutate, weights::Weight},
     pallet_assets,
     sp_keyring::Sr25519Keyring,
   };
+  use polkadot_sdk::{sp_io::storage, sp_runtime::DispatchError};
   use primitives::AssetKind;
 
   let signer = Sr25519Keyring::Alice.pair();
@@ -375,8 +388,9 @@ fn exact_split_router_guard_does_not_reserve_against_system_mint() {
   let registry = AssetRegistryAccount::get();
   with_stamps(|| {
     ProtectRouterSplit::set(true);
+    ProtectActorSplit::set(shared);
     for preset in crate::genesis_config_presets::preset_names() {
-      // Only a prepared System Actor can spend the extra unit in this comparison.
+      // The Actor-only control uses the same fixed right as the signed Router.
       for (configured, spare) in [(false, 0u128), (true, 1), (true, 0)] {
         let opening = u128::MAX - PRINCIPAL - SPLIT_FEE - spare;
         let genesis = preset_genesis_storage(&[], &preset);
@@ -388,12 +402,25 @@ fn exact_split_router_guard_does_not_reserve_against_system_mint() {
             (current_top_storage(), class, actor, account)
           });
         let mut chain = fixed_intake(ParentChain::new(&preset, storage, &[]), &split, Some(link));
+        let refused = shared && configured && spare == 0;
         externalities_with_bound_code(chain.storage.clone()).execute_with(|| {
+          // Probe only the adapter on a disposable copy. The authored attempt below
+          // can commit cycle control and fees even when its Mint effect fails.
+          if refused {
+            let before = storage::root(crate::VERSION.state_version());
+            for asset in [AssetKind::Foreign(class), AssetKind::Local(class)] {
+              assert_eq!(
+                TmctolAssetOps::mint(&account, asset, 1),
+                Err(TaskFailure::permanent(DispatchError::Exhausted))
+              );
+              assert_eq!(storage::root(crate::VERSION.state_version()), before);
+            }
+          }
           assert_eq!(Actors::pending_signal(actor), configured);
           assert_eq!(Assets::balance(class, &account), 0);
           assert_fixed_state(&stamped, Some(link), opening, false);
         });
-        let issued = u128::from(configured);
+        let issued = u128::from(configured && !refused);
         for n in 3..=5 {
           let advance = || {
             chain.advance(&signer, "System Mint with Router guard", [], |block, _| {
@@ -402,23 +429,74 @@ fn exact_split_router_guard_does_not_reserve_against_system_mint() {
               let details = pallet_assets::Asset::<Runtime>::get(class).unwrap();
               assert_eq!(details.owner, registry);
               assert_eq!(details.issuer, registry);
-              let mints: Vec<_> = System::events()
-                .into_iter()
-                .filter_map(|record| match record.event {
+              assert_eq!(ProtectActorSplit::get(), shared);
+              let attempted = configured && n == 3;
+              let mut mints = 0;
+              let mut failures = 0;
+              let mut summaries = 0;
+              for record in System::events() {
+                match record.event {
                   RuntimeEvent::Actors(Event::MintExecuted {
                     actor_id,
+                    cycle_nonce,
+                    step_index,
                     asset,
                     amount,
-                    ..
-                  }) if actor_id == actor => Some((asset, amount)),
-                  _ => None,
-                })
-                .collect();
+                  }) if actor_id == actor => {
+                    assert_eq!(
+                      (cycle_nonce, step_index, asset, amount),
+                      (1, 0, AssetKind::Foreign(class), 1)
+                    );
+                    mints += 1;
+                  }
+                  RuntimeEvent::Actors(Event::StepFailed {
+                    actor_id,
+                    cycle_nonce,
+                    step_index,
+                    retry_class,
+                    error,
+                  }) if actor_id == actor => {
+                    assert_eq!((cycle_nonce, step_index), (1, 0));
+                    assert_eq!(
+                      (retry_class, error),
+                      (RetryClass::Permanent, DispatchError::Exhausted)
+                    );
+                    failures += 1;
+                  }
+                  RuntimeEvent::Actors(Event::CycleSummary {
+                    actor_id,
+                    cycle_nonce,
+                    result,
+                    outcomes,
+                  }) if actor_id == actor => {
+                    assert_eq!(cycle_nonce, 1);
+                    assert_eq!(
+                      result,
+                      if refused {
+                        CycleResult::Failed
+                      } else {
+                        CycleResult::Completed
+                      }
+                    );
+                    assert_eq!(outcomes.failed_steps, u32::from(refused));
+                    assert_eq!(outcomes.committed_effectful_tasks, u32::from(!refused));
+                    summaries += 1;
+                  }
+                  RuntimeEvent::Actors(Event::CycleSuspended { actor_id, .. })
+                    if actor_id == actor =>
+                  {
+                    panic!("AbortCycle cannot suspend")
+                  }
+                  _ => (),
+                }
+              }
               assert_eq!(
-                mints,
-                (configured && n == 3)
-                  .then_some((AssetKind::Foreign(class), 1))
-                  .as_slice()
+                (mints, failures, summaries),
+                (
+                  u32::from(attempted && !refused),
+                  u32::from(attempted && refused),
+                  u32::from(attempted)
+                )
               );
               assert_eq!(Assets::balance(class, &holder), opening);
               assert_eq!(Assets::balance(class, &account), issued);

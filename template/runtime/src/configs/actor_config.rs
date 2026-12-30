@@ -1385,6 +1385,11 @@ impl AssetOps<AccountId, AssetKind, Balance> for TmctolAssetOps {
               .map_err(TaskFailure::permanent)?;
           }
           AssetKind::Local(id) | AssetKind::Foreign(id) => {
+            #[cfg(all(test, not(feature = "runtime-benchmarks")))]
+            if super::close_binding::parent_batch::ProtectActorSplit::get() {
+              super::xcm_config::admit_independent_mint(asset, || Ok(amount))
+                .map_err(TaskFailure::permanent)?;
+            }
             <pallet_assets::Pallet<Runtime> as FungiblesMutate<AccountId>>::mint_into(
               id, to, amount,
             )

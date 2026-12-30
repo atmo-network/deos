@@ -25,8 +25,8 @@ struct Pending {
   body: BoundedVec<u8, ConstU32<MAX_DEFERRED_BODY>>,
 }
 
-// Only the opt-in fixed-use trial. Check the physical ledger before either mint leg.
-pub(in crate::configs) fn admit_router_mint(
+// Opt-in fixed-use trial. Admit the entire independent issue against one physical ledger.
+pub(in crate::configs) fn admit_independent_mint(
   asset: primitives::AssetKind,
   distribution: impl FnOnce() -> Result<Balance, polkadot_sdk::sp_runtime::DispatchError>,
 ) -> Result<(), polkadot_sdk::sp_runtime::DispatchError> {

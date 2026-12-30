@@ -626,7 +626,7 @@ where
   ) -> Result<Balance, pallet_deos_router::AdapterFailure> {
     #[cfg(all(test, not(feature = "runtime-benchmarks")))]
     if super::close_binding::parent_batch::ProtectRouterSplit::get() {
-      super::xcm_config::admit_router_mint(token_asset, || {
+      super::xcm_config::admit_independent_mint(token_asset, || {
         pallet_tmc::Pallet::<T>::calculate_total_mint(token_asset, foreign_amount)
       })
       .map_err(pallet_deos_router::AdapterFailure::unknown)?;
