@@ -11,7 +11,10 @@ import {
 } from '@polkadot-api/metadata-builders';
 import {
   Blake2256,
+  Struct,
+  bool,
   decAnyMetadata,
+  u128,
   unifyMetadata,
 } from '@polkadot-api/substrate-bindings';
 import assert from 'node:assert/strict';
@@ -159,40 +162,48 @@ test('hold storage and quote share a type; a stale decoder can mistake a compone
     pinned.names,
     Object.keys(activeUserQuote().value.actor_state_hold.breakdown),
   );
-  const changed = selected.names.length !== pinned.names.length;
-  assert.deepEqual(
-    selected.names,
-    changed ? [...pinned.names, 'declarative_lifecycle'] : pinned.names,
-  );
-  // Equal amounts show why the arithmetic check alone cannot certify the codec.
-  for (const amount of changed ? [0n, 7n, 36n] : [0n]) {
+  assert.deepEqual(selected.names, pinned.names);
+  // This independent five-component layout deliberately omits the last u128.
+  const staleCodec = Struct({
+    exempt: bool,
+    base_per_component: u128,
+    per_encoded_byte: u128,
+    breakdown: Struct({
+      identity: u128,
+      contract_head: u128,
+      contract_body: u128,
+      detector: u128,
+      run: u128,
+    }),
+    total: u128,
+  });
+  for (const amount of [0n, 7n, 36n]) {
     const quote = activeUserQuote();
     const hold = quote.value.actor_state_hold;
-    if (changed) hold.breakdown.declarative_lifecycle = amount;
+    hold.breakdown.declarative_lifecycle = amount;
     hold.total += amount;
     const encoded = selected.codec.enc(hold);
     const decoded = selected.codec.dec(encoded);
     assert.deepEqual(selected.codec.enc(decoded), encoded);
     assert.deepEqual(decoded, hold);
     quote.value.actor_state_hold = decoded;
-    if (changed) {
-      assert.throws(
-        () => projectActorCostQuote(quote),
-        /Unsupported Actor state hold component/,
-      );
-      const stale = pinned.codec.dec(encoded);
-      assert.equal(stale.total, amount);
-      assert.equal(encoded.length - pinned.codec.enc(stale).length, 16);
-      quote.value.actor_state_hold = stale;
-      if (amount === 36n) {
-        assert.equal(projectActorCostQuote(quote).stateHold.total, 36n);
-        assert.equal(decoded.total, 72n);
-      } else {
-        assert.throws(() => projectActorCostQuote(quote), /named components/);
-      }
-    } else {
-      assert.equal(projectActorCostQuote(quote).stateHold.total, 36n);
-    }
+    const projected = projectActorCostQuote(quote).stateHold;
+    assert.equal(projected.components.declarativeLifecycle, amount);
+    assert.equal(projected.total, 36n + amount);
+
+    const stale = staleCodec.dec(encoded);
+    assert.deepEqual(staleCodec.enc(stale), encoded.slice(0, -16));
+    assert.deepEqual(encoded.slice(-16), u128.enc(hold.total));
+    assert.equal(stale.total, amount);
+    const subtotal = Object.values(stale.breakdown).reduce((a, b) => a + b, 0n);
+    assert.equal(subtotal, 36n);
+    // At 36 the stale sum agrees with the misread total while the encoded total is 72.
+    assert.equal(stale.total === subtotal, amount === 36n);
+    quote.value.actor_state_hold = stale;
+    assert.throws(
+      () => projectActorCostQuote(quote),
+      /Unsupported Actor state hold component/,
+    );
   }
 });
 
@@ -276,11 +287,8 @@ test(
       owner.production_weight_identity = hex(owner.production_weight_identity);
     }
     value.prospective_pipeline_fee.admission_identity = hex(hash(2));
-    const changed = holdSchema(bytes).names.includes('declarative_lifecycle');
-    if (changed) {
-      value.actor_state_hold.breakdown.declarative_lifecycle = 36n;
-      value.actor_state_hold.total = 72n;
-    }
+    value.actor_state_hold.breakdown.declarative_lifecycle = 36n;
+    value.actor_state_hold.total = 72n;
     const { client, at, calls } = costClient(bytes, hex(codec.enc(quote)));
     try {
       assert.equal((await client.getFinalizedBlock()).hash, at);
@@ -291,20 +299,13 @@ test(
         ['head', at, ACTORS_COST_RUNTIME_API, '0x0700000000000000'],
       ]);
       const result = await readActorCost(api, at, 7);
-      if (changed) {
-        // The uniform six-component record is supported now; only unknown components refuse.
-        assert.equal(
-          result.projection?.stateHold.components.declarativeLifecycle,
-          36n,
-        );
-        assert.equal(result.unavailableReason, null);
-      } else {
-        assert.deepEqual(
-          result.projection,
-          projectActorCostQuote(activeUserQuote()),
-        );
-        assert.equal(result.unavailableReason, null);
-      }
+      assert.equal(result.unavailableReason, null);
+      assert.deepEqual(result.projection, projectActorCostQuote(quote));
+      assert.equal(
+        result.projection.stateHold.components.declarativeLifecycle,
+        36n,
+      );
+      assert.equal(result.projection.stateHold.total, 72n);
     } finally {
       client.destroy();
     }

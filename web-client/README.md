@@ -34,7 +34,7 @@ The client follows the repository-wide read-model contract:
 
 Do not make archive/search/dashboard behavior look like canonical chain truth. If a future feature needs an indexer, model that dependency explicitly.
 
-Actor monitoring reads finalized canonical semantic/process owners and shows current residence. Missing canonical metadata is unavailable, never an absent Actor. Eligibility API v8 retains the original unpaid reason/grace, exact debt/current shortfall, authenticated behavior episode generation, referenced caps, capped monitor values and clean-Cycle flags, distinguishing stateless policies from allocated state. Resource API v2 separately exposes new-User creation permission, machine freeze and block-local halt; missing flag metadata leaves resource data usable. Permission is not effective admission or sustainable capacity; this API exposes no capacity/admission forecast. The committed schema matches the selected Wasm and local SCALE/consumer checks pass; public policy admission, complete financial/resource qualification and live RPC/rendered conformance remain separate gates.
+Actor monitoring reads finalized canonical semantic/process owners and shows current residence. Missing canonical metadata is unavailable, never an absent Actor. Eligibility API v8 retains the original unpaid reason/grace, exact debt/current shortfall, authenticated behavior episode generation, referenced caps, capped monitor values and clean-Cycle flags, distinguishing stateless policies from allocated state. Resource API v2 separately exposes new-User creation permission, machine freeze and block-local halt; missing flag metadata leaves resource data usable. Permission is not effective admission or sustainable capacity; this API exposes no capacity/admission forecast. Local SCALE and consumer checks use the [retained browser fixture](#local-development). Binding to the selected runtime Wasm, public policy admission, complete financial and resource qualification, and live RPC and rendered conformance remain separate gates.
 
 ## Architecture Boundaries
 
@@ -122,7 +122,7 @@ npm run papi:generate
 npm run dev
 ```
 
-`npm run validate` also generates PAPI descriptors once from the committed `.papi/metadata/deos.scale` snapshot before checking client types.
+`npm run validate` runs PAPI generation from the committed `.papi/metadata/deos.scale` snapshot before checking client types. This **SDK 2611 native-only preparation** fixture includes Actor admission errors and widened Governance power. Regenerating descriptors from it does not bind the browser to the SDK 2612 Wasm.
 
 When runtime query/view surfaces change, first qualify affected numerical/resource owners, then build and export one current-source cohort:
 
@@ -132,7 +132,7 @@ When runtime query/view surfaces change, first qualify affected numerical/resour
 npm run papi:generate
 ```
 
-The candidate metadata/descriptors are a current-source **native-only preparation cohort**, including Actor admission errors and widened Governance power. They are not bound to qualified production Wasm. Until production binding is qualified, a separate diagnostic export can inspect source metadata without overwriting the candidate cohort:
+To inspect native source metadata separately, keep the diagnostic export outside the committed browser fixture.
 
 ```sh
 ../scripts/export-papi-metadata.sh --native-only \
@@ -141,7 +141,7 @@ The candidate metadata/descriptors are a current-source **native-only preparatio
 
 That native-only output is preparation, not Wasm equality or production acceptance. Historical Wasm/metadata cohorts retain their original applicability in the SDK integration owner; source preparation must not relabel them or promote unqualified numerical owners.
 
-Then regenerate the dependent ABI and ingress projections:
+When replacing the committed snapshot, regenerate the dependent ABI and ingress projections.
 
 ```sh
 npm run generate:actors-abi
