@@ -276,7 +276,98 @@ fn deferred_split_mismatch_stalls_only_the_unprocessed_fifo_suffix() {
   with_batch(|| compare_service(Service::YieldMismatch));
 }
 
+#[test]
+fn same_root_use_survives_handoff_and_commits_only_with_credit() {
+  with_batch(|| {
+    crate::configs::close_binding::parent_batch::RequireSplitUse::set(true);
+    compare_service(Service::Bound);
+  });
+}
+
+fn check_handoff(chain: &ParentChain<'_>, link: H256, body: &[u8]) {
+  use crate::configs::{
+    assets_config::AssetRegistryAccount,
+    close_binding::parent_batch::{SplitRight, right},
+  };
+  use polkadot_sdk::{
+    frame_support::{
+      assert_ok,
+      storage::{TransactionOutcome, with_transaction},
+      traits::{ServiceQueues, fungibles::Mutate},
+    },
+    sp_io::storage,
+    sp_runtime::DispatchError,
+  };
+  externalities_with_bound_code(chain.storage.clone()).execute_with(|| {
+    let class = AssetRegistry::location_to_asset(Location::parent()).unwrap();
+    let recipient = crate::AccountId::new([9; 32]);
+    let sink = <Runtime as pallet_deos_actors::Config>::FeeSink::get();
+    let admin = || crate::RuntimeOrigin::signed(AssetRegistryAccount::get());
+    let service = || MessageQueue::service_queues(crate::configs::MessageQueueServiceWeight::get());
+    // Prepared branch from the accepted intake, not an administrative recovery path.
+    assert_eq!(Assets::mint_into(class, &recipient, 1), Ok(1));
+    assert_ok!(Assets::block(admin(), class, recipient.clone().into()));
+    service();
+    let pending = || {
+      assert_eq!(right(), Some(SplitRight::Ready(link)));
+      assert_eq!(
+        crate::configs::retained_parent(),
+        Some((link, class, body.to_vec()))
+      );
+      assert_eq!(
+        MessageQueue::footprint(AggregateMessageOrigin::Here)
+          .storage
+          .count,
+        1
+      );
+      assert_eq!(Assets::total_issuance(class), 1);
+      assert_eq!(Assets::balance(class, &sink), 0);
+    };
+    pending();
+    assert_ok!(Assets::thaw(admin(), class, recipient.clone().into()));
+    let deliver = || {
+      // Parent gets the first visit after thaw. Its unmatched follower yields;
+      // the next service window rotates to the independent Here wakeup.
+      let head = || polkadot_sdk::pallet_message_queue::ServiceHead::<Runtime>::get();
+      assert_eq!(head(), Some(AggregateMessageOrigin::Parent));
+      service();
+      pending();
+      assert_eq!(head(), Some(AggregateMessageOrigin::Here));
+      service();
+      assert_eq!(right(), Some(SplitRight::Credited(link)));
+      assert_eq!(crate::configs::retained_parent(), None);
+      assert_eq!(Assets::balance(class, &recipient), 1 + 3_000_000_000_000);
+      assert_eq!(Assets::balance(class, &sink), SPLIT_FEE);
+      assert_eq!(
+        Assets::total_issuance(class),
+        1 + 3_000_000_000_000 + SPLIT_FEE
+      );
+    };
+    let before = storage::root(crate::VERSION.state_version());
+    with_transaction(|| {
+      deliver();
+      TransactionOutcome::Rollback(Ok::<_, DispatchError>(()))
+    })
+    .unwrap();
+    assert_eq!(storage::root(crate::VERSION.state_version()), before);
+    pending();
+    deliver();
+    service();
+    assert_eq!(
+      MessageQueue::footprint(AggregateMessageOrigin::Parent)
+        .storage
+        .count,
+      1
+    );
+    assert_eq!(
+      Assets::total_issuance(class),
+      1 + 3_000_000_000_000 + SPLIT_FEE
+    );
+  });
+}
+
 enum Service {
+  Bound,
   Plain,
   Stamped,
   YieldMismatch,
@@ -403,12 +494,24 @@ fn compare_service(service: Service) {
         );
       });
       let intake = chain.parent.hash();
+      use crate::configs::close_binding::parent_batch::{SplitRight, USE_KEY};
+      if matches!(service, Service::Bound) {
+        assert_eq!(
+          chain.storage.top[USE_KEY],
+          SplitRight::Ready(authorized).encode()
+        );
+        if authorized == links[0] {
+          check_handoff(&chain, authorized, &split.msg);
+        }
+      }
       // Model refusal only after verifying the intake proof. No service-time
       // authentication: the harness suppresses the other stamp in this pair.
       let limit = if matches!(service, Service::YieldMismatch) {
         let mismatch = usize::from(authorized == links[0]);
         DeferHead::set(Some(links[mismatch]));
         mismatch
+      } else if matches!(service, Service::Bound) {
+        usize::from(authorized == links[0])
       } else {
         2
       };
@@ -446,6 +549,19 @@ fn compare_service(service: Service) {
           });
           assert_parent_receipt(receipt, &preset, 0, n);
         });
+        if matches!(service, Service::Bound) {
+          let mut ext = externalities_with_bound_code(chain.storage.clone());
+          assert_eq!(ext.backend.root(), chain.parent.state_root());
+          let proof = crate::tests::common::record_parent(&mut ext, || {
+            let _ = polkadot_sdk::sp_io::storage::get(USE_KEY);
+          });
+          let expected = if limit == 1 {
+            SplitRight::Credited(authorized)
+          } else {
+            SplitRight::Ready(authorized)
+          };
+          assert_eq!(proof.value(USE_KEY), Some(expected.encode()));
+        }
         if matches!(service, Service::Stamped) {
           let current = prove_service(&chain, intake);
           if n == 5 {

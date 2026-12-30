@@ -1,7 +1,10 @@
 //! Native split trials only. One retained instruction, one local wakeup.
 //! No reserve instruction executes until the original split can settle atomically.
 use super::*;
-use crate::configs::parent_service::reserve_shortfall;
+use crate::configs::{
+  close_binding::parent_batch::{RequireSplitUse, SplitRight, USE_KEY, fixed_body, right},
+  parent_service::reserve_shortfall,
+};
 use codec::{Decode, DecodeAll};
 use frame_support::{
   BoundedVec,
@@ -57,6 +60,17 @@ fn room(class: u32, after: Balance, offer: Balance, principal: Balance) -> bool 
     .is_some_and(|left| left >= principal)
 }
 
+fn authorized(head: crate::Hash, class: u32, body: &[u8]) -> bool {
+  !RequireSplitUse::get()
+    || (class == 0xFC77_8080 && fixed_body(body) && right() == Some(SplitRight::Ready(head)))
+}
+
+fn credited(head: crate::Hash) {
+  if RequireSplitUse::get() {
+    storage::set(USE_KEY, &SplitRight::Credited(head).encode());
+  }
+}
+
 // Only the stamped ingress profile invokes this adapter. MessageQueue owns the
 // transaction, including enqueue/rollback of the independent local wakeup.
 pub(in crate::configs) fn process_deferred(
@@ -95,8 +109,9 @@ pub(in crate::configs) fn process_deferred(
       return Some(Err(ProcessMessageError::Unsupported));
     };
     // Never use wake bytes as a Parent program. The sole source is the sealed record.
-    if parent_split::split(&p.body)
-      .is_none_or(|(_, _, who)| crate::Actors::sovereign_index(&who).is_some())
+    if !authorized(p.head, class, &p.body)
+      || parent_split::split(&p.body)
+        .is_none_or(|(_, _, who)| crate::Actors::sovereign_index(&who).is_some())
     {
       return retry;
     }
@@ -106,6 +121,7 @@ pub(in crate::configs) fn process_deferred(
     if decision.queue_result() != Some(Ok(true)) {
       return retry;
     }
+    credited(p.head);
     storage::clear(KEY);
     *id = p.head.into();
     return Some(Ok(true));
@@ -115,7 +131,8 @@ pub(in crate::configs) fn process_deferred(
   };
   let head = crate::Hash::from_slice(stamp);
   // Inject a retry at one Parent position, not a grant check or a wakeup rule.
-  if crate::configs::close_binding::DeferHead::get() == Some(head) {
+  if !authorized(head, class, body) || crate::configs::close_binding::DeferHead::get() == Some(head)
+  {
     return retry;
   }
   let Some((offer, principal, who)) = parent_split::split(body) else {
@@ -183,6 +200,7 @@ pub(in crate::configs) fn process_deferred(
   *id = blake2_256(body);
   let result = parent_split::process::<TrialQuote>(&parent, body, meter, id, budget).queue_result();
   if result == Some(Ok(true)) {
+    credited(head);
     // The XCM topic can repeat. Queue retirement identifies the local occurrence.
     *id = head.into();
   }

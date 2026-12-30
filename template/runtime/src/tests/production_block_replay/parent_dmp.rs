@@ -1677,6 +1677,7 @@ pub(super) fn with_batch(run: impl FnOnce()) {
   impl Drop for Reset {
     fn drop(&mut self) {
       crate::configs::close_binding::DeferHead::reset();
+      crate::configs::close_binding::parent_batch::RequireSplitUse::reset();
       BatchSplits::reset();
     }
   }

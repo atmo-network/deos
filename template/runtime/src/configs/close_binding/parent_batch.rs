@@ -17,6 +17,28 @@ use polkadot_sdk::{
 
 parameter_types! {
   pub(crate) static BatchSplits: bool = false;
+  pub(crate) static RequireSplitUse: bool = false;
+}
+
+// One fixed synthetic allocation. No replenishment or relay release.
+pub(crate) const USE_KEY: &[u8] = b":test:parent-use";
+
+#[derive(codec::Decode, Encode, Debug, PartialEq, Eq)]
+pub(crate) enum SplitRight {
+  Ready(Hash),
+  Credited(Hash),
+}
+
+pub(crate) fn fixed_body(body: &[u8]) -> bool {
+  use crate::tests::production_block_replay::parent_dmp::{
+    RELAY_SPLIT_PAYLOAD, ROUTER_SPLIT_TOPIC,
+  };
+  body.strip_suffix(&ROUTER_SPLIT_TOPIC[..])
+    == Some(&RELAY_SPLIT_PAYLOAD[..RELAY_SPLIT_PAYLOAD.len() - 32])
+}
+
+pub(crate) fn right() -> Option<SplitRight> {
+  unhashed::get(USE_KEY)
 }
 
 const KEY: &[u8] = b":test:parent-batch";
@@ -68,8 +90,21 @@ pub(in crate::configs) fn prepare(
   let start = LastDmqMqcHead::<Runtime>::get();
   let mut chain = start.clone();
   let mut heights = Heights::default();
+  let grant = if RequireSplitUse::get() && !full.is_empty() && !unhashed::exists(USE_KEY) {
+    let key = polkadot_sdk::frame_support::storage::storage_prefix(b"Dmp", b"SplitUse");
+    proof
+      .read_optional_entry::<Exact<Option<Hash>>>(&key)
+      .map_err(|_| InvalidTransaction::BadMandatory)?
+      .and_then(|Exact(link)| link)
+  } else {
+    None
+  };
+  let mut matched = None;
   for message in full {
     chain.extend_downward(message);
+    if grant == Some(chain.head()) && fixed_body(&message.msg) {
+      matched = Some(chain.head());
+    }
     heights
       .try_push(message.sent_at)
       .map_err(|_| InvalidTransaction::BadMandatory)?;
@@ -79,6 +114,9 @@ pub(in crate::configs) fn prepare(
   }
   if chain.head() != expected {
     return Err(InvalidTransaction::BadMandatory);
+  }
+  if let Some(link) = matched {
+    unhashed::put(USE_KEY, &SplitRight::Ready(link));
   }
   if !heights.is_empty() {
     unhashed::put(KEY, &(start, heights));
