@@ -846,6 +846,151 @@ fn exact_split_here_competes_with_signed_router_after_handoff() {
   });
 }
 
+#[test]
+fn exact_split_independent_parent_executor_issues_outside_both_checks() {
+  use crate::configs::{
+    close_binding::parent_batch::{ProtectActorSplit, ProtectRouterSplit},
+    with_split_cover, with_split_window,
+  };
+  use polkadot_sdk::{
+    frame_support::{
+      storage::{TransactionOutcome, with_transaction},
+      traits::{ServiceQueues, fungibles::Mutate},
+      weights::Weight,
+    },
+    sp_block_builder::runtime_decl_for_block_builder::BlockBuilder,
+    sp_io::storage,
+    sp_runtime::{DispatchError, transaction_validity::InvalidTransaction},
+    staging_xcm::latest::{ExecuteXcm, Outcome},
+  };
+  type Executor = <Runtime as polkadot_sdk::pallet_xcm::Config>::XcmExecutor;
+  let split = fixed_split();
+  let link = MessageQueueChain::default().extend_downward(&split).head();
+  let stamped = [link.as_bytes(), split.msg.as_slice()].concat();
+  let holder = crate::AccountId::new([76; 32]);
+  let other = crate::AccountId::new([77; 32]);
+  let wire = VersionedXcm::V5(reserve_deposit(&other, 1)).encode();
+  with_stamps(|| {
+    ProtectRouterSplit::set(true);
+    ProtectActorSplit::set(true);
+    for preset in crate::genesis_config_presets::preset_names() {
+      for spare in [0u128, 1] {
+        let opening = u128::MAX - PRINCIPAL - SPLIT_FEE - spare;
+        let genesis = preset_genesis_storage(&[], &preset);
+        let (storage, class) = externalities_with_bound_code(genesis).execute_with(|| {
+          let class = assert_preset_assets(&preset);
+          // Only the opening stock is a direct ledger setup.
+          assert_eq!(Assets::mint_into(class, &holder, opening), Ok(opening));
+          (current_top_storage(), class)
+        });
+        let intake = fixed_intake(ParentChain::new(&preset, storage, &[]), &split, Some(link));
+        let check = |issued: u128, paid: bool| {
+          assert_eq!(Assets::balance(class, &holder), opening);
+          assert_eq!(Assets::balance(class, &other), issued);
+          assert_fixed_state(&stamped, Some(link), opening + issued, paid);
+          assert_parent_receipt(paid.then_some(link), &preset, spare, System::block_number());
+          assert_eq!(LastDmqMqcHead::<Runtime>::get().head(), link);
+        };
+
+        // This ordinary reserve program is not an admitted stamped split.
+        with_split_window(SPLIT_FEE + 1, Weight::zero(), || {
+          externalities_with_bound_code(intake.storage.clone()).execute_with(|| {
+            let data = inherent(
+              &intake.parent,
+              3,
+              &mut intake.dmq.clone(),
+              [wire.as_slice()],
+            );
+            assert_eq!(
+              crate::apis::validate_context_inherent_geometry(&data),
+              Err(pallet_deos_actors::BlockResourceError::ContextGeometryExceeded)
+            );
+            let supported = inherent(
+              &intake.parent,
+              3,
+              &mut intake.dmq.clone(),
+              [split.msg.as_slice()],
+            );
+            assert_eq!(
+              crate::apis::validate_context_inherent_geometry(&supported),
+              Ok(())
+            );
+            let xt = <Runtime as BlockBuilder<Block>>::inherent_extrinsics(data).remove(0);
+            let RuntimeCall::ParachainSystem(Call::set_validation_data {
+              inbound_messages_data,
+              ..
+            }) = &xt.function
+            else {
+              unreachable!()
+            };
+            let (full, hashes) = inbound_messages_data.downward_messages.messages();
+            assert!(hashes.is_empty());
+            assert_eq!(
+              full,
+              &[InboundDownwardMessage {
+                sent_at: 3,
+                msg: wire.clone()
+              }]
+            );
+            Executive::initialize_block(&context_header(&intake.parent, 3));
+            let before = storage::root(crate::VERSION.state_version());
+            assert_eq!(
+              apply_shared_candidate(xt),
+              Err(InvalidTransaction::BadMandatory.into())
+            );
+            assert_eq!(storage::root(crate::VERSION.state_version()), before);
+            check(0, false);
+          });
+        });
+
+        // Sibling from accepted intake: supply Parent explicitly to the real executor.
+        // No DMP append, issuer dispatch, or second authored block is implied.
+        let mut ext = externalities_with_bound_code(intake.storage.clone());
+        assert_eq!(ext.backend.root(), intake.parent.state_root());
+        ext.execute_with(|| {
+          with_split_cover(|| {
+            check(0, false);
+            let issue = || {
+              let outcome = Executor::prepare_and_execute(
+                Location::parent(),
+                reserve_deposit(&other, 1),
+                &mut [0; 32],
+                Weight::MAX,
+                Weight::zero(),
+              );
+              assert!(matches!(outcome, Outcome::Complete { .. }), "{outcome:?}");
+              check(1, false);
+            };
+            let service = || {
+              MessageQueue::service_queues(crate::configs::MessageQueueServiceWeight::get());
+            };
+            let before = storage::root(crate::VERSION.state_version());
+            with_transaction(|| {
+              issue();
+              TransactionOutcome::Rollback(Ok::<_, DispatchError>(()))
+            })
+            .unwrap();
+            assert_eq!(storage::root(crate::VERSION.state_version()), before);
+            check(0, false);
+            with_transaction(|| {
+              service();
+              check(0, true);
+              TransactionOutcome::Rollback(Ok::<_, DispatchError>(()))
+            })
+            .unwrap();
+            assert_eq!(storage::root(crate::VERSION.state_version()), before);
+            issue();
+            for _ in 0..2 {
+              service();
+              check(1, spare == 1);
+            }
+          })
+        });
+      }
+    }
+  });
+}
+
 fn check_split_capacity(handoff: bool) {
   let split = fixed_split();
   let link = MessageQueueChain::default().extend_downward(&split).head();
