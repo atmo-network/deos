@@ -86,7 +86,15 @@
 -		Heads::<T>::insert(&para, new_head);
 +		Self::close_split(para);
 +		Heads::<T>::insert(&para, new_head);
-@@ -2416 +2442,4 @@
+@@ -2147 +2173,2 @@
+-				ParaLifecycles::<T>::insert(&id, ParaLifecycle::OffboardingParathread);
++				Self::close_split(id);
++				ParaLifecycles::<T>::insert(&id, ParaLifecycle::OffboardingParathread);
+@@ -2150 +2177,2 @@
+-				ParaLifecycles::<T>::insert(&id, ParaLifecycle::OffboardingParachain);
++				Self::close_split(id);
++				ParaLifecycles::<T>::insert(&id, ParaLifecycle::OffboardingParachain);
+@@ -2416 +2444,4 @@
 -		CurrentCodeHash::<T>::insert(&id, &new_code_hash);
 +		if maybe_prior_code_hash != Some(new_code_hash) {
 +			Self::close_split(id);
