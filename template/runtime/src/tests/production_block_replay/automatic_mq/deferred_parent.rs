@@ -919,7 +919,8 @@ fn independent_delivery_must_leave_the_original_deposit_room() {
       let holder = AccountId::new([17; 32]);
       block_credit(class, &first);
       // After the opening credit to the blocked account the two transfers are one unit short.
-      let funding = u128::MAX - 2 * (SPLIT_FEE + PRINCIPAL);
+      let remaining = SPLIT_FEE + PRINCIPAL;
+      let funding = u128::MAX - 2 * remaining;
       assert_eq!(Assets::mint_into(class, &holder, funding), Ok(funding));
       let mut chain = MessageQueueChain::default();
       let head = queue(&mut chain, RELAY_SPLIT_PAYLOAD.to_vec());
@@ -946,10 +947,25 @@ fn independent_delivery_must_leave_the_original_deposit_room() {
       }
       assert_eq!(Assets::balance(class, &next), PRINCIPAL);
       assert_eq!(count(AggregateMessageOrigin::Parent), 0);
-      assert_eq!(crate::configs::retained_parent().unwrap().0, head);
+      assert_retained(head, class, &first);
       assert_ok!(Assets::thaw(admin(), class, first.clone().into()));
+      assert_eq!(Assets::total_issuance(class), u128::MAX - remaining);
+      let before = receipts();
+      // A prepared issuer origin is not evidence that the registry account can sign.
+      rollback(|| {
+        assert_ok!(Assets::mint(admin(), class, holder.clone().into(), 1));
+        assert_eq!(Assets::total_issuance(class), u128::MAX - remaining + 1);
+        assert_service_preserves_root();
+        assert_retained(head, class, &first);
+        assert_eq!(receipts(), before);
+      });
+      service();
       service();
       assert_eq!(crate::configs::retained_parent(), None);
+      assert_eq!(count(AggregateMessageOrigin::Here), 0);
+      let mut expected = before;
+      expected.push((AggregateMessageOrigin::Here, head, true));
+      assert_eq!(receipts(), expected);
       assert_eq!(Assets::balance(class, &first), 1 + PRINCIPAL);
       assert_eq!(Assets::total_issuance(class), u128::MAX);
     });

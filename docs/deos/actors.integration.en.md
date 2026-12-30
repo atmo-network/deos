@@ -4749,6 +4749,8 @@ Let `S` be actual local issuance and `U` the maximum additional issuance owed co
 
 Execution of a reserved leg moves its amount from unissued to issued atomically; rollback restores both sides. A previously issued credit, including a backed claim, is already in `S`: withdrawal, resolution and re-trapping of that same credit need no second issue allowance. A burn can free arithmetic room only when committed; it does not by itself cancel an obligation. The [deferred split trial](../../template/runtime/src/configs/xcm_config/tests/parent_fee/deferred.rs) checks room for a pending split alongside a later issue, not a reservation respected by every writer.
 
+**One unit of competing issuance.** In [the native queue control](../../template/runtime/src/tests/production_block_replay/automatic_mq/deferred_parent.rs), an independent delivery leaves exactly the fee plus principal outstanding for a thawed beneficiary. A prepared issuer call to `Assets::mint` consumes one more unit. Service then preserves the storage root, original position, program, single wakeup and receipt history. Rolling back the competing mint restores exact capacity. Two service calls produce just one successful wakeup receipt for that position and reach maximum issuance. This distinguishes safe refusal from protected capacity. The fixture supplies the issuer origin, not a signature or a reachable history of that supply.
+
 | Surface | Supply consequence | Evidence boundary |
 | --- | --- | --- |
 | [XCM reserve issue](../../template/runtime/src/configs/xcm_config.rs) | Fresh credits for the same class compete, including another program's legs | Exact-credit check rejects short issue at execution; it does not reserve upstream capacity |
