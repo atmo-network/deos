@@ -118,16 +118,74 @@
 -            validation_code: ValidationCode(vec![1]),
 +            genesis_head: HeadData(if n == DEST { b"fixture-head".to_vec() } else { vec![1] }),
 +            validation_code: ValidationCode(if n == DEST { b"fixture-code".to_vec() } else { vec![1] }),
-@@ -424 +424,3 @@
+@@ -423,2 +423,37 @@
+-    assert_eq!(pending(), vec![receipt]);
 -    assert_eq!(paras::Heads::<Runtime>::get(para), Some(HeadData(vec![1])));
++    assert_eq!(pending(), vec![receipt.clone()]);
 +    assert_eq!(paras::Heads::<Runtime>::get(para), Some(HeadData(b"fixture-head".to_vec())));
 +    assert!(rococo_runtime::Paras::split_available());
 +    assert_eq!(Dmp::split_use(), None);
-@@ -436 +438,3 @@
++    let included = || {
++      System::events().into_iter().filter_map(|record| match record.event {
++        rococo_runtime::RuntimeEvent::ParaInclusion(inclusion::Event::CandidateIncluded(
++          candidate, head, core, group,
++        )) => Some((candidate, head, core, group)),
++        _ => None,
++      }).collect::<Vec<_>>()
++    };
++    assert!(included().is_empty());
++    let forced = || {
++      assert_ok!(rococo_runtime::Paras::force_note_new_head(
++        RuntimeOrigin::root(), para, new_head.clone()
++      ));
++      assert_eq!(paras::Heads::<Runtime>::get(para), Some(new_head.clone()));
++      assert!(!rococo_runtime::Paras::split_available());
++    };
++    let rollback = |run: &dyn Fn()| {
++      use frame_support::storage::{TransactionOutcome, with_transaction};
++      let before = sp_io::storage::root(StateVersion::V1);
++      with_transaction(|| {
++        run();
++        TransactionOutcome::Rollback(Ok::<_, sp_runtime::DispatchError>(()))
++      }).unwrap();
++      assert_eq!(sp_io::storage::root(StateVersion::V1), before);
++    };
++    rollback(&|| {
++      enter(&[]);
++      assert_eq!(System::block_number(), 4);
++      forced();
++      assert_eq!(pending(), vec![receipt.clone()]);
++      assert!(included().is_empty());
++      assert_eq!(snapshot(), (bodies.clone(), mqc));
++    });
+@@ -436 +471,26 @@
 -    assert_eq!(paras::Heads::<Runtime>::get(para), Some(new_head.clone()));
 +    assert_eq!(paras::Heads::<Runtime>::get(para), Some(new_head.clone()));
 +    assert!(rococo_runtime::Paras::split_available());
 +    assert_eq!(Dmp::split_use(), None);
++    let enacted = vec![(receipt.to_plain(), new_head.clone(), CoreIndex(0), polkadot_primitives::GroupIndex(0))];
++    assert_eq!(System::block_number(), 4);
++    assert_eq!(included(), enacted);
++    let context = || paras::MostRecentContext::<Runtime>::get(para);
++    let code = paras::CurrentCodeHash::<Runtime>::get(para).unwrap();
++    assert_eq!(context(), Some(pvd.relay_parent_number));
++    assert_ne!(pvd.relay_parent_number, System::block_number());
++    rollback(&|| {
++      let pruned = snapshot();
++      forced();
++      assert_eq!(context(), Some(System::block_number()));
++      assert_ok!(rococo_runtime::Paras::force_set_most_recent_context(
++        RuntimeOrigin::root(),
++        para,
++        pvd.relay_parent_number,
++      ));
++      assert_eq!(context(), Some(pvd.relay_parent_number));
++      assert_eq!(paras::CurrentCodeHash::<Runtime>::get(para), Some(code));
++      assert_eq!(paras::Heads::<Runtime>::get(para), Some(new_head.clone()));
++      assert!(pending().is_empty());
++      assert_eq!(included(), enacted);
++      assert_eq!(snapshot(), pruned);
++    });
 --- a/rococo-runtime-43.0.0/src/lib.rs
 +++ b/rococo-runtime-43.0.0/src/lib.rs
 @@ -1064 +1064,2 @@
