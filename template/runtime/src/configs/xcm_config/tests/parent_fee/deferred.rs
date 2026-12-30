@@ -25,6 +25,46 @@ struct Pending {
   body: BoundedVec<u8, ConstU32<MAX_DEFERRED_BODY>>,
 }
 
+// Only the opt-in fixed-use trial. Check the physical ledger before either mint leg.
+pub(in crate::configs) fn admit_router_mint(
+  asset: primitives::AssetKind,
+  distribution: impl FnOnce() -> Result<Balance, polkadot_sdk::sp_runtime::DispatchError>,
+) -> Result<(), polkadot_sdk::sp_runtime::DispatchError> {
+  use crate::tests::production_block_replay::parent_dmp::RELAY_SPLIT_PAYLOAD;
+  use polkadot_sdk::sp_runtime::DispatchError::{Corruption, Exhausted};
+  use primitives::AssetKind;
+
+  let class = 0xFC77_8080;
+  if asset.ledger_key() != AssetKind::Foreign(class).ledger_key() {
+    return Ok(());
+  }
+  if !RequireSplitUse::get() || AssetRegistry::location_to_asset(Location::parent()) != Some(class)
+  {
+    return Err(Corruption);
+  }
+  let raw = storage::get(USE_KEY).ok_or(Corruption)?;
+  let right = SplitRight::decode_all(&mut &raw[..]).map_err(|_| Corruption)?;
+  if let Some(raw) = storage::get(KEY) {
+    let p = Pending::decode_all(&mut &raw[..]).map_err(|_| Corruption)?;
+    if right != SplitRight::Ready(p.head) || p.class != class || !fixed_body(&p.body) {
+      return Err(Corruption);
+    }
+  }
+  if matches!(right, SplitRight::Credited(_)) {
+    return Ok(());
+  }
+  let (fee, principal, _) = parent_split::split(&RELAY_SPLIT_PAYLOAD).ok_or(Corruption)?;
+  let reserved = fee.checked_add(principal).ok_or(Corruption)?;
+  let available = Balance::MAX
+    .checked_sub(crate::Assets::total_issuance(class))
+    .and_then(|room| room.checked_sub(reserved))
+    .ok_or(Exhausted)?;
+  if distribution()? > available {
+    return Err(Exhausted);
+  }
+  Ok(())
+}
+
 fn pending() -> Option<Pending> {
   storage::get(KEY).map(|raw| Pending::decode_all(&mut &raw[..]).expect("valid deferred split"))
 }

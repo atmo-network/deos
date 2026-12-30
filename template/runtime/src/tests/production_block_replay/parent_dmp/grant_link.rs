@@ -228,6 +228,58 @@ fn assert_here_state(class: u32, link: H256, body: &[u8], before_payment: u128, 
   }
 }
 
+pub(super) fn check_router_rollback(authored: &AuthoredBlock, signer: &sr25519::Pair) {
+  use polkadot_sdk::{sp_io::storage, sp_runtime::DispatchError};
+  use primitives::{
+    AssetKind,
+    ecosystem::params::{PRECISION, TMC_USER_ALLOCATION},
+  };
+  externalities_with_bound_code(authored.pre_state.clone()).execute_with(|| {
+    Executive::initialize_block(&authored.block.header);
+    let (_, prefix) = authored.block.extrinsics.split_last().unwrap();
+    for xt in prefix {
+      assert_eq!(Executive::apply_extrinsic(xt.clone()), Ok(Ok(())));
+    }
+    let alice = crate::AccountId::from(signer.public());
+    let (link, class, body) = crate::configs::retained_parent().unwrap();
+    assert_here_state(class, link, &body, Assets::total_issuance(class), false);
+    let from = AssetKind::Foreign(0xF000_0001);
+    let to = AssetKind::Foreign(class);
+    let quote = crate::DeosRouter::quote_exact_input(alice.clone(), from, to, PRECISION).unwrap();
+    let output = PRECISION - crate::DeosRouter::calculate_router_fee(PRECISION);
+    assert_eq!(quote.amount_after_fee, output);
+    assert_eq!(quote.amount_out, TMC_USER_ALLOCATION.mul_floor(output));
+    assert!(quote.amount_out > 0 && quote.amount_out < output);
+    assert_eq!(
+      u128::MAX - Assets::total_issuance(class),
+      PRINCIPAL + SPLIT_FEE + output - 1
+    );
+    let reject = |error| {
+      let before = storage::root(crate::VERSION.state_version());
+      assert_eq!(
+        crate::DeosRouter::execute_swap_for(&alice, from, to, PRECISION, 1, &alice)
+          .map_err(DispatchError::from),
+        Err(error)
+      );
+      assert_eq!(storage::root(crate::VERSION.state_version()), before);
+    };
+    reject(DispatchError::Exhausted);
+
+    // Corrupt only this disposable prefix, never the signed block.
+    use crate::configs::close_binding::parent_batch::{SplitRight, USE_KEY};
+    storage::clear(USE_KEY);
+    reject(DispatchError::Corruption);
+    for invalid in [
+      [SplitRight::Ready(link).encode(), vec![0]].concat(),
+      SplitRight::Ready(H256::zero()).encode(),
+      SplitRight::Credited(link).encode(),
+    ] {
+      storage::set(USE_KEY, &invalid);
+      reject(DispatchError::Corruption);
+    }
+  });
+}
+
 #[test]
 fn exact_split_here_competes_with_signed_router_after_handoff() {
   use crate::configs::{
@@ -250,9 +302,17 @@ fn exact_split_here_competes_with_signed_router_after_handoff() {
   let holder = crate::AccountId::new([76; 32]);
   let admin = || RuntimeOrigin::signed(AssetRegistryAccount::get());
   let required = PRINCIPAL + SPLIT_FEE;
+  use crate::configs::close_binding::parent_batch::ProtectRouterSplit;
+  assert!(!ProtectRouterSplit::get());
   with_stamps(|| {
     for preset in crate::genesis_config_presets::preset_names() {
-      for (configured, extra) in [(false, 1u128), (true, 0), (true, 1)] {
+      for (configured, extra, guarded) in [
+        (false, 1u128, true),
+        (true, 0, true),
+        (true, 1, true),
+        (true, 1, false),
+      ] {
+        ProtectRouterSplit::set(guarded);
         let genesis = preset_genesis_storage(&[], &preset);
         let (storage, class, call, output, opening) = externalities_with_bound_code(genesis)
           .execute_with(|| {
@@ -271,13 +331,17 @@ fn exact_split_here_competes_with_signed_router_after_handoff() {
             (current_top_storage(), class, call, output, opening)
           });
         let mut chain = fixed_intake(ParentChain::new(&preset, storage, &[]), &split, Some(link));
-        let issued = if configured { output } else { 0 };
+        let refused = configured && guarded && extra == 1;
+        let swapped = configured && !refused;
+        let issued = if swapped { output } else { 0 };
         let check = |paid: bool| {
           assert_eq!(Assets::balance(class, &holder), opening - 1);
           assert_here_state(class, link, &split.msg, opening + issued, paid);
         };
         with_split_cover(|| {
-          let result = if configured {
+          let result = if refused {
+            Err(polkadot_sdk::sp_runtime::DispatchError::Exhausted)
+          } else if configured {
             Ok(())
           } else {
             Err(pallet_deos_router::Error::<Runtime>::NoRouteFound.into())
@@ -296,7 +360,7 @@ fn exact_split_here_competes_with_signed_router_after_handoff() {
               })
               .collect();
             let mut expected = vec![Phase::Initialization];
-            if configured {
+            if swapped {
               expected.push(Phase::ApplyExtrinsic(3));
             }
             assert_eq!(phases, expected);
@@ -312,8 +376,22 @@ fn exact_split_here_competes_with_signed_router_after_handoff() {
             );
             assert_eq!(
               Assets::balance(0xF000_0001, &alice),
-              (1u128 << 60) - PRECISION * u128::from(configured)
+              (1u128 << 60) - PRECISION * u128::from(swapped)
             );
+            if refused {
+              assert!(
+                !System::events()
+                  .iter()
+                  .any(|r| r.phase == Phase::ApplyExtrinsic(3)
+                    && matches!(
+                      r.event,
+                      RuntimeEvent::DeosRouter(_)
+                        | RuntimeEvent::Assets(_)
+                        | RuntimeEvent::TokenMintingCurve(_)
+                        | RuntimeEvent::Actors(_)
+                    ))
+              );
+            }
             check(false);
           });
           let wake = polkadot_sdk::pallet_message_queue::Pages::<Runtime>::hashed_key_for(
@@ -328,7 +406,7 @@ fn exact_split_here_competes_with_signed_router_after_handoff() {
               current_top_storage()
             });
           chain.parent = parent_header_for(chain.storage.clone(), &[], 3);
-          let paid = !configured || extra == 0;
+          let paid = !swapped || extra == 0;
           for n in 4..=5 {
             chain.advance(&signer, "Here after signed swap", [], |block, _| {
               assert_eq!(*block.header.number(), n);

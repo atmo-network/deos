@@ -624,6 +624,13 @@ where
     foreign_asset: AssetKind,
     foreign_amount: Balance,
   ) -> Result<Balance, pallet_deos_router::AdapterFailure> {
+    #[cfg(all(test, not(feature = "runtime-benchmarks")))]
+    if super::close_binding::parent_batch::ProtectRouterSplit::get() {
+      super::xcm_config::admit_router_mint(token_asset, || {
+        pallet_tmc::Pallet::<T>::calculate_total_mint(token_asset, foreign_amount)
+      })
+      .map_err(pallet_deos_router::AdapterFailure::unknown)?;
+    }
     let total_minted = pallet_tmc::Pallet::<T>::mint_with_distribution(
       who,
       recipient,

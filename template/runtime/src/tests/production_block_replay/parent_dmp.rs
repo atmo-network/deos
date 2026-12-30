@@ -185,6 +185,13 @@ impl<'a> ParentChain<'a> {
       data,
       Some(&[result]),
     );
+    if matches!(
+      call,
+      RuntimeCall::DeosRouter(pallet_deos_router::Call::swap { .. })
+    ) && result == Err(polkadot_sdk::sp_runtime::DispatchError::Exhausted)
+    {
+      grant_link::check_router_rollback(&authored, signer);
+    }
     self.accept(authored, "signed Parent competition", |block| {
       let payer = crate::AccountId::from(signer.public());
       let index = block.extrinsics.len() - 1;
@@ -1712,6 +1719,7 @@ fn with_stamps(run: impl FnOnce()) {
     fn drop(&mut self) {
       crate::configs::close_binding::DeferHead::reset();
       crate::configs::close_binding::parent_batch::RequireSplitUse::reset();
+      crate::configs::close_binding::parent_batch::ProtectRouterSplit::reset();
       BatchSplits::reset();
     }
   }

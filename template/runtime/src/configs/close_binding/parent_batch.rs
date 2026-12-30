@@ -18,6 +18,7 @@ use polkadot_sdk::{
 parameter_types! {
   pub(crate) static BatchSplits: bool = false;
   pub(crate) static RequireSplitUse: bool = false;
+  pub(crate) static ProtectRouterSplit: bool = false;
 }
 
 // One fixed synthetic allocation. No replenishment or relay release.
