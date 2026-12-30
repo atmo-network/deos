@@ -87,27 +87,6 @@ fn message() -> Xcm<RuntimeCall> {
   ])
 }
 
-fn synthetic_split() -> Xcm<()> {
-  Xcm::<()>(vec![
-    ReserveAssetDeposited(Assets::from((Location::parent(), FEE))),
-    PayFees {
-      asset: Asset::from((Location::parent(), FEE)),
-    },
-    ReserveAssetDeposited(Assets::from((Location::parent(), PRINCIPAL))),
-    ClearOrigin,
-    DepositAsset {
-      assets: AllCounted(1).into(),
-      beneficiary: Location::new(
-        0,
-        [AccountId32 {
-          network: None,
-          id: AccountId::from([9u8; 32]).into(),
-        }],
-      ),
-    },
-  ])
-}
-
 fn signed_extrinsic(
   call: RuntimeCall,
   pair: &sr25519::Pair,
@@ -323,25 +302,32 @@ fn funded_signed_extrinsic_admits_split_parent_transfer() {
     assert_eq!(Balances::free_balance(&bob), 0);
     assert_eq!(Balances::free_balance(&sovereign), before_sovereign);
 
-    // The privileged direct writer rejects a signed caller but can enqueue an unbacked payload.
-    assert!(
+    // Compare the same queue position and topic, not merely the same instruction prefix.
+    let direct = |origin| {
       ParasSudoWrapper::sudo_queue_downward_xcm(
-        RuntimeOrigin::signed(alice.clone()),
+        origin,
         DEST.into(),
-        Box::new(VersionedXcm::from(synthetic_split())),
+        Box::new(VersionedXcm::decode_all(&mut &RELAY_SPLIT_PAYLOAD[..]).unwrap()),
       )
-      .is_err()
-    );
+    };
+    assert!(direct(RuntimeOrigin::signed(alice.clone())).is_err());
     assert_eq!(snapshot(), before_queue);
-    assert_ok!(ParasSudoWrapper::sudo_queue_downward_xcm(
-      RuntimeOrigin::root(),
-      DEST.into(),
-      Box::new(VersionedXcm::from(synthetic_split())),
-    ));
-    let after_synthetic = snapshot();
-    assert_eq!(after_synthetic.len(), before_queue.len() + 1);
-    assert_eq!(Balances::free_balance(&alice), before_alice);
-    assert_eq!(Balances::free_balance(&sovereign), before_sovereign);
+    let head = || {
+      let key = polkadot_primitives::well_known_keys::dmq_mqc_head(DEST.into());
+      sp_io::storage::get(&key).expect("queued message has an MQC head")
+    };
+    let before = sp_io::storage::root(sp_runtime::StateVersion::V1);
+    let unbacked = frame_support::storage::with_transaction(|| {
+      assert_ok!(direct(RuntimeOrigin::root()));
+      assert_eq!(Balances::free_balance(&alice), before_alice);
+      assert_eq!(Balances::free_balance(&sovereign), before_sovereign);
+      frame_support::storage::TransactionOutcome::Rollback(Ok::<_, sp_runtime::DispatchError>((
+        snapshot(),
+        head(),
+      )))
+    })
+    .unwrap();
+    assert_eq!(sp_io::storage::root(sp_runtime::StateVersion::V1), before);
 
     // A real funded signed extrinsic validates, pays its fee and backs the split transfer.
     let xt = signed_extrinsic(
@@ -358,7 +344,9 @@ fn funded_signed_extrinsic_admits_split_parent_transfer() {
     assert!(after_alice < before_alice - FEE - PRINCIPAL);
     assert_eq!(System::account_nonce(&alice), 1);
     let queue = snapshot();
-    assert_eq!(queue.len(), after_synthetic.len() + 1);
+    assert_eq!(queue.len(), before_queue.len() + 1);
+    assert_eq!(queue, unbacked.0);
+    assert_eq!(head(), unbacked.1);
     assert_eq!(queue.last().unwrap().1.as_slice(), RELAY_SPLIT_PAYLOAD);
     let wire = VersionedXcm::<()>::decode_all(&mut &queue.last().unwrap().1[..]).unwrap();
     let delivered = Xcm::<()>::try_from(wire).unwrap();
