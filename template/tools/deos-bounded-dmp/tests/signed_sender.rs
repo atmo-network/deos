@@ -725,6 +725,25 @@ fn funded_signed_extrinsic_admits_split_parent_transfer() {
     .unwrap();
     assert_eq!(sp_io::storage::root(sp_runtime::StateVersion::V1), before);
 
+    // A raw router ticket authenticates neither the executor path nor the reserve deposits.
+    frame_support::storage::with_transaction(|| {
+      use rococo_runtime::xcm_config::XcmRouter;
+      let wire = VersionedXcm::<()>::decode_all(&mut &RELAY_SPLIT_PAYLOAD[..]).unwrap();
+      let mut body = Some(Xcm::<()>::try_from(wire).unwrap());
+      let mut dest = Some(Location::new(0, [Parachain(DEST)]));
+      let (ticket, price) = XcmRouter::validate(&mut dest, &mut body).unwrap();
+      assert!(!price.inner().is_empty());
+      assert_eq!(snapshot(), before_queue);
+      assert_ok!(XcmRouter::deliver(ticket));
+      assert_eq!(snapshot(), direct_queue);
+      assert_eq!(head(), direct_head);
+      assert_eq!(Balances::free_balance(&alice), before_alice);
+      assert_eq!(Balances::free_balance(&sovereign), before_sovereign);
+      frame_support::storage::TransactionOutcome::Rollback(Ok::<_, sp_runtime::DispatchError>(()))
+    })
+    .unwrap();
+    assert_eq!(sp_io::storage::root(sp_runtime::StateVersion::V1), before);
+
     // A real funded signed extrinsic validates, pays its fee and backs the split transfer.
     let xt = signed_extrinsic(
       split_call(Refusal::Propagate, DEFAULT_LIMIT),
