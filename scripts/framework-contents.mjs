@@ -3,6 +3,26 @@ import { createHash } from 'node:crypto';
 import { lstatSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
+function modifiedFiles(crate, record, modules) {
+  const files = ['Cargo.toml', 'Cargo.lock', ...modules.map(name => `src/${name}.rs`)];
+  return files.map(file => [
+    `template/vendor/${crate}/${file}`,
+    file.endsWith('.rs') ? `// Modified by DEOS. See ../${record}.` : `# Modified by DEOS. See ${record}.`,
+  ]);
+}
+
+const changeNotices = new Map([
+  ...modifiedFiles('pallet-assets', 'DEOS-BACKPORT.md', ['functions', 'impl_fungibles', 'lib', 'mock', 'tests']),
+  ...modifiedFiles('cumulus-pallet-xcmp-queue', 'DEOS-CORRECTION.md', ['benchmarking', 'lib', 'tests']),
+]);
+
+function verifyChangeNotice(path, bytes) {
+  const notice = changeNotices.get(path);
+  if (!notice) return;
+  const header = bytes.subarray(0, 1024).toString('utf8').split(/\r?\n/, 20);
+  assert.ok(header.includes(notice), `Missing DEOS change notice: ${path}`);
+}
+
 const REQUIRED_INPUTS = [
   { path: 'LICENSE' },
   { path: 'README.md' },
@@ -12,11 +32,19 @@ const REQUIRED_INPUTS = [
   { path: 'template/Cargo.toml' },
   { path: 'template/Cargo.lock' },
   { path: 'template/rust-toolchain.toml' },
-  { path: 'template/vendor/cumulus-pallet-xcmp-queue/Cargo.lock' },
-  { path: 'template/vendor/cumulus-pallet-xcmp-queue/src/tests.rs' },
-  { path: 'template/vendor/pallet-assets/Cargo.lock' },
-  { path: 'template/vendor/pallet-assets/src/tests.rs' },
-  { path: 'template/vendor/pallet-assets/LICENSE-APACHE' },
+  ...Array.from(changeNotices.keys(), path => ({ path })),
+  {
+    path: 'template/vendor/pallet-assets/.cargo_vcs_info.json',
+    sha256: '1b203e6f6ba7b4694ede4409629a5b263f4381e4ef11794d2cca685d58fb7000',
+  },
+  {
+    path: 'template/vendor/cumulus-pallet-xcmp-queue/.cargo_vcs_info.json',
+    sha256: '86d611d1411cc50876e8a4574b428efcb7eac2e346784859484ad490078d3fe0',
+  },
+  {
+    path: 'template/vendor/pallet-assets/LICENSE-APACHE',
+    sha256: 'a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2',
+  },
   { path: 'template/vendor/pallet-assets/DEOS-BACKPORT.md' },
   { path: 'template/vendor/cumulus-pallet-xcmp-queue/DEOS-CORRECTION.md' },
   { path: 'template/vendor/str0m-openssl/LICENSE-MIT.txt' },
@@ -62,6 +90,10 @@ const REQUIRED_INPUTS = [
 // New operator routes must not enter through a broader package path or input directory.
 const requiredPaths = new Set(REQUIRED_INPUTS.map(input => input.path));
 
+function digest(bytes) {
+  return createHash('sha256').update(bytes).digest('hex');
+}
+
 function verifyRequiredInputs(files) {
   const byPath = new Map(files.map(file => [file.path, file]));
   for (const path of byPath.keys()) {
@@ -69,7 +101,7 @@ function verifyRequiredInputs(files) {
       assert.ok(requiredPaths.has(path), `Operational input outside framework-source: ${path}`);
     }
   }
-  for (const { path, mode } of REQUIRED_INPUTS) {
+  for (const { path, mode, sha256 } of REQUIRED_INPUTS) {
     const file = byPath.get(path);
     assert.ok(file, `Missing release input: ${path}`);
     assert.ok(file.mode === '100644' || file.mode === '100755',
@@ -77,6 +109,10 @@ function verifyRequiredInputs(files) {
     if (mode) {
       assert.ok(file.mode === mode,
         `Release input ${path} must be recorded as ${mode}, found ${file.mode}`);
+    }
+    if (sha256 !== undefined) {
+      assert.match(sha256, /^[a-f0-9]{64}$/, `Invalid release input digest: ${path}`);
+      assert.ok(file.sha256 === sha256, `Release input digest mismatch: ${path}`);
     }
   }
   return byPath;
@@ -124,10 +160,16 @@ function verifyNoticeInventory(files, sums) {
 }
 
 function selfTest() {
+  for (const [path, notice] of changeNotices) {
+    const bytes = readFileSync(new URL(`../${path}`, import.meta.url));
+    verifyChangeNotice(path, bytes);
+    const unmarked = Buffer.from(bytes.toString('utf8').replace(notice, ''));
+    assert.throws(() => verifyChangeNotice(path, unmarked), /Missing DEOS change notice/);
+  }
   const directory = new URL('../notices/', import.meta.url);
   const texts = readdirSync(directory).filter(name => name.endsWith('.txt')).sort().map(name => ({
     path: `notices/${name}`,
-    sha256: createHash('sha256').update(readFileSync(new URL(encodeURIComponent(name), directory))).digest('hex'),
+    sha256: digest(readFileSync(new URL(encodeURIComponent(name), directory))),
   }));
   const sums = readFileSync(new URL('SHA256SUMS', directory), 'utf8');
   verifyNoticeInventory(texts, sums);
@@ -136,7 +178,10 @@ function selfTest() {
   assert.throws(() => verifyNoticeInventory(texts.slice(1), sums), /checksum inventory mismatch/);
   assert.throws(() => verifyNoticeInventory(texts, sums + sums), /checksum inventory mismatch/);
   assert.throws(() => verifyNoticeInventory([{ ...texts[0], sha256: '0'.repeat(64) }], sums), /digest mismatch/);
-  const validFiles = REQUIRED_INPUTS.map(({ path, mode }) => ({ path, mode: mode || '100644' }));
+  const validFiles = REQUIRED_INPUTS.map(({ path, mode, sha256 }) => ({
+    path, mode: mode || '100644',
+    sha256: sha256 === undefined ? undefined : digest(readFileSync(new URL(`../${path}`, import.meta.url))),
+  }));
   const required = verifyRequiredInputs(validFiles);
   assert.ok(required.has('scripts/_common.sh'), 'Valid required inputs lack scripts/_common.sh');
   assert.equal(required.get('scripts/_common.sh').mode, '100644', 'Sourced common input stays non-executable');
@@ -155,8 +200,13 @@ function selfTest() {
     assert.equal(caught.name, 'AssertionError', `${name}: expected assertion failure`);
     assert.equal(caught.message, message, name);
   };
-  for (const [index, { path }] of validFiles.entries()) {
+  for (const [index, { path, sha256 }] of validFiles.entries()) {
     expectRequiredFailure(`missing ${path}`, files => files.splice(index, 1), `Missing release input: ${path}`);
+    if (sha256 !== undefined) {
+      expectRequiredFailure(`changed ${path}`, files => {
+        files[index].sha256 = '0'.repeat(64);
+      }, `Release input digest mismatch: ${path}`);
+    }
   }
   for (const path of [
     'scripts/05-spawn-zombienet.sh', 'scripts/06-network-smoke.sh', 'scripts/07-network-e2e.sh',
@@ -258,8 +308,9 @@ function main() {
       else {
         assert.ok(stat.isFile(), `Not a regular release input: ${path}`);
         const bytes = readFileSync(join(root, path));
+        verifyChangeNotice(path, bytes);
         files.push({ path, mode: (stat.mode & 0o111) ? '100755' : '100644', size: bytes.length,
-          sha256: createHash('sha256').update(bytes).digest('hex') });
+          sha256: digest(bytes) });
       }
     }
   }

@@ -198,8 +198,15 @@ Examples:
 Environment:
   DEOS_BINARY_DIR             Tool bundle directory (default: project/bin); select and
                               verify the intended SDK bundle before measured collection
-  SKIP_WASM_BUILD              Must be unset for fresh Wasm builds (even 0/empty skips upstream);
-                              allowed for --check and explicit --skip-build reuse
+  SKIP_WASM_BUILD, SKIP_DEOS_RUNTIME_WASM_BUILD, DOCS_RS
+                              Unset all three for fresh builds (even 0/empty skips upstream).
+                              Allowed for --check and explicit --skip-build reuse.
+  Fresh builds ignore ambient Cargo target/build directories, CARGO_BUILD_TARGET,
+  WASM_BUILD_CARGO_ARGS and WASM_TARGET_DIRECTORY. They select release Wasm
+  from this template workspace with an explicit compiler host and build path.
+  If the bencher is absent the fixture fallback only compiles runtime tests
+  with cargo test --no-run. A failed compilation fails the command.
+  The ordinary frozen-c0 diagnostic retains its stricter environment checks.
   PROTOC, PERL5LIB,
   LD_LIBRARY_PATH             Optional declared ordinary-diagnostic builder inputs only;
                               absolute executable/directory paths, bounded native preflight
@@ -881,7 +888,7 @@ check_prerequisites() {
         log_warning "frame-omni-bencher not found. Install the pinned SDK bundle with:"
         echo "  $SCRIPT_DIR/01-download-binaries.sh"
         echo ""
-        log_info "Falling back to cargo test with requested features: $BENCHMARK_FEATURES"
+        log_info "Falling back to cargo test --no-run with requested features: $BENCHMARK_FEATURES"
         BENCHER_MODE="cargo"
     else
         local selected_bencher bundle_bencher
@@ -900,11 +907,30 @@ check_prerequisites() {
     fi
 }
 
+benchmark_wasm_output() {
+    printf '%s/release/wbuild/deos-runtime/deos_runtime.compact.compressed.wasm\n' "$BENCHMARK_TARGET_DIR"
+}
+
+# Keep the public artifact path stable for explicit reuse. The SDK project
+# itself lives under the compiler host triple selected by the shared builder.
+build_regular_benchmark_runtime() (
+    local workspace="$TEMPLATE_DIR"
+    source "$SCRIPT_DIR/03-build-runtime.sh" || return 1
+    BUILD_TEMPLATE_DIR="$workspace"
+    OUTPUT_WASM_PATH="$(benchmark_wasm_output)"
+    export CARGO_TARGET_DIR="$BENCHMARK_TARGET_DIR" WASM_BUILD_TYPE=release
+    export WASM_BUILD_WORKSPACE_HINT="$workspace" FORCE_WASM_BUILD="$workspace"
+    build_runtime --features "$BENCHMARK_FEATURES"
+)
+
 build_benchmarks() {
-    if [[ "${SKIP_WASM_BUILD+x}" == "x" ]]; then
-        log_error "Fresh benchmark Wasm requires SKIP_WASM_BUILD to be unset, including value 0 or empty. Unset it or explicitly select --skip-build for an applicable artifact."
-        return 1
-    fi
+    local skip_name
+    for skip_name in SKIP_WASM_BUILD SKIP_DEOS_RUNTIME_WASM_BUILD DOCS_RS; do
+        if [[ -v "$skip_name" ]]; then
+            log_error "Fresh benchmark Wasm requires $skip_name to be unset, including value 0 or empty. Unset it or explicitly select --skip-build for an applicable artifact."
+            return 1
+        fi
+    done
     phase_banner "Step 2: Build benchmark runtime"
     local production_identity=""
     if [[ -f "$PRODUCTION_RUNTIME_WASM" ]]; then
@@ -915,10 +941,7 @@ build_benchmarks() {
             env "${ORDINARY_BUILDER_ENV[@]}" CARGO_TARGET_DIR="$BENCHMARK_TARGET_DIR" CARGO_NET_OFFLINE=true \
             cargo build --release --locked --offline --features runtime-benchmarks -p deos-runtime || return $?
     else
-        run_shell_step \
-            "Build deos-runtime with runtime-benchmarks" \
-            "" \
-            "cd \"$TEMPLATE_DIR\" && CARGO_TARGET_DIR='$BENCHMARK_TARGET_DIR' cargo build --release --locked --features '$BENCHMARK_FEATURES' -p deos-runtime" || return $?
+        build_regular_benchmark_runtime || return $?
     fi
     if [[ -n "$production_identity" \
         && "$(sha256sum "$PRODUCTION_RUNTIME_WASM" | cut -d ' ' -f 1)" != "$production_identity" ]]; then
@@ -931,7 +954,7 @@ prepare_benchmark_runtime() {
     phase_banner "Step 1: Benchmark build-only prerequisites"
     require_directory "$TEMPLATE_DIR" "Template directory" || return $?
     hydrate_local_tool_paths
-    require_commands cargo sha256sum cut || return $?
+    require_commands cargo rustc sha256sum cut mkdir cp mv rm dirname mktemp || return $?
     build_benchmarks || return $?
     local runtime_wasm runtime_identity
     runtime_wasm="$(resolve_runtime_wasm_path)" || return $?
@@ -1473,7 +1496,9 @@ JS
 )
 
 run_self_test() (
-    local fixture value build_status=0 extrinsic
+    local fixture value build_status=0 extrinsic skip_name
+    local -a skip_names=(SKIP_WASM_BUILD SKIP_DEOS_RUNTIME_WASM_BUILD DOCS_RS)
+    unset "${skip_names[@]}"
     require_commands mktemp rm grep mkdir ln realpath node cp chmod touch wc
     transform_weight_candidate --self-test
     node --input-type=module - "$PROJECT_ROOT/scripts/benchmark-diagnostic.mjs" <<'JS'
@@ -1550,10 +1575,10 @@ EOF
                 [[ "$status" == 2 ]] || return 1
             done
         done
-        TEMPLATE_DIR="$fixture/prepare-template"
+        TEMPLATE_DIR="$fixture/caller's prepare-template"
         BENCHMARK_TARGET_DIR="$TEMPLATE_DIR/target/benchmarks"
         PRODUCTION_RUNTIME_WASM="$fixture/prepare-production.wasm"
-        local prepared profile expected_features
+        local prepared profile expected_features built triple=x86_64-unknown-linux-gnu
         local -a prepare_args=()
         mkdir -p "$TEMPLATE_DIR"
         printf 'protected production\n' > "$PRODUCTION_RUNTIME_WASM"
@@ -1561,6 +1586,8 @@ EOF
         production_identity="$(sha256sum "$PRODUCTION_RUNTIME_WASM" | cut -d ' ' -f 1)"
         require_commands() { :; }
         hydrate_local_tool_paths() { :; }
+        rustc() { [[ "$*" == '--print host-tuple' ]] && printf '%s\n' "$triple"; }
+        DEOS_VERBOSE=1
         check_prerequisites() { return 91; }
         run_pallet_benchmark() { return 92; }
         run_all_benchmarks() { return 93; }
@@ -1576,29 +1603,60 @@ EOF
                 BENCHMARK_TARGET_DIR="$TEMPLATE_DIR/target/benchmarks-ordinary-authority"
             fi
             prepared="$BENCHMARK_TARGET_DIR/release/wbuild/deos-runtime/deos_runtime.compact.compressed.wasm"
-            mkdir -p "$(dirname "$prepared")"
-            run_shell_step() {
-                [[ "$3" == *"CARGO_TARGET_DIR='$BENCHMARK_TARGET_DIR' cargo build --release --locked --features '$expected_features' -p deos-runtime" ]] || return 96
-                printf 'compiled fixture\n' > "$prepared"
+            built="$BENCHMARK_TARGET_DIR/$triple/release/wbuild/deos-runtime/deos_runtime.compact.compressed.wasm"
+            mkdir -p "$(dirname "$prepared")" "$(dirname "$built")"
+            printf 'previous build\n' > "$prepared"
+            cargo() {
+                local -a expected=(build --release -p deos-runtime --locked --target "$triple" --target-dir "$BENCHMARK_TARGET_DIR"
+                    --config "build.build-dir=\"$BENCHMARK_TARGET_DIR\"" --features "$expected_features")
+                [[ "$PWD" == "$fixture/caller's prepare-template" && "$CARGO_TARGET_DIR" == "$BENCHMARK_TARGET_DIR" ]] || return 95
+                [[ "$(printf '%q ' "$@")" == "$(printf '%q ' "${expected[@]}")" ]] || return 96
+                printf 'compiled fixture\n' > "$built"
             }
-            unset SKIP_WASM_BUILD
             main "${prepare_args[@]}" > "$fixture/prepare-log" 2>&1 || return 1
+            [[ "$(<"$prepared")" == 'compiled fixture' ]] || return 1
             grep -Fxq "Requested authority profile: $profile" "$fixture/prepare-log" || return 1
             grep -Fxq "Requested Cargo features: $expected_features" "$fixture/prepare-log" || return 1
             grep -Fq "Benchmark Wasm: $prepared" "$fixture/prepare-log" || return 1
             grep -Fq "SHA-256: $(sha256sum "$prepared" | cut -d ' ' -f 1)" "$fixture/prepare-log" || return 1
             [[ "$(sha256sum "$PRODUCTION_RUNTIME_WASM" | cut -d ' ' -f 1)" == "$production_identity" ]] || return 1
-            for skip_value in 1 0 ''; do
-                status=0
-                (export SKIP_WASM_BUILD="$skip_value"; main "${prepare_args[@]}") > "$fixture/prepare-skip-log" 2>&1 || status=$?
-                [[ "$status" != 0 ]] || return 1
+            # A previous artifact exists. No skip switch may report its identity as a new build.
+            for skip_name in "${skip_names[@]}"; do
+                for value in 1 0 ''; do
+                    status=0
+                    (export "$skip_name=$value"; main "${prepare_args[@]}") > "$fixture/prepare-skip-log" 2>&1 || status=$?
+                    if [[ "$status" != 1 ]] || ! grep -Fq "$skip_name" "$fixture/prepare-skip-log" ||
+                        grep -Fq 'Prepared isolated benchmark Wasm' "$fixture/prepare-skip-log"; then
+                        log_error "Expected --prepare refusal for $profile with $skip_name=$value (status=$status)"
+                        return 1
+                    fi
+                done
             done
+            (
+                export CARGO_BUILD_TARGET=aarch64-apple-darwin SUBSTRATE_RUNTIME_TARGET=riscv
+                export CARGO_BUILD_BUILD_DIR="$fixture/elsewhere" CARGO_BUILD_TARGET_DIR="$fixture/elsewhere"
+                export WASM_TARGET_DIRECTORY="$fixture/copy" WASM_BUILD_CARGO_ARGS=--help
+                export WASM_BUILD_TYPE=debug WASM_BUILD_WORKSPACE_HINT="$fixture/other" FORCE_WASM_BUILD=other
+                cargo() {
+                    [[ ! -v CARGO_BUILD_TARGET && ! -v CARGO_BUILD_BUILD_DIR && ! -v CARGO_BUILD_TARGET_DIR ]] || return 97
+                    [[ ! -v WASM_TARGET_DIRECTORY && ! -v WASM_BUILD_CARGO_ARGS && "$SUBSTRATE_RUNTIME_TARGET" == wasm ]] || return 98
+                    [[ "${WASM_BUILD_TYPE-}" == release && "${WASM_BUILD_WORKSPACE_HINT-}" == "$PWD" &&
+                        "${FORCE_WASM_BUILD-}" == "$PWD" ]] || return 99
+                    printf 'isolated build\n' > "$built"
+                }
+                main "${prepare_args[@]}" > "$fixture/prepare-redirect-log" 2>&1 || return 1
+                [[ "$(<"$prepared")" == 'isolated build' && "$WASM_BUILD_CARGO_ARGS" == --help && "$SUBSTRATE_RUNTIME_TARGET" == riscv &&
+                    "$WASM_BUILD_TYPE" == debug && "$WASM_BUILD_WORKSPACE_HINT" == "$fixture/other" && "$FORCE_WASM_BUILD" == other ]]
+            ) || { log_error "Expected --prepare to isolate ambient build redirects for $profile"; return 1; }
             # A failed build cannot publish the preceding artifact's identity as preparation success.
-            run_shell_step() { return 17; }
+            cargo() { return 17; }
             status=0
             main "${prepare_args[@]}" > "$fixture/prepare-failure-log" 2>&1 || status=$?
             [[ "$status" == 17 ]] || return 1
             ! grep -Fq 'Prepared isolated benchmark Wasm' "$fixture/prepare-failure-log" || return 1
+            cargo() { : > "$built"; }
+            if main "${prepare_args[@]}" > "$fixture/prepare-empty-log" 2>&1; then return 1; fi
+            [[ "$(<"$prepared")" == 'isolated build' ]] || return 1
         done
     ) || return 1
 
@@ -1648,7 +1706,12 @@ EOF
         verify_actors_required_benchmark_source() { :; }
         audit_generated_weight_storage_names() { :; }
         audit_weight_registry() { :; }
-        run_shell_step() { printf '%s\n' "$3" > "$fixture/profile-command"; }
+        run_command_step() {
+            shift 2
+            [[ "$PWD" == "$TEMPLATE_DIR" ]] || return 96
+            printf '%s\n' "$CARGO_TARGET_DIR" "$@" > "$fixture/profile-command"
+            return "$build_status"
+        }
         local profile target features
         for profile in fixtures ordinary; do
             target="$TEMPLATE_DIR/target/benchmarks"
@@ -1658,12 +1721,17 @@ EOF
                 features="runtime-benchmarks"
             fi
             (main --authority-profile "$profile" --check) > "$fixture/profile-check-log" 2>&1 || return 1
-            grep -Fxq "cd \"$TEMPLATE_DIR\" && CARGO_TARGET_DIR='$target' cargo check --locked --features '$features'" "$fixture/profile-command" || return 1
+            cmp -s "$fixture/profile-command" <(printf '%s\n' "$target" cargo check --locked --features "$features") || return 1
         done
         parse_args pallet_deos_router
         BENCHER_MODE="cargo"
         run_pallet_benchmark pallet_deos_router > "$fixture/profile-fallback-log" 2>&1 || return 1
-        grep -Fxq "cd '$TEMPLATE_DIR' && CARGO_TARGET_DIR='$TEMPLATE_DIR/target/benchmarks' cargo test --release --locked --features 'runtime-benchmarks,benchmark-authority-scaffolding' -p deos-runtime -- benchmark --nocapture" "$fixture/profile-command" || return 1
+        cmp -s "$fixture/profile-command" <(printf '%s\n' "$TEMPLATE_DIR/target/benchmarks" cargo test --release --locked \
+            --features runtime-benchmarks,benchmark-authority-scaffolding -p deos-runtime --lib --no-run) || return 1
+        build_status=73
+        local fallback_status=0
+        run_pallet_benchmark pallet_deos_router > "$fixture/profile-fallback-log" 2>&1 || fallback_status=$?
+        [[ "$fallback_status" == 73 ]] || return 1
     ) || return 1
 
     for extrinsic in "${XCM_PROCESSOR_EXTRAS[@]}"; do
@@ -2017,7 +2085,7 @@ EOF
 
     # Exercise the real main/build routing; replace only external work with trace markers.
     check_prerequisites() { BENCHER_MODE="omni"; }
-    run_shell_step() { printf 'build\n' >> "$fixture/trace"; return "$build_status"; }
+    build_regular_benchmark_runtime() { printf 'build\n' >> "$fixture/trace"; return "$build_status"; }
     run_pallet_benchmark() { printf 'benchmark\n' >> "$fixture/trace"; }
     check_only() { printf 'check\n' >> "$fixture/trace"; }
     merge_weight_candidate() { printf 'merge\n' >> "$fixture/trace"; }
@@ -2031,13 +2099,12 @@ EOF
             log_error "Benchmark route failed: $* (status $status, expected $expected_status)"
             return 1
         fi
-        if [[ "$expected_status" == "1" ]] && ! grep -Fq 'SKIP_WASM_BUILD' "$fixture/log"; then
+        if [[ "$expected_status" == "1" ]] && ! grep -Fq "$skip_name" "$fixture/log"; then
             log_error "Build refusal did not identify the inherited Wasm skip variable"
             return 1
         fi
     }
 
-    unset SKIP_WASM_BUILD
     assert_route 0 $'build\nbenchmark' pallet_deos_router
     assert_route 0 benchmark --skip-build pallet_deos_router
     assert_route 2 '' pallet_deos_actors
@@ -2240,11 +2307,14 @@ EOF
     build_status=42
     assert_route 42 build pallet_deos_router
     build_status=0
-    for value in '' 0 1 false; do
-        export SKIP_WASM_BUILD="$value"
-        assert_route 1 '' pallet_deos_router
-        assert_route 0 benchmark --skip-build pallet_deos_router
-        assert_route 0 check --check
+    for skip_name in "${skip_names[@]}"; do
+        for value in '' 0 1 false; do
+            export "$skip_name=$value"
+            assert_route 1 '' pallet_deos_router
+            assert_route 0 benchmark --skip-build pallet_deos_router
+            assert_route 0 check --check
+        done
+        unset "$skip_name"
     done
     printf 'pub trait WeightInfo {\n  fn a() -> Weight;\n  fn b() -> Weight { Weight::zero() }\n}\n' > "$fixture/registry-trait.rs"
     printf 'impl WeightInfo for X {\n  fn a() -> Weight { w }\n}\n' > "$fixture/registry-ok.rs"
@@ -2306,6 +2376,14 @@ console.log(`Weight registry: trait=${trait.size} generated=${generated.size} de
 NODE
 }
 
+run_benchmark_cargo() (
+    local label="$1"
+    shift
+    cd "$TEMPLATE_DIR" || return 1
+    export CARGO_TARGET_DIR="$BENCHMARK_TARGET_DIR"
+    run_command_step "$label" "" cargo "$@"
+)
+
 check_only() {
     run_self_test
     phase_banner "Step 2: Benchmark compilation check"
@@ -2314,10 +2392,7 @@ check_only() {
     if [[ -f "$PRODUCTION_RUNTIME_WASM" ]]; then
         production_identity="$(sha256sum "$PRODUCTION_RUNTIME_WASM" | cut -d ' ' -f 1)"
     fi
-    run_shell_step \
-        "Verify benchmark compilation" \
-        "" \
-        "cd \"$TEMPLATE_DIR\" && CARGO_TARGET_DIR='$BENCHMARK_TARGET_DIR' cargo check --locked --features '$BENCHMARK_FEATURES'"
+    run_benchmark_cargo "Verify benchmark compilation" check --locked --features "$BENCHMARK_FEATURES" || return $?
     if [[ -n "$production_identity" \
         && "$(sha256sum "$PRODUCTION_RUNTIME_WASM" | cut -d ' ' -f 1)" != "$production_identity" ]]; then
         log_error "Benchmark compilation mutated the canonical production runtime Wasm"
@@ -2396,18 +2471,14 @@ resolve_runtime_wasm_path() {
         realpath -- "$RUNTIME_WASM_OVERRIDE"
         return
     fi
-    local candidates=(
-        "$BENCHMARK_TARGET_DIR/release/wbuild/deos-runtime/deos_runtime.compact.compressed.wasm"
-    )
+    local candidate
+    candidate="$(benchmark_wasm_output)"
+    if [[ -f "$candidate" && -s "$candidate" ]]; then
+        printf '%s\n' "$candidate"
+        return 0
+    fi
 
-    for candidate in "${candidates[@]}"; do
-        if [[ -f "$candidate" ]]; then
-            printf '%s\n' "$candidate"
-            return 0
-        fi
-    done
-
-    log_error "Benchmark runtime WASM not found in known wbuild output paths"
+    log_error "Benchmark runtime Wasm missing or empty: $candidate"
     return 1
 }
 
@@ -2778,14 +2849,12 @@ run_pallet_benchmark() {
             log_error "--json-file requires frame-omni-bencher; compile-only fallback cannot produce samples"
             return 1
         fi
-        log_warning "Running benchmark tests (dry run without weight generation)"
+        log_warning "Compiling benchmark tests without execution or Weight generation"
         if [[ "$INCLUDE_EXTRA_BENCHMARKS" == "1" ]]; then
             log_warning "--extra requires frame-omni-bencher for actual extra-benchmark execution; cargo fallback remains compile-only"
         fi
-        run_shell_step \
-            "Compile benchmark tests" \
-            "" \
-            "cd '$TEMPLATE_DIR' && CARGO_TARGET_DIR='$BENCHMARK_TARGET_DIR' cargo test --release --locked --features '$BENCHMARK_FEATURES' -p deos-runtime -- benchmark --nocapture" || true
+        run_benchmark_cargo "Compile benchmark tests" test --release --locked --features "$BENCHMARK_FEATURES" \
+            -p deos-runtime --lib --no-run || return $?
         log_warning "Weight files NOT updated (frame-omni-bencher required for weight generation)"
         return 0
     fi

@@ -587,6 +587,75 @@ function launchBoundarySelfTest() {
       env: { PATH: process.env.PATH, HOME: fixture }, encoding: 'utf8', timeout: 5000,
     });
     assert.equal(existing.status, 93, existing.stderr);
+    // Both existing-RPC cases must use this run's feature build, even with a
+    // populated production destination and an inherited Cargo skip switch.
+    const runExistingRpc = (caseStatus, buildStatus = 0) => spawnSync('bash', ['-c', `
+      source "$1"
+      TRY_BUILD_ROOT="$HOME/try-source"
+      canonical="$TEMPLATE_DIR/target/release/wbuild/deos-runtime/deos_runtime.compact.compressed.wasm"
+      mkdir -p "$(dirname "$canonical")"
+      printf production > "$canonical"
+      target="$TEMPLATE_DIR/$CARGO_TARGET_DIR/try-runtime"
+      shared="$target/deos_runtime.compact.compressed.wasm"
+      check_prerequisites() { :; }
+      wait_for_non_genesis_finalized_head() {
+        [[ "$(<"$shared")" == diagnostic ]] || exit 99
+        # Another build publishes while the caller waits for the second case.
+        printf replacement > "$target/next"
+        mv "$target/next" "$shared"
+        echo 0x1234
+      }
+      rustc() { [[ "$*" == "--print host-tuple" ]] || return 92; echo x86_64-unknown-linux-gnu; }
+      cargo() {
+        [[ ! -v SKIP_WASM_BUILD ]] || return 0
+        [[ "$PWD" == "$TRY_BUILD_ROOT/template" && ! -d target ]] || return 93
+        [[ "$WASM_BUILD_WORKSPACE_HINT" == "$PWD" && "$FORCE_WASM_BUILD" == "$PWD" ]] || return 94
+        [[ "$CARGO_TARGET_DIR" == "$target" && "$WASM_BUILD_TYPE" == release ]] || return 95
+        [[ "$*" == "build --release -p deos-runtime --locked --target x86_64-unknown-linux-gnu --target-dir $target "*' --features try-runtime' ]] || return 96
+        if (( BUILD_STATUS )); then return "$BUILD_STATUS"; fi
+        local dir="$target/x86_64-unknown-linux-gnu/release/wbuild/deos-runtime"
+        mkdir -p "$dir"
+        printf diagnostic > "$dir/deos_runtime.compact.compressed.wasm"
+      }
+      export -f cargo
+      run_try_runtime_case() {
+        [[ "$3" == try-runtime && "$4" == --runtime && ! -e "$TRY_BUILD_ROOT" ]] || exit 97
+        [[ "$(<"$5")" == diagnostic && "$(<"$canonical")" == production ]] || exit 98
+        printf '%s\t%s\n' "$6" "$5" >> "$HOME/cases"
+        if [[ "$6" == execute-block ]]; then return "$CASE_STATUS"; fi
+      }
+      main --no-network
+      [[ ! -e "$TRY_BUILD_ROOT" ]]
+    `, 'existing-rpc-guest', path.join(scripts, 'try-runtime-local.sh')], {
+      env: { PATH: process.env.PATH, HOME: fixture, DEOS_PROJECT_ROOT: fixture, DEOS_VERBOSE: '1',
+        CARGO_TARGET_DIR: 'target/cache with spaces', SKIP_WASM_BUILD: '0', CASE_STATUS: String(caseStatus), BUILD_STATUS: String(buildStatus) },
+      encoding: 'utf8', timeout: 5000,
+    });
+    const cache = path.join(fixture, 'template/target/cache with spaces/try-runtime');
+    const snapshots = new Set();
+    for (const status of [0, 71]) {
+      const cases = path.join(fixture, 'cases');
+      fs.writeFileSync(cases, '');
+      const isolated = runExistingRpc(status);
+      assert.equal(isolated.status, status, isolated.stdout + isolated.stderr);
+      const calls = fs.readFileSync(cases, 'utf8').trimEnd().split('\n').map(line => line.split('\t'));
+      const snapshot = calls[0][1];
+      assert.deepEqual(calls, [['on-runtime-upgrade', snapshot], ['execute-block', snapshot]]);
+      const runDir = path.dirname(snapshot);
+      assert.equal(path.dirname(runDir), cache);
+      assert.ok(!fs.existsSync(runDir));
+      snapshots.add(snapshot);
+      assert.equal(fs.readFileSync(path.join(cache, 'deos_runtime.compact.compressed.wasm'), 'utf8'), 'replacement');
+    }
+    assert.equal(snapshots.size, 2);
+    // A failed rebuild must not run either case against a cached guest.
+    fs.writeFileSync(path.join(fixture, 'cases'), '');
+    const failed = runExistingRpc(0, 73);
+    assert.equal(failed.status, 73, failed.stdout + failed.stderr);
+    assert.equal(fs.readFileSync(path.join(fixture, 'cases'), 'utf8'), '');
+    assert.equal(fs.readFileSync(path.join(cache, 'deos_runtime.compact.compressed.wasm'), 'utf8'), 'replacement');
+    assert.ok(!fs.existsSync(path.join(fixture, 'try-source')));
+    assert.deepEqual(fs.readdirSync(cache).filter(name => name.startsWith('.run.')), []);
     // Even a direct call of the final Bash function must refuse. Exercise the
     // retained operational checks below only with both the gate and exec stubbed.
     const direct = spawnSync('bash', ['-c', `

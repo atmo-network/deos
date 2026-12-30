@@ -20,7 +20,7 @@ Builds the current DEOS reference runtime (`deos-runtime`) Wasm artifact with su
 
 Options:
   --output FILE    Write a new artifact instead of replacing canonical output
-  --self-test      Check output/argument contracts offline without Rust or a build
+  --self-test      Check staging and output contracts offline without Rust or a build
   -h, --help       Show this help message
 
 Inputs:
@@ -30,7 +30,8 @@ Outputs:
   Default: target/release/wbuild/deos-runtime/deos_runtime.compact.compressed.wasm.
   --output selects a new file in an existing directory, relative to the caller.
   Existing files, directories and symlinks are refused, including publication races.
-  The canonical destination is excluded from --output, even when absent.
+  The canonical destination and the host's generated SDK project directory
+  are excluded from --output, even when the requested file is absent.
 
 Side effects:
   Installs the pinned Wasm target when absent, builds in a fixed temporary
@@ -45,6 +46,10 @@ Notes:
   A concurrent or stale canonical build root fails closed rather than sharing
   mutable build state. CARGO_TARGET_DIR is honored for Cargo output discovery;
   relative values are resolved from the staged template working directory.
+  Staged files get fresh modification times so older archives trigger local
+  recompilation. Cargo builds for the compiler host in a target-specific
+  directory separate from the canonical output. The SDK builds the Wasm
+  guest. Ambient target, skip, extra argument and copy settings are cleared.
   The script owns WASM_BUILD_WORKSPACE_HINT and FORCE_WASM_BUILD to bind the
   staged lock even with an external target cache; inherited values are refused.
 EOF
@@ -144,8 +149,10 @@ stage_runtime_source() {
 
     # Vendor and tool packages can own independent Cargo targets. Exclude them
     # at every depth so a developer build never becomes a staging input.
+    # Extract with -m. Archive mtimes may predate a different revision built
+    # at this same path, leaving Cargo's local dependency checks falsely fresh.
     if ! (cd "$PROJECT_ROOT" && tar --exclude='*/target' --exclude='template/chain_spec.json' -cf - template) \
-        | (cd "$CANONICAL_BUILD_ROOT" && tar -xf -); then
+        | (cd "$CANONICAL_BUILD_ROOT" && tar -xmf -); then
         log_error "Unable to stage the template workspace at the canonical build root"
         exit 1
     fi
@@ -186,27 +193,53 @@ configure_reproducible_wasm_paths() {
 
 build_runtime() {
     phase_banner "Step 4: Build runtime"
-    local built_wasm target_dir
+    local built_wasm target_dir host build_dir
     target_dir="${CARGO_TARGET_DIR:-$BUILD_TEMPLATE_DIR/target}"
     [[ "$target_dir" == /* ]] || target_dir="$BUILD_TEMPLATE_DIR/$target_dir"
-    built_wasm="$target_dir/release/wbuild/deos-runtime/deos_runtime.compact.compressed.wasm"
+    host="$(cd "$BUILD_TEMPLATE_DIR" && rustc --print host-tuple)"
+    [[ "$host" =~ ^[A-Za-z0-9_]+(-[A-Za-z0-9_]+)+$ ]] || {
+        log_error "Cannot determine the runtime compiler host"
+        return 1
+    }
+    built_wasm="$target_dir/$host/release/wbuild/deos-runtime/deos_runtime.compact.compressed.wasm"
+    if (( OUTPUT_EXCLUSIVE == 1 )) && [[ -d "${built_wasm%/*}" ]]; then
+        # Cargo can create the raw and compact siblings before publication.
+        local generated_root
+        generated_root="$(cd "${built_wasm%/*}" && pwd -P)" || return 1
+        if [[ "$OUTPUT_WASM_PATH" == "$generated_root/"* ]]; then
+            log_error "--output cannot select a path in the generated SDK project"
+            return 1
+        fi
+    fi
     log_info "Building parachain runtime (this may take several minutes)..."
 
-    # substrate-wasm-builder treats any presence of SKIP_WASM_BUILD, including `0`, as skip.
-    unset SKIP_WASM_BUILD
-    configure_reproducible_wasm_paths
-    run_shell_step \
-        "Build parachain runtime" \
-        "" \
-        "cd '$BUILD_TEMPLATE_DIR' && cargo build --release -p deos-runtime --locked"
-    [[ -f "$built_wasm" ]] || { log_error "Built runtime Wasm is unavailable: $built_wasm"; exit 1; }
+    # All three skip switches work by presence, including empty values.
+    unset SKIP_WASM_BUILD SKIP_DEOS_RUNTIME_WASM_BUILD DOCS_RS
+    unset CARGO_BUILD_TARGET CARGO_BUILD_BUILD_DIR CARGO_BUILD_TARGET_DIR
+    unset WASM_TARGET_DIRECTORY WASM_BUILD_CARGO_ARGS
+    export SUBSTRATE_RUNTIME_TARGET=wasm
+    # The SDK derives wbuild from OUT_DIR. Bind Cargo's intermediate directory
+    # for the outer build only, leaving the SDK's nested Cargo target independent.
+    build_dir="${target_dir//\\/\\\\}"
+    build_dir="${build_dir//\"/\\\"}"
+    (
+        cd "$BUILD_TEMPLATE_DIR" || exit 1
+        run_command_step "Build parachain runtime" "" \
+            cargo build --release -p deos-runtime --locked --target "$host" \
+            --target-dir "$target_dir" --config "build.build-dir=\"$build_dir\"" "$@"
+    ) || return $?
+    [[ -f "$built_wasm" && -s "$built_wasm" ]] || { log_error "Built runtime Wasm is unavailable or empty: $built_wasm"; return 1; }
 
-    publish_runtime_wasm "$built_wasm"
-    log_success "Runtime Wasm atomically written from the canonical build root"
+    publish_runtime_wasm "$built_wasm" || return 1
+    log_success "Runtime Wasm atomically written to $OUTPUT_WASM_PATH"
 }
 
 publish_runtime_wasm() {
     local built_wasm="$1" output_dir temporary_output
+    if [[ -d "$OUTPUT_WASM_PATH" ]]; then
+        log_error "Wasm destination is a directory: $OUTPUT_WASM_PATH"
+        return 1
+    fi
     output_dir="$(dirname "$OUTPUT_WASM_PATH")"
     mkdir -p "$output_dir" || return 1
     temporary_output="$(mktemp "$output_dir/.deos_runtime.compact.compressed.wasm.XXXXXX")" || return 1
@@ -253,7 +286,7 @@ print_summary() {
 }
 
 run_self_test() (
-    require_commands mktemp mkdir rmdir rm cp mv link dirname basename cmp ln tar
+    require_commands mktemp mkdir rmdir rm cp mv link dirname basename cmp ln tar touch
     local fixture
     fixture="$(mktemp -d)"
     trap 'rm -rf "$fixture"' EXIT
@@ -342,9 +375,20 @@ run_self_test() (
         PROJECT_ROOT="$fixture/source"
         CANONICAL_BUILD_ROOT="$fixture/build"
         mkdir -p "$PROJECT_ROOT/template/"{target,vendor/asset/target,tools/host/target}
+        # A previous build can be newer than the commit selected for this run.
+        local source_file="vendor/asset/lib.rs"
+        printf 'pub const REV: u32 = 1;\n' >"$PROJECT_ROOT/template/$source_file"
+        touch -t 200001010000 "$PROJECT_ROOT/template/$source_file"
+        touch -t 200001020000 "$fixture/cached-output"
         printf 'locked\n' >"$PROJECT_ROOT/template/vendor/asset/Cargo.lock"
         printf 'local\n' >"$PROJECT_ROOT/template/chain_spec.json"
         stage_runtime_source
+        cmp "$PROJECT_ROOT/template/$source_file" "$BUILD_TEMPLATE_DIR/$source_file"
+        [[ "$PROJECT_ROOT/template/$source_file" -ot "$fixture/cached-output" ]]
+        if [[ ! "$BUILD_TEMPLATE_DIR/$source_file" -nt "$fixture/cached-output" ]]; then
+            log_error "Staged runtime source kept an archive timestamp older than cached output"
+            exit 1
+        fi
         cmp "$PROJECT_ROOT/template/vendor/asset/Cargo.lock" "$BUILD_TEMPLATE_DIR/vendor/asset/Cargo.lock"
         [[ ! -e "$BUILD_TEMPLATE_DIR/target" && ! -e "$BUILD_TEMPLATE_DIR/chain_spec.json" ]]
         [[ ! -e "$BUILD_TEMPLATE_DIR/vendor/asset/target" && ! -e "$BUILD_TEMPLATE_DIR/tools/host/target" ]]
@@ -361,22 +405,52 @@ run_self_test() (
                 relative) CARGO_TARGET_DIR="relative cache"; expected_target="$BUILD_TEMPLATE_DIR/$CARGO_TARGET_DIR" ;;
             esac
             local wasm_suffix="release/wbuild/deos-runtime/deos_runtime.compact.compressed.wasm"
-            mkdir -p "$BUILD_TEMPLATE_DIR/target/$(dirname "$wasm_suffix")"
-            printf 'stale staged output\n' >"$BUILD_TEMPLATE_DIR/target/$wasm_suffix"
-            configure_reproducible_wasm_paths() { :; }
-            run_shell_step() {
-                [[ "$1" == "Build parachain runtime" && -z "$2" ]]
-                [[ "$3" == "cd '$BUILD_TEMPLATE_DIR' && cargo build --release -p deos-runtime --locked" ]]
-                mkdir -p "$expected_target/$(dirname "$wasm_suffix")"
-                cp "$fixture/source.wasm" "$expected_target/$wasm_suffix"
+            local triple=x86_64-unknown-linux-gnu
+            mkdir -p "$BUILD_TEMPLATE_DIR" "$expected_target/$(dirname "$wasm_suffix")"
+            printf 'stale staged output\n' >"$expected_target/$wasm_suffix"
+            export SKIP_WASM_BUILD=0 SKIP_DEOS_RUNTIME_WASM_BUILD='' DOCS_RS=1
+            export CARGO_BUILD_TARGET=aarch64-apple-darwin SUBSTRATE_RUNTIME_TARGET=riscv
+            export CARGO_BUILD_BUILD_DIR="$fixture/elsewhere" CARGO_BUILD_TARGET_DIR="$fixture/elsewhere"
+            export WASM_BUILD_CARGO_ARGS=--help WASM_TARGET_DIRECTORY="$fixture/copy"
+            rustc() {
+                [[ "$PWD" == "$BUILD_TEMPLATE_DIR" && "$*" == "--print host-tuple" ]] || return 1
+                printf '%s\n' "$triple"
+            }
+            run_command_step() {
+                [[ "$PWD" == "$BUILD_TEMPLATE_DIR" && "$1" == "Build parachain runtime" && -z "$2" ]] || return 1
+                [[ ! -v SKIP_WASM_BUILD && ! -v SKIP_DEOS_RUNTIME_WASM_BUILD && ! -v DOCS_RS ]] || return 1
+                [[ ! -v CARGO_BUILD_TARGET && ! -v CARGO_BUILD_BUILD_DIR && ! -v CARGO_BUILD_TARGET_DIR ]] || return 1
+                [[ ! -v WASM_TARGET_DIRECTORY && ! -v WASM_BUILD_CARGO_ARGS && "$SUBSTRATE_RUNTIME_TARGET" == wasm ]] || return 1
+                shift 2
+                cmp <(printf '%s\0' "$@") <(printf '%s\0' cargo build --release -p deos-runtime --locked \
+                    --target "$triple" --target-dir "$expected_target" --config "build.build-dir=\"$expected_target\"") || return 1
+                mkdir -p "$expected_target/$triple/$(dirname "$wasm_suffix")"
+                cp "$fixture/source.wasm" "$expected_target/$triple/$wasm_suffix"
             }
             OUTPUT_EXCLUSIVE=1
             OUTPUT_WASM_PATH="$fixture/$target_mode/result.wasm"
             build_runtime
             cmp "$fixture/source.wasm" "$OUTPUT_WASM_PATH"
+            cmp <(printf 'stale staged output\n') "$expected_target/$wasm_suffix"
+            OUTPUT_WASM_PATH="$fixture/$target_mode/failed.wasm"
+            if (run_command_step() { return 73; }; build_runtime) >/dev/null 2>&1 || [[ -e "$OUTPUT_WASM_PATH" ]]; then
+                log_error "A failed Cargo build published a cached product"
+                exit 1
+            fi
+            rm "$expected_target/$triple/$wasm_suffix"
+            local project="$expected_target/$triple/$(dirname "$wasm_suffix")" product
+            ln -s "$project" "$fixture/$target_mode/alias"
+            for product in deos_runtime.wasm deos_runtime.compact.wasm deos_runtime.compact.compressed.wasm; do
+                OUTPUT_WASM_PATH="$fixture/$target_mode/alias/$product"
+                resolve_output
+                if (build_runtime) >/dev/null 2>&1 || [[ -e "$OUTPUT_WASM_PATH" || -e "$expected_target/$triple/$wasm_suffix" ]]; then
+                    log_error "Exclusive output collided with SDK product $product"
+                    exit 1
+                fi
+            done
         )
     done
-    log_success "Runtime output self-test passed: exclusive creation/races, Cargo target/lock routing, default replacement and cleanup; no build"
+    log_success "Runtime output self-test passed for staging, exclusive creation, races, Cargo target and lock routing, replacement and cleanup"
 )
 
 main() {
@@ -386,6 +460,7 @@ main() {
     check_prerequisites
     stage_runtime_source
     setup_wasm_target
+    configure_reproducible_wasm_paths
     build_runtime
     verify_build
     print_summary

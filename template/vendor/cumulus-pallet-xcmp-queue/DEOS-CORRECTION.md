@@ -2,7 +2,7 @@
 
 The crates.io archive has SHA-256 `650196039f8d9023a162b9521c013fcc6282fe97e6b8ac549e82e7f3c2c7eff3`. Its published `src/` matches `cumulus/pallets/xcmp-queue/src` at `polkadot-stable2612`. This release allows the exact outbound maximum and updates the related benchmark and controls. The inbound shortfalls below remain. The standalone manifest and lock restore the upstream test dependencies and shared bigint patch. Generated weights remain upstream. The production correction lives in [lib.rs](src/lib.rs), with [tests](src/tests.rs) and [diagnostics](src/benchmarking.rs).
 
-**Modified by DEOS.** Relative to that archive, DEOS changed the three Rust files linked above, `Cargo.toml` and `Cargo.lock`. The only difference in `.cargo_vcs_info.json` is a final newline. DEOS added this change record. The Framework ships the [Apache-2.0 license text](../pallet-assets/LICENSE-APACHE) with Assets; a separate export of this directory alone would omit it.
+**Modified by DEOS.** Relative to that archive, DEOS changed the three Rust files linked above, `Cargo.toml` and `Cargo.lock`. Each of these files carries a change notice. Preserve that notice when refreshing the standalone lock. The published `.cargo_vcs_info.json` is byte-identical. DEOS added this change record. The Framework ships the [Apache-2.0 license text](../pallet-assets/LICENSE-APACHE) with Assets; a separate export of this directory alone would omit it.
 
 ## Correction
 

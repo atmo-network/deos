@@ -18,8 +18,9 @@ FINALIZED_HEAD_TIMEOUT_SEC="${FINALIZED_HEAD_TIMEOUT_SEC:-120}"
 TRY_RUNTIME_CASE_TIMEOUT_SEC="${TRY_RUNTIME_CASE_TIMEOUT_SEC:-300}"
 ON_RUNTIME_UPGRADE_TIMEOUT_SEC="${ON_RUNTIME_UPGRADE_TIMEOUT_SEC:-$TRY_RUNTIME_CASE_TIMEOUT_SEC}"
 EXECUTE_BLOCK_TIMEOUT_SEC="${EXECUTE_BLOCK_TIMEOUT_SEC:-$TRY_RUNTIME_CASE_TIMEOUT_SEC}"
-WASM_PATH_RELATIVE="target/release/wbuild/deos-runtime/deos_runtime.compact.compressed.wasm"
-WASM_PATH="$TEMPLATE_DIR/$WASM_PATH_RELATIVE"
+TRY_BUILD_ROOT="/tmp/deos-runtime-try-source"
+TRY_RUN_DIR=""
+WASM_PATH=""
 
 ZOMBIENET_PID=""
 
@@ -42,6 +43,11 @@ Options:
 Environment:
   For prepared stable2609-2 inputs, omit --prepare and leave PREPARE_NETWORK=0.
   See scripts/README.md for the separate installation and spawn paths.
+  CARGO_TARGET_DIR defaults to template/target. Relative paths start at template.
+  The locked release build publishes under its try-runtime/ subdirectory.
+  Both dry-runs read one private copy there, removed on exit.
+  The temporary source directory is /tmp/deos-runtime-try-source. The production
+  Wasm destination is reserved for 03-build-runtime.sh.
   PREPARE_NETWORK=0|1
   START_NETWORK=0|1
   DEOS_OMNI_NODE_PATH=<path> and DEOS_OMNI_NODE_SHA256=<sha> select a qualified Omni
@@ -113,7 +119,7 @@ check_prerequisites() {
     phase_banner "Step 2: Prerequisites"
     require_directory "$TEMPLATE_DIR" "Template directory"
     hydrate_local_tool_paths
-    require_commands cargo curl timeout
+    require_commands cargo rustc curl timeout tar mkdir rm cp mv dirname mktemp sha256sum du cut
     if [[ "$RUN_ON_RUNTIME_UPGRADE" == "1" || "$RUN_EXECUTE_BLOCK" == "1" ]]; then
         require_commands try-runtime
     fi
@@ -134,15 +140,35 @@ check_prerequisites() {
 
 build_try_runtime_wasm() {
     phase_banner "Step 3: Build try-runtime WASM"
-    run_shell_step \
-        "Build deos-runtime with try-runtime feature" \
-        "" \
-        "cd '$TEMPLATE_DIR' && cargo build --release -p deos-runtime --features try-runtime"
-
-    if [[ ! -f "$WASM_PATH" ]]; then
-        log_error "try-runtime WASM artifact not found: $WASM_PATH"
-        exit 1
+    local cache="${CARGO_TARGET_DIR:-$TEMPLATE_DIR/target}"
+    [[ "$cache" == /* ]] || cache="$TEMPLATE_DIR/$cache"
+    cache+="/try-runtime"
+    local artifact="deos_runtime.compact.compressed.wasm"
+    WASM_PATH="$cache/$artifact"
+    if [[ "$RUN_ON_RUNTIME_UPGRADE" == "1" || "$RUN_EXECUTE_BLOCK" == "1" ]]; then
+        mkdir -p "$cache"
+        TRY_RUN_DIR="$(mktemp -d "$cache/.run.XXXXXXXX")"
+        WASM_PATH="$TRY_RUN_DIR/$artifact"
     fi
+    # Share the locked build and atomic publication logic. Keep the staging
+    # trap, Cargo target, feature set and output separate from production.
+    (
+        source "$SCRIPT_DIR/03-build-runtime.sh"
+        check_owned_wasm_controls
+        CANONICAL_BUILD_ROOT="$TRY_BUILD_ROOT"
+        export CARGO_TARGET_DIR="$cache"
+        OUTPUT_WASM_PATH="$cache/$artifact"
+        stage_runtime_source
+        export WASM_BUILD_TYPE=release WASM_BUILD_WORKSPACE_HINT="$BUILD_TEMPLATE_DIR"
+        export FORCE_WASM_BUILD="$WASM_BUILD_WORKSPACE_HINT"
+        build_runtime --features try-runtime
+        verify_build
+        # Snapshot before the staging lock is released. Another build can
+        # replace the persistent candidate while either live case runs.
+        if [[ -n "$TRY_RUN_DIR" ]]; then
+            cp "$OUTPUT_WASM_PATH" "$WASM_PATH"
+        fi
+    )
 
     log_success "try-runtime WASM ready: $WASM_PATH"
 }
@@ -207,6 +233,9 @@ wait_for_non_genesis_finalized_head() {
 
 on_exit() {
     local exit_code=$?
+    if [[ -n "$TRY_RUN_DIR" ]]; then
+        rm -rf "$TRY_RUN_DIR"
+    fi
     stop_background_process "$ZOMBIENET_PID" "$KEEP_NETWORK" "$ZOMBIENET_LOG" "zombienet"
     if (( exit_code != 0 )); then
         log_error "Local try-runtime workflow failed"
@@ -246,7 +275,7 @@ main() {
         run_try_runtime_case \
             "on-runtime-upgrade live" \
             "$ON_RUNTIME_UPGRADE_TIMEOUT_SEC" \
-            try-runtime --runtime "$WASM_PATH_RELATIVE" on-runtime-upgrade --blocktime "$BLOCK_TIME_MILLIS" "${spec_version_check_flag[@]}" live --uri "$WS_URI"
+            try-runtime --runtime "$WASM_PATH" on-runtime-upgrade --blocktime "$BLOCK_TIME_MILLIS" "${spec_version_check_flag[@]}" live --uri "$WS_URI"
     fi
 
     if [[ "$RUN_EXECUTE_BLOCK" == "1" ]]; then
@@ -258,7 +287,7 @@ main() {
         run_try_runtime_case \
             "execute-block live" \
             "$EXECUTE_BLOCK_TIMEOUT_SEC" \
-            try-runtime --runtime "$WASM_PATH_RELATIVE" execute-block live --at "$execute_block_at" --uri "$WS_URI"
+            try-runtime --runtime "$WASM_PATH" execute-block live --at "$execute_block_at" --uri "$WS_URI"
     fi
 
     phase_banner "Summary"
