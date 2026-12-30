@@ -12,22 +12,24 @@ MODE="generate"
 
 usage() {
     cat <<'EOF'
-Usage: weight-delta-ledger.sh [--check]
+Usage: weight-delta-ledger.sh [--check | --self-test]
 
 Generates or verifies the candidate production Weight delta ledger against the previous release.
 
 Options:
   --check           Fail when the committed ledger differs from current weights
+  --self-test       Check release selection, inventory and formula comparisons offline
   -h, --help        Show this help message
 
 Inputs:
-  The baseline release tag recorded in the generator and all seven candidate custom-pallet production weight files.
+  Workspace version, preceding release in CHANGELOG.md, its local Git tag and
+  all Rust sources in template/runtime/src/weights.
 
 Outputs:
   .agents/skills/release-assurance/evidence/runtime-weight-delta-ledger.md
 
 Side effects:
-  Generate mode replaces only the ledger. Check mode is read-only.
+  Generate mode replaces only the ledger. Both checks are read-only.
 EOF
 }
 
@@ -39,6 +41,7 @@ parse_args() {
     case "${1:-}" in
         "") ;;
         --check) MODE="check" ;;
+        --self-test) MODE="self-test" ;;
         -h|--help)
             usage
             exit 0
@@ -51,16 +54,11 @@ parse_args() {
     esac
 }
 
-check_prerequisites() {
-    require_commands git node
-    git -C "$PROJECT_ROOT" rev-parse --verify v0.7.26 >/dev/null
-}
-
 main() {
     parse_args "$@"
-    check_prerequisites
+    require_commands git node
     local -a args=()
-    [[ "$MODE" == "check" ]] && args+=(--check)
+    [[ "$MODE" == "generate" ]] || args+=("--$MODE")
     node "$SCRIPT_DIR/generate-weight-delta-ledger.mjs" "${args[@]}"
 }
 

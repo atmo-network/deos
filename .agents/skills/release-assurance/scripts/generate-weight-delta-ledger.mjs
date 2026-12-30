@@ -1,203 +1,223 @@
 #!/usr/bin/env node
 
+import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { readFile, writeFile } from 'node:fs/promises';
+import { readFile, readdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import process from 'node:process';
 
 const skill = path.resolve(import.meta.dirname, '..');
 const root = path.resolve(skill, '../../..');
-const baseline = 'v0.7.26';
-const candidate = '0.7.26';
 const output = path.join(skill, 'evidence/runtime-weight-delta-ledger.md');
-const check = process.argv.includes('--check');
-const weightFiles = [
-  ['Asset Registry', 'template/runtime/src/weights/pallet_asset_registry.rs'],
-  ['Actors', 'template/runtime/src/weights/pallet_deos_actors.rs'],
-  ['Governance', 'template/runtime/src/weights/pallet_governance.rs'],
-  ['Oracle', 'template/runtime/src/weights/pallet_oracle.rs'],
-  ['Router', 'template/runtime/src/weights/pallet_deos_router.rs'],
-  ['Staking', 'template/runtime/src/weights/pallet_staking.rs'],
-  ['TMC', 'template/runtime/src/weights/pallet_tmc.rs'],
-];
+const directory = 'template/runtime/src/weights';
+const manifest = 'template/Cargo.toml';
+const read = file => readFile(path.join(root, file), 'utf8');
+const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8' });
+const code = value => '`' + value + '`';
+const union = (a, b) => [...new Set([...a.keys(), ...b.keys()])].sort();
 
-function gitShow(ref, file) {
-  return execFileSync('git', ['show', `${ref}:${file}`], { cwd: root, encoding: 'utf8' });
+function version(toml) {
+  const section = toml.split(/^\[workspace\.package\]\s*$/m)[1]?.split(/^\[/m)[0];
+  const value = section?.match(/^version\s*=\s*"(\d+\.\d+\.\d+)"\s*$/m)?.[1];
+  assert(value, 'Missing workspace package version');
+  return value;
 }
 
-function functionBodies(source) {
+function previousRelease(changelog, candidate) {
+  // Support both Unreleased and an already prepared candidate heading.
+  const releases = [...changelog.matchAll(/^## (\d+\.\d+\.\d+)(?=[:\s]|$)/gm)].map(m => m[1]);
+  const previous = releases[0] === candidate ? releases[1] : releases[0];
+  assert(previous && previous.localeCompare(candidate, 'en', { numeric: true }) < 0,
+    'Expected a preceding release in CHANGELOG.md');
+  return 'v' + previous;
+}
+
+// Only the generated additive grammar is supported. Never drop an unfamiliar
+// operand or round a u64 through Number (some XCM constants approach u64::MAX).
+function formula(body, parameters, owner) {
+  const axes = Array.from({ length: 4 }, () => new Map());
+  function add(axis, amount, variable = '') {
+    assert(!variable || parameters.includes(variable), owner + ' unknown parameter ' + variable);
+    const value = BigInt(amount.replaceAll('_', ''));
+    if (value) axes[axis].set(variable, (axes[axis].get(variable) ?? 0n) + value);
+  }
+  const terms = body.replaceAll(/\s+/g, '').split('.saturating_add(');
+  for (const [i, raw] of terms.entries()) {
+    if (i) assert(raw.endsWith(')'), owner + ' malformed addition');
+    const term = i ? raw.slice(0, -1) : raw;
+    const weight = term.match(/^Weight::from_parts\(([\d_]+),([\d_]+)\)(?:\.saturating_mul\((\w+)\.into\(\)\))?$/);
+    if (weight) {
+      add(0, weight[1], weight[3]);
+      add(1, weight[2], weight[3]);
+      continue;
+    }
+    const db = term.match(/^T::DbWeight::get\(\)\.(reads|writes)\((?:([\d_]+)|\(([\d_]+)_u64\)\.saturating_mul\((\w+)\.into\(\)\))\)$/);
+    assert(db && i, owner + ' unsupported Weight term ' + term);
+    add(db[1] === 'reads' ? 2 : 3, db[2] ?? db[3], db[4]);
+  }
+  return axes.map(axis => [...axis.keys()].sort().map(key =>
+    axis.get(key).toString() + (key ? '·' + key : '')).join(' + ') || '0');
+}
+
+const supportModules = new Set([
+  'mod.rs', 'block_weights.rs', 'extrinsic_weights.rs', 'paritydb_weights.rs', 'rocksdb_weights.rs',
+]);
+
+function inventory(sources) {
+  const files = new Map();
   const methods = new Map();
-  const pattern = /\n\s*fn (\w+)\(([^)]*)\) -> Weight \{/g;
-  for (const match of source.matchAll(pattern)) {
-    const open = source.indexOf('{', match.index);
-    let depth = 0;
-    let end = open;
-    for (; end < source.length; end += 1) {
-      if (source[end] === '{') depth += 1;
-      if (source[end] === '}') depth -= 1;
-      if (depth === 0) {
-        end += 1;
-        break;
-      }
+  for (const [file, source] of sources) {
+    assert(/^\w+\.rs$/.test(file), 'Unexpected Weight source ' + file);
+    files.set(file, createHash('sha256').update(source).digest('hex'));
+    const rust = source.replaceAll(/\/\/[^\n]*/g, '');
+    assert(!rust.includes('/*'), 'Unsupported block comment in ' + file);
+    if (supportModules.has(file)) {
+      // These modules contain constants, re-exports and optional sanity tests.
+      assert(!/\bfn\b(?!\s+sane\s*\(\s*\)\s*\{)/.test(rust), 'Unexpected support function in ' + file);
+      continue;
     }
-    methods.set(match[1], source.slice(open, end));
-  }
-  return methods;
-}
-
-function number(value) {
-  return Number(value.replaceAll('_', ''));
-}
-
-function formatNumber(value) {
-  return value.toLocaleString('en-US');
-}
-
-function sumTerms(terms) {
-  const combined = new Map();
-  for (const [variable, value] of terms) {
-    combined.set(variable, (combined.get(variable) ?? 0) + value);
-  }
-  const fixed = combined.get('') ?? 0;
-  const parts = [];
-  if (fixed || combined.size === 1) parts.push(formatNumber(fixed));
-  for (const [variable, value] of combined) {
-    if (!variable) continue;
-    parts.push(`${formatNumber(value)}·${variable}`);
-  }
-  return parts.join(' + ') || '0';
-}
-
-function weightFormula(body) {
-  const refTerms = [];
-  const proofTerms = [];
-  const weightPattern = /Weight::from_parts\(([\d_]+), ([\d_]+)\)(?:\.saturating_mul\((\w+)\.into\(\)\))?/g;
-  for (const match of body.matchAll(weightPattern)) {
-    const variable = match[3] ?? '';
-    const refTime = number(match[1]);
-    const proof = number(match[2]);
-    if (refTime) refTerms.push([variable, refTime]);
-    if (proof) proofTerms.push([variable, proof]);
-  }
-  const db = (kind) => {
-    const terms = [];
-    const fixed = new RegExp(`\\.${kind}\\(([\\d_]+)\\)`, 'g');
-    const scaled = new RegExp(
-      `\\.${kind}\\(\\(([\\d_]+)_u64\\)\\.saturating_mul\\((\\w+)\\.into\\(\\)\\)\\)`,
-      'g',
-    );
-    for (const match of body.matchAll(fixed)) terms.push(['', number(match[1])]);
-    for (const match of body.matchAll(scaled)) terms.push([match[2], number(match[1])]);
-    return sumTerms(terms);
-  };
-  return {
-    refTime: sumTerms(refTerms),
-    proof: sumTerms(proofTerms),
-    reads: db('reads'),
-    writes: db('writes'),
-    baseRefTime: refTerms.find(([variable]) => !variable)?.[1] ?? 0,
-  };
-}
-
-function delta(oldValue, newValue) {
-  if (!oldValue) return 'new';
-  const pct = ((newValue - oldValue) / oldValue) * 100;
-  if (Math.abs(pct) < 0.005) return '0.00%';
-  return `${pct > 0 ? '+' : ''}${pct.toFixed(2)}%`;
-}
-
-function reason(pallet, method) {
-  if (pallet === 'Asset Registry') return 'I';
-  if (pallet === 'Governance') return method.startsWith('service_') ? 'P' : 'C';
-  if (['Oracle', 'Router', 'Staking', 'TMC'].includes(pallet)) return 'C';
-  if (['fee_collection', 'task_dex_exact_in', 'task_dex_exact_out'].includes(method)) return 'O';
-  if (method === 'scheduler_actor_state_probe') return 'M';
-  return 'C';
-}
-
-const rows = [];
-const retired = [];
-const sourceHashes = [];
-for (const [pallet, file] of weightFiles) {
-  const oldSource = gitShow(baseline, file);
-  const newSource = await readFile(path.join(root, file), 'utf8');
-  sourceHashes.push(`${file}:${createHash('sha256').update(newSource).digest('hex')}`);
-  const oldMethods = functionBodies(oldSource);
-  const newMethods = functionBodies(newSource);
-  for (const [method, body] of newMethods) {
-    const current = weightFormula(body);
-    const previous = oldMethods.has(method) ? weightFormula(oldMethods.get(method)) : null;
-    if (!previous || JSON.stringify(previous) !== JSON.stringify(current)) {
-      rows.push({ pallet, method, previous, current, reason: reason(pallet, method) });
+    const definitions = rust.matchAll(/\bfn\s+(\w+)\s*\(([^()]*)\)\s*->\s*Weight\s*\{([^{}]*)\}/g);
+    const before = methods.size;
+    for (const [, name, args, body] of definitions) {
+      const owner = file.slice(0, -3) + '::' + name;
+      assert(!methods.has(owner), 'Duplicate Weight method ' + owner);
+      const inputs = args.trim() ? args.trim().replace(/,$/, '').split(',') : [];
+      const parameters = inputs.map(input => {
+        const p = input.trim();
+        const match = p.match(/^(\w+)\s*:\s*u32$/);
+        assert(match, owner + ' unsupported parameter ' + p);
+        return match[1];
+      });
+      assert.equal(new Set(parameters).size, parameters.length, owner + ' duplicate parameter');
+      // Rust callers bind by position, even when the named formula is unchanged.
+      methods.set(owner, ['(' + parameters.join(', ') + ')', ...formula(body, parameters, owner)]);
     }
+    assert(methods.size > before && methods.size - before === rust.match(/\bfn\b/g)?.length,
+      'Unparsed or missing Weight method in ' + file);
   }
-  for (const method of oldMethods.keys()) {
-    if (!newMethods.has(method)) retired.push(`${pallet} \`${method}\``);
-  }
+  assert(files.has('mod.rs') && methods.size, 'Missing runtime Weight inventory');
+  return { files, methods };
 }
 
-const lines = [
-  '# Runtime Weight Delta Ledger',
-  '',
-  '## Evidence Boundary',
-  '',
-  `This generated ledger compares the production Weight implementations in Git tag \`${baseline}\` with the candidate worktree. RefTime formulas exclude database Weight; reads and writes are therefore recorded independently. ProofSize is the generated conservative estimate. A parameterized formula records its generated slope rather than collapsing it to an unstated component value.`,
-  '',
-  `Candidate release: \`${candidate}\`. The candidate production runtime was built with \`./scripts/03-build-runtime.sh\`; compact Wasm SHA-256 is \`91c23b2f77b57265e8e32ec8645610a32b7d4763b0ced31ab56ef64e8c0f5a2d\`. The accepted benchmark owners use \`frame-omni-bencher 0.22.0\` / CLI \`58.0.0\`, \`50\` steps, \`20\` repeats, compiled Wasm execution, RocksDB, 1,024 MiB cache, host \`fedora\`, and CPU \`AMD Ryzen 7 4800H with Radeon Graphics\`; each generated method records date, reads, writes, measured ProofSize, and conservative ProofSize in its authoritative source. The benchmark-runtime Wasm and production Wasm are distinct evidence identities. Exact candidate commit/tree identity remains unavailable until the validated worktree is committed through the authorized release gate.`,
-  '',
-  'Interpretation codes classify changed paths only: `I` identity guard; `C` correctness; `P` bounded service topology; `M` merged canonical work; `O` measured optimization.',
-  '',
-  '## Changed Production Paths',
-  '',
-  `| Pallet | Weight method | RefTime: ${baseline} → ${candidate} candidate | Base delta | ProofSize: ${baseline} → ${candidate} candidate | Reads: ${baseline} → ${candidate} candidate | Writes: ${baseline} → ${candidate} candidate | Code |`,
-  '| --- | --- | ---: | ---: | ---: | ---: | ---: | --- |',
-];
-for (const row of rows) {
-  const old = row.previous;
-  lines.push(
-    `| ${row.pallet} | \`${row.method}\` | \`${old?.refTime ?? '—'} → ${row.current.refTime}\` | ${old ? delta(old.baseRefTime, row.current.baseRefTime) : 'new'} | \`${old?.proof ?? '—'} → ${row.current.proof}\` | \`${old?.reads ?? '—'} → ${row.current.reads}\` | \`${old?.writes ?? '—'} → ${row.current.writes}\` | ${row.reason} |`,
-  );
+function ledger(baseline, commit, candidate, old, current) {
+  const rows = [];
+  for (const owner of union(old.methods, current.methods)) {
+    const a = old.methods.get(owner);
+    const b = current.methods.get(owner);
+    if (JSON.stringify(a) === JSON.stringify(b)) continue;
+    const cells = (a ?? b).map((_, i) => code((a?.[i] ?? '—') + ' → ' + (b?.[i] ?? '—')));
+    rows.push('| ' + code(owner) + ' | ' + cells.join(' | ') + ' |');
+  }
+  const lines = [
+    '# Runtime Weight Delta Ledger', '',
+    '## Comparison', '',
+    'The baseline is ' + code(baseline) + ' at ' + code(commit) + '. The candidate uses the ' +
+      code(candidate) + ' workspace sources under ' + code(directory) + '.',
+    '',
+    'The comparison covers ' + old.methods.size + ' baseline and ' + current.methods.size +
+      ' candidate pallet methods. RefTime excludes the database terms. ProofSize uses the generated estimate. ' +
+      'Each formula retains the fixed term and the slopes of its named parameters.',
+    '',
+  ];
+  if (rows.length) {
+    lines.push('| Method | Parameters in call order | RefTime | ProofSize | Reads | Writes |', '| --- | --- | --- | --- | --- | --- |',
+      ...rows, '', 'The left side is the baseline. A dash means the method is absent. ' +
+      'Review every change and justify each increase against the owning benchmark before acceptance.', '');
+  } else {
+    lines.push('All compared pallet formulas match.', '');
+  }
+  lines.push('## Source identity', '',
+    'Digests cover the complete Rust files, including support modules, signatures and annotations. ' +
+    'Review every changed file even when its formulas match.', '',
+    '| Source | Baseline SHA-256 | Candidate SHA-256 |', '| --- | --- | --- |');
+  for (const file of union(old.files, current.files)) {
+    const a = old.files.get(file);
+    const b = current.files.get(file);
+    lines.push('| ' + code(file) + ' | ' + code(a ?? '—') + ' | ' + (a === b ? 'Identical' : code(b ?? '—')) + ' |');
+  }
+  lines.push('', '## Reproduction', '',
+    'Run `./.agents/skills/release-assurance/scripts/weight-delta-ledger.sh` to regenerate. ' +
+    'Use `--self-test` for the comparison fixtures and `--check` for freshness.', '',
+    'This source comparison establishes neither pricing coverage nor artifact identity. ' +
+    'Verify the benchmark runtime and final production Wasm separately.', '');
+  return lines.join('\n');
 }
-if (!rows.length) {
-  lines.push('| None | No production Weight source delta | `—` | — | `—` | `—` | `—` | — |');
-}
-lines.push(
-  '',
-  '## Interpretation',
-  '',
-  rows.length
-    ? 'Every listed dimension requires review against the owning implementation and benchmark evidence. Positive deltas remain unexplained until the release candidate records their measured reason; this generated comparison does not accept them by itself.'
-    : `The ${candidate} candidate currently has no production Weight source delta from ${baseline}. Regenerate after accepted Weight changes; this source comparison does not substitute for final production-Wasm benchmark provenance.`,
-  '',
-  '## Retired Weight Owners',
-  '',
-  retired.length ? retired.map((item) => `- ${item}`).join('\n') : '- None.',
-  '',
-  'Any retired owner requires implementation review before release acceptance; absence from the candidate alone does not prove safe replacement.',
-  '',
-  '## Reproduction',
-  '',
-  '- Regenerate: `./.agents/skills/release-assurance/scripts/weight-delta-ledger.sh`',
-  '- Verify freshness: `./.agents/skills/release-assurance/scripts/weight-delta-ledger.sh --check`',
-  '- Reproduce production weights through `./scripts/benchmarks.sh` and the owning Architecture Experiments Skill; focused outputs do not replace complete generated pallet files.',
-  '',
-  `Candidate weight source identity: \`${createHash('sha256').update(sourceHashes.join('\n')).digest('hex')}\`.`,
-  '',
-);
 
-const generated = `${lines.join('\n')}\n`;
-if (check) {
-  let existing = '';
-  try {
-    existing = await readFile(output, 'utf8');
-  } catch {}
-  if (existing !== generated) {
+function selfTest() {
+  assert.equal(version('[package]\nversion = "1.0.0"\n[workspace.package]\nversion = "0.8.10"'), '0.8.10');
+  const log = '## 0.8.10: Prepared\n## 0.8.9: Previous\n';
+  assert.equal(previousRelease(log, '0.8.10'), 'v0.8.9');
+  assert.equal(previousRelease(log, '0.9.0'), 'v0.8.10');
+  assert.throws(() => previousRelease(log, '0.7.30'));
+  const method = `fn weight(n: u32, p: u32, ) -> Weight {
+    // Weight::from_parts(11, 12)
+    Weight::from_parts(18_446_744_073_709_551_000, 10)
+      .saturating_add(Weight::from_parts(5, 6).saturating_mul(p.into()))
+      .saturating_add(Weight::from_parts(2, 0).saturating_mul(n.into()))
+      .saturating_add(T::DbWeight::get().reads(3))
+      .saturating_add(T::DbWeight::get().reads((4_u64).saturating_mul(n.into())))
+      .saturating_add(T::DbWeight::get().writes(1))
+      .saturating_add(T::DbWeight::get().writes((7_u64).saturating_mul(p.into())))
+  }`;
+  const sample = (body, ...extra) => inventory([['mod.rs', ''], ['pallet_fixture.rs', body], ...extra]);
+  const a = sample(method);
+  const compare = b => ledger('base', 'commit', 'candidate', a, b);
+  assert.deepEqual(a.methods.get('pallet_fixture::weight'),
+    ['(n, p)', '18446744073709551000 + 2·n + 5·p', '10 + 6·p', '3 + 4·n', '1 + 7·p']);
+  for (const [from, to] of [['_000', '_001'], ['5, 6', '5, 7'], ['reads(3)', 'reads(2)'],
+    ['writes(1)', 'writes(0)'], ['4_u64', '8_u64'], ['7_u64', '2_u64']]) {
+    assert.match(compare(sample(method.replace(from, to))), /pallet_fixture::weight/);
+  }
+  const rename = compare(sample(method.replace('fn weight', 'fn replacement')));
+  assert.match(rename, /pallet_fixture::replacement.*— →/);
+  assert.match(rename, /pallet_fixture::weight.*→ —/);
+  const swapped = compare(sample(method.replace('n: u32, p: u32', 'p: u32, n: u32')));
+  assert.match(swapped, /pallet_fixture::weight.*\(n, p\) → \(p, n\)/);
+  const added = compare(sample(method, ['cumulus_pallet_xcmp_queue.rs', method]));
+  assert.match(added, /cumulus_pallet_xcmp_queue::weight.*— → \(n, p\)/);
+  const support = value => sample(method, ['rocksdb_weights.rs', 'const READ: u64 = ' + value + ';']);
+  const drift = ledger('base', 'commit', 'candidate', support(1), support(2));
+  assert.match(drift, /All compared pallet formulas match/);
+  assert.match(drift, /rocksdb_weights\.rs.*[a-f0-9]{64}.*[a-f0-9]{64}/);
+  assert.throws(() => sample(method, ['other.rs', 'const READ: u64 = 1;']), /missing Weight method/);
+  assert.throws(() => sample(method, ['rocksdb_weights.rs', method]), /Unexpected support function/);
+  assert.throws(() => sample(method, ['nested/weights.rs', method]), /Unexpected Weight source/);
+  assert.throws(() => sample(method.replace('p: u32', 'n: u32')), /duplicate parameter/);
+  assert.throws(() => sample(method.replace('n: u32,', 'n: u32,,')), /unsupported parameter/);
+  assert.throws(() => sample('/* ' + method + ' */'), /block comment/);
+  assert.throws(() => sample(method + method));
+  assert.throws(() => sample(method.replace('reads', 'unknown')));
+  assert.throws(() => sample(method.replace('Weight {', 'Other {')));
+  console.log('[SUCCESS] Runtime Weight ledger self-test passed');
+}
+
+async function generate() {
+  const candidate = version(await read(manifest));
+  const baseline = previousRelease(await read('CHANGELOG.md'), candidate);
+  const commit = git('rev-parse', '--verify', 'refs/tags/' + baseline + '^{commit}').trim();
+  git('merge-base', '--is-ancestor', commit, 'HEAD');
+  assert.equal('v' + version(git('show', commit + ':' + manifest)), baseline);
+  const tree = commit + ':' + directory;
+  const old = git('ls-tree', '-rz', '--name-only', tree).split('\0').filter(file => file.endsWith('.rs'))
+    .map(file => [file, git('show', tree + '/' + file)]);
+  const current = [];
+  for (const entry of await readdir(path.join(root, directory), { withFileTypes: true })) {
+    assert(entry.isFile(), 'Unexpected Weight directory entry ' + entry.name);
+    if (entry.name.endsWith('.rs')) current.push([entry.name, await read(directory + '/' + entry.name)]);
+  }
+  return ledger(baseline, commit, candidate, inventory(old), inventory(current));
+}
+
+const [mode, ...rest] = process.argv.slice(2);
+assert(!rest.length && [undefined, '--check', '--self-test'].includes(mode), 'Invalid arguments');
+if (mode === '--self-test') {
+  selfTest();
+} else if (mode === '--check') {
+  if (await readFile(output, 'utf8') !== await generate()) {
     console.error('[ERROR] Runtime Weight delta ledger is stale');
-    process.exit(1);
-  }
-  console.log('[SUCCESS] Runtime Weight delta ledger is current');
+    process.exitCode = 1;
+  } else console.log('[SUCCESS] Runtime Weight delta ledger is current');
 } else {
-  await writeFile(output, generated);
-  console.log(`[SUCCESS] Wrote ${path.relative(root, output)}`);
+  await writeFile(output, await generate());
+  console.log('[SUCCESS] Wrote ' + path.relative(root, output));
 }

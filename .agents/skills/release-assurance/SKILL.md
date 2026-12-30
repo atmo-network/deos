@@ -57,9 +57,10 @@ This Skill may read project truth and invoke public project operations. Its priv
 ./.agents/skills/release-assurance/scripts/dependency-provenance.sh --client
 ```
 
-5. Regenerate the candidate-specific Weight comparison after accepted production Weight changes, then require freshness:
+5. Test the comparison and regenerate it on each release or accepted Weight change. Require freshness before review.
 
 ```bash
+./.agents/skills/release-assurance/scripts/weight-delta-ledger.sh --self-test
 ./.agents/skills/release-assurance/scripts/weight-delta-ledger.sh
 ./.agents/skills/release-assurance/scripts/weight-delta-ledger.sh --check
 ```
@@ -82,6 +83,8 @@ The current rationale and evidence boundary are in `references/dependency-proven
 ## Weight Delta Contract
 
 - Compare RefTime, ProofSize, reads, writes, and every parameter slope independently.
+- Resolve the preceding distinct release from the changelog and require its tag on the current ancestry. Check file identities for all Weight sources. Compare generated formulas and ordered parameter names in every Rust module outside the generator's explicit support list, regardless of filename prefix. An unsupported module or ambiguous method stops generation for review.
+- Review support module digests, changed signatures, retired owners and source-only changes separately. A parameter reorder can change which argument pays a slope even when the named expression stays identical.
 - Never summarize a multidimensional change as one timing percentage.
 - Classify positive deltas as required correctness cost, bounded service topology, merged canonical work, measured optimization interaction, unexplained noise, or regression.
 - Reject unexplained positive deltas. Re-run the benchmark or inspect changed storage annotations rather than normalizing noise by prose.
