@@ -313,10 +313,33 @@ fn replay_mixed_reserve(preset: &str, storage: Storage, wasm: &[u8]) {
   replay_pending(preset, storage, wasm, &[&payload], "mixed reserve");
 }
 
-fn prepare_system_mint(class: u32, configured: bool) -> (ActorId, crate::AccountId) {
+fn system_mint_contract(class: u32) -> pallet_deos_actors::ActorContractOf<Runtime> {
   use pallet_deos_actors::{ActorContract, FundingSourcePolicy, OnUnfunded};
-  use polkadot_sdk::sp_keyring::Sr25519Keyring;
   use primitives::AssetKind;
+  ActorContract {
+    trigger: Trigger::at_time(1),
+    cooldown_blocks: 0,
+    window: None,
+    steps: vec![StepOf::<Runtime> {
+      precondition: None,
+      task: Task::Mint {
+        asset: AssetKind::Foreign(class),
+        amount: AmountResolution::Fixed(1),
+      },
+      on_error: StepErrorPolicy::AbortCycle,
+    }]
+    .try_into()
+    .unwrap(),
+    on_unfunded: OnUnfunded::Close,
+    close_when: None,
+    parked_balance_activation: None,
+    funding: FundingSourcePolicy::RuntimePolicy,
+    auto_close_at_cycle_nonce: None,
+  }
+}
+
+fn prepare_system_mint(class: u32, configured: bool) -> (ActorId, crate::AccountId) {
+  use polkadot_sdk::sp_keyring::Sr25519Keyring;
   let registry = crate::configs::assets_config::AssetRegistryAccount::get();
   let actor = Actors::next_actor_id();
   let account = Actors::sovereign_account_id_system(actor);
@@ -327,26 +350,7 @@ fn prepare_system_mint(class: u32, configured: bool) -> (ActorId, crate::Account
       RuntimeOrigin::root(),
       Sr25519Keyring::Alice.to_account_id(),
       Mutability::Mutable,
-      Some(ActorContract {
-        trigger: Trigger::at_time(1),
-        cooldown_blocks: 0,
-        window: None,
-        steps: vec![StepOf::<Runtime> {
-          precondition: None,
-          task: Task::Mint {
-            asset: AssetKind::Foreign(class),
-            amount: AmountResolution::Fixed(1),
-          },
-          on_error: StepErrorPolicy::AbortCycle,
-        }]
-        .try_into()
-        .unwrap(),
-        on_unfunded: OnUnfunded::Close,
-        close_when: None,
-        parked_balance_activation: None,
-        funding: FundingSourcePolicy::RuntimePolicy,
-        auto_close_at_cycle_nonce: None,
-      }),
+      Some(system_mint_contract(class)),
     ));
   }
   (actor, account)

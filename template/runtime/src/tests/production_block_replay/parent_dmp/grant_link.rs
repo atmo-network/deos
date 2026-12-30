@@ -456,6 +456,176 @@ fn check_system_mint_capacity(shared: bool) {
   });
 }
 
+#[test]
+fn exact_split_signed_owner_can_add_a_system_mint_after_intake() {
+  check_signed_writer_change(WriterTarget::Active);
+}
+
+#[test]
+fn exact_split_signed_activation_requires_control_of_a_dormant_system_actor() {
+  check_signed_writer_change(WriterTarget::PresetDormant);
+  check_signed_writer_change(WriterTarget::DelegatedDormant);
+}
+
+#[derive(Clone, Copy)]
+enum WriterTarget {
+  Active,
+  PresetDormant,
+  DelegatedDormant,
+}
+
+fn check_signed_writer_change(target: WriterTarget) {
+  use crate::configs::{
+    assets_config::AssetRegistryAccount, close_binding::parent_batch::ProtectActorSplit,
+    with_split_cover, with_split_window,
+  };
+  use polkadot_sdk::sp_runtime::traits::AccountIdConversion;
+  use polkadot_sdk::{
+    frame_support::{traits::fungibles::Mutate, weights::Weight},
+    pallet_assets,
+    sp_keyring::Sr25519Keyring,
+  };
+  let preset_target = matches!(target, WriterTarget::PresetDormant);
+  let owner: crate::AccountId = if preset_target {
+    crate::configs::actor_config::ActorsPalletId::get().into_account_truncating()
+  } else {
+    Sr25519Keyring::Alice.to_account_id()
+  };
+  let holder = crate::AccountId::new([76; 32]);
+  let split = fixed_split();
+  let link = MessageQueueChain::default().extend_downward(&split).head();
+  let stamped = [link.as_bytes(), split.msg.as_slice()].concat();
+  let opening = u128::MAX - PRINCIPAL - SPLIT_FEE;
+  with_stamps(|| {
+    for preset in crate::genesis_config_presets::preset_names() {
+      let genesis = preset_genesis_storage(&[], &preset);
+      // Keep the preset identity intact or delegate an additional Actor without Mint.
+      let (storage, class, actor, initial) =
+        externalities_with_bound_code(genesis).execute_with(|| {
+          let class = assert_preset_assets(&preset);
+          let initial = matches!(target, WriterTarget::Active).then(|| {
+            let mut contract = system_mint_contract(class);
+            contract.steps = Default::default();
+            contract.trigger = Trigger::at_time(1000);
+            contract
+          });
+          let actor = if preset_target {
+            primitives::ecosystem::actor_ids::TOL_BUCKET_B_ACTORS_ID
+          } else {
+            let actor = Actors::next_actor_id();
+            assert_ok!(Actors::create_system_actor(
+              RuntimeOrigin::root(),
+              owner.clone(),
+              Mutability::Mutable,
+              initial.clone(),
+            ));
+            actor
+          };
+          assert_eq!(Assets::mint_into(class, &holder, opening), Ok(opening));
+          (current_top_storage(), class, actor, initial)
+        });
+      let account = Actors::sovereign_account_id_system(actor);
+      let intake = fixed_intake(ParentChain::new(&preset, storage, &[]), &split, Some(link));
+      externalities_with_bound_code(intake.storage.clone()).execute_with(|| {
+        let identity = Actors::actor_identity(actor).unwrap();
+        assert_eq!(identity.owner, owner);
+        assert_eq!(identity.sovereign_account, account);
+        assert_eq!(identity.actor_class.actor_type(), ActorType::System);
+        assert_eq!(identity.mutability, Mutability::Mutable);
+        assert_eq!(Actors::actor_contract(actor), initial);
+        assert_eq!(Actors::actor_hot(actor).is_some(), initial.is_some());
+        assert!(!Actors::pending_signal(actor));
+        assert_fixed_state(&stamped, Some(link), opening, false);
+        if preset_target {
+          // On this disposable copy only, distinguish authority from an invalid Contract.
+          assert_ok!(Actors::activate_actor(
+            RuntimeOrigin::root(),
+            actor,
+            system_mint_contract(class),
+          ));
+          assert!(Actors::actor_hot(actor).is_some());
+        }
+      });
+      let cases: &[_] = if preset_target {
+        &[(Sr25519Keyring::Alice, false)]
+      } else {
+        &[
+          (Sr25519Keyring::Alice, false),
+          (Sr25519Keyring::Bob, false),
+          (Sr25519Keyring::Alice, true),
+        ]
+      };
+      for &(key, guarded) in cases {
+        let signer = key.pair();
+        let allowed = !preset_target && key == Sr25519Keyring::Alice;
+        assert_eq!(key.to_account_id() == owner, allowed);
+        let mut chain = ParentChain {
+          storage: intake.storage.clone(),
+          parent: intake.parent.clone(),
+          dmq: intake.dmq.clone(),
+          ..intake
+        };
+        ProtectActorSplit::set(guarded);
+        let contract = system_mint_contract(class);
+        let call = RuntimeCall::Actors(if initial.is_some() {
+          pallet_deos_actors::Call::update_contract {
+            actor_id: actor,
+            contract: contract.clone(),
+          }
+        } else {
+          pallet_deos_actors::Call::activate_actor {
+            actor_id: actor,
+            contract: contract.clone(),
+          }
+        });
+        let result = if allowed {
+          Ok(())
+        } else {
+          Err(pallet_deos_actors::Error::<Runtime>::NotOwner.into())
+        };
+        let check = |n| {
+          assert_eq!(Actors::actor_identity(actor).unwrap().owner, owner);
+          let expected = if allowed {
+            Some(&contract)
+          } else {
+            initial.as_ref()
+          };
+          assert_eq!(Actors::actor_contract(actor).as_ref(), expected);
+          assert_eq!(Actors::actor_hot(actor).is_some(), expected.is_some());
+          assert_eq!(
+            pallet_assets::Asset::<Runtime>::get(class).unwrap().issuer,
+            AssetRegistryAccount::get()
+          );
+          assert_eq!(Actors::pending_signal(actor), allowed && n == 4);
+          assert_mint_outcome(actor, class, allowed && n == 5, guarded);
+          let issued = u128::from(allowed && !guarded && n >= 5);
+          assert_eq!(Assets::balance(class, &account), issued);
+          assert_eq!(Assets::balance(class, &holder), opening);
+          let paid = n >= 6 && issued == 0;
+          assert_fixed_state(&stamped, Some(link), opening + issued, paid);
+          assert_parent_receipt((paid && n == 6).then_some(link), &preset, 0, n);
+        };
+        // Withhold cover until the newly authored Step has had its turn.
+        with_split_window(SPLIT_FEE + 1, Weight::zero(), || {
+          chain.advance_signed(&signer, None, 0, call, result, check);
+        });
+        for n in 4..=7 {
+          let advance = || {
+            chain.advance(&signer, "signed writer change", [], |block, _| {
+              check(*block.header.number())
+            })
+          };
+          if n < 6 {
+            with_split_window(SPLIT_FEE + 1, Weight::zero(), advance);
+          } else {
+            with_split_cover(advance);
+          }
+        }
+      }
+    }
+  });
+}
+
 fn assert_mint_outcome(actor: ActorId, class: u32, attempted: bool, refused: bool) {
   use pallet_deos_actors::RetryClass;
   use polkadot_sdk::sp_runtime::DispatchError;
