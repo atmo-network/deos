@@ -85,6 +85,14 @@ fn deposit(who: &crate::AccountId) -> Instruction<RuntimeCall> {
   }
 }
 
+pub(super) fn reserve_deposit(who: &crate::AccountId, amount: u128) -> Xcm<RuntimeCall> {
+  Xcm(vec![
+    unpaid(),
+    ReserveAssetDeposited(reserve(amount)),
+    deposit(who),
+  ])
+}
+
 // Carry the authored state, parent header and downward chain together. The
 // inspector observes imported storage after native and optional guest replay.
 struct ParentChain<'a> {
@@ -725,12 +733,7 @@ fn replay_late_reserve(preset: &str, storage: Storage, wasm: &[u8], room: u128) 
   let first = crate::AccountId::new([77; 32]);
   let second = crate::AccountId::new([78; 32]);
   let initial = u128::MAX - room;
-  let funding = VersionedXcm::from(Xcm::<RuntimeCall>(vec![
-    unpaid(),
-    ReserveAssetDeposited(reserve(initial)),
-    deposit(&funded),
-  ]))
-  .encode();
+  let funding = VersionedXcm::from(reserve_deposit(&funded, initial)).encode();
   let pair = VersionedXcm::from(Xcm::<RuntimeCall>(vec![
     unpaid(),
     ReserveAssetDeposited(reserve(100)),

@@ -909,7 +909,11 @@ fn check_same_beneficiary_order(follower: Vec<u8>) {
 
 #[test]
 fn independent_delivery_must_leave_the_original_deposit_room() {
-  use polkadot_sdk::frame_support::traits::tokens::{Fortitude, Precision, Preservation};
+  use crate::tests::production_block_replay::parent_dmp::reserve_deposit;
+  use polkadot_sdk::{
+    frame_support::traits::tokens::{Fortitude, Precision, Preservation},
+    staging_xcm::latest::{ExecuteXcm, Outcome},
+  };
   with_deferral(|| {
     TestExternalities::new(reference_genesis_storage(&[])).execute_with(|| {
       System::set_block_number(1);
@@ -922,6 +926,14 @@ fn independent_delivery_must_leave_the_original_deposit_room() {
       let remaining = SPLIT_FEE + PRINCIPAL;
       let funding = u128::MAX - 2 * remaining;
       assert_eq!(Assets::mint_into(class, &holder, funding), Ok(funding));
+      let wire = VersionedXcm::V5(reserve_deposit(&holder, 1)).encode();
+      rollback(|| {
+        queue(&mut MessageQueueChain::default(), wire.clone());
+        service();
+        assert_eq!(count(AggregateMessageOrigin::Parent), 0);
+        assert_eq!(Assets::balance(class, &holder), funding + 1);
+        assert_eq!(Assets::total_issuance(class), funding + 2);
+      });
       let mut chain = MessageQueueChain::default();
       let head = queue(&mut chain, RELAY_SPLIT_PAYLOAD.to_vec());
       queue(&mut chain, for_recipient(&next));
@@ -948,17 +960,43 @@ fn independent_delivery_must_leave_the_original_deposit_room() {
       assert_eq!(Assets::balance(class, &next), PRINCIPAL);
       assert_eq!(count(AggregateMessageOrigin::Parent), 0);
       assert_retained(head, class, &first);
-      assert_ok!(Assets::thaw(admin(), class, first.clone().into()));
       assert_eq!(Assets::total_issuance(class), u128::MAX - remaining);
       let before = receipts();
-      // A prepared issuer origin is not evidence that the registry account can sign.
+      // The stamped queue must not fall through to ordinary Parent execution
+      // while the prior split owns the only deferred slot.
       rollback(|| {
-        assert_ok!(Assets::mint(admin(), class, holder.clone().into(), 1));
-        assert_eq!(Assets::total_issuance(class), u128::MAX - remaining + 1);
-        assert_service_preserves_root();
+        queue(&mut chain, wire);
+        service();
         assert_retained(head, class, &first);
+        assert_eq!(count(AggregateMessageOrigin::Parent), 1);
+        assert_eq!(Assets::total_issuance(class), u128::MAX - remaining);
         assert_eq!(receipts(), before);
       });
+      assert_ok!(Assets::thaw(admin(), class, first.clone().into()));
+      for direct in [false, true] {
+        rollback(|| {
+          if direct {
+            // Supply Parent explicitly, not a local issuer or a proven relay delivery.
+            type Executor = <Runtime as polkadot_sdk::pallet_xcm::Config>::XcmExecutor;
+            let outcome = Executor::prepare_and_execute(
+              Location::parent(),
+              reserve_deposit(&holder, 1),
+              &mut [0; 32],
+              Weight::MAX,
+              Weight::zero(),
+            );
+            assert!(matches!(outcome, Outcome::Complete { .. }), "{outcome:?}");
+          } else {
+            // A prepared issuer origin is not evidence that the registry account can sign.
+            assert_ok!(Assets::mint(admin(), class, holder.clone().into(), 1));
+          }
+          assert_eq!(Assets::balance(class, &holder), funding);
+          assert_eq!(Assets::total_issuance(class), u128::MAX - remaining + 1);
+          assert_service_preserves_root();
+          assert_retained(head, class, &first);
+          assert_eq!(receipts(), before);
+        });
+      }
       service();
       service();
       assert_eq!(crate::configs::retained_parent(), None);
