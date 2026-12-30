@@ -19,7 +19,7 @@ fn with_deferral(run: impl FnOnce()) {
   with_execution(|| with_split_cover(run));
 }
 
-use parent_dmp::with_batch;
+use parent_dmp::{receipts, with_batch};
 
 fn admin() -> RuntimeOrigin {
   RuntimeOrigin::signed(AssetRegistryAccount::get())
@@ -379,24 +379,6 @@ fn batched_splits_check_the_complete_chain_before_enqueue() {
       });
     });
   });
-}
-
-fn receipts() -> Vec<(AggregateMessageOrigin, H256, bool)> {
-  System::events()
-    .into_iter()
-    .filter_map(|record| match record.event {
-      RuntimeEvent::MessageQueue(MqEvent::Processed {
-        origin,
-        id,
-        success,
-        ..
-      }) => Some((origin, id, success)),
-      RuntimeEvent::MessageQueue(
-        MqEvent::ProcessingFailed { .. } | MqEvent::OverweightEnqueued { .. },
-      ) => panic!("split failed outside the retry contract"),
-      _ => None,
-    })
-    .collect()
 }
 
 fn assert_retained(head: H256, class: u32, first: &AccountId) {

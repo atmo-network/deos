@@ -1672,6 +1672,24 @@ pub(crate) fn assert_fee_custody(id: u32, fees_in: u32, credited: u32) {
   );
 }
 
+pub(super) fn receipts() -> Vec<(AggregateMessageOrigin, H256, bool)> {
+  System::events()
+    .into_iter()
+    .filter_map(|record| match record.event {
+      RuntimeEvent::MessageQueue(QueueEvent::Processed {
+        origin,
+        id,
+        success,
+        ..
+      }) => Some((origin, id, success)),
+      RuntimeEvent::MessageQueue(
+        QueueEvent::ProcessingFailed { .. } | QueueEvent::OverweightEnqueued { .. },
+      ) => panic!("split failed outside the retry contract"),
+      _ => None,
+    })
+    .collect()
+}
+
 pub(super) fn with_batch(run: impl FnOnce()) {
   with_stamps(|| crate::configs::with_split_cover(run));
 }

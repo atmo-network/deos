@@ -192,24 +192,17 @@ fn assert_fixed_state(stamped: &[u8], grant: Option<H256>, outside: u128, paid: 
 
 #[test]
 fn exact_split_ready_survives_one_unit_short_and_recovers_once() {
-  use crate::configs::with_split_cover;
-  use polkadot_sdk::{
-    frame_support::{
-      storage::{TransactionOutcome, with_transaction},
-      traits::{
-        ServiceQueues,
-        fungibles::Mutate,
-        tokens::{Fortitude, Precision, Preservation},
-      },
-    },
-    sp_io::storage,
-    sp_runtime::DispatchError,
-  };
-  const REQUIRED: u128 = PRINCIPAL + SPLIT_FEE;
+  check_split_capacity(false);
+}
+
+#[test]
+fn exact_split_here_survives_competing_issue_after_handoff() {
+  check_split_capacity(true);
+}
+
+fn check_split_capacity(handoff: bool) {
   let split = fixed_split();
   let link = MessageQueueChain::default().extend_downward(&split).head();
-  let stamped = [link.as_bytes(), split.msg.as_slice()].concat();
-  let holder = crate::AccountId::new([76; 32]);
   with_stamps(|| {
     for preset in crate::genesis_config_presets::preset_names() {
       let intake = fixed_intake(&preset, &split, Some(link));
@@ -217,64 +210,138 @@ fn exact_split_ready_survives_one_unit_short_and_recovers_once() {
         let mut ext = externalities_with_bound_code(intake.storage.clone());
         assert_eq!(ext.backend.root(), intake.parent.state_root());
         ext.execute_with(|| {
-          with_split_cover(|| {
-            let class = AssetRegistry::location_to_asset(Location::parent()).unwrap();
-            let exact = u128::MAX - REQUIRED;
-            // Direct ledger setup after intake, not a signed issuer or an authored block.
-            assert_eq!(
-              Assets::mint_into(class, &holder, exact + excess),
-              Ok(exact + excess)
-            );
-            let burn = |amount| {
-              assert_eq!(
-                Assets::burn_from(
-                  class,
-                  &holder,
-                  amount,
-                  Preservation::Preserve,
-                  Precision::Exact,
-                  Fortitude::Polite
-                ),
-                Ok(amount)
-              )
-            };
-            let service = || {
-              MessageQueue::service_queues(crate::configs::MessageQueueServiceWeight::get());
-            };
-            let check = |outside: u128, paid: bool| {
-              assert_eq!(Assets::balance(class, &holder), outside);
-              assert_fixed_state(&stamped, Some(link), outside, paid);
-              assert_parent_receipt(paid.then_some(link), &preset, u128::MAX - outside, 2);
-            };
-            check(exact + excess, false);
-            if excess == 1 {
-              service();
-              service();
-              check(exact + 1, false);
-              let before = storage::root(crate::VERSION.state_version());
-              with_transaction(|| {
-                burn(1);
-                service();
-                check(exact, true);
-                TransactionOutcome::Rollback(Ok::<_, DispatchError>(()))
-              })
-              .unwrap();
-              assert_eq!(storage::root(crate::VERSION.state_version()), before);
-              check(exact + 1, false);
-              burn(1);
-              check(exact, false);
-            }
-            service();
-            check(exact, true);
-            // Full issuance must not be what prevents a duplicate payment.
-            burn(REQUIRED);
-            service();
-            check(exact - REQUIRED, true);
+          crate::configs::with_split_cover(|| {
+            service_at_capacity(link, &split.msg, handoff, excess);
           })
         });
       }
     }
   });
+}
+
+// Prepared ledger and queue calls after intake, not signed issuer access or authored blocks.
+fn service_at_capacity(link: H256, body: &[u8], handoff: bool, excess: u128) {
+  use crate::configs::{
+    assets_config::AssetRegistryAccount,
+    close_binding::parent_batch::{SplitRight, right},
+  };
+  use polkadot_sdk::{
+    frame_support::{
+      assert_ok,
+      storage::{TransactionOutcome, with_transaction},
+      traits::{
+        ServiceQueues,
+        fungibles::Mutate,
+        tokens::{Fortitude, Precision, Preservation},
+      },
+    },
+    pallet_message_queue::Pages,
+    sp_io::storage,
+    sp_runtime::DispatchError,
+  };
+  const REQUIRED: u128 = PRINCIPAL + SPLIT_FEE;
+  let class = AssetRegistry::location_to_asset(Location::parent()).unwrap();
+  let holder = crate::AccountId::new([76; 32]);
+  let recipient = crate::AccountId::new([9; 32]);
+  let sink = <Runtime as pallet_deos_actors::Config>::FeeSink::get();
+  let admin = || RuntimeOrigin::signed(AssetRegistryAccount::get());
+  let service = || {
+    MessageQueue::service_queues(crate::configs::MessageQueueServiceWeight::get());
+  };
+  let burn = |amount| {
+    assert_eq!(
+      Assets::burn_from(
+        class,
+        &holder,
+        amount,
+        Preservation::Preserve,
+        Precision::Exact,
+        Fortitude::Polite
+      ),
+      Ok(amount)
+    );
+  };
+  let stamped = [link.as_bytes(), body].concat();
+  let here = AggregateMessageOrigin::Here;
+  let parent = AggregateMessageOrigin::Parent;
+  let wake = || Pages::<Runtime>::get(here.clone(), 0u32).map(|page| page.encode());
+  let seed = u128::from(handoff);
+  let exact = u128::MAX - REQUIRED - seed;
+  assert_eq!(Assets::mint_into(class, &holder, exact), Ok(exact));
+  if handoff {
+    assert_eq!(Assets::mint_into(class, &recipient, seed), Ok(seed));
+    assert_ok!(Assets::block(admin(), class, recipient.clone().into()));
+    assert_eq!(u128::MAX - Assets::total_issuance(class), REQUIRED);
+    service();
+  }
+  let original = wake();
+  assert_eq!(original.is_some(), handoff);
+  let check = |outside: u128, paid: bool| {
+    assert_eq!(Assets::balance(class, &holder), outside);
+    if !handoff {
+      assert_fixed_state(&stamped, Some(link), outside, paid);
+      assert_parent_receipt(paid.then_some(link), "fixed split", u128::MAX - outside, 2);
+      return;
+    }
+    assert_pending(0, &[]);
+    let count = u128::from(paid);
+    assert_eq!(Assets::balance(class, &recipient), seed + count * PRINCIPAL);
+    assert_eq!(Assets::balance(class, &sink), count * SPLIT_FEE);
+    assert_eq!(
+      Assets::total_issuance(class),
+      outside + seed + count * REQUIRED
+    );
+    assert_parent_backing(class, 0);
+    let mut expected = vec![(parent.clone(), link, false)];
+    if paid {
+      expected.push((here.clone(), link, true));
+      assert_eq!(right(), Some(SplitRight::Credited(link)));
+      assert_eq!(crate::configs::retained_parent(), None);
+      assert_eq!(MessageQueue::footprint(here.clone()), Default::default());
+      assert_eq!(wake(), None);
+    } else {
+      assert_eq!(right(), Some(SplitRight::Ready(link)));
+      assert_eq!(
+        crate::configs::retained_parent(),
+        Some((link, class, body.to_vec()))
+      );
+      assert_eq!(MessageQueue::footprint(here.clone()).storage.count, 1);
+      assert_eq!(wake(), original);
+    }
+    assert_eq!(receipts(), expected);
+  };
+  check(exact, false);
+  if excess == 1 {
+    assert_eq!(Assets::mint_into(class, &holder, 1), Ok(1));
+  }
+  if handoff {
+    check(exact + excess, false);
+    assert_ok!(Assets::thaw(admin(), class, recipient.clone().into()));
+  }
+  check(exact + excess, false);
+  if excess == 1 {
+    service();
+    service();
+    check(exact + 1, false);
+    let before = storage::root(crate::VERSION.state_version());
+    with_transaction(|| {
+      burn(1);
+      service();
+      check(exact, true);
+      TransactionOutcome::Rollback(Ok::<_, DispatchError>(()))
+    })
+    .unwrap();
+    assert_eq!(storage::root(crate::VERSION.state_version()), before);
+    check(exact + 1, false);
+    burn(1);
+    check(exact, false);
+  }
+  service();
+  check(exact, true);
+  // Full issuance must not be what prevents a duplicate payment.
+  burn(REQUIRED);
+  service();
+  check(exact - REQUIRED, true);
 }
 
 #[test]
