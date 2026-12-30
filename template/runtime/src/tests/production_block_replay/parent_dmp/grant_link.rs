@@ -554,7 +554,79 @@ fn selected_head(mut bytes: &[u8]) -> Option<Header> {
   Header::decode_all(&mut bytes).ok()
 }
 
-fn check_sealed_credit(authored: &AuthoredBlock) {
+mod predecessor_seals;
+
+fn accept_pair(
+  chain: &mut ParentChain<'_>,
+  authored: AuthoredBlock,
+  service: &Service,
+  matched_first: bool,
+  inspect: impl FnOnce(&Block),
+) {
+  use polkadot_sdk::sp_consensus_aura::{
+    digests::CompatibleDigestItem, sr25519::AuthoritySignature,
+  };
+  if !matches!(service, Service::Bound) {
+    return chain.accept(authored, "unbound pair", inspect);
+  }
+  let parent = &chain.parent;
+  let number = *authored.block.header.number();
+  assert_eq!(number, parent.number() + 1);
+  assert_eq!(authored.block.header.parent_hash(), &parent.hash());
+  assert_eq!(
+    externalities_with_bound_code(authored.pre_state.clone())
+      .backend
+      .root(),
+    parent.state_root()
+  );
+  let RuntimeCall::ParachainSystem(Call::set_validation_data { data, .. }) =
+    &authored.block.extrinsics[0].function
+  else {
+    unreachable!()
+  };
+  assert_eq!(data.validation_data.parent_head.0, parent.encode());
+  if number > 1 {
+    let mut bare = parent.clone();
+    assert!(matches!(
+      bare.digest_mut().pop(),
+      Some(DigestItem::Seal(_, _))
+    ));
+    assert_ne!(bare.hash(), *authored.block.header.parent_hash());
+  }
+  let sealed = if number == 1 || matched_first {
+    if number == 5 {
+      check_sealed_credit(&authored)
+    } else {
+      let signature = predecessor_seals::SEALS[(number - 1) as usize];
+      import_sealed(
+        &authored.pre_state,
+        &authored.post_state,
+        &authored.inherent_data,
+        || {
+          let mut block = authored.block.clone();
+          block
+            .header
+            .digest_mut()
+            .push(DigestItem::aura_seal(AuthoritySignature::from(
+              sr25519::Signature::from_raw(signature),
+            )));
+          block
+        },
+      )
+    }
+  } else {
+    // The sibling diverges at intake. Never reuse signatures for the other branch.
+    assert_complete_block_replays_with_aura(&authored)
+  };
+  let hash = parent.hash();
+  chain.accept(authored, "sealed pair", |block| {
+    assert_eq!(System::block_hash(number - 1), hash);
+    inspect(block);
+  });
+  chain.parent = sealed;
+}
+
+fn check_sealed_credit(authored: &AuthoredBlock) -> Header {
   use super::credited_head::CREDITED_HEAD;
   use polkadot_sdk::{
     cumulus_pallet_aura_ext::BlockExecutor,
@@ -608,6 +680,7 @@ fn check_sealed_credit(authored: &AuthoredBlock) {
     || sealed,
   );
   assert_eq!(imported.encode(), CREDITED_HEAD);
+  imported
 }
 
 fn check_right_witness(
@@ -659,9 +732,7 @@ fn check_right_witness(
     different.set_parent_hash(H256::zero());
     assert_eq!(different.state_root(), selected.state_root());
     assert!(select(&different.encode()).is_none());
-    let mut bare = selected.clone();
-    bare.digest_mut().pop().unwrap();
-    assert_eq!(&bare == header, sibling.is_none());
+    assert_eq!(select(&header.encode()).is_some(), sibling.is_none());
     if let Some((other, witness)) = sibling {
       assert_eq!(other.number(), header.number());
       assert_ne!(other.state_root(), header.state_root());
@@ -670,7 +741,7 @@ fn check_right_witness(
           TrieError::<Layout>::InvalidStateRoot(root) if root == *selected.state_root()));
       }
     } else {
-      assert_eq!(selected.state_root(), header.state_root());
+      assert_eq!(&selected, header);
       // A state proof alone cannot distinguish the altered ancestry.
       for candidate in [&selected, &different] {
         assert_eq!(
@@ -709,7 +780,9 @@ fn compare_service(service: Service) {
     for authorized in links {
       assert_eq!(DeferHead::get(), None);
       let mut chain = ParentChain::new(&preset, preset_genesis_storage(&[], &preset), &[]);
-      chain.advance(&signer, "empty before pair", [], |_, _| {});
+      let authored = chain.author(&signer, []);
+      let matched_first = authorized == links[0];
+      accept_pair(&mut chain, authored, &service, matched_first, |_| {});
       if matches!(service, Service::Bound) {
         check_right_witness(&chain, None, links, &mut sibling);
       }
@@ -722,7 +795,7 @@ fn compare_service(service: Service) {
         vec![(key.to_vec(), Some(authorized).encode())],
       );
       let authored = chain.author_with_data(&signer, data);
-      chain.accept(authored, "one use for identical pair", |block| {
+      accept_pair(&mut chain, authored, &service, matched_first, |block| {
         let RuntimeCall::ParachainSystem(Call::set_validation_data {
           data,
           inbound_messages_data,
@@ -784,10 +857,7 @@ fn compare_service(service: Service) {
       };
       for n in 3..=5 {
         let authored = chain.author(&signer, []);
-        if n == 5 && matches!(service, Service::Bound) && limit == 1 {
-          check_sealed_credit(&authored);
-        }
-        chain.accept(authored, "service identical copies", |_| {
+        accept_pair(&mut chain, authored, &service, matched_first, |_| {
           let count = (n - 2).min(limit as u32);
           let class = AssetRegistry::location_to_asset(Location::parent()).unwrap();
           let paid = u128::from(count);
