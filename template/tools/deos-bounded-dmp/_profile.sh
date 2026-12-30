@@ -262,7 +262,7 @@ check_split_overlay() (
     cp "$profile/split_funded.rs" polkadot/runtime/parachains/src/dmp/
     cp "$profile/tests/split_funded.rs" .
     printf '\ninclude!("split_funded.rs");\n' >> signed_sender.rs
-    cases+=(signed_fixed_split)
+    cases+=(signed_fixed_split one_grant_at_two_free_slots)
   fi
   run_published_suite "$stage" bounded_dmp 12 ''
   run_published_suite "$stage" signed_sender "${#cases[@]}" '' --exact 2 "${cases[@]}"

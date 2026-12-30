@@ -6,7 +6,7 @@
 @@ -69 +69,2 @@
  mod split_refusal;
 +mod split_funded;
-@@ -143 +144,19 @@
+@@ -143 +144,24 @@
 -		type WeightInfo: WeightInfo;
 +		type WeightInfo: WeightInfo;
 +		type SplitTreasury: Get<Self::AccountId>;
@@ -14,6 +14,11 @@
 +			(HostConfiguration<BlockNumberFor<Self>>, ParaId, Vec<u8>), [u8; 32],
 +		)>;
 +	}
++
++	/// One fixed diagnostic allocation: absent is unused, pending is transaction-local.
++	#[pallet::storage]
++	#[pallet::getter(fn split_use)]
++	pub(super) type SplitUse<T: Config> = StorageValue<_, Option<Hash>, OptionQuery>;
 +
 +	#[pallet::call]
 +	impl<T: Config> Pallet<T> {

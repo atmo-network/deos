@@ -14,7 +14,6 @@ fn signed_fixed_split() {
     Surplus,
     Short,
     Cap,
-    Late,
     OtherSigner,
   }
   for case in [
@@ -22,7 +21,6 @@ fn signed_fixed_split() {
     Case::Surplus,
     Case::Short,
     Case::Cap,
-    Case::Late,
     Case::OtherSigner,
   ] {
     sp_io::TestExternalities::default().execute_with(|| {
@@ -34,13 +32,10 @@ fn signed_fixed_split() {
       } else {
         (pair, alice)
       };
-      if case == Case::Late {
-        fill_queue(1);
-      }
       let queue = snapshot();
       let key = polkadot_primitives::well_known_keys::dmq_mqc_head(DEST.into());
       let old_head = sp_io::storage::get(&key);
-      assert_eq!(old_head.is_some(), case == Case::Late);
+      assert!(old_head.is_none());
       let factor = Dmp::get_fee_factor(DEST.into());
       let treasury = rococo_runtime::xcm_config::TreasuryAccount::get();
       let revenue = Balances::free_balance(&treasury);
@@ -105,7 +100,6 @@ fn signed_fixed_split() {
       match case {
         Case::Exact | Case::Surplus => assert_eq!(result, Ok(())),
         Case::Cap => assert_eq!(result, Err(DispatchError::Other("split cap"))),
-        Case::Late => assert_eq!(result, Err(DispatchError::Other("split position"))),
         Case::OtherSigner => assert_eq!(result, Err(DispatchError::BadOrigin)),
         Case::Short => assert_eq!(
           result,
@@ -113,6 +107,7 @@ fn signed_fixed_split() {
         ),
       }
       if !matches!(case, Case::Exact | Case::Surplus) {
+        assert_eq!(Dmp::split_use(), None);
         assert_eq!(Balances::free_balance(&payer), initial - paid);
         assert_eq!(Balances::free_balance(&sovereign), backing);
         assert_eq!(Balances::free_balance(&treasury), revenue);
@@ -123,6 +118,7 @@ fn signed_fixed_split() {
       assert_eq!(Balances::free_balance(&payer), retained + upfront - paid);
       assert_eq!(Balances::free_balance(&sovereign), backing + reserve);
       assert_eq!(Balances::free_balance(&treasury), revenue + delivery);
+      assert_eq!(Dmp::split_use(), Some(Some(head())));
       let appended = snapshot();
       let [(height, bytes)] = appended.as_slice() else {
         panic!("one split")
@@ -160,4 +156,152 @@ fn signed_fixed_split() {
       );
     });
   }
+}
+
+#[test]
+fn one_grant_at_two_free_slots() {
+  use frame_support::storage::{TransactionOutcome, with_transaction};
+  use polkadot_runtime_parachains::FeeTracker;
+  use rococo_runtime::Dmp;
+  use sp_runtime::{
+    DispatchError,
+    traits::{BlakeTwo256, Hash as _},
+  };
+
+  sp_io::TestExternalities::default().execute_with(|| {
+    let (pair, alice, sovereign) = funded_sender();
+    let para = Id::from(DEST);
+    let treasury = rococo_runtime::xcm_config::TreasuryAccount::get();
+    fill_queue(31);
+    let prefix = snapshot();
+    assert_eq!(prefix.len(), 31);
+    let previous = head();
+    let factor = Dmp::get_fee_factor(para);
+    let backing = Balances::free_balance(&sovereign);
+    let revenue = Balances::free_balance(&treasury);
+    let tx = |nonce| {
+      signed_extrinsic(
+        RuntimeCall::Dmp(dmp::Call::fixed_split {
+          max_delivery: BUFFER,
+        }),
+        &pair,
+        alice.clone(),
+        nonce,
+      )
+    };
+    let apply = |xt, nonce, expected| {
+      let sender = Balances::free_balance(&alice);
+      let issuance = Balances::total_issuance();
+      System::reset_events();
+      assert_eq!(
+        Executive::apply_extrinsic(xt).expect("valid signed payment"),
+        expected
+      );
+      let paid = transaction_fee(&alice);
+      assert_eq!(System::account_nonce(&alice), nonce);
+      assert_eq!(Balances::total_issuance(), issuance - paid);
+      assert!(System::read_events_for_pallet::<pallet_xcm::Event<Runtime>>().is_empty());
+      sender - Balances::free_balance(&alice) - paid
+    };
+
+    // Synthetic physical fault: keep all 31 messages and the MQC, but exhaust
+    // the SDK page index. Only push_back_inbound_v1 checks first_free + 1.
+    let relocate = |start: u64| {
+      let mut meta = dmp::DownwardMessageQueueMeta::<Runtime>::get(para).unwrap();
+      assert_eq!(meta.first_free - meta.first_full, 31);
+      for i in 0..31 {
+        let page =
+          dmp::DownwardMessageQueuePages::<Runtime>::take(para, meta.first_full + i).unwrap();
+        dmp::DownwardMessageQueuePages::<Runtime>::insert(para, start + i, page);
+      }
+      meta.first_full = start;
+      meta.first_free = start + 31;
+      dmp::DownwardMessageQueueMeta::<Runtime>::insert(para, meta);
+      assert_eq!(snapshot(), prefix);
+      assert_eq!(head(), previous);
+    };
+    relocate(u64::MAX - 31);
+    assert_eq!(
+      apply(tx(0), 1, Err(DispatchError::Other("split append"))),
+      0
+    );
+    assert_eq!(Dmp::split_use(), None);
+    assert_eq!(snapshot(), prefix);
+    assert_eq!(head(), previous);
+    assert_eq!(Dmp::get_fee_factor(para), factor);
+    assert_eq!(Balances::free_balance(&sovereign), backing);
+    assert_eq!(Balances::free_balance(&treasury), revenue);
+    relocate(0);
+
+    // Learn the exact signed bytes, then compare Root at the very same position.
+    let retry = tx(1);
+    let root = sp_io::storage::root(sp_runtime::StateVersion::V1);
+    let body = with_transaction(|| {
+      assert!(apply(retry.clone(), 2, Ok(())) > FEE + PRINCIPAL);
+      assert_eq!(Dmp::split_use(), Some(Some(head())));
+      TransactionOutcome::Rollback(Ok::<_, DispatchError>(snapshot().pop().unwrap().1))
+    })
+    .unwrap();
+    assert_eq!(sp_io::storage::root(sp_runtime::StateVersion::V1), root);
+    let wire = VersionedXcm::<()>::decode_all(&mut &body[..]).unwrap();
+    assert!(
+      ParasSudoWrapper::sudo_queue_downward_xcm(RuntimeOrigin::root(), para, Box::new(wire))
+        .is_err()
+    );
+    assert_eq!(sp_io::storage::root(sp_runtime::StateVersion::V1), root);
+    assert_eq!(Dmp::split_use(), None);
+
+    let debit = apply(retry, 2, Ok(()));
+    let delivery = Balances::free_balance(&treasury) - revenue;
+    assert!(delivery > 0 && delivery <= BUFFER);
+    assert_eq!(debit, FEE + PRINCIPAL + delivery);
+    let link = BlakeTwo256::hash_of(&(
+      previous,
+      System::block_number(),
+      BlakeTwo256::hash_of(&body),
+    ));
+    let mut expected = prefix;
+    expected.push((System::block_number(), body.clone()));
+    assert_eq!(snapshot(), expected);
+    assert_eq!(head(), link);
+    assert_eq!(Dmp::split_use(), Some(Some(link)));
+    let funded_factor = Dmp::get_fee_factor(para);
+    // Capacity and payment still suffice; only the grant is exhausted.
+    assert_ok!(Dmp::can_queue_downward_message(
+      &configuration::ActiveConfig::<Runtime>::get(),
+      &para,
+      &body
+    ));
+    let competitor = tx(2);
+    let upfront = rococo_runtime::TransactionPayment::query_info(
+      competitor.clone(),
+      competitor.encoded_size() as u32,
+    )
+    .partial_fee;
+    assert!(
+      Balances::free_balance(&alice)
+        >= upfront + FEE + PRINCIPAL + BUFFER + rococo_runtime::ExistentialDeposit::get()
+    );
+    assert_eq!(
+      apply(competitor, 3, Err(DispatchError::Other("split spent"))),
+      0
+    );
+    assert_eq!(snapshot(), expected);
+    assert_eq!(head(), link);
+    assert_eq!(Dmp::get_fee_factor(para), funded_factor);
+    assert_eq!(
+      Balances::free_balance(&sovereign),
+      backing + FEE + PRINCIPAL
+    );
+    assert_eq!(Balances::free_balance(&treasury), revenue + delivery);
+    fill_queue(1);
+    let suffix = VersionedXcm::from(Xcm::<()>(vec![SetTopic([0; 32])])).encode();
+    expected.push((System::block_number(), suffix.clone()));
+    assert_eq!(snapshot(), expected);
+    assert_eq!(
+      head(),
+      BlakeTwo256::hash_of(&(link, System::block_number(), BlakeTwo256::hash_of(&suffix)))
+    );
+    assert_eq!(Dmp::split_use(), Some(Some(link)));
+  });
 }

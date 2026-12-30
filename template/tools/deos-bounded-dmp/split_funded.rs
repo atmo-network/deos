@@ -1,5 +1,7 @@
 // Native Rococo diagnostic. Only the signed dispatchable can enter settlement.
-use super::{BOUNDED_DMP_DESTINATION, Config, DownwardMessageQueueHeads, Pallet, split_refusal};
+use super::{
+  BOUNDED_DMP_DESTINATION, Config, DownwardMessageQueueHeads, Pallet, SplitUse, split_refusal,
+};
 use frame_support::{
   ensure,
   traits::{Get, fungible::Mutate, tokens::Preservation},
@@ -15,6 +17,9 @@ pub(super) fn settle<T: Config>(payer: T::AccountId, max_delivery: u128) -> Disp
     76, 205, 227, 154, 86, 132, 231, 165, 109, 162, 125,
   ];
   ensure!(payer.encode() == ALICE, DispatchError::BadOrigin);
+  ensure!(!SplitUse::<T>::exists(), "split spent");
+  // Fail closed on nested entry. FRAME rolls this write back on any dispatch error.
+  SplitUse::<T>::put(None::<polkadot_primitives::Hash>);
   let fee = Asset::from((Location::parent(), 10_000_000_000u128));
   let principal = Asset::from((Location::parent(), 3_000_000_000_000u128));
   let mut program = Xcm::<()>(alloc::vec![
@@ -68,11 +73,8 @@ pub(super) fn settle<T: Config>(payer: T::AccountId, max_delivery: u128) -> Disp
     let moved = T::Fungible::transfer(&payer, &recipient, exact, Preservation::Preserve)?;
     ensure!(moved == exact, "short transfer");
   }
-  // Deliberately late position check to exercise dispatch rollback after both transfers.
-  ensure!(
-    !DownwardMessageQueueHeads::<T>::contains_key(para),
-    "split position"
-  );
   Pallet::<T>::can_queue_downward_message(&config, &para, &bytes).map_err(|_| "split transport")?;
-  Pallet::<T>::append_checked(&config, para, bytes).map_err(|_| "split append".into())
+  Pallet::<T>::append_checked(&config, para, bytes).map_err(|_| "split append")?;
+  SplitUse::<T>::put(Some(DownwardMessageQueueHeads::<T>::get(para)));
+  Ok(())
 }
