@@ -213,7 +213,7 @@ run_published_suite() (
   if [[ ${1:-} == --exact ]]; then
     filtered=$2
     shift 2
-    selection=(--exact "$1")
+    selection=(--exact "$@")
   fi
   cargo +1.94.1 test --locked --offline "${flags[@]}" --test "$target" -- --test-threads=1 "${selection[@]}" >"$log" 2>&1 || { tail -80 "$log" >&2; exit 1; }
   grep -E 'test .*\.\.\.|test result:' "$log" || { tail -80 "$log" >&2; exit 1; }
@@ -230,14 +230,17 @@ run_published_suite() (
 )
 
 # Diagnostic only. Apply after source and lock checks, never in the producer.
-check_published_split_refusal() (
-  local profile=$1 archives=$2 stage=$3
+check_published_split_refusal() { check_split_overlay "$@" split-refusal; }
+check_published_split_funded() { check_split_overlay "$@" split-funded; }
+
+check_split_overlay() (
+  local profile=$1 archives=$2 stage=$3 mode=$4
   check_published_lock "$profile" "$archives" "$stage"
   cd "$stage"
   # The staged packages have the same Cargo identities but different sources.
   # Never reuse the baseline's test executables or patched dependencies.
   if [[ -n ${CARGO_TARGET_DIR:-} ]]; then
-    export CARGO_TARGET_DIR="$CARGO_TARGET_DIR/split-refusal"
+    export CARGO_TARGET_DIR="$CARGO_TARGET_DIR/$mode"
   fi
   git apply --unidiff-zero --whitespace=error "$profile/split-refusal.patch"
   local detector=polkadot/runtime/parachains/src/dmp/split_refusal.rs
@@ -247,8 +250,22 @@ check_published_split_refusal() (
     "$profile/../../runtime/src/configs/xcm_config/queue.rs" >> "$detector"
   cp "$profile/tests/split_refusal.rs" .
   printf '\ninclude!("split_refusal.rs");\n' >> signed_sender.rs
+  local -a cases=(split_refusal_at_final_append)
+  if [[ $mode == split-funded ]]; then
+    local runtime=rococo-runtime-$rococo_version
+    tar -xzf "$archives/$rococo_crate" "$runtime"
+    printf '%s  %s\n' "$rococo_source_sha" "$runtime/src/lib.rs" | sha256sum --check
+    # Change only Rococo's source identity in the already verified lock.
+    printf 'rococo-runtime = { path = "%s" }\n' "$runtime" >> Cargo.toml
+    sed -i '/^name = "rococo-runtime"$/,+3 { /^source = /d; /^checksum = /d; }' Cargo.lock
+    git apply --unidiff-zero --whitespace=error "$profile/split-funded.patch"
+    cp "$profile/split_funded.rs" polkadot/runtime/parachains/src/dmp/
+    cp "$profile/tests/split_funded.rs" .
+    printf '\ninclude!("split_funded.rs");\n' >> signed_sender.rs
+    cases+=(signed_fixed_split)
+  fi
   run_published_suite "$stage" bounded_dmp 12 ''
-  run_published_suite "$stage" signed_sender 1 '' --exact 2 split_refusal_at_final_append
+  run_published_suite "$stage" signed_sender "${#cases[@]}" '' --exact 2 "${cases[@]}"
 )
 
 # Native probe. Reuses source and lock verification, then runs the shipped

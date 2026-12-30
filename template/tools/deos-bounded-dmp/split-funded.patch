@@ -1,0 +1,50 @@
+--- a/polkadot/runtime/parachains/src/dmp.rs
++++ b/polkadot/runtime/parachains/src/dmp.rs
+@@ -52 +52 @@
+-use frame_system::pallet_prelude::BlockNumberFor;
++use frame_system::pallet_prelude::{BlockNumberFor, OriginFor};
+@@ -69 +69,2 @@
+ mod split_refusal;
++mod split_funded;
+@@ -143 +144,19 @@
+-		type WeightInfo: WeightInfo;
++		type WeightInfo: WeightInfo;
++		type SplitTreasury: Get<Self::AccountId>;
++		type SplitRouter: xcm::latest::SendXcm<Ticket = (
++			(HostConfiguration<BlockNumberFor<Self>>, ParaId, Vec<u8>), [u8; 32],
++		)>;
++	}
++
++	#[pallet::call]
++	impl<T: Config> Pallet<T> {
++		/// Native diagnostic only; the fixed weight is not a production measurement.
++		#[pallet::call_index(0)]
++		#[pallet::weight(Weight::from_parts(1_000_000_000, 32_768))]
++		pub fn fixed_split(
++			origin: OriginFor<T>,
++			max_delivery: u128,
++		) -> DispatchResult {
++			let payer = frame_system::ensure_signed(origin)?;
++			split_funded::settle::<T>(payer, max_delivery)
++		}
+@@ -316 +335,0 @@
+-		let serialized_len = msg.len();
+@@ -323 +340,11 @@
+-		let inbound = InboundDownwardQueue::<T>::push_back(para, msg)
++		Self::append_checked(config, para, msg)
++	}
++
++	fn append_checked(
++		config: &HostConfiguration<BlockNumberFor<T>>,
++		para: ParaId,
++		msg: DownwardMessage,
++	) -> Result<(), QueueDownwardMessageError> {
++		let serialized_len = msg.len();
++
++		let inbound = InboundDownwardQueue::<T>::push_back(para, msg)
+--- a/rococo-runtime-43.0.0/src/lib.rs
++++ b/rococo-runtime-43.0.0/src/lib.rs
+@@ -1122 +1122,3 @@
+ impl parachains_dmp::Config for Runtime {
++	type SplitTreasury = xcm_config::TreasuryAccount;
++	type SplitRouter = xcm_config::XcmRouter;
