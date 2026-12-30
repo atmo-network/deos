@@ -282,6 +282,55 @@ enum Service {
   YieldMismatch,
 }
 
+// Compare selected authenticated values, not whole roots: block ancestry differs.
+#[derive(Debug)]
+struct ServiceProof {
+  root: H256,
+  intake: H256,
+  custody: Vec<Option<Vec<u8>>>,
+  events: Vec<u8>,
+}
+
+fn prove_service(chain: &ParentChain<'_>, intake: H256) -> ServiceProof {
+  use polkadot_sdk::{frame_system, pallet_assets, pallet_message_queue as mq, sp_io::storage};
+  let mut ext = externalities_with_bound_code(chain.storage.clone());
+  let root = *chain.parent.state_root();
+  assert_eq!(*ext.as_backend().root(), root);
+  let class = ext.execute_with(|| AssetRegistry::location_to_asset(Location::parent()).unwrap());
+  let sink = <Runtime as pallet_deos_actors::Config>::FeeSink::get();
+  let origin = AggregateMessageOrigin::Parent;
+  let keys = [
+    pallet_assets::Asset::<Runtime>::hashed_key_for(class),
+    pallet_assets::Account::<Runtime>::hashed_key_for(class, crate::AccountId::new([9; 32])),
+    pallet_assets::Account::<Runtime>::hashed_key_for(class, sink),
+    mq::BookStateFor::<Runtime>::hashed_key_for(origin.clone()),
+    mq::Pages::<Runtime>::hashed_key_for(origin, 0u32),
+    LastDmqMqcHead::<Runtime>::hashed_key().to_vec(),
+  ];
+  let ancestry = frame_system::BlockHash::<Runtime>::hashed_key_for(2u32);
+  let event_key = storage_prefix(b"System", b"Events");
+  // Read only after accept: the parent of this fresh read is the committed post-state.
+  let proof = crate::tests::common::record_parent(&mut ext, || {
+    for key in keys.iter().chain([&ancestry]) {
+      let _ = storage::get(key);
+    }
+    let _ = storage::get(&event_key);
+  });
+  assert_eq!(proof.value(&ancestry), Some(intake.encode()));
+  let custody: Vec<_> = keys.iter().map(|key| proof.value(key)).collect();
+  assert!(custody[..3].iter().all(Option::is_some));
+  assert_eq!(custody[4].is_some(), *chain.parent.number() == 3);
+  assert!(custody[5].is_some());
+  let events = proof.value(&event_key).unwrap();
+  assert_eq!(events, ext.execute_with(|| System::events().encode()));
+  ServiceProof {
+    root,
+    intake,
+    custody,
+    events,
+  }
+}
+
 fn compare_service(service: Service) {
   use crate::configs::close_binding::DeferHead;
   let stamped = !matches!(service, Service::Plain);
@@ -303,6 +352,7 @@ fn compare_service(service: Service) {
   let recipient = crate::AccountId::new([9; 32]);
   const PRINCIPAL: u128 = 3_000_000_000_000;
   for preset in crate::genesis_config_presets::preset_names() {
+    let mut baseline: Vec<ServiceProof> = Vec::new();
     for authorized in links {
       assert_eq!(DeferHead::get(), None);
       let mut chain = ParentChain::new(&preset, preset_genesis_storage(&[], &preset), &[]);
@@ -352,6 +402,7 @@ fn compare_service(service: Service) {
           0,
         );
       });
+      let intake = chain.parent.hash();
       // Model refusal only after verifying the intake proof. No service-time
       // authentication: the harness suppresses the other stamp in this pair.
       let limit = if matches!(service, Service::YieldMismatch) {
@@ -395,6 +446,23 @@ fn compare_service(service: Service) {
           });
           assert_parent_receipt(receipt, &preset, 0, n);
         });
+        if matches!(service, Service::Stamped) {
+          let current = prove_service(&chain, intake);
+          if n == 5 {
+            // The second receipt is gone, but the two payouts and drained queue remain.
+            assert_eq!(current.custody, baseline[1].custody);
+            assert_ne!(current.events, baseline[1].events);
+          }
+          if authorized == links[0] {
+            baseline.push(current);
+          } else {
+            let other = &baseline[(n - 3) as usize];
+            assert_ne!(current.intake, other.intake);
+            assert_ne!(current.root, other.root);
+            assert_eq!(current.custody, other.custody);
+            assert_eq!(current.events, other.events);
+          }
+        }
       }
       DeferHead::reset();
     }
