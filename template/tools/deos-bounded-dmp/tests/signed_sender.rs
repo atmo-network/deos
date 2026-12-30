@@ -610,13 +610,32 @@ fn funded_signed_extrinsic_admits_split_parent_transfer() {
     assert!(direct(RuntimeOrigin::signed(alice.clone())).is_err());
     assert_eq!(snapshot(), before_queue);
     let before = sp_io::storage::root(sp_runtime::StateVersion::V1);
-    let unbacked = frame_support::storage::with_transaction(|| {
+    let (direct_queue, direct_head, topped_up) = frame_support::storage::with_transaction(|| {
       assert_ok!(direct(RuntimeOrigin::root()));
       assert_eq!(Balances::free_balance(&alice), before_alice);
       assert_eq!(Balances::free_balance(&sovereign), before_sovereign);
+      let appended = snapshot();
+      let mqc = head();
+      // An unrelated transfer after append can match even the full sovereign account leaf.
+      assert_ok!(Balances::transfer_keep_alive(
+        RuntimeOrigin::signed(alice.clone()),
+        sovereign.clone().into(),
+        FEE + PRINCIPAL,
+      ));
+      assert_eq!(
+        Balances::free_balance(&alice),
+        before_alice - FEE - PRINCIPAL
+      );
+      assert_eq!(
+        Balances::free_balance(&sovereign),
+        before_sovereign + FEE + PRINCIPAL
+      );
+      assert_eq!(snapshot(), appended);
+      assert_eq!(head(), mqc);
       frame_support::storage::TransactionOutcome::Rollback(Ok::<_, sp_runtime::DispatchError>((
-        snapshot(),
-        head(),
+        appended,
+        mqc,
+        System::account(&sovereign),
       )))
     })
     .unwrap();
@@ -638,8 +657,9 @@ fn funded_signed_extrinsic_admits_split_parent_transfer() {
     assert_eq!(System::account_nonce(&alice), 1);
     let queue = snapshot();
     assert_eq!(queue.len(), before_queue.len() + 1);
-    assert_eq!(queue, unbacked.0);
-    assert_eq!(head(), unbacked.1);
+    assert_eq!(queue, direct_queue);
+    assert_eq!(head(), direct_head);
+    assert_eq!(System::account(&sovereign), topped_up);
     assert_eq!(queue.last().unwrap().1.as_slice(), RELAY_SPLIT_PAYLOAD);
     let wire = VersionedXcm::<()>::decode_all(&mut &queue.last().unwrap().1[..]).unwrap();
     let delivered = Xcm::<()>::try_from(wire).unwrap();
