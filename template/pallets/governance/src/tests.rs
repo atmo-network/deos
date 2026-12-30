@@ -1352,44 +1352,54 @@ fn same_epoch_maturity_bucket_retains_fifo_remainder_until_bounded_follow_up() {
   });
 }
 
+#[track_caller]
+fn cast_two_ayes_and_one_nay() {
+  assert_ok!(Governance::cast_vote(
+    RuntimeOrigin::signed(10),
+    7,
+    100,
+    ProposalVoteKind::Aye,
+  ));
+  assert_ok!(Governance::cast_vote(
+    RuntimeOrigin::signed(11),
+    7,
+    100,
+    ProposalVoteKind::Aye,
+  ));
+  assert_ok!(Governance::cast_vote(
+    RuntimeOrigin::signed(12),
+    7,
+    100,
+    ProposalVoteKind::Nay,
+  ));
+}
+
+#[track_caller]
+fn assert_only_aye_voters_credited() {
+  assert_eq!(
+    Governance::governance_participation_coefficient(7, 10),
+    FixedU128::from_rational(1u128, 6u128)
+  );
+  assert_eq!(
+    Governance::governance_participation_coefficient(7, 11),
+    FixedU128::from_rational(1u128, 6u128)
+  );
+  assert_eq!(
+    Governance::governance_participation_coefficient(7, 12),
+    FixedU128::from_inner(0)
+  );
+}
+
 #[test]
 fn on_initialize_auto_finalizes_matured_proposals() {
   new_test_ext().execute_with(|| {
     assert_ok!(submit_test_proposal(7, 100, DEFAULT_PROPOSER));
     assert_eq!(Governance::proposal_maturity_bucket(3).len(), 1);
-    assert_ok!(Governance::cast_vote(
-      RuntimeOrigin::signed(10),
-      7,
-      100,
-      ProposalVoteKind::Aye,
-    ));
-    assert_ok!(Governance::cast_vote(
-      RuntimeOrigin::signed(11),
-      7,
-      100,
-      ProposalVoteKind::Aye,
-    ));
-    assert_ok!(Governance::cast_vote(
-      RuntimeOrigin::signed(12),
-      7,
-      100,
-      ProposalVoteKind::Nay,
-    ));
+    cast_two_ayes_and_one_nay();
     System::set_block_number(3);
     service_governance_through(3);
     assert!(!ActiveProposals::<Test>::contains_key(7, 100));
-    assert_eq!(
-      Governance::governance_participation_coefficient(7, 10),
-      FixedU128::from_rational(1u128, 6u128)
-    );
-    assert_eq!(
-      Governance::governance_participation_coefficient(7, 11),
-      FixedU128::from_rational(1u128, 6u128)
-    );
-    assert_eq!(
-      Governance::governance_participation_coefficient(7, 12),
-      FixedU128::from_inner(0)
-    );
+    assert_only_aye_voters_credited();
   });
 }
 
@@ -1882,28 +1892,33 @@ fn governance_try_state_rejects_payload_witness_key_or_contract_corruption() {
   });
 }
 
+#[track_caller]
+fn submit_and_resolve_fast_root_action(payload_hash: H256) {
+  assert_ok!(Governance::submit_proposal(
+    RuntimeOrigin::root(),
+    7,
+    100,
+    DEFAULT_PROPOSER,
+    ProposalCadenceMode::Fast,
+    ProposalPayloadKind::L1RootAction,
+    payload_hash,
+  ));
+  let winners =
+    BoundedVec::try_from(vec![10u64]).expect("proposal winners must fit configured bound");
+  assert_ok!(Governance::resolve_proposal(
+    RuntimeOrigin::root(),
+    7,
+    100,
+    winners,
+  ));
+}
+
 #[test]
 fn executable_payload_stays_approved_when_executor_is_disabled() {
   new_test_ext().execute_with(|| {
     let payload_hash = polkadot_sdk::sp_core::H256::repeat_byte(10);
     set_payload_preimage_state(payload_hash, true, false);
-    assert_ok!(Governance::submit_proposal(
-      RuntimeOrigin::root(),
-      7,
-      100,
-      DEFAULT_PROPOSER,
-      ProposalCadenceMode::Fast,
-      ProposalPayloadKind::L1RootAction,
-      payload_hash,
-    ));
-    let winners =
-      BoundedVec::try_from(vec![10u64]).expect("proposal winners must fit configured bound");
-    assert_ok!(Governance::resolve_proposal(
-      RuntimeOrigin::root(),
-      7,
-      100,
-      winners,
-    ));
+    submit_and_resolve_fast_root_action(payload_hash);
     assert_eq!(
       Governance::finalized_proposal_outcome(7, 100),
       Some(approved_outcome(
@@ -1921,23 +1936,7 @@ fn executable_payload_executes_immediately_when_executor_is_enabled() {
     let payload_hash = polkadot_sdk::sp_core::H256::repeat_byte(11);
     set_payload_preimage_state(payload_hash, true, false);
     set_payload_executor_enabled(true);
-    assert_ok!(Governance::submit_proposal(
-      RuntimeOrigin::root(),
-      7,
-      100,
-      DEFAULT_PROPOSER,
-      ProposalCadenceMode::Fast,
-      ProposalPayloadKind::L1RootAction,
-      payload_hash,
-    ));
-    let winners =
-      BoundedVec::try_from(vec![10u64]).expect("proposal winners must fit configured bound");
-    assert_ok!(Governance::resolve_proposal(
-      RuntimeOrigin::root(),
-      7,
-      100,
-      winners,
-    ));
+    submit_and_resolve_fast_root_action(payload_hash);
     assert_eq!(
       Governance::finalized_proposal_outcome(7, 100),
       Some(approved_outcome(
@@ -1974,23 +1973,7 @@ fn executable_payload_without_preimage_fails_when_executor_is_enabled() {
   new_test_ext().execute_with(|| {
     let payload_hash = polkadot_sdk::sp_core::H256::repeat_byte(12);
     set_payload_executor_enabled(true);
-    assert_ok!(Governance::submit_proposal(
-      RuntimeOrigin::root(),
-      7,
-      100,
-      DEFAULT_PROPOSER,
-      ProposalCadenceMode::Fast,
-      ProposalPayloadKind::L1RootAction,
-      payload_hash,
-    ));
-    let winners =
-      BoundedVec::try_from(vec![10u64]).expect("proposal winners must fit configured bound");
-    assert_ok!(Governance::resolve_proposal(
-      RuntimeOrigin::root(),
-      7,
-      100,
-      winners,
-    ));
+    submit_and_resolve_fast_root_action(payload_hash);
     assert_eq!(
       Governance::finalized_proposal_outcome(7, 100),
       Some(approved_outcome(
@@ -2121,23 +2104,7 @@ fn executable_payload_records_execution_failed_when_executor_errors() {
     set_payload_preimage_state(payload_hash, true, false);
     set_payload_executor_enabled(true);
     set_payload_execution_result(payload_hash, false);
-    assert_ok!(Governance::submit_proposal(
-      RuntimeOrigin::root(),
-      7,
-      100,
-      DEFAULT_PROPOSER,
-      ProposalCadenceMode::Fast,
-      ProposalPayloadKind::L1RootAction,
-      payload_hash,
-    ));
-    let winners =
-      BoundedVec::try_from(vec![10u64]).expect("proposal winners must fit configured bound");
-    assert_ok!(Governance::resolve_proposal(
-      RuntimeOrigin::root(),
-      7,
-      100,
-      winners,
-    ));
+    submit_and_resolve_fast_root_action(payload_hash);
     assert_eq!(
       Governance::finalized_proposal_outcome(7, 100),
       Some(approved_outcome(
@@ -2601,23 +2568,7 @@ fn pending_enactment_executes_when_due_and_executor_is_enabled() {
     set_payload_preimage_state(payload_hash, true, false);
     set_payload_executor_enabled(true);
     ProposalEnactmentDelay::set(2);
-    assert_ok!(Governance::submit_proposal(
-      RuntimeOrigin::root(),
-      7,
-      100,
-      DEFAULT_PROPOSER,
-      ProposalCadenceMode::Fast,
-      ProposalPayloadKind::L1RootAction,
-      payload_hash,
-    ));
-    let winners =
-      BoundedVec::try_from(vec![10u64]).expect("proposal winners must fit configured bound");
-    assert_ok!(Governance::resolve_proposal(
-      RuntimeOrigin::root(),
-      7,
-      100,
-      winners,
-    ));
+    submit_and_resolve_fast_root_action(payload_hash);
     assert_eq!(
       Governance::proposal_status(7, 100),
       Some(crate::ProposalStatus::PendingEnactment {
@@ -4192,9 +4143,42 @@ fn admin_requeue_preserves_the_indexed_source_until_a_forward_slot_exists() {
     crate::ProposalMaturityBuckets::<Test>::remove(9);
     Governance::release_reservation_if_at(9, 7, 100);
     assert_eq!(reserved(), None);
+    for item in 91..=94 {
+      assert_ok!(Governance::schedule_proposal_maturity_at(9, 9, item));
+    }
+    assert_noop!(requeue(), Error::<Test>::ProposalMaturityBucketFull);
+    assert_eq!(reserved(), None);
+
+    // Free only the final slot. Once filled by our touch, an equally full window
+    // must accept a repeat requeue without moving or duplicating any entry.
+    assert_ok!(Governance::move_proposal_maturity(9, 10, 9, 94));
+    let calendar = || {
+      (3u64..=10)
+        .map(Governance::proposal_maturity_bucket)
+        .collect::<Vec<_>>()
+    };
+    let mut expected = calendar();
+    expected[9 - 3]
+      .try_push(crate::MaturingProposalTouch {
+        domain: 7,
+        item_id: 100,
+      })
+      .unwrap();
     assert_ok!(requeue());
     assert_eq!(reserved(), Some(9));
-    assert_eq!(maturity_bucket_entries(), 17);
+    assert_eq!(calendar(), expected);
+    System::reset_events();
+    assert_ok!(requeue());
+    assert_eq!(reserved(), Some(9));
+    assert_eq!(calendar(), expected);
+    System::assert_last_event(RuntimeEvent::Governance(
+      Event::ProposalAutoFinalizationRequeued {
+        domain: 7,
+        item_id: 100,
+        epoch: 5,
+        maturity_epoch: 9,
+      },
+    ));
   });
 }
 
@@ -4880,41 +4864,13 @@ fn proposal_vote_extends_account_governance_lock_until_enactment_horizon() {
 fn force_resolve_from_votes_bypasses_voting_window() {
   new_test_ext().execute_with(|| {
     assert_ok!(submit_test_proposal(7, 100, DEFAULT_PROPOSER));
-    assert_ok!(Governance::cast_vote(
-      RuntimeOrigin::signed(10),
-      7,
-      100,
-      ProposalVoteKind::Aye,
-    ));
-    assert_ok!(Governance::cast_vote(
-      RuntimeOrigin::signed(11),
-      7,
-      100,
-      ProposalVoteKind::Aye,
-    ));
-    assert_ok!(Governance::cast_vote(
-      RuntimeOrigin::signed(12),
-      7,
-      100,
-      ProposalVoteKind::Nay,
-    ));
+    cast_two_ayes_and_one_nay();
     assert_ok!(Governance::force_resolve_proposal_from_votes(
       RuntimeOrigin::root(),
       7,
       100,
     ));
-    assert_eq!(
-      Governance::governance_participation_coefficient(7, 10),
-      FixedU128::from_rational(1u128, 6u128)
-    );
-    assert_eq!(
-      Governance::governance_participation_coefficient(7, 11),
-      FixedU128::from_rational(1u128, 6u128)
-    );
-    assert_eq!(
-      Governance::governance_participation_coefficient(7, 12),
-      FixedU128::from_inner(0)
-    );
+    assert_only_aye_voters_credited();
   });
 }
 
@@ -4922,24 +4878,7 @@ fn force_resolve_from_votes_bypasses_voting_window() {
 fn vote_cast_and_resolution_from_votes_credit_the_winning_side() {
   new_test_ext().execute_with(|| {
     assert_ok!(submit_test_proposal(7, 100, DEFAULT_PROPOSER));
-    assert_ok!(Governance::cast_vote(
-      RuntimeOrigin::signed(10),
-      7,
-      100,
-      ProposalVoteKind::Aye,
-    ));
-    assert_ok!(Governance::cast_vote(
-      RuntimeOrigin::signed(11),
-      7,
-      100,
-      ProposalVoteKind::Aye,
-    ));
-    assert_ok!(Governance::cast_vote(
-      RuntimeOrigin::signed(12),
-      7,
-      100,
-      ProposalVoteKind::Nay,
-    ));
+    cast_two_ayes_and_one_nay();
     let votes = ProposalVotesByItem::<Test>::get(7, 100).expect("proposal votes must exist");
     assert_eq!(votes.ayes.len(), 2);
     assert_eq!(votes.nays.len(), 1);
@@ -4953,18 +4892,7 @@ fn vote_cast_and_resolution_from_votes_credit_the_winning_side() {
       7,
       100,
     ));
-    assert_eq!(
-      Governance::governance_participation_coefficient(7, 10),
-      FixedU128::from_rational(1u128, 6u128)
-    );
-    assert_eq!(
-      Governance::governance_participation_coefficient(7, 11),
-      FixedU128::from_rational(1u128, 6u128)
-    );
-    assert_eq!(
-      Governance::governance_participation_coefficient(7, 12),
-      FixedU128::from_inner(0)
-    );
+    assert_only_aye_voters_credited();
   });
 }
 

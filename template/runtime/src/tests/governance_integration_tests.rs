@@ -7995,24 +7995,38 @@ fn signed_governance_vote_retains_declared_weight_through_transaction_extensions
 
 #[test]
 fn signed_exact_pass_validates_and_authorizes_with_declared_charge() {
-  check_signed_exact_pass(false);
+  check_signed_exact_pass(SignedPassPreimage::Noted, false);
 }
 
 #[test]
 fn signed_exact_pass_terminal_refusal_retains_transaction_charge_only() {
-  check_signed_exact_pass(true);
+  check_signed_exact_pass(SignedPassPreimage::Noted, true);
 }
 
-fn check_signed_exact_pass(full_expiry: bool) {
-  run_signed_exact_pass(full_expiry, None);
+#[test]
+fn signed_exact_pass_commits_missing_preimage_failure_only_with_expiry_capacity() {
+  for full_expiry in [false, true] {
+    check_signed_exact_pass(SignedPassPreimage::Withdrawn, full_expiry);
+  }
+}
+
+#[derive(Clone, Copy)]
+enum SignedPassPreimage {
+  Noted,
+  Withdrawn,
+}
+
+fn check_signed_exact_pass(preimage: SignedPassPreimage, full_expiry: bool) {
+  run_signed_exact_pass(preimage, full_expiry, None);
   let presets = crate::genesis_config_presets::preset_names();
   assert!(!presets.is_empty());
   for preset in presets {
-    run_signed_exact_pass(full_expiry, Some(&preset));
+    run_signed_exact_pass(preimage, full_expiry, Some(&preset));
   }
 }
 
 fn run_signed_exact_pass(
+  preimage: SignedPassPreimage,
   full_expiry: bool,
   preset: Option<&polkadot_sdk::sp_genesis_builder::PresetId>,
 ) {
@@ -8075,6 +8089,18 @@ fn run_signed_exact_pass(
         item_id,
         ProposalVoteKind::Pass
       ));
+      if let SignedPassPreimage::Withdrawn = preimage {
+        use polkadot_sdk::frame_support::traits::QueryPreimage;
+        // The owner withdraws the actual proposal bytes between the two ballots.
+        let hash = Governance::proposal_metadata(domain, item_id)
+          .unwrap()
+          .payload_hash;
+        assert_ok!(Preimage::unnote_preimage(
+          RuntimeOrigin::signed(ALICE),
+          hash
+        ));
+        assert_eq!(<Preimage as QueryPreimage>::len(&hash), None);
+      }
       let expiry =
         2 + <Runtime as pallet_governance::Config>::FinalizedProposalOutcomeRetentionEpochs::get();
       if full_expiry {
@@ -8232,14 +8258,53 @@ fn run_signed_exact_pass(
           }
         )]
       );
-      assert_eq!(
-        Governance::authorized_runtime_upgrade(),
-        Some(pallet_governance::AuthorizedRuntimeUpgrade {
-          code_hash,
-          check_version: true
-        })
-      );
+      assert!(Governance::active_proposal(domain, item_id).is_none());
       assert!(Governance::proposal_votes(domain, item_id).is_none());
+      assert_eq!(
+        Governance::proposal_pending_enactment_at(domain, item_id),
+        None
+      );
+      assert_eq!(
+        pallet_governance::FinalizedProposalOutcomeExpiryBuckets::<Runtime>::get(expiry).as_slice(),
+        &[pallet_governance::FinalizedProposalTouch { domain, item_id }]
+      );
+      match preimage {
+        SignedPassPreimage::Noted => assert_eq!(
+          Governance::authorized_runtime_upgrade(),
+          Some(pallet_governance::AuthorizedRuntimeUpgrade {
+            code_hash,
+            check_version: true
+          })
+        ),
+        SignedPassPreimage::Withdrawn => {
+          use pallet_governance::{
+            ProposalEnactmentOutcome, ProposalExecutionDetail, ProposalExecutionFailureReason,
+          };
+          let reason = ProposalExecutionFailureReason::MissingPreimage;
+          assert_eq!(Governance::authorized_runtime_upgrade(), None);
+          assert_eq!(
+            Governance::finalized_proposal_outcome(domain, item_id),
+            Some(approved_outcome(
+              2,
+              0,
+              ProposalEnactmentOutcome::ExecutionFailed { epoch: 2 }
+            ))
+          );
+          assert_eq!(
+            Governance::proposal_execution_detail(domain, item_id),
+            Some(ProposalExecutionDetail::Failed(reason))
+          );
+          System::assert_has_event(RuntimeEvent::Governance(Event::ProposalExecutionFailed {
+            domain,
+            item_id,
+            approved_epoch: 2,
+            failed_epoch: 2,
+            authority: pallet_governance::ProposalExecutionAuthority::Root,
+            payload_kind: pallet_governance::ProposalPayloadKind::L1RootAction,
+            reason,
+          }));
+        }
+      }
     })
   });
 }

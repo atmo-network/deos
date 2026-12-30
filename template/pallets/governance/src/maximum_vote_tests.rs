@@ -93,6 +93,114 @@ fn funded_maximum_pass_uses_exact_backing_instead_of_normalized_unanimity() {
   }
 }
 
+#[test]
+fn funded_exact_replacement_preserves_order_and_custody_at_every_veto_index() {
+  for target in [1, 2] {
+    new_test_ext().execute_with(|| check_funded_replacement(target));
+  }
+}
+
+fn check_funded_replacement(target: u64) {
+  let limit: u32 = <Test as crate::Config>::MaxWinningVoteAccountsPerCall::get();
+  let count = u64::from(limit);
+  let electorate = 2 * count;
+  MockProtectionCustody::set(true);
+  MockExactUnanimity::set(true);
+  drop(Balances::deposit_creating(&PROTECTION_CUSTODY_ACCOUNT, 1));
+  submit_urgent_root_action(ITEM, 6, 1);
+  // Exactly half the supply cannot cancel. Even a full Pass vector cannot
+  // authorize here, so the complete ballot order remains observable.
+  let cast = |who, kind| Governance::cast_vote(RuntimeOrigin::signed(who), 42, ITEM, kind);
+  let spare = VOTER + electorate - 1;
+  let fund = |power, deposit| {
+    for who in VOTER..=spare {
+      drop(Balances::deposit_creating(&who, deposit));
+      set_veto_vote_weight(who, power);
+    }
+    set_veto_total_issuance(electorate * power);
+    MockExactSupply::set(Some(u128::from(electorate * power)));
+  };
+  fund(1, 2);
+  for who in VOTER..VOTER + count {
+    assert_ok!(cast(who, ProposalVoteKind::Veto));
+  }
+  for who in VOTER + count..spare {
+    assert_ok!(cast(who, ProposalVoteKind::Pass));
+  }
+  let votes = || Governance::proposal_votes(42, ITEM).unwrap();
+  let mut expected = votes();
+  let custody = || Balances::free_balance(PROTECTION_CUSTODY_ACCOUNT);
+  let mut total = u128::from(electorate); // 511 positions and the account seed.
+  assert_eq!(custody(), total);
+  MockProtectionTarget::set(u128::from(target));
+  if target == 2 {
+    // The first attempt would consume the account survival balance. After
+    // funding, capture refusal must instead undo the successful transfer.
+    assert_noop!(
+      cast(VOTER, ProposalVoteKind::Pass),
+      polkadot_sdk::sp_runtime::TokenError::NotExpendable
+    );
+    fund(target, 1);
+    MockExactBackingAvailable::set(false);
+    assert_noop!(
+      cast(VOTER, ProposalVoteKind::Pass),
+      Error::<Test>::ExactPassBackingUnavailable
+    );
+    MockExactBackingAvailable::set(true);
+  }
+  // Descend so each original voter replaces once. Reversing appends to the
+  // tail and restores the full source without changing the next index.
+  for index in (0..limit as usize).rev() {
+    let mut ballot = expected.vetoes.remove(index);
+    let who = ballot.account;
+    assert_eq!(who, VOTER + index as u64);
+    let mut position = Governance::vote_power_custody(who, 42).unwrap();
+    assert_eq!(position.amount, 1);
+    assert_ok!(cast(who, ProposalVoteKind::Pass));
+    total += u128::from(target) - position.amount;
+    position.amount = u128::from(target);
+    assert_eq!(Balances::free_balance(who), 1);
+    assert_eq!(custody(), total);
+    assert_eq!(Governance::vote_power_custody(who, 42).unwrap(), position);
+    ballot.weight = target;
+    ballot.raw_power = target;
+    ballot.exact_backing = Some(U256::from(target));
+    expected.passes.try_push(ballot).unwrap();
+    assert_eq!(votes().encode(), expected.encode());
+    assert_ok!(cast(who, ProposalVoteKind::Veto));
+    let mut ballot = expected.passes.pop().unwrap();
+    ballot.exact_backing = None;
+    expected.vetoes.try_push(ballot).unwrap();
+    assert_eq!(votes().encode(), expected.encode());
+    assert_eq!(Balances::free_balance(who), 1);
+    assert_eq!(custody(), total);
+    assert_eq!(Governance::vote_power_custody(who, 42).unwrap(), position);
+    assert_eq!(
+      ParticipationTotalsByAccount::<Test>::get(42, who).total_participations,
+      1
+    );
+  }
+  for peer in VOTER + count..spare {
+    assert_eq!(Balances::free_balance(peer), u128::from(target));
+    assert_eq!(Governance::vote_power_custody(peer, 42).unwrap().amount, 1);
+  }
+  assert_ok!(cast(spare, ProposalVoteKind::Pass));
+  assert_eq!(custody(), total + u128::from(target));
+  if target == 2 {
+    // Every replacement would have one more transferable unit if admitted.
+    fund(3, 1);
+    MockProtectionTarget::set(3);
+  }
+  polkadot_sdk::frame_support::assert_storage_noop!({
+    for ballot in expected.vetoes {
+      assert_eq!(
+        cast(ballot.account, ProposalVoteKind::Pass),
+        Err(Error::<Test>::ProposalVoteSetFull.into())
+      );
+    }
+  });
+}
+
 // Frozen value-domain fixtures: family-valid distinct accounts and legal individual
 // primary power, not jointly backed public histories or physical resource prices.
 fn prepare(

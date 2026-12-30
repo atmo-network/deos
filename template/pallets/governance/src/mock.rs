@@ -553,6 +553,7 @@ parameter_types! {
   pub static ProposalUrgentVotingPeriod: Epoch = 1;
   pub static ProposalEnactmentDelay: Epoch = 0;
   pub static MockProtectionCustody: bool = false;
+  pub static MockProtectionTarget: u128 = 1;
   pub static MockExactUnanimity: bool = false;
   pub static MockExactSupply: Option<u128> = None;
   pub static MockExactBackingAvailable: bool = true;
@@ -573,7 +574,7 @@ impl crate::VotePowerCustody<AccountId, DomainId, DomainId, u128> for MockVotePo
     _account: &AccountId,
     _current_locked: u128,
   ) -> Result<u128, polkadot_sdk::sp_runtime::DispatchError> {
-    Ok(1)
+    Ok(MockProtectionTarget::get())
   }
 
   fn lock(
@@ -802,6 +803,7 @@ pub fn new_test_ext() -> polkadot_sdk::sp_io::TestExternalities {
     ProposalUrgentVotingPeriod::set(1);
     ProposalEnactmentDelay::set(0);
     MockProtectionCustody::set(false);
+    MockProtectionTarget::set(1);
     MockExactUnanimity::set(false);
     MockExactSupply::set(None);
     MockExactBackingAvailable::set(true);
