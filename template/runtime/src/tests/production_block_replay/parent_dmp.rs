@@ -33,14 +33,18 @@ pub(super) fn inherent<'a>(
   dmq: &mut MessageQueueChain,
   payloads: impl IntoIterator<Item = &'a [u8]>,
 ) -> InherentData {
-  inherent_with_entries(parent, number, dmq, payloads, vec![])
+  let messages = payloads.into_iter().map(|payload| InboundDownwardMessage {
+    sent_at: number,
+    msg: payload.to_vec(),
+  });
+  inherent_with_entries(parent, number, dmq, messages, vec![])
 }
 
-fn inherent_with_entries<'a>(
+fn inherent_with_entries(
   parent: &Header,
   number: u32,
   dmq: &mut MessageQueueChain,
-  payloads: impl IntoIterator<Item = &'a [u8]>,
+  messages: impl IntoIterator<Item = InboundDownwardMessage>,
   additional_key_values: Vec<(Vec<u8>, Vec<u8>)>,
 ) -> InherentData {
   let mut data = inherent_data_for(parent, number);
@@ -48,11 +52,7 @@ fn inherent_with_entries<'a>(
     .get_data::<ParachainInherentData>(&INHERENT_IDENTIFIER)
     .unwrap()
     .unwrap();
-  for payload in payloads {
-    let message = InboundDownwardMessage {
-      sent_at: number,
-      msg: payload.to_vec(),
-    };
+  for message in messages {
     dmq.extend_downward(&message);
     context.downward_messages.push(message);
   }
@@ -139,17 +139,13 @@ impl<'a> ParentChain<'a> {
     signer: &sr25519::Pair,
     bodies: impl IntoIterator<Item = &'b [u8]>,
   ) -> AuthoredBlock {
-    self.author_with_entries(signer, bodies, vec![])
+    let number = *self.parent.number() + 1;
+    let data = inherent(&self.parent, number, &mut self.dmq, bodies);
+    self.author_with_data(signer, data)
   }
 
-  fn author_with_entries<'b>(
-    &mut self,
-    signer: &sr25519::Pair,
-    bodies: impl IntoIterator<Item = &'b [u8]>,
-    entries: Vec<(Vec<u8>, Vec<u8>)>,
-  ) -> AuthoredBlock {
+  fn author_with_data(&mut self, signer: &sr25519::Pair, data: InherentData) -> AuthoredBlock {
     let number = *self.parent.number() + 1;
-    let data = inherent_with_entries(&self.parent, number, &mut self.dmq, bodies, entries);
     author_complete_block_after_with_context(
       core::mem::take(&mut self.storage),
       self.wasm,

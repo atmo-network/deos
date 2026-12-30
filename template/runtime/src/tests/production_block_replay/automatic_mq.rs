@@ -32,7 +32,7 @@ fn subscription(query_id: u64) -> Xcm<RuntimeCall> {
   ])
 }
 
-fn sized_message(index: u8, bytes: usize) -> InboundDownwardMessage {
+pub(super) fn sized_message(index: u8, bytes: usize) -> InboundDownwardMessage {
   // Ordinary typed XCM. The uninvoked error handler carries inert bytes; no runtime call or padding after SCALE.
   let encode = |n| {
     VersionedXcm::from(Xcm::<RuntimeCall>(vec![

@@ -8,14 +8,18 @@ use polkadot_sdk::{
   frame_support::storage::storage_prefix,
 };
 
+fn fixed_split() -> InboundDownwardMessage {
+  let mut msg = RELAY_SPLIT_PAYLOAD.to_vec();
+  let topic_start = msg.len() - 32;
+  msg[topic_start..].copy_from_slice(&ROUTER_SPLIT_TOPIC);
+  InboundDownwardMessage { sent_at: 2, msg }
+}
+
 #[test]
 fn parent_intake_distinguishes_intermediate_link_from_grant_authority() {
   let notice = |i| VersionedXcm::from(Xcm::<()>(vec![SetTopic([i; 32])])).encode();
   let mut bodies: Vec<_> = (0..31).map(notice).collect();
-  let mut split = RELAY_SPLIT_PAYLOAD.to_vec();
-  let topic_start = split.len() - 32;
-  split[topic_start..].copy_from_slice(&ROUTER_SPLIT_TOPIC);
-  bodies.push(split);
+  bodies.push(fixed_split().msg);
   bodies.push(notice(0));
   let batch: Vec<_> = bodies.iter().map(Vec::as_slice).collect();
   // Same ordered bytes, height and relay-side hash formula as one_grant_at_two_free_slots.
@@ -51,7 +55,12 @@ fn parent_intake_distinguishes_intermediate_link_from_grant_authority() {
         .into_iter()
         .map(|value| (key.to_vec(), value.encode()))
         .collect();
-      let authored = chain.author_with_entries(&signer, batch.iter().copied(), entries);
+      let messages = bodies
+        .iter()
+        .cloned()
+        .map(|msg| InboundDownwardMessage { sent_at: 2, msg });
+      let data = inherent_with_entries(&chain.parent, 2, &mut chain.dmq, messages, entries);
+      let authored = chain.author_with_data(&signer, data);
       chain.accept(authored, "intermediate grant link", |block| {
         assert_transport(block, previous, &batch, 2, 0);
         let RuntimeCall::ParachainSystem(Call::set_validation_data {
@@ -111,6 +120,141 @@ fn parent_intake_distinguishes_intermediate_link_from_grant_authority() {
             Err(ProofError::ReadOptionalEntry(ReadEntryErr::Proof))
           ));
         }
+        assert_fee_custody(
+          AssetRegistry::location_to_asset(Location::parent()).unwrap(),
+          0,
+          0,
+        );
+      });
+    }
+  }
+}
+
+#[test]
+fn stock_parent_reoffer_matches_only_the_full_granted_occurrence() {
+  use cumulus_primitives_parachain_inherent::HashedMessage;
+  use polkadot_sdk::{
+    cumulus_pallet_parachain_system::{LastProcessedDownwardMessage, ProcessedDownwardMessages},
+    sp_block_builder::runtime_decl_for_block_builder::BlockBuilder,
+  };
+  // Synthetic evidence, not a history the exclusive relay writer could create:
+  // the first ungranted copy is byte-identical and holds the queue at fee refusal.
+  let split = fixed_split();
+  let mut offer = vec![split.clone()];
+  offer.extend((0..27).map(|i| automatic_mq::sized_message(i, 65_536)));
+  offer.push(split.clone());
+  offer.push(InboundDownwardMessage {
+    sent_at: 2,
+    msg: VersionedXcm::from(Xcm::<()>(vec![SetTopic([0; 32])])).encode(),
+  });
+  let mut relay = MessageQueueChain::default();
+  let links: Vec<_> = offer
+    .iter()
+    .map(|m| relay.extend_downward(m).head())
+    .collect();
+  let grant = links[28];
+  assert_ne!(grant, links[0]);
+  let key = storage_prefix(b"Dmp", b"SplitUse");
+  let signer = sr25519::Pair::from_seed(&[0; 32]);
+  for preset in crate::genesis_config_presets::preset_names() {
+    let mut chain = ParentChain::new(&preset, preset_genesis_storage(&[], &preset), &[]);
+    chain.advance(&signer, "empty before reoffer", [], |_, _| {});
+    let mut roots = vec![];
+    for (number, start, end) in [(2, 0, 27), (3, 27, 30), (4, 30, 30)] {
+      // Each included parent acknowledges its prefix. Keep the original sent_at.
+      let mut snapshot = chain.dmq.clone();
+      let data = inherent_with_entries(
+        &chain.parent,
+        number,
+        &mut snapshot,
+        offer[start..].iter().cloned(),
+        vec![(key.to_vec(), Some(grant).encode())],
+      );
+      assert_eq!(snapshot.head(), relay.head());
+      let authored = chain.author_with_data(&signer, data);
+      TestExternalities::new(authored.pre_state.clone()).execute_with(|| {
+        assert!(
+          <Runtime as BlockBuilder<Block>>::check_inherents(
+            authored.block.clone().into(),
+            authored.inherent_data.clone()
+          )
+          .ok()
+        );
+      });
+      let previous = chain.dmq.head();
+      chain.dmq = MessageQueueChain::new(links[end - 1]);
+      chain.accept(authored, "stock grant reoffer", |block| {
+        let RuntimeCall::ParachainSystem(Call::set_validation_data {
+          data,
+          inbound_messages_data,
+        }) = &block.extrinsics[0].function
+        else {
+          unreachable!()
+        };
+        let (full, hashes) = inbound_messages_data.downward_messages.messages();
+        assert_eq!((full.len(), hashes.len()), (end - start, offer.len() - end));
+        assert_eq!(full, &offer[start..end]);
+        assert_eq!(
+          hashes,
+          offer[end..]
+            .iter()
+            .map(HashedMessage::from)
+            .collect::<Vec<_>>()
+        );
+        let root = data.validation_data.relay_parent_storage_root;
+        assert!(!roots.contains(&root));
+        roots.push(root);
+        let proof = RelayChainStateProof::new(
+          crate::PARACHAIN_ID.into(),
+          root,
+          data.relay_chain_state.clone(),
+        )
+        .unwrap();
+        let host = proof.read_abridged_host_configuration().unwrap();
+        let head = proof
+          .read_messaging_state_snapshot(&host)
+          .unwrap()
+          .dmq_mqc_head;
+        assert_eq!(head, relay.head());
+        let used = proof.read_entry::<Option<H256>>(&key, None).unwrap();
+        assert_eq!(used, Some(grant));
+        let mut prefix = MessageQueueChain::new(previous);
+        let delivered: Vec<_> = full
+          .iter()
+          .map(|m| prefix.extend_downward(m).head())
+          .collect();
+        assert_eq!(delivered, &links[start..end]);
+        assert_eq!(prefix.head(), LastDmqMqcHead::<Runtime>::get().head());
+        let selected = delivered
+          .iter()
+          .zip(full)
+          .position(|(link, body)| Some(*link) == used && body.msg == split.msg);
+        assert_eq!(selected, (number == 3).then_some(1));
+        let deferred: Vec<_> = hashes
+          .iter()
+          .map(|h| prefix.extend_with_hashed_msg(h).head())
+          .collect();
+        assert_eq!(deferred, &links[end..]);
+        assert_eq!(prefix.head(), head);
+        let cursor = LastProcessedDownwardMessage::<Runtime>::get().unwrap();
+        assert_eq!(
+          (cursor.sent_at, cursor.reverse_idx),
+          (2, hashes.len() as u32)
+        );
+        assert_eq!(
+          ProcessedDownwardMessages::<Runtime>::get() as usize,
+          full.len()
+        );
+        let pending = MessageQueue::footprint(AggregateMessageOrigin::Parent).storage;
+        assert_parent_page(0, &[&split.msg, &offer[1].msg], 0);
+        if end == offer.len() {
+          assert_parent_page(26, &[&offer[27].msg, &split.msg, &offer[29].msg], 0);
+        }
+        assert_eq!(pending.count, end as u64);
+        assert_eq!(
+          pending.size,
+          offer[..end].iter().map(|m| m.msg.len() as u64).sum::<u64>()
+        );
         assert_fee_custody(
           AssetRegistry::location_to_asset(Location::parent()).unwrap(),
           0,
