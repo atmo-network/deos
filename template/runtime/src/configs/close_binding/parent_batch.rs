@@ -20,6 +20,9 @@ parameter_types! {
   pub(crate) static RequireSplitUse: bool = false;
   pub(crate) static ProtectRouterSplit: bool = false;
   pub(crate) static ProtectActorSplit: bool = false;
+  pub(crate) static ProtectXcmSplit: bool = false;
+  // When armed, refuse terminal deposit and report the fee visible before rollback.
+  pub(crate) static RefusedSplitFee: Option<u128> = None;
 }
 
 // One fixed synthetic allocation. No replenishment or relay release.
@@ -40,7 +43,9 @@ pub(crate) fn fixed_body(body: &[u8]) -> bool {
 }
 
 pub(crate) fn right() -> Option<SplitRight> {
-  unhashed::get(USE_KEY)
+  use codec::DecodeAll;
+  let raw = polkadot_sdk::sp_io::storage::get(USE_KEY)?;
+  SplitRight::decode_all(&mut &raw[..]).ok()
 }
 
 const KEY: &[u8] = b":test:parent-batch";

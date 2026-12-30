@@ -145,6 +145,32 @@ type BaseAssetTransactor = (LocalAssetTransactor, ForeignAssetsTransactor);
 pub struct ActorAwareAssetTransactor;
 
 impl ActorAwareAssetTransactor {
+  fn mint_exact(
+    what: &Asset,
+    context: &XcmContext,
+    admit: impl FnOnce() -> Result<(), XcmError>,
+  ) -> Result<AssetsInHolding, XcmError> {
+    use frame_support::storage::{TransactionOutcome, transactional::with_transaction_opaque_err};
+    // Balanced::issue saturates. A reserve instruction must never report a short
+    // credit as the requested amount, including at the issuance ceiling.
+    if context.origin == Some(Location::parent()) && queue::parent_amount(what).is_some() {
+      queue::begin_parent_issue();
+    }
+    admit().inspect_err(|_| queue::retain_item())?;
+    with_transaction_opaque_err(|| match BaseAssetTransactor::mint_asset(what, context) {
+      Ok(held) if held.assets_iter().eq(core::iter::once(what.clone())) => {
+        TransactionOutcome::Commit(Ok(held))
+      }
+      Ok(short) => {
+        queue::retain_item();
+        drop(short);
+        TransactionOutcome::Rollback(Err(XcmError::Overflow))
+      }
+      Err(error) => TransactionOutcome::Rollback(Err(error)),
+    })
+    .map_err(|_| XcmError::FailedToTransactAsset("Unable to open mint transaction"))?
+  }
+
   fn to_asset_kind_and_amount(what: &Asset) -> Option<(AssetKind, Balance)> {
     let amount = match what.fun {
       Fungible(value) => value,
@@ -393,24 +419,11 @@ impl TransactAsset for ActorAwareAssetTransactor {
   }
 
   fn mint_asset(what: &Asset, context: &XcmContext) -> Result<AssetsInHolding, XcmError> {
-    use frame_support::storage::{TransactionOutcome, transactional::with_transaction_opaque_err};
-    // Balanced::issue saturates. A reserve instruction must never report a short
-    // credit as the requested amount, including at the issuance ceiling.
-    if context.origin == Some(Location::parent()) && queue::parent_amount(what).is_some() {
-      queue::begin_parent_issue();
-    }
-    with_transaction_opaque_err(|| match BaseAssetTransactor::mint_asset(what, context) {
-      Ok(held) if held.assets_iter().eq(core::iter::once(what.clone())) => {
-        TransactionOutcome::Commit(Ok(held))
-      }
-      Ok(short) => {
-        queue::retain_item();
-        drop(short);
-        TransactionOutcome::Rollback(Err(XcmError::Overflow))
-      }
-      Err(error) => TransactionOutcome::Rollback(Err(error)),
+    Self::mint_exact(what, context, || {
+      #[cfg(all(test, not(feature = "runtime-benchmarks")))]
+      tests::parent_fee::deferred::admit_xcm_issue(what)?;
+      Ok(())
     })
-    .map_err(|_| XcmError::FailedToTransactAsset("Unable to open mint transaction"))?
   }
 
   fn deposit_asset(
@@ -552,15 +565,20 @@ pub type XcmConfig = ConfigWithTrap<ExactClaims>;
 type NativeTrader =
   UsingComponents<WeightToFee, NativeLocation, AccountId, Balances, RuntimeFeeCollector>;
 
-pub struct ConfigWithTrap<Trap, Trader = NativeTrader>(core::marker::PhantomData<(Trap, Trader)>);
-impl<Trap: xcm_executor::traits::TrapAndClaimAssets, Trader: xcm_executor::traits::WeightTrader>
-  xcm_executor::Config for ConfigWithTrap<Trap, Trader>
+pub struct ConfigWithTrap<Trap, Trader = NativeTrader, Transactor = ActorAwareAssetTransactor>(
+  core::marker::PhantomData<(Trap, Trader, Transactor)>,
+);
+impl<
+  Trap: xcm_executor::traits::TrapAndClaimAssets,
+  Trader: xcm_executor::traits::WeightTrader,
+  Transactor: TransactAsset,
+> xcm_executor::Config for ConfigWithTrap<Trap, Trader, Transactor>
 {
   type Aliasers = Nothing;
   type AssetExchanger = ();
   type AssetLocker = ();
   type AssetTrap = Trap;
-  type AssetTransactor = ActorAwareAssetTransactor;
+  type AssetTransactor = Transactor;
   type Barrier = Barrier;
   type CallDispatcher = RuntimeCall;
   type FeeManager = ();

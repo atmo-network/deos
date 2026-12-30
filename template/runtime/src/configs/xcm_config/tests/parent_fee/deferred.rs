@@ -16,6 +16,7 @@ use polkadot_sdk::sp_io::{hashing::blake2_256, storage};
 const KEY: &[u8] = b":test:deferred-parent";
 const WAKE: [u8; 8] = *b"DMPRETRY";
 const MAX_DEFERRED_BODY: u32 = 256;
+const PARENT_CLASS: u32 = 0xFC77_8080;
 
 #[derive(Encode, Decode)]
 struct Pending {
@@ -34,7 +35,7 @@ pub(in crate::configs) fn admit_independent_mint(
   use polkadot_sdk::sp_runtime::DispatchError::{Corruption, Exhausted};
   use primitives::AssetKind;
 
-  let class = 0xFC77_8080;
+  let class = PARENT_CLASS;
   if asset.ledger_key() != AssetKind::Foreign(class).ledger_key() {
     return Ok(());
   }
@@ -42,8 +43,7 @@ pub(in crate::configs) fn admit_independent_mint(
   {
     return Err(Corruption);
   }
-  let raw = storage::get(USE_KEY).ok_or(Corruption)?;
-  let right = SplitRight::decode_all(&mut &raw[..]).map_err(|_| Corruption)?;
+  let right = right().ok_or(Corruption)?;
   if let Some(raw) = storage::get(KEY) {
     let p = Pending::decode_all(&mut &raw[..]).map_err(|_| Corruption)?;
     if right != SplitRight::Ready(p.head) || p.class != class || !fixed_body(&p.body) {
@@ -61,6 +61,25 @@ pub(in crate::configs) fn admit_independent_mint(
     .ok_or(Exhausted)?;
   if distribution()? > available {
     return Err(Exhausted);
+  }
+  Ok(())
+}
+
+pub(in crate::configs) fn admit_xcm_issue(what: &Asset) -> Result<(), XcmError> {
+  use crate::configs::close_binding::parent_batch::ProtectXcmSplit;
+  if !ProtectXcmSplit::get() {
+    return Ok(());
+  }
+  let resolved = ActorAwareAssetTransactor::to_asset_kind_and_amount(what);
+  if queue::parent_amount(what).is_some()
+    && !matches!(resolved, Some((AssetKind::Foreign(PARENT_CLASS), _)))
+  {
+    return Err(XcmError::NotDepositable);
+  }
+  if let Some((asset, amount)) = resolved
+    && amount > 0
+  {
+    admit_independent_mint(asset, || Ok(amount)).map_err(|_| XcmError::NotDepositable)?;
   }
   Ok(())
 }
@@ -102,7 +121,10 @@ fn room(class: u32, after: Balance, offer: Balance, principal: Balance) -> bool 
 
 fn authorized(head: crate::Hash, class: u32, body: &[u8]) -> bool {
   !RequireSplitUse::get()
-    || (class == 0xFC77_8080 && fixed_body(body) && right() == Some(SplitRight::Ready(head)))
+    || (class == PARENT_CLASS
+      && ForeignClassLookup::location_to_asset(Location::parent()) == Some(class)
+      && fixed_body(body)
+      && right() == Some(SplitRight::Ready(head)))
 }
 
 fn credited(head: crate::Hash) {
@@ -144,6 +166,34 @@ pub(in crate::configs) fn process_deferred(
   let Some(budget) = window.checked_add(&CHECK) else {
     return retry;
   };
+  // Both callers verify the stamped right before selecting the closed executor.
+  // An unbound trial always uses ordinary admission, even for identical bytes.
+  let settle = |body: &[u8], meter: &mut WeightMeter, id: &mut XcmHash| {
+    if !RequireSplitUse::get() {
+      return parent_split::process::<TrialQuote>(&parent, body, meter, id, budget);
+    }
+    struct ReservedLegs;
+    impl TransactAsset for ReservedLegs {
+      fn mint_asset(what: &Asset, context: &XcmContext) -> Result<AssetsInHolding, XcmError> {
+        ActorAwareAssetTransactor::mint_exact(what, context, || Ok(()))
+      }
+
+      fn deposit_asset(
+        what: AssetsInHolding,
+        who: &Location,
+        context: Option<&XcmContext>,
+      ) -> Result<(), (AssetsInHolding, XcmError)> {
+        use crate::configs::close_binding::parent_batch::RefusedSplitFee;
+        if RefusedSplitFee::get().is_some() {
+          let class = AssetRegistry::location_to_asset(Location::parent()).unwrap();
+          RefusedSplitFee::set(Some(Assets::balance(class, &sink())));
+          return Err((what, XcmError::NotDepositable));
+        }
+        ActorAwareAssetTransactor::deposit_asset(what, who, context)
+      }
+    }
+    parent_split::process_with::<TrialQuote, ReservedLegs>(&parent, body, meter, id, budget)
+  };
   if wake {
     let Some(p) = stored.filter(|p| message == (WAKE, p.head).encode()) else {
       return Some(Err(ProcessMessageError::Unsupported));
@@ -156,8 +206,7 @@ pub(in crate::configs) fn process_deferred(
       return retry;
     }
     let mut original_id = blake2_256(&p.body);
-    let decision =
-      parent_split::process::<TrialQuote>(&parent, &p.body, meter, &mut original_id, budget);
+    let decision = settle(&p.body, meter, &mut original_id);
     if decision.queue_result() != Some(Ok(true)) {
       return retry;
     }
@@ -238,7 +287,7 @@ pub(in crate::configs) fn process_deferred(
     return Some(Ok(false));
   }
   *id = blake2_256(body);
-  let result = parent_split::process::<TrialQuote>(&parent, body, meter, id, budget).queue_result();
+  let result = settle(body, meter, id).queue_result();
   if result == Some(Ok(true)) {
     credited(head);
     // The XCM topic can repeat. Queue retirement identifies the local occurrence.

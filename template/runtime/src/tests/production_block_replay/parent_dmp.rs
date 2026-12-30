@@ -1729,6 +1729,8 @@ fn with_stamps(run: impl FnOnce()) {
       crate::configs::close_binding::parent_batch::RequireSplitUse::reset();
       crate::configs::close_binding::parent_batch::ProtectRouterSplit::reset();
       crate::configs::close_binding::parent_batch::ProtectActorSplit::reset();
+      crate::configs::close_binding::parent_batch::ProtectXcmSplit::reset();
+      crate::configs::close_binding::parent_batch::RefusedSplitFee::reset();
       BatchSplits::reset();
     }
   }

@@ -884,12 +884,15 @@ fn exact_split_independent_parent_executor_issues_outside_both_checks() {
           (current_top_storage(), class)
         });
         let intake = fixed_intake(ParentChain::new(&preset, storage, &[]), &split, Some(link));
-        let check = |issued: u128, paid: bool| {
+        let check_state = |issued: u128, paid: bool| {
           assert_eq!(Assets::balance(class, &holder), opening);
           assert_eq!(Assets::balance(class, &other), issued);
           assert_fixed_state(&stamped, Some(link), opening + issued, paid);
-          assert_parent_receipt(paid.then_some(link), &preset, spare, System::block_number());
           assert_eq!(LastDmqMqcHead::<Runtime>::get().head(), link);
+        };
+        let check = |issued, paid: bool| {
+          check_state(issued, paid);
+          assert_parent_receipt(paid.then_some(link), &preset, spare, System::block_number());
         };
 
         // This ordinary reserve program is not an admitted stamped split.
@@ -940,6 +943,81 @@ fn exact_split_independent_parent_executor_issues_outside_both_checks() {
             );
             assert_eq!(storage::root(crate::VERSION.state_version()), before);
             check(0, false);
+          });
+        });
+
+        // The ordinary executor cannot spend a reserved leg by copying its identity.
+        externalities_with_bound_code(intake.storage.clone()).execute_with(|| {
+          use crate::configs::close_binding::parent_batch::ProtectXcmSplit;
+          use polkadot_sdk::staging_xcm::latest::{Error as XcmError, InstructionError};
+          with_split_cover(|| {
+            ProtectXcmSplit::set(true);
+            let issue = |amount| {
+              let mut id = ROUTER_SPLIT_TOPIC;
+              Executor::prepare_and_execute(
+                Location::parent(),
+                reserve_deposit(&other, amount),
+                &mut id,
+                Weight::MAX,
+                Weight::zero(),
+              )
+            };
+            let refused = |outcome| {
+              assert!(
+                matches!(
+                  outcome,
+                  Outcome::Incomplete {
+                    error: InstructionError {
+                      index: 1,
+                      error: XcmError::NotDepositable,
+                    },
+                    ..
+                  }
+                ),
+                "{outcome:?}"
+              );
+            };
+            // Direct executor errors persist; they are not queue failures or traps.
+            let guarded = |issued, paid, errors| {
+              check_state(issued, paid);
+              let mut failures = Vec::new();
+              for record in System::events() {
+                match record.event {
+                  RuntimeEvent::PolkadotXcm(XcmEvent::ProcessXcmError {
+                    origin,
+                    error,
+                    message_id,
+                  }) => failures.push((origin, error, message_id)),
+                  RuntimeEvent::PolkadotXcm(
+                    XcmEvent::AssetsTrapped { .. } | XcmEvent::AssetsTrapFailed { .. },
+                  ) => panic!("unexpected trap during independent issue"),
+                  _ => (),
+                }
+              }
+              let refusal = (
+                Location::parent(),
+                XcmError::NotDepositable,
+                ROUTER_SPLIT_TOPIC,
+              );
+              assert_eq!(failures, vec![refusal; errors]);
+              let expected = (AggregateMessageOrigin::Parent, link, true);
+              assert_eq!(receipts(), paid.then_some(expected).as_slice());
+            };
+            refused(issue(SPLIT_FEE));
+            guarded(0, false, 1);
+            let outcome = issue(1);
+            if spare == 0 {
+              refused(outcome);
+            } else {
+              assert!(matches!(outcome, Outcome::Complete { .. }), "{outcome:?}");
+            }
+            let failures = 1 + usize::from(spare == 0);
+            guarded(spare, false, failures);
+            for _ in 0..2 {
+              MessageQueue::service_queues(crate::configs::MessageQueueServiceWeight::get());
+              guarded(spare, true, failures);
+            }
+            ProtectXcmSplit::reset();
           });
         });
 
@@ -1085,6 +1163,27 @@ fn service_at_capacity(link: H256, body: &[u8], handoff: bool, excess: u128) {
     assert_eq!(receipts(), expected);
   };
   check(exact, false);
+  // A copied occurrence and topic cannot grant ordinary mint authority on either queue.
+  {
+    use crate::configs::{ActorAwareAssetTransactor, close_binding::parent_batch::ProtectXcmSplit};
+    use polkadot_sdk::{
+      staging_xcm::latest::{Error as XcmError, XcmContext},
+      staging_xcm_executor::traits::TransactAsset,
+    };
+    ProtectXcmSplit::set(true);
+    let context = XcmContext {
+      origin: Some(Location::parent()),
+      message_id: link.into(),
+      topic: Some(ROUTER_SPLIT_TOPIC),
+    };
+    let before = storage::root(crate::VERSION.state_version());
+    assert!(matches!(
+      ActorAwareAssetTransactor::mint_asset(&(Location::parent(), SPLIT_FEE).into(), &context),
+      Err(XcmError::NotDepositable)
+    ));
+    assert_eq!(storage::root(crate::VERSION.state_version()), before);
+    check(exact, false);
+  }
   if excess == 1 {
     assert_eq!(Assets::mint_into(class, &holder, 1), Ok(1));
   }
@@ -1108,6 +1207,35 @@ fn service_at_capacity(link: H256, body: &[u8], handoff: bool, excess: u128) {
     assert_eq!(storage::root(crate::VERSION.state_version()), before);
     check(exact + 1, false);
     burn(1);
+    check(exact, false);
+  } else {
+    use crate::configs::close_binding::parent_batch::{RefusedSplitFee, USE_KEY, right};
+    // A valid prefix with trailing data cannot select the reserved executor.
+    let valid = storage::get(USE_KEY).unwrap();
+    let mut malformed = valid.to_vec();
+    malformed.push(0);
+    storage::set(USE_KEY, &malformed);
+    assert_eq!(right(), None);
+    service();
+    assert_eq!(storage::get(USE_KEY).unwrap().to_vec(), malformed);
+    storage::set(USE_KEY, &valid);
+    check(exact, false);
+    // The observer survives item rollback, but no ledger, receipt or custody change may.
+    let events = System::events();
+    RefusedSplitFee::set(Some(0));
+    service();
+    assert_eq!(RefusedSplitFee::get(), Some(SPLIT_FEE));
+    RefusedSplitFee::reset();
+    assert_eq!(System::events(), events);
+    check(exact, false);
+    let before = storage::root(crate::VERSION.state_version());
+    with_transaction(|| {
+      service();
+      check(exact, true);
+      TransactionOutcome::Rollback(Ok::<_, DispatchError>(()))
+    })
+    .unwrap();
+    assert_eq!(storage::root(crate::VERSION.state_version()), before);
     check(exact, false);
   }
   service();

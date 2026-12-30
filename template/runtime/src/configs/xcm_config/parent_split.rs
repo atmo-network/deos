@@ -120,6 +120,16 @@ pub(crate) fn process<Quote: Get<Balance>>(
   id: &mut XcmHash,
   window: Weight,
 ) -> Decision {
+  process_with::<Quote, ActorAwareAssetTransactor>(origin, body, meter, id, window)
+}
+
+pub(super) fn process_with<Quote: Get<Balance>, Transactor: TransactAsset>(
+  origin: &AggregateMessageOrigin,
+  body: &[u8],
+  meter: &mut WeightMeter,
+  id: &mut XcmHash,
+  window: Weight,
+) -> Decision {
   if *origin != AggregateMessageOrigin::Parent {
     return Decision::Unmatched;
   }
@@ -152,7 +162,7 @@ pub(crate) fn process<Quote: Get<Balance>>(
     && matches!(
       xcm_builder::ProcessXcmMessage::<
         AggregateMessageOrigin,
-        XcmExecutor<ConfigWithTrap<ExactClaims, Collect<Quote>>>,
+        XcmExecutor<ConfigWithTrap<ExactClaims, Collect<Quote>, Transactor>>,
         RuntimeCall,
       >::process_message(body, origin.clone(), reserved.as_mut().unwrap_or(meter), id),
       Ok(true)
