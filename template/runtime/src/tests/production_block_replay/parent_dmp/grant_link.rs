@@ -827,6 +827,149 @@ fn exact_split_joint_router_and_system_mint_share_current_room() {
 }
 
 #[test]
+fn exact_split_curve_authority_and_distribution_admission_after_intake() {
+  use crate::configs::{
+    close_binding::parent_batch::ProtectRouterSplit,
+    deos_router_config::{LiquidityActorAccount, TmcPalletAdapter},
+    with_split_cover, with_split_window,
+  };
+  use pallet_deos_router::TmcInterface;
+  use polkadot_sdk::{
+    frame_support::{
+      storage::{TransactionOutcome, with_transaction},
+      traits::{ServiceQueues, fungibles::Mutate},
+      weights::Weight,
+    },
+    sp_io::storage,
+    sp_keyring::Sr25519Keyring,
+    sp_runtime::{DispatchError, traits::Dispatchable},
+  };
+  use primitives::{
+    AssetKind,
+    ecosystem::params::{PRECISION, TMC_USER_ALLOCATION},
+  };
+  let signer = Sr25519Keyring::Alice.pair();
+  let alice = crate::AccountId::from(signer.public());
+  let split = fixed_split();
+  let link = MessageQueueChain::default().extend_downward(&split).head();
+  let stamped = [link.as_bytes(), split.msg.as_slice()].concat();
+  let opening = u128::MAX - PRINCIPAL - SPLIT_FEE - PRECISION + 1;
+  let demo = 0xF000_0001;
+  let collateral = AssetKind::Foreign(demo);
+  with_stamps(|| {
+    ProtectRouterSplit::set(true);
+    for preset in crate::genesis_config_presets::preset_names() {
+      let genesis = preset_genesis_storage(&[], &preset);
+      let (storage, class) = externalities_with_bound_code(genesis).execute_with(|| {
+        let class = assert_preset_assets(&preset);
+        let holder = crate::AccountId::new([76; 32]);
+        assert_eq!(Assets::mint_into(class, &holder, opening), Ok(opening));
+        (current_top_storage(), class)
+      });
+      let mut chain = fixed_intake(ParentChain::new(&preset, storage, &[]), &split, Some(link));
+      let aliases = [AssetKind::Foreign(class), AssetKind::Local(class)];
+      for (nonce, token) in (0u32..).zip(aliases) {
+        let call = RuntimeCall::TokenMintingCurve(pallet_tmc::Call::create_curve {
+          token_asset: token,
+          foreign_asset: collateral,
+          initial_price: PRECISION,
+          slope: 0,
+        });
+        // Root and the raw Rust caller exist only on a disposable sibling of signed history.
+        externalities_with_bound_code(chain.storage.clone()).execute_with(|| {
+          let root = storage::root(crate::VERSION.state_version());
+          let created = call
+            .clone()
+            .dispatch(RuntimeOrigin::root())
+            .map_err(|e| e.error);
+          if token == AssetKind::Local(class) {
+            assert_eq!(
+              created,
+              Err(pallet_tmc::Error::<Runtime>::InvalidParameters.into())
+            );
+            assert_eq!(storage::root(crate::VERSION.state_version()), root);
+            return;
+          }
+          assert_ok!(created);
+          let curve = crate::TokenMintingCurve::get_curve(token).unwrap();
+          assert_eq!(curve.initial_issuance, opening);
+          let before = storage::root(crate::VERSION.state_version());
+          assert_eq!(
+            TmcPalletAdapter::<Runtime>::mint_with_distribution(
+              &alice, &alice, token, collateral, PRECISION,
+            )
+            .map_err(pallet_deos_router::AdapterFailure::into_dispatch_error),
+            Err(DispatchError::Exhausted)
+          );
+          assert_eq!(storage::root(crate::VERSION.state_version()), before);
+          let service = || {
+            with_split_cover(|| {
+              MessageQueue::service_queues(crate::configs::MessageQueueServiceWeight::get());
+            });
+          };
+          with_transaction(|| {
+            assert_eq!(
+              crate::TokenMintingCurve::mint_with_distribution(
+                &alice, &alice, token, collateral, PRECISION,
+              ),
+              Ok(PRECISION)
+            );
+            let user = TMC_USER_ALLOCATION.mul_floor(PRECISION);
+            let sink = LiquidityActorAccount::get();
+            assert_eq!(Assets::balance(class, &alice), user);
+            assert_eq!(Assets::balance(class, &sink), PRECISION - user);
+            assert_eq!(Assets::balance(demo, &sink), PRECISION);
+            assert_eq!(Assets::balance(demo, &alice), (1u128 << 60) - PRECISION);
+            assert_eq!(Assets::total_issuance(demo), 1u128 << 60);
+            service();
+            assert_fixed_state(&stamped, Some(link), opening + PRECISION, false);
+            assert!(receipts().is_empty());
+            TransactionOutcome::Rollback(Ok::<_, DispatchError>(()))
+          })
+          .unwrap();
+          assert_eq!(storage::root(crate::VERSION.state_version()), before);
+          service();
+          assert_fixed_state(&stamped, Some(link), opening, true);
+          assert_eq!(receipts(), [(AggregateMessageOrigin::Parent, link, true)]);
+        });
+        with_split_window(SPLIT_FEE + 1, Weight::zero(), || {
+          chain.advance_signed(
+            &signer,
+            None,
+            nonce,
+            call,
+            Err(DispatchError::BadOrigin),
+            |_| {
+              assert!(
+                aliases
+                  .iter()
+                  .all(|asset| !crate::TokenMintingCurve::has_curve(*asset))
+              );
+              assert_fixed_state(&stamped, Some(link), opening, false);
+              assert!(receipts().is_empty());
+            },
+          );
+        });
+      }
+      with_split_cover(|| {
+        for n in 5..=6 {
+          chain.advance(
+            &signer,
+            "Parent after refused curve creation",
+            [],
+            |block, _| {
+              assert_eq!(*block.header.number(), n);
+              assert_fixed_state(&stamped, Some(link), opening, true);
+              assert_parent_receipt((n == 5).then_some(link), &preset, PRECISION - 1, n);
+            },
+          );
+        }
+      });
+    }
+  });
+}
+
+#[test]
 fn exact_split_router_counts_ready_parent_once_and_not_again_after_credit() {
   use crate::configs::{
     close_binding::parent_batch::ProtectRouterSplit, with_split_cover, with_split_window,
