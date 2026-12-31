@@ -1881,6 +1881,7 @@ fn with_stamps(run: impl FnOnce()) {
     fn drop(&mut self) {
       crate::configs::close_binding::DeferHead::reset();
       crate::configs::close_binding::parent_batch::SplitPolicy::reset();
+      crate::configs::close_binding::parent_batch::FilterSplitMint::reset();
       crate::configs::close_binding::parent_batch::ProtectRouterSplit::reset();
       crate::configs::close_binding::parent_batch::ProtectActorSplit::reset();
       crate::configs::close_binding::parent_batch::ProtectXcmSplit::reset();

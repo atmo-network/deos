@@ -124,6 +124,12 @@ pub struct RuntimeCallFilter;
 impl frame_support::traits::Contains<RuntimeCall> for RuntimeCallFilter {
   fn contains(call: &RuntimeCall) -> bool {
     match call {
+      #[cfg(all(test, not(feature = "runtime-benchmarks")))]
+      RuntimeCall::Assets(pallet_assets::Call::mint { id, amount, .. })
+        if close_binding::parent_batch::FilterSplitMint::get() =>
+      {
+        admit_independent_mint(primitives::AssetKind::Foreign(*id), || Ok(*amount)).is_ok()
+      }
       RuntimeCall::AssetConversion(call) => matches!(
         call,
         pallet_asset_conversion::Call::add_liquidity { .. }

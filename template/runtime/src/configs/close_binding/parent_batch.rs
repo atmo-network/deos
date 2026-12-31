@@ -25,6 +25,7 @@ pub(crate) enum SplitAdmission {
 parameter_types! {
   pub(crate) static BatchSplits: bool = false;
   pub(crate) static SplitPolicy: SplitAdmission = SplitAdmission::Unbound;
+  pub(crate) static FilterSplitMint: bool = false;
   pub(crate) static ProtectRouterSplit: bool = false;
   pub(crate) static ProtectActorSplit: bool = false;
   pub(crate) static ProtectXcmSplit: bool = false;

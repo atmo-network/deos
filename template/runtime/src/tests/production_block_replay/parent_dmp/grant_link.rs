@@ -270,7 +270,7 @@ fn check_reserved_issuer(
   intake: impl Fn(&mut ParentChain<'_>, Option<H256>),
 ) {
   use crate::configs::{
-    close_binding::parent_batch::{SplitRight, right},
+    close_binding::parent_batch::{FilterSplitMint, SplitRight, right},
     reserve_parent_split, with_split_cover,
   };
   use polkadot_sdk::{
@@ -279,7 +279,16 @@ fn check_reserved_issuer(
   let signer = Sr25519Keyring::Alice.pair();
   let alice = crate::AccountId::from(signer.public());
   let opening = u128::MAX - PRINCIPAL - SPLIT_FEE - 1;
-  for (delegate, amount) in [(false, 2), (true, 1), (true, 2)] {
+  for (delegate, amount, filter) in [
+    (false, 2, false),
+    (true, 1, false),
+    (true, 2, false),
+    (false, 1, true),
+    (false, 2, true),
+    (true, 1, true),
+    (true, 2, true),
+  ] {
+    FilterSplitMint::set(filter);
     let (storage, class) = externalities_with_bound_code(genesis.clone()).execute_with(|| {
       let class = assert_preset_assets(preset);
       assert_ok!(Assets::mint_into(
@@ -304,12 +313,16 @@ fn check_reserved_issuer(
       }
       (current_top_storage(), class)
     });
-    if delegate && amount == 2 {
+    if delegate && amount == 2 && !filter {
       check_shared_mint_limit(&storage, class, &alice);
     }
     let mut chain = ParentChain::new(preset, storage, &[]);
-    let issued = if delegate { amount } else { 0 };
-    let expected = if delegate {
+    // The filter sees the call before pallet issuer authorization.
+    let filtered = filter && amount > 1;
+    let issued = if delegate && !filtered { amount } else { 0 };
+    let expected = if filtered {
+      Err(polkadot_sdk::frame_system::Error::<Runtime>::CallFiltered.into())
+    } else if delegate {
       Ok(())
     } else {
       Err(pallet_assets::Error::<Runtime>::NoPermission.into())
@@ -325,7 +338,20 @@ fn check_reserved_issuer(
         assert_eq!(Assets::balance(class, &alice), issued);
         assert_eq!(Assets::total_issuance(class), opening + issued);
       });
-      if !delegate {
+      if filtered && delegate {
+        // Dispatch refusal leaves the raw ledger entry points unchanged.
+        externalities_with_bound_code(chain.storage.clone()).execute_with(|| {
+          assert_ok!(Assets::mint(
+            RuntimeOrigin::signed(alice.clone()),
+            class,
+            alice.clone().into(),
+            amount,
+          ));
+          assert_eq!(Assets::total_issuance(class), opening + amount);
+          assert_eq!(right(), Some(SplitRight::Reserved));
+        });
+      }
+      if !delegate && !filter {
         // Fork the state after NoPermission. No change of issuer, and no
         // synthetic trait mutation carried into the authored settlement.
         externalities_with_bound_code(chain.storage.clone()).execute_with(|| {
@@ -369,6 +395,7 @@ fn check_reserved_issuer(
       }
     });
   }
+  FilterSplitMint::reset();
 }
 
 #[test]
