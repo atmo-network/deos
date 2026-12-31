@@ -5082,6 +5082,8 @@ A rolled-back preview supplies the exact retry body. Direct Root cannot append i
 
 **Issuer versus capacity.** On a disposable copy immediately after `NoPermission`, the same two units to Alice through `TmctolAssetOps::mint` return `Exhausted` with unchanged root. Direct `Assets::mint_into` succeeds, leaving R − 1 free with the preset issuer and `Reserved` unchanged. The authored chain never receives this mutation. Restricting the signed issuer alone cannot establish the capacity invariant. Prefer a shared physical-class limit at each independent issuance entry; excluding a writer instead requires proving it stays unreachable across configuration changes. This raw trait control establishes neither a signed bypass nor a new production caller.
 
+**Shared mint limit.** On copies of the Root-prepared issuer state, [check_shared_mint_limit](../../template/runtime/src/tests/production_block_replay/parent_dmp/grant_link.rs) explicitly calls the same admission check before direct signed-origin `Assets::mint` and trait `mint_into`, using Foreign and Local tags for one ledger. In either order the first writer cannot issue two, can issue one, and leaves no independent room for the second. Both refusals preserve the storage root. Withdrawing that unit into a credit creates no room; resolving it to another account changes neither issuance nor `Reserved`. This is a test wrapper, not enforcement in a signed block, the underlying ledger or Wasm. The unwrapped controls remain necessary.
+
 | Matched signed control on both presets | Observed outcome |
 | --- | --- |
 | No Parent curve, tighter opening | Same `NoRouteFound`; no capacity decision |

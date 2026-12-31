@@ -29,7 +29,7 @@ struct Pending {
 }
 
 // Opt-in fixed-use trial. Admit the entire independent issue against one physical ledger.
-pub(in crate::configs) fn admit_independent_mint(
+pub(crate) fn admit_independent_mint(
   asset: primitives::AssetKind,
   distribution: impl FnOnce() -> Result<Balance, polkadot_sdk::sp_runtime::DispatchError>,
 ) -> Result<(), polkadot_sdk::sp_runtime::DispatchError> {

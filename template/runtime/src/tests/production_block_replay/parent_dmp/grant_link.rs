@@ -190,6 +190,76 @@ fn assert_fixed_state(stamped: &[u8], grant: Option<H256>, outside: u128, paid: 
   }
 }
 
+// Direct calls on copies, not a signed extension or a ledger-wide hook.
+fn check_shared_mint_limit(storage: &Storage, class: u32, issuer: &crate::AccountId) {
+  use crate::configs::{
+    admit_independent_mint,
+    close_binding::parent_batch::{SplitRight, right},
+  };
+  use polkadot_sdk::{
+    frame_support::traits::{
+      fungibles::{Balanced, Mutate},
+      tokens::{Fortitude, Precision, Preservation},
+    },
+    sp_io::storage,
+    sp_runtime::DispatchError::Exhausted,
+  };
+  use primitives::AssetKind;
+  let recipient = crate::AccountId::new([77; 32]);
+  let root = || storage::root(crate::VERSION.state_version());
+  for signed_first in [true, false] {
+    externalities_with_bound_code(storage.clone()).execute_with(|| {
+      let mint = |signed: bool, amount| {
+        let asset = if signed {
+          AssetKind::Foreign(class)
+        } else {
+          AssetKind::Local(class)
+        };
+        admit_independent_mint(asset, || Ok(amount))?;
+        if signed {
+          Assets::mint(
+            RuntimeOrigin::signed(issuer.clone()),
+            class,
+            issuer.clone().into(),
+            amount,
+          )
+        } else {
+          Assets::mint_into(class, issuer, amount).map(|_| ())
+        }
+      };
+      let before = root();
+      assert_eq!(mint(signed_first, 2), Err(Exhausted));
+      assert_eq!(root(), before);
+      assert_ok!(mint(signed_first, 1));
+      let full = u128::MAX - PRINCIPAL - SPLIT_FEE;
+      assert_eq!(Assets::total_issuance(class), full);
+      assert_eq!(Assets::balance(class, issuer), 1);
+      let reserved = root();
+      assert_eq!(mint(!signed_first, 1), Err(Exhausted));
+      assert_eq!(root(), reserved);
+
+      // Moving the issued unit neither frees room nor requires another unit.
+      let credit = Assets::withdraw(
+        class,
+        issuer,
+        1,
+        Precision::Exact,
+        Preservation::Expendable,
+        Fortitude::Polite,
+      )
+      .unwrap();
+      assert_eq!(credit.peek(), 1);
+      assert_eq!(Assets::total_issuance(class), full);
+      assert_eq!(mint(!signed_first, 1), Err(Exhausted));
+      assert!(Assets::resolve_credit_with(&recipient, credit, || Ok(())).is_ok());
+      assert_eq!(Assets::balance(class, issuer), 0);
+      assert_eq!(Assets::balance(class, &recipient), 1);
+      assert_eq!(Assets::total_issuance(class), full);
+      assert_eq!(right(), Some(SplitRight::Reserved));
+    });
+  }
+}
+
 // Isolate issuer authority from the three adapter guards. Only the issuer
 // changes on the prepared branch, after the opening reservation exists.
 fn check_reserved_issuer(
@@ -234,6 +304,9 @@ fn check_reserved_issuer(
       }
       (current_top_storage(), class)
     });
+    if delegate && amount == 2 {
+      check_shared_mint_limit(&storage, class, &alice);
+    }
     let mut chain = ParentChain::new(preset, storage, &[]);
     let issued = if delegate { amount } else { 0 };
     let expected = if delegate {
