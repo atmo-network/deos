@@ -2,7 +2,9 @@
 //! No reserve instruction executes until the original split can settle atomically.
 use super::*;
 use crate::configs::{
-  close_binding::parent_batch::{RequireSplitUse, SplitRight, USE_KEY, fixed_body, right},
+  close_binding::parent_batch::{
+    SplitAdmission, SplitPolicy, SplitRight, USE_KEY, fixed_body, right,
+  },
   parent_service::reserve_shortfall,
 };
 use codec::{Decode, DecodeAll};
@@ -31,7 +33,6 @@ pub(in crate::configs) fn admit_independent_mint(
   asset: primitives::AssetKind,
   distribution: impl FnOnce() -> Result<Balance, polkadot_sdk::sp_runtime::DispatchError>,
 ) -> Result<(), polkadot_sdk::sp_runtime::DispatchError> {
-  use crate::tests::production_block_replay::parent_dmp::RELAY_SPLIT_PAYLOAD;
   use polkadot_sdk::sp_runtime::DispatchError::{Corruption, Exhausted};
   use primitives::AssetKind;
 
@@ -39,7 +40,8 @@ pub(in crate::configs) fn admit_independent_mint(
   if asset.ledger_key() != AssetKind::Foreign(class).ledger_key() {
     return Ok(());
   }
-  if !RequireSplitUse::get() || AssetRegistry::location_to_asset(Location::parent()) != Some(class)
+  if SplitPolicy::get() == SplitAdmission::Unbound
+    || AssetRegistry::location_to_asset(Location::parent()) != Some(class)
   {
     return Err(Corruption);
   }
@@ -53,15 +55,39 @@ pub(in crate::configs) fn admit_independent_mint(
   if matches!(right, SplitRight::Credited(_)) {
     return Ok(());
   }
-  let (fee, principal, _) = parent_split::split(&RELAY_SPLIT_PAYLOAD).ok_or(Corruption)?;
-  let reserved = fee.checked_add(principal).ok_or(Corruption)?;
-  let available = Balance::MAX
-    .checked_sub(crate::Assets::total_issuance(class))
-    .and_then(|room| room.checked_sub(reserved))
-    .ok_or(Exhausted)?;
+  let available = spare_room()?;
   if distribution()? > available {
     return Err(Exhausted);
   }
+  Ok(())
+}
+
+fn spare_room() -> Result<Balance, polkadot_sdk::sp_runtime::DispatchError> {
+  use crate::tests::production_block_replay::parent_dmp::RELAY_SPLIT_PAYLOAD;
+  use polkadot_sdk::sp_runtime::DispatchError::{Corruption, Exhausted};
+  let (fee, principal, _) = parent_split::split(&RELAY_SPLIT_PAYLOAD).ok_or(Corruption)?;
+  let reserved = fee.checked_add(principal).ok_or(Corruption)?;
+  Balance::MAX
+    .checked_sub(Assets::total_issuance(PARENT_CLASS))
+    .and_then(|room| room.checked_sub(reserved))
+    .ok_or(Exhausted)
+}
+
+// One synthetic opening allocation, never replenished by a missing proof or a timeout.
+pub(crate) fn reserve_parent_split() -> polkadot_sdk::sp_runtime::DispatchResult {
+  use polkadot_sdk::sp_runtime::DispatchError::Corruption;
+  if SplitPolicy::get() != SplitAdmission::Preallocated
+    || System::block_number() != 0
+    || storage::exists(USE_KEY)
+    || storage::exists(KEY)
+    || AssetRegistry::location_to_asset(Location::parent()) != Some(PARENT_CLASS)
+    || AssetRegistry::asset_to_location(PARENT_CLASS) != Some(Location::parent())
+    || !Assets::asset_exists(PARENT_CLASS)
+  {
+    return Err(Corruption);
+  }
+  spare_room()?;
+  storage::set(USE_KEY, &SplitRight::Reserved.encode());
   Ok(())
 }
 
@@ -120,7 +146,7 @@ fn room(class: u32, after: Balance, offer: Balance, principal: Balance) -> bool 
 }
 
 fn authorized(head: crate::Hash, class: u32, body: &[u8]) -> bool {
-  !RequireSplitUse::get()
+  SplitPolicy::get() == SplitAdmission::Unbound
     || (class == PARENT_CLASS
       && ForeignClassLookup::location_to_asset(Location::parent()) == Some(class)
       && fixed_body(body)
@@ -128,7 +154,7 @@ fn authorized(head: crate::Hash, class: u32, body: &[u8]) -> bool {
 }
 
 fn credited(head: crate::Hash) {
-  if RequireSplitUse::get() {
+  if SplitPolicy::get() != SplitAdmission::Unbound {
     storage::set(USE_KEY, &SplitRight::Credited(head).encode());
   }
 }
@@ -169,7 +195,7 @@ pub(in crate::configs) fn process_deferred(
   // Both callers verify the stamped right before selecting the closed executor.
   // An unbound trial always uses ordinary admission, even for identical bytes.
   let settle = |body: &[u8], meter: &mut WeightMeter, id: &mut XcmHash| {
-    if !RequireSplitUse::get() {
+    if SplitPolicy::get() == SplitAdmission::Unbound {
       return parent_split::process::<TrialQuote>(&parent, body, meter, id, budget);
     }
     struct ReservedLegs;

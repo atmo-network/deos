@@ -15,9 +15,16 @@ use polkadot_sdk::{
   sp_runtime::transaction_validity::InvalidTransaction,
 };
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SplitAdmission {
+  Unbound,
+  ProofOnly,
+  Preallocated,
+}
+
 parameter_types! {
   pub(crate) static BatchSplits: bool = false;
-  pub(crate) static RequireSplitUse: bool = false;
+  pub(crate) static SplitPolicy: SplitAdmission = SplitAdmission::Unbound;
   pub(crate) static ProtectRouterSplit: bool = false;
   pub(crate) static ProtectActorSplit: bool = false;
   pub(crate) static ProtectXcmSplit: bool = false;
@@ -32,6 +39,7 @@ pub(crate) const USE_KEY: &[u8] = b":test:parent-use";
 pub(crate) enum SplitRight {
   Ready(Hash),
   Credited(Hash),
+  Reserved,
 }
 
 pub(crate) fn fixed_body(body: &[u8]) -> bool {
@@ -97,7 +105,12 @@ pub(in crate::configs) fn prepare(
   let start = LastDmqMqcHead::<Runtime>::get();
   let mut chain = start.clone();
   let mut heights = Heights::default();
-  let grant = if RequireSplitUse::get() && !full.is_empty() && !unhashed::exists(USE_KEY) {
+  let grant = if !full.is_empty()
+    && match SplitPolicy::get() {
+      SplitAdmission::Unbound => false,
+      SplitAdmission::ProofOnly => !unhashed::exists(USE_KEY),
+      SplitAdmission::Preallocated => right() == Some(SplitRight::Reserved),
+    } {
     let key = polkadot_sdk::frame_support::storage::storage_prefix(b"Dmp", b"SplitUse");
     proof
       .read_optional_entry::<Exact<Option<Hash>>>(&key)

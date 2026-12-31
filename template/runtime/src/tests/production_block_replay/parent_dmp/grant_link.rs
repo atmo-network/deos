@@ -1,5 +1,6 @@
 //! Test-only comparison with the isolated Rococo fixed allocation, not grant admission.
 use super::*;
+use crate::configs::close_binding::parent_batch::{SplitAdmission, SplitPolicy};
 use polkadot_sdk::{
   cumulus_pallet_parachain_system::{
     Call, RelayChainStateProof,
@@ -38,9 +39,9 @@ fn check_exact_split(
   genesis: Storage,
   wasm: &[u8],
 ) {
-  use crate::configs::close_binding::parent_batch::{BatchSplits, RequireSplitUse, USE_KEY};
+  use crate::configs::close_binding::parent_batch::{BatchSplits, USE_KEY};
   use polkadot_sdk::{pallet_message_queue as mq, sp_io::storage};
-  assert!(!BatchSplits::get() && !RequireSplitUse::get());
+  assert!(!BatchSplits::get() && SplitPolicy::get() == SplitAdmission::Unbound);
   let split = fixed_split();
   let link = MessageQueueChain::default().extend_downward(&split).head();
   let key = storage_prefix(b"Dmp", b"SplitUse");
@@ -129,10 +130,10 @@ fn fixed_intake<'a>(
   split: &InboundDownwardMessage,
   grant: Option<H256>,
 ) -> ParentChain<'a> {
-  use crate::configs::close_binding::parent_batch::{RequireSplitUse, SplitRight, right};
+  use crate::configs::close_binding::parent_batch::{SplitRight, right};
   let signer = sr25519::Pair::from_seed(&[0; 32]);
   let key = storage_prefix(b"Dmp", b"SplitUse");
-  RequireSplitUse::set(true);
+  SplitPolicy::set(SplitAdmission::ProofOnly);
   crate::configs::with_split_cover(|| {
     intake.advance(&signer, "before fixed split", [], |_, _| {});
     let data = inherent_with_entries(
@@ -187,6 +188,155 @@ fn assert_fixed_state(stamped: &[u8], grant: Option<H256>, outside: u128, paid: 
   } else {
     assert_pending(0, &[stamped]);
   }
+}
+
+#[test]
+fn exact_split_preallocation_protects_room_before_and_after_matching_use() {
+  use crate::configs::{
+    ActorAwareAssetTransactor,
+    actor_config::TmctolAssetOps,
+    close_binding::parent_batch::{
+      ProtectActorSplit, ProtectRouterSplit, ProtectXcmSplit, SplitRight, right,
+    },
+    reserve_parent_split, with_split_cover,
+  };
+  use pallet_deos_actors::{AssetOps, TaskFailure};
+  use polkadot_sdk::{
+    frame_support::traits::fungibles::Mutate,
+    sp_io::storage,
+    sp_keyring::Sr25519Keyring,
+    sp_runtime::DispatchError::{Corruption, Exhausted},
+    staging_xcm::latest::{Error as XcmError, XcmContext},
+    staging_xcm_executor::traits::TransactAsset,
+  };
+  use primitives::{AssetKind, ecosystem::params::PRECISION};
+
+  let signer = Sr25519Keyring::Alice.pair();
+  let alice = crate::AccountId::from(signer.public());
+  let holder = crate::AccountId::new([76; 32]);
+  let split = fixed_split();
+  let link = MessageQueueChain::default().extend_downward(&split).head();
+  let stamped = [link.as_bytes(), split.msg.as_slice()].concat();
+  let required = PRINCIPAL + SPLIT_FEE;
+  let root = || storage::root(crate::VERSION.state_version());
+  with_stamps(|| {
+    SplitPolicy::set(SplitAdmission::Preallocated);
+    ProtectActorSplit::set(true);
+    ProtectRouterSplit::set(true);
+    ProtectXcmSplit::set(true);
+    for preset in crate::genesis_config_presets::preset_names() {
+      let genesis = preset_genesis_storage(&[], &preset);
+      let intake = |chain: &mut ParentChain<'_>, grant: Option<H256>| {
+        let data = inherent_with_entries(
+          &chain.parent,
+          2,
+          &mut chain.dmq,
+          [split.clone()],
+          vec![(storage_prefix(b"Dmp", b"SplitUse").to_vec(), grant.encode())],
+        );
+        let authored = chain.author_with_data(&signer, data);
+        chain.accept(authored, "preallocation trial", |_| {
+          assert_pending(0, &[&stamped]);
+        });
+      };
+      // A matching proof alone cannot create a missing opening allocation.
+      with_split_cover(|| {
+        let mut empty = ParentChain::new(&preset, genesis.clone(), &[]);
+        empty.advance(&signer, "no opening allocation", [], |_, _| {
+          assert_eq!(reserve_parent_split(), Err(Corruption));
+        });
+        intake(&mut empty, Some(link));
+        externalities_with_bound_code(empty.storage).execute_with(|| assert_eq!(right(), None));
+      });
+      for short in [false, true] {
+        externalities_with_bound_code(genesis.clone()).execute_with(|| {
+          let class = assert_preset_assets(&preset);
+          let opening = u128::MAX - required + u128::from(short);
+          assert_eq!(Assets::mint_into(class, &holder, opening), Ok(opening));
+          let before = root();
+          if short {
+            assert_eq!(reserve_parent_split(), Err(Exhausted));
+            assert_eq!(right(), None);
+            assert_eq!(root(), before);
+          } else {
+            assert_ok!(reserve_parent_split());
+            assert_eq!(right(), Some(SplitRight::Reserved));
+            let reserved = root();
+            assert_eq!(reserve_parent_split(), Err(Corruption));
+            assert_eq!(root(), reserved);
+          }
+        });
+      }
+      let (storage, class, call, output) =
+        externalities_with_bound_code(genesis).execute_with(|| {
+          let class = assert_preset_assets(&preset);
+          let call = parent_swap(class, true, alice.clone(), 1);
+          let output = PRECISION - crate::DeosRouter::calculate_router_fee(PRECISION);
+          let opening = u128::MAX - required - output - 1;
+          assert_eq!(Assets::mint_into(class, &holder, opening), Ok(opening));
+          assert_ok!(reserve_parent_split());
+          (current_top_storage(), class, call, output)
+        });
+      // Probe on copies: one spare unit must remain usable, never two.
+      let probe = |storage: Storage, expected| {
+        externalities_with_bound_code(storage).execute_with(|| {
+          assert_eq!(right(), Some(expected));
+          assert_eq!(Assets::total_issuance(class), u128::MAX - required - 1);
+          let before = root();
+          let context = XcmContext::with_message_id(link.into());
+          assert!(matches!(
+            ActorAwareAssetTransactor::mint_asset(&(Location::parent(), 2u128).into(), &context),
+            Err(XcmError::NotDepositable)
+          ));
+          assert_eq!(
+            TmctolAssetOps::mint(&holder, AssetKind::Local(class), 2),
+            Err(TaskFailure::permanent(Exhausted))
+          );
+          assert_eq!(root(), before);
+          assert_ok!(TmctolAssetOps::mint(&holder, AssetKind::Foreign(class), 1));
+          assert_eq!(Assets::total_issuance(class), u128::MAX - required);
+        });
+      };
+      let mut base = ParentChain::new(&preset, storage, &[]);
+      with_split_cover(|| {
+        base.advance_signed(&signer, None, 0, call, Ok(()), |_| {
+          assert_signed_distribution(class, &alice, output, false, false);
+          assert_pending(0, &[]);
+        });
+        probe(base.storage.clone(), SplitRight::Reserved);
+        for grant in [None, Some(H256::zero()), Some(link)] {
+          let mut chain = ParentChain {
+            storage: base.storage.clone(),
+            parent: base.parent.clone(),
+            dmq: base.dmq.clone(),
+            ..base
+          };
+          intake(&mut chain, grant);
+          let matched = grant == Some(link);
+          probe(
+            chain.storage.clone(),
+            if matched {
+              SplitRight::Ready(link)
+            } else {
+              SplitRight::Reserved
+            },
+          );
+          for n in 3..=4 {
+            chain.advance(&signer, "preallocated settlement", [], |_, _| {
+              if matched {
+                assert_fixed_state(&stamped, Some(link), u128::MAX - required - 1, true);
+              } else {
+                assert_eq!(right(), Some(SplitRight::Reserved));
+                assert_pending(0, &[&stamped]);
+                assert_eq!(Assets::total_issuance(class), u128::MAX - required - 1);
+              }
+              assert_parent_receipt((matched && n == 3).then_some(link), &preset, 1, n);
+            });
+          }
+        }
+      });
+    }
+  });
 }
 
 #[test]
@@ -1565,7 +1715,7 @@ fn service_at_capacity(link: H256, body: &[u8], handoff: bool, excess: u128) {
 // explicitly: Yield requests rollback from the queue, it does not perform it.
 fn check_unbound_split(body: &[u8], link: H256, class: u32, seed: u128) {
   use crate::configs::close_binding::parent_batch::{
-    BatchSplits, ProtectXcmSplit, RequireSplitUse, SplitRight, right,
+    BatchSplits, ProtectXcmSplit, SplitRight, right,
   };
   use polkadot_sdk::{
     frame_support::{
@@ -1591,7 +1741,11 @@ fn check_unbound_split(body: &[u8], link: H256, class: u32, seed: u128) {
     }
     // Raw program with a live right, or identical envelope without right enforcement.
     BatchSplits::set(batch);
-    RequireSplitUse::set(!batch);
+    SplitPolicy::set(if batch {
+      SplitAdmission::Unbound
+    } else {
+      SplitAdmission::ProofOnly
+    });
     for guarded in [false, true] {
       ProtectXcmSplit::set(guarded);
       with_transaction(|| {
@@ -1628,14 +1782,12 @@ fn check_unbound_split(body: &[u8], link: H256, class: u32, seed: u128) {
     }
   }
   BatchSplits::set(true);
-  RequireSplitUse::set(true);
+  SplitPolicy::set(SplitAdmission::ProofOnly);
 }
 
 #[test]
 fn exact_split_cover_and_authorization_are_independent() {
-  use crate::configs::{
-    close_binding::parent_batch::RequireSplitUse, with_split_cover, with_split_window,
-  };
+  use crate::configs::{with_split_cover, with_split_window};
   use polkadot_sdk::frame_support::weights::Weight;
 
   let signer = sr25519::Pair::from_seed(&[0; 32]);
@@ -1662,7 +1814,11 @@ fn exact_split_cover_and_authorization_are_independent() {
           if !bound && grant.is_some() {
             continue;
           }
-          RequireSplitUse::set(bound);
+          SplitPolicy::set(if bound {
+            SplitAdmission::ProofOnly
+          } else {
+            SplitAdmission::Unbound
+          });
           for (price, windows, earliest) in [
             (SPLIT_FEE + 1, [false, true], 4),
             (SPLIT_FEE + 1, [true, true], 3),
@@ -1972,14 +2128,14 @@ fn deferred_split_mismatch_stalls_only_the_unprocessed_fifo_suffix() {
 #[test]
 fn same_root_use_survives_handoff_and_commits_only_with_credit() {
   with_batch(|| {
-    crate::configs::close_binding::parent_batch::RequireSplitUse::set(true);
+    SplitPolicy::set(SplitAdmission::ProofOnly);
     compare_service(Service::Bound);
   });
 }
 
 #[test]
 fn same_root_use_rejects_incomplete_proof_and_ignores_unmatched_intake() {
-  use crate::configs::close_binding::parent_batch::{RequireSplitUse, right};
+  use crate::configs::close_binding::parent_batch::right;
   use polkadot_sdk::{sp_io::storage, sp_runtime::transaction_validity::InvalidTransaction};
   let signer = sr25519::Pair::from_seed(&[0; 32]);
   let key = storage_prefix(b"Dmp", b"SplitUse");
@@ -1990,7 +2146,7 @@ fn same_root_use_rejects_incomplete_proof_and_ignores_unmatched_intake() {
   assert_ne!(other.msg, split.msg);
   let other_link = MessageQueueChain::default().extend_downward(&other).head();
   with_batch(|| {
-    RequireSplitUse::set(true);
+    SplitPolicy::set(SplitAdmission::ProofOnly);
     for preset in crate::genesis_config_presets::preset_names() {
       let mut base = ParentChain::new(&preset, preset_genesis_storage(&[], &preset), &[]);
       base.advance(&signer, "empty before use", [], |_, _| {});
