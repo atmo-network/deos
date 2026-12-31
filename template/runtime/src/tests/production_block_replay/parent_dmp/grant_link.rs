@@ -252,6 +252,34 @@ fn check_reserved_issuer(
         assert_eq!(Assets::balance(class, &alice), issued);
         assert_eq!(Assets::total_issuance(class), opening + issued);
       });
+      if !delegate {
+        // Fork the state after NoPermission. No change of issuer, and no
+        // synthetic trait mutation carried into the authored settlement.
+        externalities_with_bound_code(chain.storage.clone()).execute_with(|| {
+          use crate::configs::actor_config::TmctolAssetOps;
+          use pallet_deos_actors::{AssetOps, TaskFailure};
+          use polkadot_sdk::{sp_io::storage, sp_runtime::DispatchError::Exhausted};
+          use primitives::AssetKind;
+          let root = || storage::root(crate::VERSION.state_version());
+          let before = root();
+          let issuer = || pallet_assets::Asset::<Runtime>::get(class).unwrap().issuer;
+          let preset_issuer = issuer();
+          assert_ne!(preset_issuer, alice);
+          assert_eq!(
+            TmctolAssetOps::mint(&alice, AssetKind::Foreign(class), amount),
+            Err(TaskFailure::permanent(Exhausted))
+          );
+          assert_eq!(root(), before);
+          assert_eq!(Assets::mint_into(class, &alice, amount), Ok(amount));
+          assert_eq!(issuer(), preset_issuer);
+          assert_eq!(right(), Some(SplitRight::Reserved));
+          assert_eq!(Assets::balance(class, &alice), amount);
+          assert_eq!(
+            u128::MAX - Assets::total_issuance(class),
+            PRINCIPAL + SPLIT_FEE - 1
+          );
+        });
+      }
       intake(&mut chain, Some(link));
       let paid = issued <= 1;
       for n in 3..=4 {

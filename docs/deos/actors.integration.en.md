@@ -5080,6 +5080,8 @@ A rolled-back preview supplies the exact retry body. Direct Root cannot append i
 
 **Signed Assets before intake.** With all three adapter guards enabled, [check_reserved_issuer](../../template/runtime/src/tests/production_block_replay/parent_dmp/grant_link.rs) reserves R with one extra unit on both native presets. Alice’s signed mint of two fails with `NoPermission` under the preset issuer. Changing only the issuer via direct Root after reservation lets her mint one or two in block 1. The matching use arrives in block 2. With zero or one issued, both legs pay once in block 3. With two issued, blocks 3 and 4 retain the stamped Parent item and `Ready(link)` without either payment or trapped credit. The adapters cannot enforce the limit for signed Assets. This requires prepared authority; the test does not show a signed route to obtain it.
 
+**Issuer versus capacity.** On a disposable copy immediately after `NoPermission`, the same two units to Alice through `TmctolAssetOps::mint` return `Exhausted` with unchanged root. Direct `Assets::mint_into` succeeds, leaving R − 1 free with the preset issuer and `Reserved` unchanged. The authored chain never receives this mutation. Restricting the signed issuer alone cannot establish the capacity invariant. Prefer a shared physical-class limit at each independent issuance entry; excluding a writer instead requires proving it stays unreachable across configuration changes. This raw trait control establishes neither a signed bypass nor a new production caller.
+
 | Matched signed control on both presets | Observed outcome |
 | --- | --- |
 | No Parent curve, tighter opening | Same `NoRouteFound`; no capacity decision |
