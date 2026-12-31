@@ -554,6 +554,156 @@ fn signed_router_mint_competes_only_with_a_parent_output_curve() {
 }
 
 #[test]
+fn signed_team_change_before_first_link_can_exhaust_pending_mixed_reserve() {
+  use crate::tests::common::held;
+  use polkadot_sdk::{
+    frame_support::{
+      storage::{TransactionOutcome, with_transaction},
+      traits::ServiceQueues,
+    },
+    pallet_assets::{self, Call},
+    sp_io::storage,
+    sp_keyring::Sr25519Keyring,
+    sp_runtime::{DispatchError, traits::Dispatchable},
+  };
+  let owner = Sr25519Keyring::Alice.pair();
+  let issuer = Sr25519Keyring::Bob.pair();
+  let alice = crate::AccountId::from(owner.public());
+  let bob = crate::AccountId::from(issuer.public());
+  let recipient = crate::AccountId::new([9; 32]);
+  let demo = 0xF000_0001;
+  let opening = 1u128 << 60;
+  let (other, wire) = mixed_reserve(&recipient, 2);
+  let link = RuntimeCall::AssetRegistry(pallet_asset_registry::Call::link_existing_asset {
+    location: other.clone(),
+    asset_id: demo,
+  });
+  let mint = |amount| {
+    RuntimeCall::Assets(Call::mint {
+      id: demo,
+      beneficiary: bob.clone().into(),
+      amount,
+    })
+  };
+  for preset in crate::genesis_config_presets::preset_names() {
+    let genesis = preset_genesis_storage(&[], &preset);
+    let relay = externalities_with_bound_code(genesis.clone()).execute_with(|| {
+      assert_demo_collateral();
+      assert_preset_assets(&preset)
+    });
+    let mut chain = ParentChain::new(&preset, genesis, &[]);
+    let pending = |expected_issuer: &crate::AccountId, minted: u128| {
+      let class = pallet_assets::Asset::<Runtime>::get(demo).unwrap();
+      assert_eq!(class.owner, alice);
+      assert_eq!(&class.issuer, expected_issuer);
+      assert_eq!(class.supply, opening + minted);
+      assert_eq!(Assets::balance(demo, &alice), opening);
+      assert_eq!(Assets::balance(demo, &bob), minted);
+      assert_eq!(AssetRegistry::location_to_asset(other.clone()), None);
+      assert_eq!(AssetRegistry::asset_to_location(demo), None);
+      assert_eq!(Assets::total_issuance(relay), 0);
+      assert_parent_backing(relay, 0);
+      assert_pending(0, &[&wire]);
+      assert_parent_receipt(
+        None,
+        &preset,
+        u128::MAX - class.supply,
+        System::block_number(),
+      );
+    };
+    chain.advance_signed(
+      &owner,
+      Some(&wire),
+      0,
+      link.clone(),
+      Err(DispatchError::BadOrigin),
+      |_| pending(&alice, 0),
+    );
+    chain.advance_signed(
+      &issuer,
+      None,
+      0,
+      mint(1),
+      Err(pallet_assets::Error::<Runtime>::NoPermission.into()),
+      |_| pending(&alice, 0),
+    );
+    chain.advance_signed(
+      &owner,
+      None,
+      1,
+      RuntimeCall::Assets(Call::set_team {
+        id: demo,
+        issuer: bob.clone().into(),
+        admin: alice.clone().into(),
+        freezer: alice.clone().into(),
+      }),
+      Ok(()),
+      |_| pending(&bob, 0),
+    );
+
+    // Fork the same signed delegation. No registry or supply override in either history.
+    for room in [7u128, 6] {
+      let mut fork = ParentChain {
+        storage: chain.storage.clone(),
+        parent: chain.parent.clone(),
+        dmq: chain.dmq.clone(),
+        ..chain
+      };
+      let amount = u128::MAX - opening - room;
+      fork.advance_signed(&issuer, None, 1, mint(amount), Ok(()), |_| {
+        pending(&bob, amount)
+      });
+      // Only a disposable post-block copy supplies Root. Do not import this as a signed block.
+      externalities_with_bound_code(fork.storage).execute_with(|| {
+        let before = storage::root(crate::VERSION.state_version());
+        with_transaction(|| {
+          let class = pallet_assets::Asset::<Runtime>::get(demo).unwrap().encode();
+          assert_ok!(link.clone().dispatch(RuntimeOrigin::root()));
+          assert_eq!(
+            pallet_assets::Asset::<Runtime>::get(demo).unwrap().encode(),
+            class
+          );
+          let paid = room == 7;
+          let (parent_credit, demo_credit) = if paid { (100, 7) } else { (0, 0) };
+          let linked = storage::root(crate::VERSION.state_version());
+          assert_pending(0, &[&wire]);
+          type Weights = <Runtime as polkadot_sdk::pallet_message_queue::Config>::WeightInfo;
+          let overhead = crate::configs::parent_service::single_head_control::<Weights>();
+          for visit in 0..2 {
+            let used =
+              MessageQueue::service_queues(crate::configs::MessageQueueServiceWeight::get());
+            if !paid || visit == 0 {
+              assert!(used.all_gt(overhead));
+            }
+            assert_eq!(AssetRegistry::location_to_asset(other.clone()), Some(demo));
+            assert_eq!(AssetRegistry::asset_to_location(demo), Some(other.clone()));
+            assert_eq!(Assets::balance(demo, &bob), amount);
+            assert_eq!(Assets::balance(demo, &alice), opening);
+            assert_eq!(Assets::balance(demo, &recipient), demo_credit);
+            assert_eq!(Assets::balance(relay, &recipient), parent_credit);
+            assert_eq!(Assets::total_issuance(demo), opening + amount + demo_credit);
+            assert_eq!(Assets::total_issuance(relay), parent_credit);
+            assert_eq!(held(&Location::parent(), other.clone()), 0);
+            assert_parent_backing(relay, 0);
+            assert_parent_receipt(paid.then(|| BlakeTwo256::hash(&wire)), &preset, room, 4);
+            if paid {
+              assert_pending(0, &[]);
+            } else {
+              assert_pending(0, &[&wire]);
+              assert_eq!(storage::root(crate::VERSION.state_version()), linked);
+            }
+          }
+          TransactionOutcome::Rollback(Ok::<_, DispatchError>(()))
+        })
+        .unwrap();
+        assert_eq!(storage::root(crate::VERSION.state_version()), before);
+        pending(&bob, amount);
+      });
+    }
+  }
+}
+
+#[test]
 fn signed_issuer_can_consume_linked_capacity_but_not_preset_parent_room() {
   use crate::tests::common::{create_test_asset, mint_tokens};
   use polkadot_sdk::{frame_support::assert_ok, pallet_assets, sp_keyring::Sr25519Keyring};
