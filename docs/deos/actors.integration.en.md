@@ -5078,6 +5078,8 @@ A rolled-back preview supplies the exact retry body. Direct Root cannot append i
 
 **Counting once.** A signed DEOS Router swap against a prepared curve leaves R + 1 units free before intake. On copies before and after intake, ordinary XCM issue and an aliased Actor mint of two fail without changing the root; a direct Actor mint of one succeeds. A null or wrong link leaves the reservation intact and the message unpaid through two visits. The matching branch pays once and retains `Credited(link)`. This tests one local allocation, not funded relay use, authenticated grant delivery, ledger-wide enforcement, backing of opening supply or guest execution.
 
+**Signed Assets before intake.** With all three adapter guards enabled, [check_reserved_issuer](../../template/runtime/src/tests/production_block_replay/parent_dmp/grant_link.rs) reserves R with one extra unit on both native presets. Alice’s signed mint of two fails with `NoPermission` under the preset issuer. Changing only the issuer via direct Root after reservation lets her mint one or two in block 1. The matching use arrives in block 2. With zero or one issued, both legs pay once in block 3. With two issued, blocks 3 and 4 retain the stamped Parent item and `Ready(link)` without either payment or trapped credit. The adapters cannot enforce the limit for signed Assets. This requires prepared authority; the test does not show a signed route to obtain it.
+
 | Matched signed control on both presets | Observed outcome |
 | --- | --- |
 | No Parent curve, tighter opening | Same `NoRouteFound`; no capacity decision |

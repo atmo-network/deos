@@ -190,6 +190,86 @@ fn assert_fixed_state(stamped: &[u8], grant: Option<H256>, outside: u128, paid: 
   }
 }
 
+// Isolate issuer authority from the three adapter guards. Only the issuer
+// changes on the prepared branch, after the opening reservation exists.
+fn check_reserved_issuer(
+  preset: &str,
+  genesis: &Storage,
+  link: H256,
+  stamped: &[u8],
+  intake: impl Fn(&mut ParentChain<'_>, Option<H256>),
+) {
+  use crate::configs::{
+    close_binding::parent_batch::{SplitRight, right},
+    reserve_parent_split, with_split_cover,
+  };
+  use polkadot_sdk::{
+    frame_support::traits::fungibles::Mutate, pallet_assets, sp_keyring::Sr25519Keyring,
+  };
+  let signer = Sr25519Keyring::Alice.pair();
+  let alice = crate::AccountId::from(signer.public());
+  let opening = u128::MAX - PRINCIPAL - SPLIT_FEE - 1;
+  for (delegate, amount) in [(false, 2), (true, 1), (true, 2)] {
+    let (storage, class) = externalities_with_bound_code(genesis.clone()).execute_with(|| {
+      let class = assert_preset_assets(preset);
+      assert_ok!(Assets::mint_into(
+        class,
+        &crate::AccountId::new([76; 32]),
+        opening
+      ));
+      assert_ok!(reserve_parent_split());
+      if delegate {
+        let asset = pallet_assets::Asset::<Runtime>::get(class).unwrap();
+        assert_ok!(Assets::force_asset_status(
+          RuntimeOrigin::root(),
+          class,
+          asset.owner.into(),
+          alice.clone().into(),
+          asset.admin.into(),
+          asset.freezer.into(),
+          asset.min_balance,
+          asset.is_sufficient,
+          false,
+        ));
+      }
+      (current_top_storage(), class)
+    });
+    let mut chain = ParentChain::new(preset, storage, &[]);
+    let issued = if delegate { amount } else { 0 };
+    let expected = if delegate {
+      Ok(())
+    } else {
+      Err(pallet_assets::Error::<Runtime>::NoPermission.into())
+    };
+    let call = RuntimeCall::Assets(pallet_assets::Call::mint {
+      id: class,
+      beneficiary: alice.clone().into(),
+      amount,
+    });
+    with_split_cover(|| {
+      chain.advance_signed(&signer, None, 0, call, expected, |_| {
+        assert_eq!(right(), Some(SplitRight::Reserved));
+        assert_eq!(Assets::balance(class, &alice), issued);
+        assert_eq!(Assets::total_issuance(class), opening + issued);
+      });
+      intake(&mut chain, Some(link));
+      let paid = issued <= 1;
+      for n in 3..=4 {
+        chain.advance(&signer, "signed issuer after reservation", [], |_, _| {
+          assert_eq!(Assets::balance(class, &alice), issued);
+          assert_fixed_state(stamped, Some(link), opening + issued, paid);
+          assert_parent_receipt(
+            (paid && n == 3).then_some(link),
+            preset,
+            u128::MAX - opening - issued,
+            n,
+          );
+        });
+      }
+    });
+  }
+}
+
 #[test]
 fn exact_split_preallocation_protects_room_before_and_after_matching_use() {
   use crate::configs::{
@@ -239,6 +319,7 @@ fn exact_split_preallocation_protects_room_before_and_after_matching_use() {
           assert_pending(0, &[&stamped]);
         });
       };
+      check_reserved_issuer(&preset, &genesis, link, &stamped, intake);
       // A matching proof alone cannot create a missing opening allocation.
       with_split_cover(|| {
         let mut empty = ParentChain::new(&preset, genesis.clone(), &[]);
